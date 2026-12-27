@@ -73,7 +73,8 @@ std::uint32_t Bignum::read(Addr offset, unsigned size) {
     if (event_ && offset != kStatus)
         throw UnmappedOffset(name(), offset);  // what it works with, whatever the address
     if (offset == kStatus)
-        return (event_ ? kBusy : 0) | (wants_exponent_ ? kNeedExponent : 0) | (error_ ? kError : 0) | (std::uint32_t{result_words_} << 16);
+        return (event_ ? kBusy : 0) | (wants_exponent_ ? kNeedExponent : 0) | (error_ ? kError : 0) |
+               (std::uint32_t{result_words_} << 16);
     if (const int i = word_of(offset, kResult); i >= 0 && static_cast<unsigned>(i) < result_words_)
         return result_[i];
     throw UnmappedOffset(name(), offset);
@@ -141,7 +142,8 @@ void Bignum::finish() {
     }
     for (unsigned i = 0; i < mod_words_; i++) {
         const std::size_t at = out.size() - 4 * (std::size_t{i} + 1);
-        result_[i] = (std::uint32_t{out[at]} << 24) | (std::uint32_t{out[at + 1]} << 16) | (std::uint32_t{out[at + 2]} << 8) | out[at + 3];
+        result_[i] = (std::uint32_t{out[at]} << 24) | (std::uint32_t{out[at + 1]} << 16) |
+                     (std::uint32_t{out[at + 2]} << 8) | out[at + 3];
     }
     result_words_ = mod_words_;
     operations_++;

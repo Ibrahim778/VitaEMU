@@ -141,8 +141,8 @@ void unknown_stops() {
             g.w(at, value);
         return g.diag.stopped() && g.diag.report().detail.find("usb host 0") == 0;
     };
-    CHECK(stops({{0x54, 0x100}}));               // reset of a port with nobody there
-    CHECK(stops({{0x18, 8}}));                   // rollovers are not told
+    CHECK(stops({{0x54, 0x100}}));  // reset of a port with nobody there
+    CHECK(stops({{0x18, 8}}));      // rollovers are not told
     Rig g;
     for (Addr at : {0x2Cu, 0x58u, 0x100u, 0x258u, 0xFFCu})
         CHECK(throws<UnmappedOffset>([&] { (void)g.r(at); }));

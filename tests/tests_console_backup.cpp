@@ -72,11 +72,13 @@ struct MadeUp {
         write_file_atomic(dir / "udi.bin", udi);
         char sum[16];
         std::snprintf(sum, sizeof sum, "0x%08X", crc.value_or(plain_crc32(nvs)));
-        const std::string text = "# a comment\r\nINPUT=" + input + " # If set, the config is written\r\n\r\nConsoleID=" + hex_text(ps_code) +
-                                 "\r\n#DeviceType=0x01 # which it is\r\n\r\nOpenPSID=" + hex_text(open_psid) +
-                                 "\r\n#mgmtFlags=0xFFFFFFFF\r\nNVS_OP0_OFFSET=" + offset + " # aligned\r\nNVS_OP0_RWSIZE=" + size +
-                                 " # aligned\r\nNVS_OP0_BUFCRC=" + sum + " # uint32\r\nNVS_OP0_IOFILE=ux0:data/psp2etoi/nvs.bin\r\n" + more;
-        write_file_atomic(dir / "output.cfg", ByteSpan(reinterpret_cast<const std::uint8_t*>(text.data()), text.size()));
+        const std::string text =
+            "# a comment\r\nINPUT=" + input + " # If set, the config is written\r\n\r\nConsoleID=" + hex_text(ps_code) +
+            "\r\n#DeviceType=0x01 # which it is\r\n\r\nOpenPSID=" + hex_text(open_psid) +
+            "\r\n#mgmtFlags=0xFFFFFFFF\r\nNVS_OP0_OFFSET=" + offset + " # aligned\r\nNVS_OP0_RWSIZE=" + size +
+            " # aligned\r\nNVS_OP0_BUFCRC=" + sum + " # uint32\r\nNVS_OP0_IOFILE=ux0:data/psp2etoi/nvs.bin\r\n" + more;
+        write_file_atomic(dir / "output.cfg",
+                          ByteSpan(reinterpret_cast<const std::uint8_t*>(text.data()), text.size()));
         return dir;
     }
 };
@@ -156,7 +158,9 @@ void console_from_backup() {
     c = Console::load(dir);
     const ConsoleSeeds seeds = testfw::console_seeds();
     const DerivedConsoleKeys keys = derive_console_keys(c, seeds);
-    const auto record = [&] { return open_snvs_sector(21, ByteSpan(c.nvs()).subspan(21 * kSnvsSectorSize, kSnvsSectorSize), keys); };
+    const auto record = [&] {
+        return open_snvs_sector(21, ByteSpan(c.nvs()).subspan(21 * kSnvsSectorSize, kSnvsSectorSize), keys);
+    };
     for (int i = 0; i < 2; i++) {
         seal_console_data(c, seeds, 0x03650000);
         CHECK(record() == slice(made.nvs, 0x2A0, 0x20) && c.imported());
@@ -243,13 +247,16 @@ void second_loader_refuses_made_up_token() {
     const auto run = [&](bool qa) {
         Random random = Random::from_seed(hex("54"));
         real.console = Console::create_from(random, read_psp2etoi_backup(MadeUp(qa).write("backup_loader")));
-        adopt_firmware(real.console, real.pup, smi_keys_from(real.page), console_seeds_for(real.pup, real.console, real.keys.loader), real.keys.loader);
+        adopt_firmware(real.console, real.pup, smi_keys_from(real.page),
+                       console_seeds_for(real.pup, real.console, real.keys.loader), real.keys.loader);
         write_firmware(real.pup, real.console, real.keys.loader, real.dev);
         return run_loader(real.console, real);
     };
     const LoaderRun identity = run(false), token = run(true);
-    std::printf("  reads of the storage: %d generated, %d with the identity, %d with a token\n", without.reads, identity.reads, token.reads);
-    CHECK(identity.reads == without.reads && token.reads == without.reads + 12);  // 0x80 and 0x100 bytes, 0x20 at a time
+    std::printf("  reads of the storage: %d generated, %d with the identity, %d with a token\n", without.reads,
+                identity.reads, token.reads);
+    CHECK(identity.reads == without.reads &&
+          token.reads == without.reads + 12);  // 0x80 and 0x100 bytes, 0x20 at a time
     for (const LoaderRun* r : {&without, &identity, &token})
         CHECK(r->flags == Bytes(32, 0));
 }
@@ -261,10 +268,12 @@ void second_loader_takes_own_token() {
     testfw::RealFirmware real(fw, key_dir);
     Random random = Random::from_seed(hex("55"));
     real.console = Console::create_from(random, backup);
-    adopt_firmware(real.console, real.pup, smi_keys_from(real.page), console_seeds_for(real.pup, real.console, real.keys.loader), real.keys.loader);
+    adopt_firmware(real.console, real.pup, smi_keys_from(real.page),
+                   console_seeds_for(real.pup, real.console, real.keys.loader), real.keys.loader);
     write_firmware(real.pup, real.console, real.keys.loader, real.dev);
     const bool granted = run_loader(real.console, real).flags != Bytes(32, 0);
-    std::printf("  the backup has a QA token: %s; the loader grants its flags: %s\n", backup.qa ? "yes" : "no", granted ? "yes" : "no");
+    std::printf("  the backup has a QA token: %s; the loader grants its flags: %s\n", backup.qa ? "yes" : "no",
+                granted ? "yes" : "no");
     CHECK(granted == backup.qa.has_value());
 }
 

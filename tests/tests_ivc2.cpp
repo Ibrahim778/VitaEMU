@@ -189,8 +189,8 @@ void ivc2_flags() {
 
 void ivc2_shuffles() {
     Unit u;
-    u.control[8] = 0x76543210;  // p as it is
-    u.control[9] = 0x6543EDCB;  // the upper halves of 64-bit numbers, 24 bits down
+    u.control[8] = 0x76543210;   // p as it is
+    u.control[9] = 0x6543EDCB;   // the upper halves of 64-bit numbers, 24 bits down
     u.control[10] = 0xFEDCBA98;  // q as it is
     u.control[11] = 0x0F0F0F0F;
     const u64 q = 0x1716151413121110, p = 0x0706050403020100;
@@ -275,7 +275,8 @@ void ivc2_products() {
     u.acc(0, 0x1E, 0x0F, 0xFFFFFFFF'80000000, 0x00000002'80000000);
     CHECK(u.set1_is({0, 0x40000000, 0xFFFFFFFE, 0xFFFFFFFF}));
     u.acc(0, 0x1E, 0x0C, 0xFFFFFFFF'00000003, 0xFFFFFFFF'00000005);  // no sign, the upper four
-    CHECK(u.control[Ivc2::kAcc1 + 4] == 15 && u.control[Ivc2::kAcc1 + 6] == 1 && u.control[Ivc2::kAcc1 + 7] == 0xFFFFFFFE);
+    CHECK(u.control[Ivc2::kAcc1 + 4] == 15 && u.control[Ivc2::kAcc1 + 6] == 1 &&
+          u.control[Ivc2::kAcc1 + 7] == 0xFFFFFFFE);
     u.acc(0, 0x1E, 0x17, 1, 0xFFFFFFFF);
     CHECK(u.control[Ivc2::kAcc1] == 0xFFFFFFFF && u.control[Ivc2::kAcc1 + 1] == 0x3FFFFFFF);
     u.acc(0, 0x1E, 0x1F, 1, 0xFFFFFFFF);
@@ -308,7 +309,8 @@ void ivc2_products() {
     CHECK(u.set1_is({12, 2, 0x7FFFFFFD, 0x20000000}));
     // with a constant: bytes of a funnel, sums of two registers
     u.acc(0xFB, 0x1C, 0x04, 0x0807060504030201, 0x1817161514131211);  // unsigned bytes from 4 up, times -5
-    CHECK(u.set1_is({u32(-5 * 0x15), u32(-5 * 0x16), u32(-5 * 0x17), u32(-5 * 0x18), u32(-5 * 1), u32(-5 * 2), u32(-5 * 3), u32(-5 * 4)}));
+    CHECK(u.set1_is({u32(-5 * 0x15), u32(-5 * 0x16), u32(-5 * 0x17), u32(-5 * 0x18), u32(-5 * 1), u32(-5 * 2),
+                     u32(-5 * 3), u32(-5 * 4)}));
     u.acc(20, 0x1F, 0x10, 0xFF, 0x01);
     CHECK(u.control[Ivc2::kAcc1] == 0x100 * 20 && u.control[Ivc2::kAcc1 + 1] == 0);
     u.acc(1, 0x1F, 0x14, 0xFF, 0x01);
@@ -396,8 +398,18 @@ struct Rig {
 };
 
 // The three shapes of a bundle.
-void with16(Asm& a, u32 core, u32 p0, u32 p1) { a.w(core); a.w(p0 >> 4 & 0xFFFF); a.w((p0 & 15) << 12 | p1 >> 16); a.w(p1 & 0xFFFF); }
-void with32(Asm& a, u32 core, u32 ext, u32 p1) { a.w(core); a.w(ext); a.w(p1 >> 16); a.w(p1 & 0xFFFF); }
+void with16(Asm& a, u32 core, u32 p0, u32 p1) {
+    a.w(core);
+    a.w(p0 >> 4 & 0xFFFF);
+    a.w((p0 & 15) << 12 | p1 >> 16);
+    a.w(p1 & 0xFFFF);
+}
+void with32(Asm& a, u32 core, u32 ext, u32 p1) {
+    a.w(core);
+    a.w(ext);
+    a.w(p1 >> 16);
+    a.w(p1 & 0xFFFF);
+}
 void without(Asm& a, u32 p0, u32 p1) { with16(a, 0xF007 | (p0 >> 20) << 4, p0 & 0xFFFFF, p1); }
 
 constexpr u32 kNop = 0, kRet = 0x7002;
@@ -473,7 +485,7 @@ void ivc2_mode_changes() {
     b.label("loop");
     with32(b, 0xD80B | ((kMain - kBundles) >> 1 & 0x7F) << 4, (kMain - kBundles) >> 8 & 0xFFFF, kNop);  // bsrv
     with16(b, 0x6004 | r2 << 8, kNop, kNop);
-    with32(b, 0xD809 | (16 >> 1) << 4, 0, kNop);  // bsr, two bundles on
+    with32(b, 0xD809 | (16 >> 1) << 4, 0, kNop);                      // bsr, two bundles on
     with16(b, 0xB000 | (static_cast<u32>(-24) & 0xFFE), kNop, kNop);  // bra loop
     with16(b, 0x6004 | r3 << 8, kNop, kNop);
     with16(b, kRet, kNop, kNop);
@@ -504,18 +516,18 @@ void ivc2_memory() {
     rig.put64(kData, 0x8877665544332280);
     rig.put64(kData + 8, 0x0123456789ABCDEF);
     Asm a(kMain);
-    a.w(0x3143);                  // lmcpi c1,(r4+)
-    a.w(0x3241);                  // lwcpi c2,(r4+)
-    a.w(0x334B);                  // lmcp c3,(r4), whose low bits are ignored
-    a.w2(0xF44D, 0xFFF4);         // lwcp c4,-12(r4)
-    a.w2(0xF555, 0x4002);         // lbcpa c5,(r5+),2
-    a.w2(0xF655, 0xD0FE);         // lhucpa c6,(r5+),-2
-    a.w2(0xF756, 0x5006);         // lhcp c7,6(r5)
-    a.w2(0xF856, 0xC007);         // lbucp c8,7(r5)
-    a.w(0x3162);                  // smcpi c1,(r6+)
-    a.w2(0xF165, 0x0001);         // sbcpa c1,(r6+),1
-    a.w2(0xF165, 0x1003);         // shcpa c1,(r6+),3: over the byte, as an odd address is not possible
-    a.w2(0xF166, 0x1FF8);         // shcp c1,-8(r6)
+    a.w(0x3143);           // lmcpi c1,(r4+)
+    a.w(0x3241);           // lwcpi c2,(r4+)
+    a.w(0x334B);           // lmcp c3,(r4), whose low bits are ignored
+    a.w2(0xF44D, 0xFFF4);  // lwcp c4,-12(r4)
+    a.w2(0xF555, 0x4002);  // lbcpa c5,(r5+),2
+    a.w2(0xF655, 0xD0FE);  // lhucpa c6,(r5+),-2
+    a.w2(0xF756, 0x5006);  // lhcp c7,6(r5)
+    a.w2(0xF856, 0xC007);  // lbucp c8,7(r5)
+    a.w(0x3162);           // smcpi c1,(r6+)
+    a.w2(0xF165, 0x0001);  // sbcpa c1,(r6+),1
+    a.w2(0xF165, 0x1003);  // shcpa c1,(r6+),3: over the byte, as an odd address is not possible
+    a.w2(0xF166, 0x1FF8);  // shcp c1,-8(r6)
     a.label("end");
     a.bra("end");
     rig.load(a, kMain);
@@ -524,7 +536,8 @@ void ivc2_memory() {
     c.run(40);
     CHECK(!rig.diag.stopped() && c.gpr[4] == kData + 12 && c.gpr[5] == kData && c.gpr[6] == kData + 0x10C);
     CHECK(vr[1] == 0x8877665544332280 && vr[2] == 0xFFFFFFFF89ABCDEF && vr[3] == 0x0123456789ABCDEF);
-    CHECK(vr[4] == 0x44332280 && vr[5] == 0xFFFFFFFFFFFFFF80 && vr[6] == 0x4433 && vr[7] == 0xFFFFFFFFFFFF8877 && vr[8] == 0x88);
+    CHECK(vr[4] == 0x44332280 && vr[5] == 0xFFFFFFFFFFFFFF80 && vr[6] == 0x4433 && vr[7] == 0xFFFFFFFFFFFF8877 &&
+          vr[8] == 0x88);
     CHECK(rig.mem32(kData + 0x100) == 0x44332280 && rig.mem32(kData + 0x104) == 0x88772280);
     CHECK(rig.mem32(kData + 0x108) == 0x00002280);
 
@@ -603,7 +616,8 @@ void ivc2_rings() {
     // A ring of five elements that begins at no round place; the registers have its lower half.
     const Ring ring{kData + 0x108, kData + 0x128, kData + 0x208, kData + 0x210};
     for (bool bundle : {false, true}) {
-        const Result on = go(kLoad8, k0, 8, kData + 0x120, ring, bundle), round = go(kLoad8, k0, 8, kData + 0x128, ring, bundle);
+        const Result on = go(kLoad8, k0, 8, kData + 0x120, ring, bundle),
+                     round = go(kLoad8, k0, 8, kData + 0x128, ring, bundle);
         CHECK(!on.stopped && on.address == kData + 0x128 && on.loaded == 0x8182838485868788);
         CHECK(!round.stopped && round.address == kData + 0x108 && round.loaded == 0x8182838485868788);
     }
@@ -626,9 +640,11 @@ void ivc2_rings() {
     // Every size. The lowest bits do not count for the access, but do for the comparison.
     CHECK(go(kLoad1, k0, 1, kData + 0x131, {0x11, 0x31, 0, 0}).loaded == 0xFFFFFFFFFFFFFF87);
     CHECK(go(kLoad1, k0, 1, kData + 0x131, {0x11, 0x31, 0, 0}).address == kData + 0x111);
-    CHECK(go(kLoad2, k0, 2, kData + 0x130, low).address == kData + 0x110 && go(kLoad2, k0, 2, kData + 0x131, low).address == kData + 0x133);
+    CHECK(go(kLoad2, k0, 2, kData + 0x130, low).address == kData + 0x110 &&
+          go(kLoad2, k0, 2, kData + 0x131, low).address == kData + 0x133);
     CHECK(go(kLoad2, k0, 2, kData + 0x131, low).loaded == 0xFFFFFFFFFFFF8788);
-    CHECK(go(kLoad4, k0, 4, kData + 0x130, low).address == kData + 0x110 && go(kLoad4, k0, 4, kData + 0x134, low).loaded == 0xFFFFFFFF81828384);
+    CHECK(go(kLoad4, k0, 4, kData + 0x130, low).address == kData + 0x110 &&
+          go(kLoad4, k0, 4, kData + 0x134, low).loaded == 0xFFFFFFFF81828384);
     const auto stored = [&](unsigned kind, u32 at) {
         const Result r = go(kind, k0, 4, at, low);
         CHECK(!r.stopped && r.address == kData + 0x110 && r.loaded == 0x1122334455667788);
@@ -637,7 +653,8 @@ void ivc2_rings() {
     CHECK(stored(kStore1, kData + 0x130) == 0x8182838485868788 && stored(kStore2, kData + 0x130) == 0x8182838485867788);
     CHECK(stored(kStore4, kData + 0x130) == 0x8182838455667788 && stored(kStore8, kData + 0x130) == 0x1122334455667788);
     // Without a meaning: the fourth form, a load without a sign, a ring that nobody set.
-    CHECK(go(kLoad8, 1, 8, kData, ring).stopped && go(12, k0, 1, kData, ring).stopped && go(13, k1, 2, kData, ring).stopped);
+    CHECK(go(kLoad8, 1, 8, kData, ring).stopped && go(12, k0, 1, kData, ring).stopped &&
+          go(13, k1, 2, kData, ring).stopped);
     const Result unset = go(kLoad8, k0, 8, kData, {0, 0, 1, 2});
     CHECK(unset.stopped && unset.address == kData && unset.loaded == 0x1122334455667788);
     CHECK(go(kLoad8, k1, 8, kData, {1, 2, 0, 0}).stopped);
@@ -646,8 +663,8 @@ void ivc2_rings() {
 // Venezia's own pitch shifter for one channel (3.65, 0087FF10), the only program of the firmware
 // that goes round a ring with these: 1,024 samples of 8.24 behind its settings, on a multiple of 8.
 struct PitchShifter {
-    static constexpr u32 kImage = 0x800000, kFunction = 0x87FF10, kIn = 0x40000000, kOut = 0x40010000, kStack = 0x4002F000,
-                         kEnd = 0x40030000;
+    static constexpr u32 kImage = 0x800000, kFunction = 0x87FF10, kIn = 0x40000000, kOut = 0x40010000,
+                         kStack = 0x4002F000, kEnd = 0x40030000;
     Bus bus;
     Diagnostics diag;
     MepCpu cpu{bus, diag};
@@ -734,7 +751,8 @@ void ivc2_pitch_shifter() {
     p.put(kSettings, 2 * kOne);
     p.put(kSettings + 8, kHalfWay);
     for (u32 i = 0; i < kSamples; i++)
-        p.put(PitchShifter::kIn + 4 * i, static_cast<u32>(static_cast<std::int32_t>(std::lround(std::sin(turn * i) * kOne / 2))));
+        p.put(PitchShifter::kIn + 4 * i,
+              static_cast<u32>(static_cast<std::int32_t>(std::lround(std::sin(turn * i) * kOne / 2))));
     p.run(kSettings, kSamples);
     const auto strength = [&](double per_sample) {
         double re = 0, im = 0;
@@ -863,7 +881,8 @@ void ivc2_stops() {
     CHECK(stops(true, true, {0x0006, 0, 0, 0}));       // the core's part
     CHECK(!stops(false, true, {0xF037, 0x0044, 0, 0}) && stops(false, true, {0xF037, 0xF800, 0, 0}));
     // A core without the unit has none of this.
-    CHECK(stops(false, false, {0xF145, 0x7808}) && stops(false, false, {0xF037, 0x0044}) && stops(false, false, {0x3142}) && stops(false, false, {0x181F}));
+    CHECK(stops(false, false, {0xF145, 0x7808}) && stops(false, false, {0xF037, 0x0044}) &&
+          stops(false, false, {0x3142}) && stops(false, false, {0x181F}));
 }
 
 }  // namespace

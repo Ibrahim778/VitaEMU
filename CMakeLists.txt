@@ -72,7 +72,7 @@ endif()
 
 if(MSVC)
     add_compile_options(/W4 /permissive- /utf-8)
-    add_compile_definitions(_CRT_SECURE_NO_WARNINGS NOMINMAX)
+    add_compile_definitions(_CRT_SECURE_NO_WARNINGS NOMINMAX WIN32_LEAN_AND_MEAN)
 else()
     add_compile_options(-Wall -Wextra)
     # A product and a sum stay two steps, each rounded, as on x86-64: ARM's compilers else make one of them.

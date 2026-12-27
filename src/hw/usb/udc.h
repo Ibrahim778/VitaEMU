@@ -46,8 +46,8 @@ private:
     static constexpr unsigned kEndpoints = 8;
     struct Endpoint {
         std::uint32_t packet_size = 0;
-        std::uint32_t config = 0;    // what the driver writes of the status: direction, type, FIFO side
-        std::uint32_t state = 0;     // 0 ready, 3 stalled, 7 invalid
+        std::uint32_t config = 0;  // what the driver writes of the status: direction, type, FIFO side
+        std::uint32_t state = 0;   // 0 ready, 3 stalled, 7 invalid
         bool disabled = false, toggle = false;
     };
     struct Dma {

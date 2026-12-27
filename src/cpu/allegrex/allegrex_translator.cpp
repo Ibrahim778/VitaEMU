@@ -12,7 +12,7 @@ namespace {
 constexpr std::size_t kRoom = 16 << 20;
 constexpr unsigned kMostInsns = 32;
 constexpr std::uint32_t kPhysical = 0x1FFFFFFF;
-constexpr unsigned kLine = 64;  // of the instruction cache
+constexpr unsigned kLine = 64;                                         // of the instruction cache
 constexpr std::uint32_t kCondition = 1u << 23, kCauses = 0x3Fu << 12;  // $fcr31
 
 // The rows of the table, by what they match.
@@ -20,11 +20,15 @@ enum : std::uint32_t {
 #define X(name, mask, match, does) k_##does = match,
 #include "cpu/allegrex/allegrex_insn.inc"
 #undef X
-    k_bvf = 0x49000000, k_bvt = 0x49010000, k_bvfl = 0x49020000, k_bvtl = 0x49030000
+    k_bvf = 0x49000000,
+    k_bvt = 0x49010000,
+    k_bvfl = 0x49020000,
+    k_bvtl = 0x49030000
 };
 bool is_vector(std::uint32_t op) {
     const std::uint32_t major = op >> 26;
-    return major == 0x12 || (major >= 0x18 && major <= 0x1B) || major == 0x32 || (major >= 0x34 && major <= 0x37) || major == 0x3A || (major >= 0x3C && major <= 0x3F);
+    return major == 0x12 || (major >= 0x18 && major <= 0x1B) || major == 0x32 || (major >= 0x34 && major <= 0x37) ||
+           major == 0x3A || (major >= 0x3C && major <= 0x3F);
 }
 }  // namespace
 
@@ -34,31 +38,65 @@ bool AllegrexWriter::is_branch(const Step& s) {
     if (!s.insn)
         return false;
     switch (s.insn->match) {
-    case k_jr: case k_jalr: case k_j: case k_jal:
-    case k_beq: case k_bne: case k_blez: case k_bgtz: case k_beql: case k_bnel: case k_blezl: case k_bgtzl:
-    case k_bltz: case k_bgez: case k_bltzl: case k_bgezl: case k_bltzal: case k_bgezal: case k_bltzall: case k_bgezall:
-    case k_bc1f: case k_bc1t: case k_bc1fl: case k_bc1tl: case k_bvf: case k_bvt: case k_bvfl: case k_bvtl:
-        return true;
-    default:
-        return false;
+    case k_jr:
+    case k_jalr:
+    case k_j:
+    case k_jal:
+    case k_beq:
+    case k_bne:
+    case k_blez:
+    case k_bgtz:
+    case k_beql:
+    case k_bnel:
+    case k_blezl:
+    case k_bgtzl:
+    case k_bltz:
+    case k_bgez:
+    case k_bltzl:
+    case k_bgezl:
+    case k_bltzal:
+    case k_bgezal:
+    case k_bltzall:
+    case k_bgezall:
+    case k_bc1f:
+    case k_bc1t:
+    case k_bc1fl:
+    case k_bc1tl:
+    case k_bvf:
+    case k_bvt:
+    case k_bvfl:
+    case k_bvtl: return true;
+    default: return false;
     }
 }
 
 // Whether the delay slot is left out when it does not branch.
 bool AllegrexWriter::is_likely(const Step& s) {
     switch (s.insn->match) {
-    case k_beql: case k_bnel: case k_blezl: case k_bgtzl: case k_bltzl: case k_bgezl: case k_bltzall: case k_bgezall:
-    case k_bc1fl: case k_bc1tl: case k_bvfl: case k_bvtl:
-        return true;
-    default:
-        return false;
+    case k_beql:
+    case k_bnel:
+    case k_blezl:
+    case k_bgtzl:
+    case k_bltzl:
+    case k_bgezl:
+    case k_bltzall:
+    case k_bgezall:
+    case k_bc1fl:
+    case k_bc1tl:
+    case k_bvfl:
+    case k_bvtl: return true;
+    default: return false;
     }
 }
 
 bool AllegrexWriter::always_goes(const Step& s) {
     switch (s.insn->match) {
-    case k_jr: case k_jalr: case k_j: case k_jal: return true;
-    case k_beq: case k_beql: return (s.op >> 21 & 31) == (s.op >> 16 & 31);
+    case k_jr:
+    case k_jalr:
+    case k_j:
+    case k_jal: return true;
+    case k_beq:
+    case k_beql: return (s.op >> 21 & 31) == (s.op >> 16 & 31);
     default: return false;
     }
 }
@@ -67,7 +105,12 @@ bool AllegrexWriter::ends(const Step& s) {
     if (!s.insn)
         return true;
     switch (s.insn->match) {
-    case k_syscall: case k_breakpoint: case k_mtc0: case k_eret: case k_halt: case k_mtic: return true;
+    case k_syscall:
+    case k_breakpoint:
+    case k_mtc0:
+    case k_eret:
+    case k_halt:
+    case k_mtic: return true;
     case k_cache: return (s.op >> 16 & 31) < 0x10;  // the program may be another one now
     default: return false;
     }
@@ -109,7 +152,8 @@ bool AllegrexWriter::gather() {
             const Step slot = step(n + 1);
             if (is_branch(slot))
                 return true;
-            steps_.push_back(s), steps_.push_back(slot);
+            steps_.push_back(s);
+            steps_.push_back(slot);
             finished_ = always_goes(s);
             n++;
         }
@@ -178,7 +222,8 @@ void AllegrexWriter::emit(const Step& s, std::uint32_t after, bool delay_slot, b
             known_.fpu = true;  // otherwise it would not have come back
         if (is_vector(op_)) {
             known_.vfpu = true;
-            const bool memory = major == 0x32 || major == 0x35 || major == 0x36 || major == 0x3A || major == 0x3D || major == 0x3E;
+            const bool memory =
+                major == 0x32 || major == 0x35 || major == 0x36 || major == 0x3A || major == 0x3D || major == 0x3E;
             if ((major == 0x12 && op_ & 0x800000) || (op_ & 0xFFFF0000) == 0xD0510000)
                 known_.prefixes = Prefixes::Unknown;  // mtv, vmtvc
             else if (major == 0x37 && (op_ >> 24 & 3) < 3)
@@ -222,11 +267,8 @@ void AllegrexWriter::branch(std::size_t n) {
     bool links = false;
     const std::uint32_t kind = s.insn->match;
     switch (kind) {
-    case k_jal:
-        put(31, after);
-        [[fallthrough]];
-    case k_j:
-        return always(((s.pc + 4) & 0xF0000000) | (op_ & 0x03FFFFFF) << 2);
+    case k_jal: put(31, after); [[fallthrough]];
+    case k_j: return always(((s.pc + 4) & 0xF0000000) | (op_ & 0x03FFFFFF) << 2);
     case k_jr:
     case k_jalr:
         get(rax, rs());
@@ -235,7 +277,10 @@ void AllegrexWriter::branch(std::size_t n) {
         if (kind == k_jalr)
             put(rd(), after);
         return by_register();
-    case k_beq: case k_bne: case k_beql: case k_bnel:
+    case k_beq:
+    case k_bne:
+    case k_beql:
+    case k_bnel:
         c = kind == k_beq || kind == k_beql ? If::Equal : If::NotEqual;
         if (rs() == rt()) {
             if (c == If::Equal)
@@ -252,8 +297,14 @@ void AllegrexWriter::branch(std::size_t n) {
             e_.alu(Alu::Cmp, rax, gpr(rt()));
         }
         break;
-    case k_bc1f: case k_bc1t: case k_bc1fl: case k_bc1tl:
-    case k_bvf: case k_bvt: case k_bvfl: case k_bvtl: {
+    case k_bc1f:
+    case k_bc1t:
+    case k_bc1fl:
+    case k_bc1tl:
+    case k_bvf:
+    case k_bvt:
+    case k_bvfl:
+    case k_bvtl: {
         const bool vector = is_vector(op_);
         bool& usable = vector ? known_.vfpu : known_.fpu;
         if (!usable) {
@@ -276,9 +327,14 @@ void AllegrexWriter::branch(std::size_t n) {
     default:
         e_.alu(Alu::Cmp, gpr(rs()), 0u);
         switch (kind) {
-        case k_blez: case k_blezl: c = If::NotGreater; break;
-        case k_bgtz: case k_bgtzl: c = If::Greater; break;
-        case k_bltz: case k_bltzl: case k_bltzal: case k_bltzall: c = If::Less; break;
+        case k_blez:
+        case k_blezl: c = If::NotGreater; break;
+        case k_bgtz:
+        case k_bgtzl: c = If::Greater; break;
+        case k_bltz:
+        case k_bltzl:
+        case k_bltzal:
+        case k_bltzall: c = If::Less; break;
         default: c = If::NotLess; break;
         }
         links = kind == k_bltzal || kind == k_bgezal || kind == k_bltzall || kind == k_bgezall;
@@ -387,15 +443,48 @@ void AllegrexWriter::reach(unsigned size) {
 void AllegrexWriter::load_or_store() {
     address(simm());
     switch (kind_) {
-    case k_lb: reach(1), e_.load8s(rdx, kThere); break;
-    case k_lbu: reach(1), e_.load8(rdx, kThere); break;
-    case k_lh: reach(2), e_.load16s(rdx, kThere); break;
-    case k_lhu: reach(2), e_.load16(rdx, kThere); break;
-    case k_ll: case k_lw: case k_lwc1: reach(4), e_.load(rdx, kThere); break;
-    case k_sb: reach(1), get(rdx, rt()), e_.store8(kThere, rdx); return;
-    case k_sh: reach(2), get(rdx, rt()), e_.store16(kThere, rdx); return;
-    case k_sw: reach(4), get(rdx, rt()), e_.store(kThere, rdx); return;
-    default: reach(4), e_.load(rdx, fpr(rt())), e_.store(kThere, rdx); return;  // swc1
+    case k_lb:
+        reach(1);
+        e_.load8s(rdx, kThere);
+        break;
+    case k_lbu:
+        reach(1);
+        e_.load8(rdx, kThere);
+        break;
+    case k_lh:
+        reach(2);
+        e_.load16s(rdx, kThere);
+        break;
+    case k_lhu:
+        reach(2);
+        e_.load16(rdx, kThere);
+        break;
+    case k_ll:
+    case k_lw:
+    case k_lwc1:
+        reach(4);
+        e_.load(rdx, kThere);
+        break;
+    case k_sb:
+        reach(1);
+        get(rdx, rt());
+        e_.store8(kThere, rdx);
+        return;
+    case k_sh:
+        reach(2);
+        get(rdx, rt());
+        e_.store16(kThere, rdx);
+        return;
+    case k_sw:
+        reach(4);
+        get(rdx, rt());
+        e_.store(kThere, rdx);
+        return;
+    default:
+        reach(4);
+        e_.load(rdx, fpr(rt()));
+        e_.store(kThere, rdx);
+        return;  // swc1
     }
     if (kind_ == k_lwc1)
         e_.store(fpr(rt()), rdx);
@@ -543,10 +632,22 @@ bool AllegrexWriter::native() {
         e_.move_if(kind_ == k_movz ? If::Equal : If::NotEqual, rax, rcx);
         put(rd(), rax);
         return true;
-    case k_mfhi: e_.load(rax, at(&cpu_.hi)), put(rd(), rax); return true;
-    case k_mflo: e_.load(rax, at(&cpu_.lo)), put(rd(), rax); return true;
-    case k_mthi: get(rax, rs()), e_.store(at(&cpu_.hi), rax); return true;
-    case k_mtlo: get(rax, rs()), e_.store(at(&cpu_.lo), rax); return true;
+    case k_mfhi:
+        e_.load(rax, at(&cpu_.hi));
+        put(rd(), rax);
+        return true;
+    case k_mflo:
+        e_.load(rax, at(&cpu_.lo));
+        put(rd(), rax);
+        return true;
+    case k_mthi:
+        get(rax, rs());
+        e_.store(at(&cpu_.hi), rax);
+        return true;
+    case k_mtlo:
+        get(rax, rs());
+        e_.store(at(&cpu_.lo), rax);
+        return true;
     case k_clz:
     case k_clo:
         get(rax, rs());
@@ -615,9 +716,7 @@ bool AllegrexWriter::native() {
         return true;
     case k_andi: with_number(Alu::And, op_ & 0xFFFF); return true;
     case k_xori: with_number(Alu::Xor, op_ & 0xFFFF); return true;
-    case k_ori:
-        rs() ? with_number(Alu::Or, op_ & 0xFFFF) : put(rt(), op_ & 0xFFFF);
-        return true;
+    case k_ori: rs() ? with_number(Alu::Or, op_ & 0xFFFF) : put(rt(), op_ & 0xFFFF); return true;
     case k_lui: put(rt(), op_ << 16); return true;
     case k_ext: {
         const unsigned size = rd() + 1;
@@ -656,8 +755,14 @@ bool AllegrexWriter::native() {
             e_.shift(Shift::Ror, rax, 16);
         put(rd(), rax);
         return true;
-    case k_seb: e_.load8s(rax, gpr(rt())), put(rd(), rax); return true;
-    case k_seh: e_.load16s(rax, gpr(rt())), put(rd(), rax); return true;
+    case k_seb:
+        e_.load8s(rax, gpr(rt()));
+        put(rd(), rax);
+        return true;
+    case k_seh:
+        e_.load16s(rax, gpr(rt()));
+        put(rd(), rax);
+        return true;
     case k_tge: trap(false, If::NotLess); return true;
     case k_tgeu: trap(false, If::NotBelow); return true;
     case k_tlt: trap(false, If::Less); return true;
@@ -670,8 +775,8 @@ bool AllegrexWriter::native() {
     case k_tltiu: trap(true, If::Below); return true;
     case k_teqi: trap(true, If::Equal); return true;
     case k_tnei: trap(true, If::NotEqual); return true;
-    case k_nothing: return true;                            // sync
-    case k_cache: return !user_ && rt() >= 0x10;            // the data cache: there is none
+    case k_nothing: return true;                  // sync
+    case k_cache: return !user_ && rt() >= 0x10;  // the data cache: there is none
     case k_mfic:
         if (user_)
             return false;
@@ -679,18 +784,25 @@ bool AllegrexWriter::native() {
         e_.alu(Alu::And, rax, c0status::ie);
         put(rt(), rax);
         return true;
-    case k_lb: case k_lbu: case k_lh: case k_lhu: case k_lw: case k_ll: case k_sb: case k_sh: case k_sw:
-        load_or_store();
-        return true;
-    case k_lwl: case k_lwr: case k_swl: case k_swr:
-        part_of_word();
-        return true;
-    case k_lwc1: case k_swc1:
+    case k_lb:
+    case k_lbu:
+    case k_lh:
+    case k_lhu:
+    case k_lw:
+    case k_ll:
+    case k_sb:
+    case k_sh:
+    case k_sw: load_or_store(); return true;
+    case k_lwl:
+    case k_lwr:
+    case k_swl:
+    case k_swr: part_of_word(); return true;
+    case k_lwc1:
+    case k_swc1:
         need_fpu();
         load_or_store();
         return true;
-    default:
-        return op_ >> 26 == 0x11 && fpu();
+    default: return op_ >> 26 == 0x11 && fpu();
     }
 }
 
@@ -748,22 +860,41 @@ bool AllegrexWriter::fpu() {
         e_.store(fpr(sa()), rax);
     };
     switch (kind_) {
-    case k_mfc1: case k_mtc1: case k_abs_s: case k_neg_s: case k_mov_s: case k_add_s: case k_sub_s: case k_mul_s: case k_div_s:
-    case k_sqrt_s: case k_cvt_s_w: case k_trunc_w: case k_round_w: case k_cvt_w: case k_compare_s:
-        need_fpu();
-        break;
+    case k_mfc1:
+    case k_mtc1:
+    case k_abs_s:
+    case k_neg_s:
+    case k_mov_s:
+    case k_add_s:
+    case k_sub_s:
+    case k_mul_s:
+    case k_div_s:
+    case k_sqrt_s:
+    case k_cvt_s_w:
+    case k_trunc_w:
+    case k_round_w:
+    case k_cvt_w:
+    case k_compare_s: need_fpu(); break;
     case k_cfc1:
         if (rd() != 31)
             return false;
         need_fpu();
         break;
-    default:
-        return false;
+    default: return false;
     }
     switch (kind_) {
-    case k_mfc1: e_.load(rax, fpr(rd())), put(rt(), rax); break;
-    case k_cfc1: e_.load(rax, at(&cpu_.fcr31)), put(rt(), rax); break;
-    case k_mtc1: get(rax, rt()), e_.store(fpr(rd()), rax); break;
+    case k_mfc1:
+        e_.load(rax, fpr(rd()));
+        put(rt(), rax);
+        break;
+    case k_cfc1:
+        e_.load(rax, at(&cpu_.fcr31));
+        put(rt(), rax);
+        break;
+    case k_mtc1:
+        get(rax, rt());
+        e_.store(fpr(rd()), rax);
+        break;
     case k_abs_s:
     case k_neg_s:
     case k_mov_s:
@@ -789,9 +920,18 @@ bool AllegrexWriter::fpu() {
         e_.vector(0xF3, 0x0F2A, xmm0, fpr(rd()));
         finish();
         break;
-    case k_trunc_w: e_.load(rcx, at(&cpu_.fcr31)), to_word(0x0F2C); break;
-    case k_round_w: e_.load(rcx, at(&cpu_.fcr31)), to_word(0x0F2D); break;
-    case k_cvt_w: ordinary_rounding(), to_word(0x0F2D); break;
+    case k_trunc_w:
+        e_.load(rcx, at(&cpu_.fcr31));
+        to_word(0x0F2C);
+        break;
+    case k_round_w:
+        e_.load(rcx, at(&cpu_.fcr31));
+        to_word(0x0F2D);
+        break;
+    case k_cvt_w:
+        ordinary_rounding();
+        to_word(0x0F2D);
+        break;
     case k_compare_s: {
         e_.vector(0xF3, 0x0F10, xmm0, fpr(rd()));
         e_.vector(0, 0x0F2E, xmm0, fpr(rt()));  // ucomiss
@@ -820,7 +960,10 @@ bool AllegrexTranslator::possible() { return CodeMemory::possible(); }
 AllegrexTranslator::AllegrexTranslator(Allegrex& cpu) : cpu_(cpu), memory_(kRoom) { write_common(); }
 
 void AllegrexTranslator::write_common() {
-    const auto at = [&](const void* member) { return Mem{rbx, static_cast<std::int32_t>(static_cast<const char*>(member) - reinterpret_cast<const char*>(&cpu_))}; };
+    const auto at = [&](const void* member) {
+        return Mem{rbx,
+                   static_cast<std::int32_t>(static_cast<const char*>(member) - reinterpret_cast<const char*>(&cpu_))};
+    };
     Emitter e(memory_.begin(), memory_.end());
     way_in_ = e.here();
     e.address(AllegrexWriter::kBytes, bytes_.data());
@@ -871,7 +1014,8 @@ void AllegrexTranslator::look_at_memory() {
     memory_version_ = cpu_.bus_.version();
     std::fill(bytes_.begin(), bytes_.end(), 0);
     for (const Bus::Window& w : cpu_.bus_.windows())  // of whole pages
-        for (std::uint64_t page = (std::uint64_t{w.base} + 0xFFF) >> 12; page < kPages && w.has(static_cast<Addr>(page << 12), 0x1000); page++)
+        for (std::uint64_t page = (std::uint64_t{w.base} + 0xFFF) >> 12;
+             page < kPages && w.has(static_cast<Addr>(page << 12), 0x1000); page++)
             bytes_[page] = reinterpret_cast<std::uint64_t>(w.bytes) - w.base;
 }
 

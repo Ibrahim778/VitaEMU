@@ -51,9 +51,11 @@ bool swap_smi_modulus(Bytes& image, ByteSpan from, ByteSpan to) {
     const Bytes from_reversed(from.rbegin(), from.rend());
     std::size_t at = 0, at_reversed = 0;
     const std::size_t plain = count_matches(image, from, at);
-    const std::size_t turned = from_reversed == Bytes(from.begin(), from.end()) ? 0 : count_matches(image, from_reversed, at_reversed);
+    const std::size_t turned =
+        from_reversed == Bytes(from.begin(), from.end()) ? 0 : count_matches(image, from_reversed, at_reversed);
     if (plain + turned == 0)
-        throw FormatError("SCE's SMI modulus was not found in the loader image, so the console's cannot take its place");
+        throw FormatError(
+            "SCE's SMI modulus was not found in the loader image, so the console's cannot take its place");
     if (plain + turned != 1)
         throw FormatError("SCE's SMI modulus was found " + std::to_string(plain + turned) +
                           " times in the loader image; it must be there exactly once");
@@ -194,17 +196,20 @@ void machine_stage0_reload(CmepMachine& machine, const MachineKeys& keys) {
     // first_loader tells a second start from a first by slot 0x501 holding a value
     // (psp2 security/first_loader/boot.c, detectExternalBoot).
     if ((ring.flags(0x501) & (keyflag::exists | keyflag::has_value)) != (keyflag::exists | keyflag::has_value))
-        throw FormatError("the Cmep has not started once since power-on: there are no boot parameters in slot "
-                          "0x501, so first_loader would load from the eMMC, not from the ARM");
+        throw FormatError(
+            "the Cmep has not started once since power-on: there are no boot parameters in slot "
+            "0x501, so first_loader would load from the eMMC, not from the ARM");
     // The first start locked the boot parameters against writing; only a Cmep reset
     // gives that back. Without one this is not a second start, and nothing is done.
     if (!(ring.flags(0x501) & keyflag::cmep_write))
-        throw FormatError("the Cmep has not been reset since its first start, so first_loader is not running: "
-                          "there is no second load");
+        throw FormatError(
+            "the Cmep has not been reset since its first start, so first_loader is not running: "
+            "there is no second load");
     Bytes params(ring.value(0x501).begin(), ring.value(0x501).end());
     if (rd32(params, 0) & 1)
-        throw FormatError("the boot parameters say the console started without its eMMC loader; the second load "
-                          "would use keyring slot 9, which is not modelled");
+        throw FormatError(
+            "the boot parameters say the console started without its eMMC loader; the second load "
+            "would use keyring slot 9, which is not modelled");
     // The ARM leaves the image's address in its mailbox word, bit 0 set. first_loader
     // waits for it for ever; here that is a refusal.
     const std::uint32_t posted = machine.mailbox().from_arm();
@@ -219,7 +224,8 @@ void machine_stage0_reload(CmepMachine& machine, const MachineKeys& keys) {
     // The header says how much to copy; first_loader checks it before it copies the rest.
     const std::uint64_t total = std::uint64_t{rd32(header, 0x04)} + rd32(header, 0x10);
     if (total < 0x2B0 || total >= 0x1BC00)
-        throw Stage0Error(Stage0Step::Header, std::string("what the ARM posted at ") + where + " is not a loader image");
+        throw Stage0Error(Stage0Step::Header,
+                          std::string("what the ARM posted at ") + where + " is not a loader image");
     Bytes image(static_cast<std::size_t>(total));
     if (!machine.bus.read_block(address, image))
         throw FormatError(std::string("the image the ARM posted at ") + where + " runs past the end of memory");
@@ -229,7 +235,8 @@ void machine_stage0_reload(CmepMachine& machine, const MachineKeys& keys) {
         if (!(ring.flags(slot) & keyflag::has_value)) {
             char name[8];
             std::snprintf(name, sizeof name, "0x%03X", static_cast<unsigned>(slot));
-            throw FormatError(std::string("keyring slot ") + name + " holds no value, so first_loader cannot check "
+            throw FormatError(std::string("keyring slot ") + name +
+                              " holds no value, so first_loader cannot check "
                               "the image the ARM posted");
         }
     // The same checks as on the first start, with the keyring's own slot 0x206.
@@ -240,8 +247,9 @@ void machine_stage0_reload(CmepMachine& machine, const MachineKeys& keys) {
     for (std::uint32_t i = 0; i < 6; i++) {
         const ByteSpan held = ring.value(0x208 + i);
         if (!std::equal(held.begin(), held.end(), keys.loader.slot_208[loader.slot208_set][i].begin()))
-            throw Stage0Error(Stage0Step::LoaderKey, "the image the ARM posted was made for other common keys than "
-                                                     "this console's keyring holds");
+            throw Stage0Error(Stage0Step::LoaderKey,
+                              "the image the ARM posted was made for other common keys than "
+                              "this console's keyring holds");
     }
     const std::vector<std::uint32_t> policy = key_policy_commands(loader.key_policy);
 

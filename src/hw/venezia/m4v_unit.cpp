@@ -41,25 +41,31 @@ struct Vlc {
 
 // TCOEF: the codes, shared by both tables, in the order (last, run, level); then ESCAPE.
 constexpr Code kInterCodes[] = {
-    {0x2,2},{0xf,4},{0x15,6},{0x17,7},{0x1f,8},{0x25,9},{0x24,9},{0x21,10},{0x20,10},{0x7,11},{0x6,11},{0x20,11},
-    {0x6,3},{0x14,6},{0x1e,8},{0xf,10},{0x21,11},{0x50,12},{0xe,4},{0x1d,8},{0xe,10},{0x51,12},{0xd,5},{0x23,9},
-    {0xd,10},{0xc,5},{0x22,9},{0x52,12},{0xb,5},{0xc,10},{0x53,12},{0x13,6},{0xb,10},{0x54,12},{0x12,6},{0xa,10},
-    {0x11,6},{0x9,10},{0x10,6},{0x8,10},{0x16,7},{0x55,12},{0x15,7},{0x14,7},{0x1c,8},{0x1b,8},{0x21,9},{0x20,9},
-    {0x1f,9},{0x1e,9},{0x1d,9},{0x1c,9},{0x1b,9},{0x1a,9},{0x22,11},{0x23,11},{0x56,12},{0x57,12},
-    {0x7,4},{0x19,9},{0x5,11},{0xf,6},{0x4,11},{0xe,6},{0xd,6},{0xc,6},{0x13,7},{0x12,7},{0x11,7},{0x10,7},{0x1a,8},
-    {0x19,8},{0x18,8},{0x17,8},{0x16,8},{0x15,8},{0x14,8},{0x13,8},{0x18,9},{0x17,9},{0x16,9},{0x15,9},{0x14,9},
-    {0x13,9},{0x12,9},{0x11,9},{0x7,10},{0x6,10},{0x5,10},{0x4,10},{0x24,11},{0x25,11},{0x26,11},{0x27,11},{0x58,12},
-    {0x59,12},{0x5a,12},{0x5b,12},{0x5c,12},{0x5d,12},{0x5e,12},{0x5f,12},{0x3,7}};
+    {0x2, 2},   {0xf, 4},   {0x15, 6},  {0x17, 7},  {0x1f, 8},  {0x25, 9},  {0x24, 9},  {0x21, 10}, {0x20, 10},
+    {0x7, 11},  {0x6, 11},  {0x20, 11}, {0x6, 3},   {0x14, 6},  {0x1e, 8},  {0xf, 10},  {0x21, 11}, {0x50, 12},
+    {0xe, 4},   {0x1d, 8},  {0xe, 10},  {0x51, 12}, {0xd, 5},   {0x23, 9},  {0xd, 10},  {0xc, 5},   {0x22, 9},
+    {0x52, 12}, {0xb, 5},   {0xc, 10},  {0x53, 12}, {0x13, 6},  {0xb, 10},  {0x54, 12}, {0x12, 6},  {0xa, 10},
+    {0x11, 6},  {0x9, 10},  {0x10, 6},  {0x8, 10},  {0x16, 7},  {0x55, 12}, {0x15, 7},  {0x14, 7},  {0x1c, 8},
+    {0x1b, 8},  {0x21, 9},  {0x20, 9},  {0x1f, 9},  {0x1e, 9},  {0x1d, 9},  {0x1c, 9},  {0x1b, 9},  {0x1a, 9},
+    {0x22, 11}, {0x23, 11}, {0x56, 12}, {0x57, 12}, {0x7, 4},   {0x19, 9},  {0x5, 11},  {0xf, 6},   {0x4, 11},
+    {0xe, 6},   {0xd, 6},   {0xc, 6},   {0x13, 7},  {0x12, 7},  {0x11, 7},  {0x10, 7},  {0x1a, 8},  {0x19, 8},
+    {0x18, 8},  {0x17, 8},  {0x16, 8},  {0x15, 8},  {0x14, 8},  {0x13, 8},  {0x18, 9},  {0x17, 9},  {0x16, 9},
+    {0x15, 9},  {0x14, 9},  {0x13, 9},  {0x12, 9},  {0x11, 9},  {0x7, 10},  {0x6, 10},  {0x5, 10},  {0x4, 10},
+    {0x24, 11}, {0x25, 11}, {0x26, 11}, {0x27, 11}, {0x58, 12}, {0x59, 12}, {0x5a, 12}, {0x5b, 12}, {0x5c, 12},
+    {0x5d, 12}, {0x5e, 12}, {0x5f, 12}, {0x3, 7}};
 constexpr Code kIntraCodes[] = {
-    {0x2,2},{0x6,3},{0xf,4},{0xd,5},{0xc,5},{0x15,6},{0x13,6},{0x12,6},{0x17,7},{0x1f,8},{0x1e,8},{0x1d,8},{0x25,9},
-    {0x24,9},{0x23,9},{0x21,9},{0x21,10},{0x20,10},{0xf,10},{0xe,10},{0x7,11},{0x6,11},{0x20,11},{0x21,11},{0x50,12},
-    {0x51,12},{0x52,12},{0xe,4},{0x14,6},{0x16,7},{0x1c,8},{0x20,9},{0x1f,9},{0xd,10},{0x22,11},{0x53,12},{0x55,12},
-    {0xb,5},{0x15,7},{0x1e,9},{0xc,10},{0x56,12},{0x11,6},{0x1b,8},{0x1d,9},{0xb,10},{0x10,6},{0x22,9},{0xa,10},
-    {0xd,6},{0x1c,9},{0x8,10},{0x12,7},{0x1b,9},{0x54,12},{0x14,7},{0x1a,9},{0x57,12},{0x19,8},{0x9,10},{0x18,8},
-    {0x23,11},{0x17,8},{0x19,9},{0x18,9},{0x7,10},{0x58,12},
-    {0x7,4},{0xc,6},{0x16,8},{0x17,9},{0x6,10},{0x5,11},{0x4,11},{0x59,12},{0xf,6},{0x16,9},{0x5,10},{0xe,6},{0x4,10},
-    {0x11,7},{0x24,11},{0x10,7},{0x25,11},{0x13,7},{0x5a,12},{0x15,8},{0x5b,12},{0x14,8},{0x13,8},{0x1a,8},{0x15,9},
-    {0x14,9},{0x13,9},{0x12,9},{0x11,9},{0x26,11},{0x27,11},{0x5c,12},{0x5d,12},{0x5e,12},{0x5f,12},{0x3,7}};
+    {0x2, 2},   {0x6, 3},   {0xf, 4},   {0xd, 5},   {0xc, 5},   {0x15, 6},  {0x13, 6},  {0x12, 6},  {0x17, 7},
+    {0x1f, 8},  {0x1e, 8},  {0x1d, 8},  {0x25, 9},  {0x24, 9},  {0x23, 9},  {0x21, 9},  {0x21, 10}, {0x20, 10},
+    {0xf, 10},  {0xe, 10},  {0x7, 11},  {0x6, 11},  {0x20, 11}, {0x21, 11}, {0x50, 12}, {0x51, 12}, {0x52, 12},
+    {0xe, 4},   {0x14, 6},  {0x16, 7},  {0x1c, 8},  {0x20, 9},  {0x1f, 9},  {0xd, 10},  {0x22, 11}, {0x53, 12},
+    {0x55, 12}, {0xb, 5},   {0x15, 7},  {0x1e, 9},  {0xc, 10},  {0x56, 12}, {0x11, 6},  {0x1b, 8},  {0x1d, 9},
+    {0xb, 10},  {0x10, 6},  {0x22, 9},  {0xa, 10},  {0xd, 6},   {0x1c, 9},  {0x8, 10},  {0x12, 7},  {0x1b, 9},
+    {0x54, 12}, {0x14, 7},  {0x1a, 9},  {0x57, 12}, {0x19, 8},  {0x9, 10},  {0x18, 8},  {0x23, 11}, {0x17, 8},
+    {0x19, 9},  {0x18, 9},  {0x7, 10},  {0x58, 12}, {0x7, 4},   {0xc, 6},   {0x16, 8},  {0x17, 9},  {0x6, 10},
+    {0x5, 11},  {0x4, 11},  {0x59, 12}, {0xf, 6},   {0x16, 9},  {0x5, 10},  {0xe, 6},   {0x4, 10},  {0x11, 7},
+    {0x24, 11}, {0x10, 7},  {0x25, 11}, {0x13, 7},  {0x5a, 12}, {0x15, 8},  {0x5b, 12}, {0x14, 8},  {0x13, 8},
+    {0x1a, 8},  {0x15, 9},  {0x14, 9},  {0x13, 9},  {0x12, 9},  {0x11, 9},  {0x26, 11}, {0x27, 11}, {0x5c, 12},
+    {0x5d, 12}, {0x5e, 12}, {0x5f, 12}, {0x3, 7}};
 constexpr unsigned kEscape = 102;
 static_assert(std::size(kInterCodes) == kEscape + 1 && std::size(kIntraCodes) == kEscape + 1);
 
@@ -104,33 +110,43 @@ constexpr Tcoef kTcoef[2] = {Tcoef(kLevels[0]), Tcoef(kLevels[1])};  // inter, i
 const Vlc<12> kTcoefVlc[2] = {Vlc<12>(kInterCodes), Vlc<12>(kIntraCodes)};
 
 // MCBPC of I and P VOPs: mb_type << 2 | cbpc, and stuffing.
-constexpr Code kMcbpcIntraCodes[] = {{1,1},{1,3},{2,3},{3,3},{1,4},{1,6},{2,6},{3,6},{1,9}};
+constexpr Code kMcbpcIntraCodes[] = {{1, 1}, {1, 3}, {2, 3}, {3, 3}, {1, 4}, {1, 6}, {2, 6}, {3, 6}, {1, 9}};
 const Vlc<9> kMcbpcIntra(kMcbpcIntraCodes);
-constexpr Code kMcbpcInterCodes[] = {{1,1},{3,4},{2,4},{5,6},{3,3},{7,7},{6,7},{5,9},{2,3},{5,7},{4,7},{5,8},
-                                     {3,5},{4,8},{3,8},{3,7},{4,6},{4,9},{3,9},{2,9},{1,9}};
+constexpr Code kMcbpcInterCodes[] = {{1, 1}, {3, 4}, {2, 4}, {5, 6}, {3, 3}, {7, 7}, {6, 7},
+                                     {5, 9}, {2, 3}, {5, 7}, {4, 7}, {5, 8}, {3, 5}, {4, 8},
+                                     {3, 8}, {3, 7}, {4, 6}, {4, 9}, {3, 9}, {2, 9}, {1, 9}};
 const Vlc<9> kMcbpcInter(kMcbpcInterCodes);
 // CBPY of an intra macroblock.
-constexpr Code kCbpyCodes[] = {{3,4},{5,5},{4,5},{9,4},{3,5},{7,4},{2,6},{11,4},{2,5},{3,6},{5,4},{10,4},{4,4},{8,4},{6,4},{3,2}};
+constexpr Code kCbpyCodes[] = {{3, 4}, {5, 5}, {4, 5}, {9, 4},  {3, 5}, {7, 4}, {2, 6}, {11, 4},
+                               {2, 5}, {3, 6}, {5, 4}, {10, 4}, {4, 4}, {8, 4}, {6, 4}, {3, 2}};
 const Vlc<6> kCbpy(kCbpyCodes);
 // A motion code's magnitude, 0 to 32.
 constexpr Code kMotionCodes[] = {
-    {1,1},{1,2},{1,3},{1,4},{3,6},{5,7},{4,7},{3,7},{11,9},{10,9},{9,9},{17,10},{16,10},{15,10},{14,10},{13,10},{12,10},
-    {11,10},{10,10},{9,10},{8,10},{7,10},{6,10},{5,10},{4,10},{7,11},{6,11},{5,11},{4,11},{3,11},{2,11},{3,12},{2,12}};
+    {1, 1},   {1, 2},   {1, 3},   {1, 4},   {3, 6},   {5, 7},   {4, 7},   {3, 7},   {11, 9}, {10, 9}, {9, 9},
+    {17, 10}, {16, 10}, {15, 10}, {14, 10}, {13, 10}, {12, 10}, {11, 10}, {10, 10}, {9, 10}, {8, 10}, {7, 10},
+    {6, 10},  {5, 10},  {4, 10},  {7, 11},  {6, 11},  {5, 11},  {4, 11},  {3, 11},  {2, 11}, {3, 12}, {2, 12}};
 const Vlc<12> kMotion(kMotionCodes);
 // dct_dc_size.
-constexpr Code kDcLumaCodes[] = {{3,3},{3,2},{2,2},{2,3},{1,3},{1,4},{1,5},{1,6},{1,7},{1,8},{1,9},{1,10},{1,11}};
+constexpr Code kDcLumaCodes[] = {{3, 3}, {3, 2}, {2, 2}, {2, 3}, {1, 3},  {1, 4}, {1, 5},
+                                 {1, 6}, {1, 7}, {1, 8}, {1, 9}, {1, 10}, {1, 11}};
 const Vlc<11> kDcLuma(kDcLumaCodes);
-constexpr Code kDcChromaCodes[] = {{3,2},{2,2},{1,2},{1,3},{1,4},{1,5},{1,6},{1,7},{1,8},{1,9},{1,10},{1,11},{1,12}};
+constexpr Code kDcChromaCodes[] = {{3, 2}, {2, 2}, {1, 2}, {1, 3},  {1, 4},  {1, 5}, {1, 6},
+                                   {1, 7}, {1, 8}, {1, 9}, {1, 10}, {1, 11}, {1, 12}};
 const Vlc<12> kDcChroma(kDcChromaCodes);
 
 // A scan: the coefficient each raster position takes (figure 7-4).
 using Scan = std::array<std::uint8_t, 64>;
-constexpr Scan kZigzag = {0,1,5,6,14,15,27,28,2,4,7,13,16,26,29,42,3,8,12,17,25,30,41,43,9,11,18,24,31,40,44,53,
-                          10,19,23,32,39,45,52,54,20,22,33,38,46,51,55,60,21,34,37,47,50,56,59,61,35,36,48,49,57,58,62,63};
-constexpr Scan kAlternateHorizontal = {0,1,2,3,10,11,12,13,4,5,8,9,17,16,15,14,6,7,19,18,26,27,28,29,20,21,24,25,30,31,32,33,
-                                       22,23,34,35,42,43,44,45,36,37,40,41,46,47,48,49,38,39,50,51,56,57,58,59,52,53,54,55,60,61,62,63};
-constexpr Scan kAlternateVertical = {0,4,6,20,22,36,38,52,1,5,7,21,23,37,39,53,2,8,19,24,34,40,50,54,3,9,18,25,35,41,51,55,
-                                     10,17,26,30,42,46,56,60,11,16,27,31,43,47,57,61,12,15,28,32,44,48,58,62,13,14,29,33,45,49,59,63};
+constexpr Scan kZigzag = {0,  1,  5,  6,  14, 15, 27, 28, 2,  4,  7,  13, 16, 26, 29, 42, 3,  8,  12, 17, 25, 30,
+                          41, 43, 9,  11, 18, 24, 31, 40, 44, 53, 10, 19, 23, 32, 39, 45, 52, 54, 20, 22, 33, 38,
+                          46, 51, 55, 60, 21, 34, 37, 47, 50, 56, 59, 61, 35, 36, 48, 49, 57, 58, 62, 63};
+constexpr Scan kAlternateHorizontal = {0,  1,  2,  3,  10, 11, 12, 13, 4,  5,  8,  9,  17, 16, 15, 14,
+                                       6,  7,  19, 18, 26, 27, 28, 29, 20, 21, 24, 25, 30, 31, 32, 33,
+                                       22, 23, 34, 35, 42, 43, 44, 45, 36, 37, 40, 41, 46, 47, 48, 49,
+                                       38, 39, 50, 51, 56, 57, 58, 59, 52, 53, 54, 55, 60, 61, 62, 63};
+constexpr Scan kAlternateVertical = {0,  4,  6,  20, 22, 36, 38, 52, 1,  5,  7,  21, 23, 37, 39, 53,
+                                     2,  8,  19, 24, 34, 40, 50, 54, 3,  9,  18, 25, 35, 41, 51, 55,
+                                     10, 17, 26, 30, 42, 46, 56, 60, 11, 16, 27, 31, 43, 47, 57, 61,
+                                     12, 15, 28, 32, 44, 48, 58, 62, 13, 14, 29, 33, 45, 49, 59, 63};
 
 int dc_scaler(int quant, bool luma) {
     if (quant < 5)
@@ -164,11 +180,8 @@ bool M4vUnit::write(unsigned index, std::uint32_t value) {
         threshold_ = value >> 8 & 7;
         fcode_ = value >> 16;
         return true;
-    case 2:
-        packet(value);
-        return true;
-    case 3:
-        return value == 0;
+    case 2: packet(value); return true;
+    case 3: return value == 0;
     }
     return false;
 }
@@ -298,11 +311,31 @@ void M4vUnit::macroblock(std::array<Cursor, kTables>& out) {
             // between (B); the tables keep the differential, and the scan follows the choice.
             std::int16_t a, b, c;
             switch (n) {
-            case 0: a = left_[0], b = corner_[1], c = above[0]; break;
-            case 1: a = dc[0], b = above[0], c = above[1]; break;
-            case 2: a = left_[1], b = left_[0], c = dc[0]; break;
-            case 3: a = dc[2], b = dc[0], c = dc[1]; break;
-            default: a = left_[n - 2], b = corner_[n - 2], c = above[n - 2]; break;
+            case 0:
+                a = left_[0];
+                b = corner_[1];
+                c = above[0];
+                break;
+            case 1:
+                a = dc[0];
+                b = above[0];
+                c = above[1];
+                break;
+            case 2:
+                a = left_[1];
+                b = left_[0];
+                c = dc[0];
+                break;
+            case 3:
+                a = dc[2];
+                b = dc[0];
+                c = dc[1];
+                break;
+            default:
+                a = left_[n - 2];
+                b = corner_[n - 2];
+                c = above[n - 2];
+                break;
             }
             const bool from_above = std::abs(a - b) < std::abs(b - c);
             const int scaler = dc_scaler(quant_, n < 4);
@@ -331,8 +364,8 @@ void M4vUnit::macroblock(std::array<Cursor, kTables>& out) {
     above = {dc[2], dc[3], dc[4], dc[5]};
     left_ = {dc[1], dc[3], dc[4], dc[5]};
 
-    const std::uint8_t record[8] = {std::uint8_t(type), std::uint8_t(change), std::uint8_t(predicted), 0,
-                                    std::uint8_t(blocks), std::uint8_t(ac_coded), std::uint8_t(dc_coded), 0};
+    const std::uint8_t record[8] = {std::uint8_t(type),   std::uint8_t(change),   std::uint8_t(predicted), 0,
+                                    std::uint8_t(blocks), std::uint8_t(ac_coded), std::uint8_t(dc_coded),  0};
     out[0].at = std::copy(std::begin(record), std::end(record), out[0].at);
 }
 
@@ -350,7 +383,8 @@ bool M4vUnit::coefficients(std::array<std::int32_t, 64>& block, bool intra, unsi
         int level;
         if (index != kEscape) {
             const Coefficient c = symbol(index);
-            last = c.last, run = c.run;
+            last = c.last;
+            run = c.run;
             level = bits_.read(1) ? -c.level : c.level;
         } else if (short_header_) {  // fixed length: last, run and a signed level
             last = bits_.read(1);
@@ -360,7 +394,8 @@ bool M4vUnit::coefficients(std::array<std::int32_t, 64>& block, bool intra, unsi
                 throw BrokenStream{};
         } else if (!bits_.read(1)) {  // the level past the run's largest
             const Coefficient c = symbol(kTcoefVlc[table].read(bits_));
-            last = c.last, run = c.run;
+            last = c.last;
+            run = c.run;
             const int m = c.level + kLevels[table].most[c.last][c.run];
             level = bits_.read(1) ? -m : m;
         } else if (!bits_.read(1)) {  // the run past the level's longest

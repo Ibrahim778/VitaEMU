@@ -20,9 +20,9 @@ constexpr std::size_t kControlPacket = 64;
 
 // 1209:0001 is given out for tests that belong to no maker (pid.codes).
 const Bytes kDevice = {18, 1, 0x10, 0x01, 9, 0, 0, kControlPacket, 0x09, 0x12, 0x01, 0x00, 0x00, 0x01, 0, 0, 0, 1};
-const Bytes kConfiguration = {9, 2, 25, 0, 1, 1, 0, 0xC0, 0,  // with its own power supply
-                              9, 4, 0, 0, 1, 9, 0, 0, 0,      // a hub's interface
-                              7, 5, 0x81, 3, 1, 0, 255};      // interrupt IN: which ports have changed
+const Bytes kConfiguration = {9, 2, 25,   0, 1, 1, 0,  0xC0, 0,  // with its own power supply
+                              9, 4, 0,    0, 1, 9, 0,  0,    0,  // a hub's interface
+                              7, 5, 0x81, 3, 1, 0, 255};         // interrupt IN: which ports have changed
 // Each port has its own power switch and over-current protection; power is good after 100 ms.
 const Bytes kHub = {9, 0x29, UsbHub::kPorts, 0x09, 0x00, 50, 100, 0x00, 0xFF};
 
@@ -104,7 +104,8 @@ void UsbHub::begin_bus_reset() {
 }
 
 bool UsbHub::wants_frames() const {
-    return std::any_of(ports_.begin(), ports_.end(), [](const Port& p) { return p.status & kEnabled && p.node.link->wants_frames(); });
+    return std::any_of(ports_.begin(), ports_.end(),
+                       [](const Port& p) { return p.status & kEnabled && p.node.link->wants_frames(); });
 }
 
 void UsbHub::start_of_frame(unsigned number) {
@@ -152,7 +153,8 @@ bool UsbHub::feature(unsigned request, unsigned what, unsigned index) {
 }
 
 UsbLink::Answer UsbHub::setup(std::span<const std::uint8_t, 8> p) {
-    const unsigned type = p[0], request = p[1], value = p[2] | p[3] << 8, index = p[4] | p[5] << 8, length = p[6] | p[7] << 8;
+    const unsigned type = p[0], request = p[1], value = p[2] | p[3] << 8, index = p[4] | p[5] << 8,
+                   length = p[6] | p[7] << 8;
     const auto reply = [&](Bytes data) {
         data.resize(std::min<std::size_t>(data.size(), length));
         reply_ = std::move(data);  // each fits one packet
@@ -175,8 +177,8 @@ UsbLink::Answer UsbHub::setup(std::span<const std::uint8_t, 8> p) {
         return reply({0, 0, 0, 0});  // the hub's own power is good, and nothing about it changes
     } else if (type == 0xA3 && request == 0 && port_of(index)) {
         const std::uint32_t s = port_of(index)->status;
-        return reply({static_cast<std::uint8_t>(s), static_cast<std::uint8_t>(s >> 8), static_cast<std::uint8_t>(s >> 16),
-                      static_cast<std::uint8_t>(s >> 24)});
+        return reply({static_cast<std::uint8_t>(s), static_cast<std::uint8_t>(s >> 8),
+                      static_cast<std::uint8_t>(s >> 16), static_cast<std::uint8_t>(s >> 24)});
     } else if (type == 0x00 && request == 5 && value < 128) {
         done = true;  // whoever it is plugged into keeps the address
     } else if (type == 0x00 && request == 9 && value <= 1) {

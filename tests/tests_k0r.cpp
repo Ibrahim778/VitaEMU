@@ -265,7 +265,10 @@ void k0r_every_opcode_has_a_case() {
         for (const K0rCase& c : cases) {
             const std::uint8_t first = c.code.at(0);
             if (first == 0x61 || first == 0x71 || first == 0x31)
-                covered.emplace(first == 0x61 ? K0rMap::After61 : first == 0x71 ? K0rMap::After71 : K0rMap::After31, c.code.at(1));
+                covered.emplace(first == 0x61   ? K0rMap::After61
+                                : first == 0x71 ? K0rMap::After71
+                                                : K0rMap::After31,
+                                c.code.at(1));
             else
                 covered.emplace(K0rMap::First, first);
         }
@@ -291,12 +294,12 @@ void k0r_register_devices() {
         return rig.log;
     };
     using Log = std::vector<K0rAccess>;
-    CHECK(accesses("A01000") == (Log{{0xF0010, 1, false}, {0xF0010, 1, true}}));    // INC !addr16
-    CHECK(accesses("0A1001") == (Log{{0xFFF10, 1, false}, {0xFFF10, 1, true}}));    // ADD saddr, #byte
-    CHECK(accesses("A21000") == (Log{{0xF0010, 2, false}, {0xF0010, 2, true}}));    // INCW !addr16
-    CHECK(accesses("4A1001") == (Log{{0xFFF10, 1, false}}));                        // CMP saddr, #byte
-    CHECK(accesses("40100001") == (Log{{0xF0010, 1, false}}));                      // CMP !addr16, #byte
-    CHECK(accesses("61DE10") == (Log{{0xF0010, 1, false}}));                        // CMPS X, [HL + byte]
+    CHECK(accesses("A01000") == (Log{{0xF0010, 1, false}, {0xF0010, 1, true}}));  // INC !addr16
+    CHECK(accesses("0A1001") == (Log{{0xFFF10, 1, false}, {0xFFF10, 1, true}}));  // ADD saddr, #byte
+    CHECK(accesses("A21000") == (Log{{0xF0010, 2, false}, {0xF0010, 2, true}}));  // INCW !addr16
+    CHECK(accesses("4A1001") == (Log{{0xFFF10, 1, false}}));                      // CMP saddr, #byte
+    CHECK(accesses("40100001") == (Log{{0xF0010, 1, false}}));                    // CMP !addr16, #byte
+    CHECK(accesses("61DE10") == (Log{{0xF0010, 1, false}}));                      // CMPS X, [HL + byte]
 }
 
 void k0r_reset() {
@@ -320,7 +323,8 @@ void k0r_reset() {
     }
     Bytes ram(16);
     CHECK(throws<std::logic_error>([&] { K0rCpu bad(rig.flash, ram, rig.bus, rig.diag); }));
-    CHECK(throws<std::logic_error>([&] { K0rCpu bad(ByteSpan(rig.flash).first(0x20000), rig.ram, rig.bus, rig.diag); }));
+    CHECK(
+        throws<std::logic_error>([&] { K0rCpu bad(ByteSpan(rig.flash).first(0x20000), rig.ram, rig.bus, rig.diag); }));
 }
 
 void k0r_addresses() {
@@ -366,7 +370,8 @@ void k0r_addresses() {
         rig.step("AE46");
         rig.step("BE46");
         rig.step("BF1000");
-        const std::vector<K0rAccess> want = {{0xFFF46, 1, false}, {0xFFF46, 2, false}, {0xFFF46, 2, true}, {0xF0010, 2, true}};
+        const std::vector<K0rAccess> want = {
+            {0xFFF46, 1, false}, {0xFFF46, 2, false}, {0xFFF46, 2, true}, {0xF0010, 2, true}};
         CHECK(rig.log == want);
     }
 }
@@ -380,7 +385,8 @@ void k0r_stops() {
             before(rig);
         const RunResult result = rig.step(code);
         const StopReport& report = rig.diag.report();
-        if (result.reason != StopReason::Fault || report.kind != kind || report.pc != 0x02000 || rig.cpu.pc() != 0x02000)
+        if (result.reason != StopReason::Fault || report.kind != kind || report.pc != 0x02000 ||
+            rig.cpu.pc() != 0x02000)
             throw TestFailure(std::string(code) + ": " + report.kind + ", " + report.detail);
         CHECK(rig.cpu.run(100).reason == StopReason::Fault);
         for (std::size_t i = 0; code[i]; i += 2)  // the report does not say what the flash holds
@@ -529,11 +535,14 @@ void k0r_interrupt_holds() {
     CHECK(instructions_before("00", 0x86) == 0);
     CHECK(instructions_before("00", 0x86, true) == 1);
     CHECK(instructions_before("5012", 0x86) == 0);
-    const struct { const char* code; std::uint8_t psw; } holds[] = {
-        {"717AFA", 0x06}, {"CEFA86", 0x06}, {"9EFA", 0x06}, {"7179FA", 0x07}, {"717AFA", 0x86}, {"710BFA", 0x87},
-        {"3180FA10", 0x87}, {"61CD", 0x06}, {"61FC", 0x06}, {"61EC", 0x06},
-        {"61C8", 0x87}, {"61C8", 0x86}, {"61D8", 0x87}, {"61D8", 0x86}, {"61E8", 0xC6}, {"61E8", 0x86},
-        {"61F8", 0xC6}, {"61F8", 0x86}, {"61E3", 0x86}, {"61E3", 0x87}, {"61F3", 0x86}, {"61F3", 0x87}};
+    const struct {
+        const char* code;
+        std::uint8_t psw;
+    } holds[] = {{"717AFA", 0x06}, {"CEFA86", 0x06},   {"9EFA", 0x06}, {"7179FA", 0x07}, {"717AFA", 0x86},
+                 {"710BFA", 0x87}, {"3180FA10", 0x87}, {"61CD", 0x06}, {"61FC", 0x06},   {"61EC", 0x06},
+                 {"61C8", 0x87},   {"61C8", 0x86},     {"61D8", 0x87}, {"61D8", 0x86},   {"61E8", 0xC6},
+                 {"61E8", 0x86},   {"61F8", 0xC6},     {"61F8", 0x86}, {"61E3", 0x86},   {"61E3", 0x87},
+                 {"61F3", 0x86},   {"61F3", 0x87}};
     for (const auto& h : holds)
         if (instructions_before(h.code, h.psw) != 1)
             throw TestFailure(std::string("no hold after ") + h.code);
@@ -602,7 +611,10 @@ void k0r_same_in_slices() {
         std::optional<K0rInterrupt> highest() const override {
             return due() ? std::optional(K0rInterrupt{0x0008, 1}) : std::nullopt;
         }
-        void accept(std::uint16_t vector) override { accepted.push_back(vector); pc = cpu->pc(); }
+        void accept(std::uint16_t vector) override {
+            accepted.push_back(vector);
+            pc = cpu->pc();
+        }
     };
     struct End {
         Bytes ram;
@@ -618,11 +630,11 @@ void k0r_same_in_slices() {
         at.cpu = &rig.cpu;
         rig.cpu.translated(false);  // a request in the middle of a run: only the interpreter would see it
         rig.cpu.set_interrupts(&at);
-        rig.code(0x02000, hex("717AFA36000032C800"      // EI; HL = 0; BC = 200
+        rig.code(0x02000, hex("717AFA36000032C800"   // EI; HL = 0; BC = 200
                               "625007D6C1FD0032C4"   // 0x02009: A = C, X = 7, MULU, PUSH AX, CALL, POP DE
-                              "61C8A792DFF161ED"));   // SKC, INCW HL, DEC C, BNZ 0x02009, HALT
-        rig.code(0x03200, hex("170434121681D7"));     // HL += 0x1234, INC A
-        rig.code(0x03000, hex("C1A040FEC061FC"));      // counts at 0xFFE40
+                              "61C8A792DFF161ED"));  // SKC, INCW HL, DEC C, BNZ 0x02009, HALT
+        rig.code(0x03200, hex("170434121681D7"));    // HL += 0x1234, INC A
+        rig.code(0x03000, hex("C1A040FEC061FC"));    // counts at 0xFFE40
         std::uint64_t cycles = 0;
         for (;;) {
             const RunResult r = rig.cpu.run(budget);
@@ -651,49 +663,49 @@ void k0r_register_waits() {
         const char *first, *second;
         bool waits;
     } pairs[] = {
-        {"3610FE", "8B", true},     // MOVW HL, #word; MOV A, [HL]
-        {"3410FE", "8B", false},    // MOVW DE, #word
-        {"3410FE", "89", true},     // MOV A, [DE]
-        {"5712", "8C00", true},     // MOV H, #byte; MOV A, [HL + byte]
-        {"A7", "9B", true},         // INCW HL; MOV [HL], A
-        {"C6", "8B", true},         // POP HL
-        {"C7", "8B", false},        // PUSH HL
-        {"37", "8B", true},         // XCHW AX, HL
-        {"86", "7184", true},       // INC L; MOV1 CY, [HL].0
-        {"9B", "8B", false},        // MOV [HL], A
+        {"3610FE", "8B", true},   // MOVW HL, #word; MOV A, [HL]
+        {"3410FE", "8B", false},  // MOVW DE, #word
+        {"3410FE", "89", true},   // MOV A, [DE]
+        {"5712", "8C00", true},   // MOV H, #byte; MOV A, [HL + byte]
+        {"A7", "9B", true},       // INCW HL; MOV [HL], A
+        {"C6", "8B", true},       // POP HL
+        {"C7", "8B", false},      // PUSH HL
+        {"37", "8B", true},       // XCHW AX, HL
+        {"86", "7184", true},     // INC L; MOV1 CY, [HL].0
+        {"9B", "8B", false},      // MOV [HL], A
         {"8B", "8B", false},
-        {"3610FE", "118B", true},   // MOV A, ES:[HL]
-        {"4100", "118B", false},    // MOV ES, #byte
-        {"5301", "61C9", true},     // MOV B, #byte; MOV A, [HL + B]
-        {"5301", "61E9", false},    // MOV A, [HL + C]
-        {"5201", "61E9", true},     // MOV C, #byte
-        {"5201", "2910FE", true},   // MOV A, word[C]
-        {"5201", "0910FE", false},  // MOV A, word[B]
-        {"5201", "4910FE", true},   // MOV A, word[BC]
-        {"618B", "0910FE", true},   // XCH A, B
-        {"3118", "0910FE", true},   // SHL B, 1
-        {"61CF", "8B", true},       // SEL RB0
-        {"61CF", "9010", false},    // DEC X
-        {"CBF800FE", "C1", true},   // MOVW SP, #word; PUSH AX
-        {"BEF8", "C0", true},       // MOVW SP, AX; POP AX
-        {"BE70", "C0", false},      // MOVW sfrp, AX
-        {"1004", "8800", true},     // ADDW SP, #byte; MOV A, [SP + byte]
-        {"2004", "D7", true},       // SUBW SP, #byte; RET
+        {"3610FE", "118B", true},    // MOV A, ES:[HL]
+        {"4100", "118B", false},     // MOV ES, #byte
+        {"5301", "61C9", true},      // MOV B, #byte; MOV A, [HL + B]
+        {"5301", "61E9", false},     // MOV A, [HL + C]
+        {"5201", "61E9", true},      // MOV C, #byte
+        {"5201", "2910FE", true},    // MOV A, word[C]
+        {"5201", "0910FE", false},   // MOV A, word[B]
+        {"5201", "4910FE", true},    // MOV A, word[BC]
+        {"618B", "0910FE", true},    // XCH A, B
+        {"3118", "0910FE", true},    // SHL B, 1
+        {"61CF", "8B", true},        // SEL RB0
+        {"61CF", "9010", false},     // DEC X
+        {"CBF800FE", "C1", true},    // MOVW SP, #word; PUSH AX
+        {"BEF8", "C0", true},        // MOVW SP, AX; POP AX
+        {"BE70", "C0", false},       // MOVW sfrp, AX
+        {"1004", "8800", true},      // ADDW SP, #byte; MOV A, [SP + byte]
+        {"2004", "D7", true},        // SUBW SP, #byte; RET
         {"1004", "FC000100", true},  // CALL !!addr20
         {"1004", "8B", false},
-        {"CEFC00", "61CB", true},     // MOV CS, #byte; BR AX
-        {"9EFC", "61CA", true},       // MOV CS, A; CALL AX
-        {"9EFD", "61CA", false},      // MOV ES, A
+        {"CEFC00", "61CB", true},  // MOV CS, #byte; BR AX
+        {"9EFC", "61CA", true},    // MOV CS, A; CALL AX
+        {"9EFD", "61CA", false},   // MOV ES, A
         {"CEFC00", "FC000100", false},
-        {"5101", "61CB", true},     // MOV A, #byte
-        {"8B", "61CA", true},       // and A from memory
-        {"718A", "61CB", true},     // SET1 A.0
-        {"D6", "61CB", true},       // MULU X
-        {"4C01", "61CB", false},    // CMP A, #byte
-        {"3210FE", "61DA", true},   // MOVW BC, #word; CALL BC
+        {"5101", "61CB", true},    // MOV A, #byte
+        {"8B", "61CA", true},      // and A from memory
+        {"718A", "61CB", true},    // SET1 A.0
+        {"D6", "61CB", true},      // MULU X
+        {"4C01", "61CB", false},   // CMP A, #byte
+        {"3210FE", "61DA", true},  // MOVW BC, #word; CALL BC
         {"5101", "61DA", false},
-        {"61C8", "8B", false},      // SKC
-        {"DD02", "8B", false},      // BZ
+        {"61C8", "8B", false},  // SKC
+        {"DD02", "8B", false},  // BZ
     };
     K0rRig rig;
     for (const auto& p : pairs) {
@@ -710,7 +722,9 @@ void k0r_register_waits() {
 
     // The clock counts with the instruction that writes; one that is skipped writes nothing.
     const auto clocks = [&](bool waits, bool carry) {
-        rig.code(0x2000, hex("61C8" "3610FE" "8B8B"));  // SKC, MOVW HL, #0FE10H, MOV A, [HL] twice
+        rig.code(0x2000, hex("61C8"
+                             "3610FE"
+                             "8B8B"));  // SKC, MOVW HL, #0FE10H, MOV A, [HL] twice
         rig.cpu.wait_for_registers(waits);
         rig.cpu.set_psw(carry ? 1 : 0);
         rig.rp(3, 0xFE20);
@@ -735,7 +749,7 @@ void k0r_rom_call() {
         rig.cpu.set_reg(1, 0x5A);
     });
     rig.code(0x02000, hex("FCF8FF0E"));  // CALL !!0EFFF8H
-    rig.code(0x02004, hex("70"));             // MOV X, A
+    rig.code(0x02004, hex("70"));        // MOV X, A
     rig.cpu.set_pc(0x02000);
     CHECK(rig.cpu.run(1).cycles == 3 && rig.cpu.pc() == 0xEFFF8 && calls == 0);
     const std::uint64_t clocks = rig.cpu.cycles();
@@ -762,8 +776,10 @@ void k0r_rom_call_takes_time() {
         rig.requests.waiting.clear();
         int calls = 0;
         rig.cpu.set_rom_call(0xEFFF8, [&] { calls += rig.cpu.rom_takes(1000, 300); });
-        rig.code(0x02000, hex("FCF8FF0E" "70" "70"));  // CALL !!0EFFF8H, MOV X, A twice
-        rig.code(0x03000, hex("61FC"));                // RETI
+        rig.code(0x02000, hex("FCF8FF0E"
+                              "70"
+                              "70"));    // CALL !!0EFFF8H, MOV X, A twice
+        rig.code(0x03000, hex("61FC"));  // RETI
         rig.cpu.set_pc(0x02000);
         rig.cpu.set_psw(0x86);
         const auto until = [&](std::uint64_t clocks) {

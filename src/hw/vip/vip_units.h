@@ -94,9 +94,9 @@ private:
 
     // The slice.
     std::vector<std::uint8_t> data_;
-    unsigned half_ = 0;  // of the read stream's buffer, to be taken next
-    std::uint32_t entropy_ = 0;  // the macroblock command that waits for data
-    bool fresh_ = false;         // no macroblock of the slice was asked for yet
+    unsigned half_ = 0;           // of the read stream's buffer, to be taken next
+    std::uint32_t entropy_ = 0;   // the macroblock command that waits for data
+    bool fresh_ = false;          // no macroblock of the slice was asked for yet
     std::uint32_t filled_ = ~0u;  // what the decoder put in which slot: slot << 16 | macroblock
 };
 

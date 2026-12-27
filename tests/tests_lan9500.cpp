@@ -14,9 +14,9 @@ using Answer = UsbLink::Answer;
 
 const Lan9500::Mac kMac = {0x02, 0x11, 0x22, 0x33, 0x44, 0x55};
 
-constexpr unsigned kIdRev = 0x00, kIntSts = 0x08, kRxCfg = 0x0C, kTxCfg = 0x10, kHwCfg = 0x14, kPmCtrl = 0x20, kE2pCmd = 0x30,
-                   kE2pData = 0x34, kBurstCap = 0x38, kIntEpCtl = 0x68, kMacCr = 0x100, kAddrH = 0x104, kAddrL = 0x108,
-                   kHashH = 0x10C, kHashL = 0x110, kMiiAddr = 0x114, kMiiData = 0x118, kCoeCr = 0x130;
+constexpr unsigned kIdRev = 0x00, kIntSts = 0x08, kRxCfg = 0x0C, kTxCfg = 0x10, kHwCfg = 0x14, kPmCtrl = 0x20,
+                   kE2pCmd = 0x30, kE2pData = 0x34, kBurstCap = 0x38, kIntEpCtl = 0x68, kMacCr = 0x100, kAddrH = 0x104,
+                   kAddrL = 0x108, kHashH = 0x10C, kHashL = 0x110, kMiiAddr = 0x114, kMiiData = 0x118, kCoeCr = 0x130;
 constexpr std::uint32_t kRxOn = 4, kTxOn = 8;
 
 struct Rig {
@@ -43,10 +43,10 @@ struct Rig {
     }
 
     Answer setup(unsigned type, unsigned request, unsigned value, unsigned index, unsigned length) {
-        const std::uint8_t packet[8] = {static_cast<std::uint8_t>(type),       static_cast<std::uint8_t>(request),
-                                        static_cast<std::uint8_t>(value),      static_cast<std::uint8_t>(value >> 8),
-                                        static_cast<std::uint8_t>(index),      static_cast<std::uint8_t>(index >> 8),
-                                        static_cast<std::uint8_t>(length),     static_cast<std::uint8_t>(length >> 8)};
+        const std::uint8_t packet[8] = {static_cast<std::uint8_t>(type),   static_cast<std::uint8_t>(request),
+                                        static_cast<std::uint8_t>(value),  static_cast<std::uint8_t>(value >> 8),
+                                        static_cast<std::uint8_t>(index),  static_cast<std::uint8_t>(index >> 8),
+                                        static_cast<std::uint8_t>(length), static_cast<std::uint8_t>(length >> 8)};
         return chip.setup(packet);
     }
     // A request without data: the status stage is an empty IN.
@@ -121,7 +121,9 @@ struct Rig {
             *packets = count;
         return all;
     }
-    bool stopped_for(const char* part) { return diag.stopped() && diag.report().detail.find(part) != std::string::npos; }
+    bool stopped_for(const char* part) {
+        return diag.stopped() && diag.report().detail.find(part) != std::string::npos;
+    }
 };
 
 // A frame to the adapter, or to `to`, with a counting body.
@@ -144,7 +146,8 @@ void put32(Bytes& out, std::uint32_t v) {
         out.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
 }
 // One send command behind what the transfer holds already, at the next multiple of 4.
-void command(Bytes& out, const Bytes& data, std::uint32_t a_more = 0x3000, std::uint32_t b_more = 0, unsigned offset = 0) {
+void command(Bytes& out, const Bytes& data, std::uint32_t a_more = 0x3000, std::uint32_t b_more = 0,
+             unsigned offset = 0) {
     out.resize((out.size() + 3) / 4 * 4);
     put32(out, static_cast<std::uint32_t>(offset << 16 | a_more | data.size()));
     put32(out, static_cast<std::uint32_t>(b_more | data.size()));
@@ -223,7 +226,8 @@ void descriptors() {
     CHECK((d.size() == 8 && d[1] == 1 && d[7] == 64));
     rig.nothing(0x00, 5, 7);
     d = rig.read(0x80, 6, 0x100, 0, 18);
-    CHECK((d.size() == 18 && rd16(d, 2) == 0x200 && d[4] == 0xFF && rd16(d, 8) == 0x0424 && rd16(d, 10) == 0x9500 && d[17] == 1));
+    CHECK((d.size() == 18 && rd16(d, 2) == 0x200 && d[4] == 0xFF && rd16(d, 8) == 0x0424 && rd16(d, 10) == 0x9500 &&
+           d[17] == 1));
     d = rig.read(0x80, 6, 0x200, 0, 9);
     CHECK((d.size() == 9 && d[1] == 2 && rd16(d, 2) == 39));
     d = rig.read(0x80, 6, 0x200, 0, 255);
@@ -267,29 +271,66 @@ void start() {
         std::uint32_t value, mask;
     };
     const Step steps[] = {
-        {'w', kHwCfg, 0x1008, 0},      {'r', kHwCfg, 0x1000, 0x1008}, {'w', kPmCtrl, 0x10, 0},        {'r', kPmCtrl, 0, 0x10},
-        {'r', kHwCfg, 0x1000, ~0u},    {'w', kHwCfg, 0x1422, 0},      {'w', kBurstCap, 37, 0},        {'w', 0x6C, 0x2000, 0},
-        {'w', kIntEpCtl, 0x48000, 0},  {'w', kMacCr, 0, 0},           {'w', 0x120, 0x8100, 0},        {'w', kCoeCr, 0x10001, 0},
-        {'w', 0x2C, 0xF830A1, 0},      {'w', 0x24, 0x1110000, 0},     {'w', 0x28, 0xFE01018F, 0},     {'q', 29, 0, 0},
+        {'w', kHwCfg, 0x1008, 0},
+        {'r', kHwCfg, 0x1000, 0x1008},
+        {'w', kPmCtrl, 0x10, 0},
+        {'r', kPmCtrl, 0, 0x10},
+        {'r', kHwCfg, 0x1000, ~0u},
+        {'w', kHwCfg, 0x1422, 0},
+        {'w', kBurstCap, 37, 0},
+        {'w', 0x6C, 0x2000, 0},
+        {'w', kIntEpCtl, 0x48000, 0},
+        {'w', kMacCr, 0, 0},
+        {'w', 0x120, 0x8100, 0},
+        {'w', kCoeCr, 0x10001, 0},
+        {'w', 0x2C, 0xF830A1, 0},
+        {'w', 0x24, 0x1110000, 0},
+        {'w', 0x28, 0xFE01018F, 0},
+        {'q', 29, 0, 0},
         {'p', 30, 0x50, 0},
         // Set the link: restart negotiation with everything advertised, then reset the PHY.
-        {'p', 0, 0x3300, 0},           {'p', 4, 0x1E1, 0},            {'q', 0, 0x3100, 0xFFFF},       {'p', 0, 0xB100, 0},
+        {'p', 0, 0x3300, 0},
+        {'p', 4, 0x1E1, 0},
+        {'q', 0, 0x3100, 0xFFFF},
+        {'p', 0, 0xB100, 0},
         {'q', 0, 0, 0x8000},
         // The MAC address.
         {'r', kE2pCmd, 0x200, 0x80000200},
-        {'w', kE2pCmd, 0x80000001, 0}, {'r', kE2pCmd, 0, 0x80000400}, {'r', kE2pData, 0x02, ~0u},
-        {'w', kE2pCmd, 0x80000006, 0}, {'r', kE2pData, 0x55, ~0u},
-        {'w', kAddrL, 0x33221102, 0},  {'w', kAddrH, 0x5544, 0},
+        {'w', kE2pCmd, 0x80000001, 0},
+        {'r', kE2pCmd, 0, 0x80000400},
+        {'r', kE2pData, 0x02, ~0u},
+        {'w', kE2pCmd, 0x80000006, 0},
+        {'r', kE2pData, 0x55, ~0u},
+        {'w', kAddrL, 0x33221102, 0},
+        {'w', kAddrH, 0x5544, 0},
         // The link, then open.
-        {'q', 1, 0x24, 0x24},          {'q', 0, 0x1000, 0x1000},      {'q', 5, 0x100, 0x100},         {'q', 4, 0x100, 0x100},
-        {'w', kMacCr, 0x100000, 0},    {'w', kMacCr, 0x100008, 0},    {'w', kTxCfg, 4, 0},            {'w', kMacCr, 0x10000C, 0},
+        {'q', 1, 0x24, 0x24},
+        {'q', 0, 0x1000, 0x1000},
+        {'q', 5, 0x100, 0x100},
+        {'q', 4, 0x100, 0x100},
+        {'w', kMacCr, 0x100000, 0},
+        {'w', kMacCr, 0x100008, 0},
+        {'w', kTxCfg, 4, 0},
+        {'w', kMacCr, 0x10000C, 0},
         // Multicast list, promiscuous on and off.
-        {'w', kMacCr, 0x10200C, 0},    {'w', kHashH, 0x80000000, 0},  {'w', kHashL, 1, 0},            {'w', kMacCr, 0x14200C, 0},
+        {'w', kMacCr, 0x10200C, 0},
+        {'w', kHashH, 0x80000000, 0},
+        {'w', kHashL, 1, 0},
+        {'w', kMacCr, 0x14200C, 0},
         {'w', kMacCr, 0x10200C, 0},
         // Close: stop sending, flush, stop receiving, flush.
-        {'w', kTxCfg, 2, 0},           {'r', kTxCfg, 0, 6},           {'w', kMacCr, 0x102004, 0},     {'w', kTxCfg, 1, 0},
-        {'r', kTxCfg, 0, 1},           {'w', kIntSts, 0x10000, 0},    {'r', kIntSts, 0, 0x10000},     {'r', kMacCr, 0x102004, ~0u},
-        {'w', kMacCr, 0x102000, 0},    {'r', kIntSts, 0x10000, 0x10000}, {'w', kRxCfg, 1, 0},         {'r', kRxCfg, 0, 1},
+        {'w', kTxCfg, 2, 0},
+        {'r', kTxCfg, 0, 6},
+        {'w', kMacCr, 0x102004, 0},
+        {'w', kTxCfg, 1, 0},
+        {'r', kTxCfg, 0, 1},
+        {'w', kIntSts, 0x10000, 0},
+        {'r', kIntSts, 0, 0x10000},
+        {'r', kMacCr, 0x102004, ~0u},
+        {'w', kMacCr, 0x102000, 0},
+        {'r', kIntSts, 0x10000, 0x10000},
+        {'w', kRxCfg, 1, 0},
+        {'r', kRxCfg, 0, 1},
     };
     for (const Step& s : steps) {
         if (s.what == 'w')
@@ -513,7 +554,8 @@ void send() {
     // Checksum insertion: two words in front; the field holds the pseudo header's part already.
     for (std::size_t size : {54, 101, 1514}) {
         Bytes f = frame(size);
-        f[50] = 0x12, f[51] = 0x34;
+        f[50] = 0x12;
+        f[51] = 0x34;
         Bytes data;
         put32(data, 34u | 50u << 16);
         data.insert(data.end(), f.begin(), f.end());
@@ -522,7 +564,8 @@ void send() {
         rig.sent.clear();
         rig.send(transfer);
         const std::uint16_t value = static_cast<std::uint16_t>(~sum_of(f, 34));
-        f[50] = static_cast<std::uint8_t>(value >> 8), f[51] = static_cast<std::uint8_t>(value);
+        f[50] = static_cast<std::uint8_t>(value >> 8);
+        f[51] = static_cast<std::uint8_t>(value);
         CHECK((rig.sent.size() == 1 && rig.sent[0] == padded(f)));
         CHECK(sum_of(rig.sent[0], 34) == 0xFFFF - 0x1234);  // the receiver adds the pseudo header and gets all ones
     }
@@ -755,7 +798,8 @@ void queue() {
         rig.chip.receive(frame(1000, 0x800, kMac, i));
     CHECK(rig.chip.dropped() == 7);
     got = parse(rig.transfer());
-    CHECK((got.size() == 18 && got[0].frame == frame(1000, 0x800, kMac, 18) && got[2].frame == frame(1000, 0x800, kMac, 25)));
+    CHECK((got.size() == 18 && got[0].frame == frame(1000, 0x800, kMac, 18) &&
+           got[2].frame == frame(1000, 0x800, kMac, 25)));
     CHECK(parse(rig.transfer()).size() == 2);
     Bytes packet;
     CHECK(rig.chip.in(1, packet) == Answer::Nak);
@@ -777,7 +821,8 @@ void unknown() {
         Rig rig;
         what(rig);
         if (!rig.stopped_for(why))
-            throw TestFailure(std::string("no stop for ") + why + (rig.diag.stopped() ? ": " + rig.diag.report().detail : ""));
+            throw TestFailure(std::string("no stop for ") + why +
+                              (rig.diag.stopped() ? ": " + rig.diag.report().detail : ""));
         CHECK(rig.diag.report().detail.find("lan9500") != std::string::npos);
     };
     stops("read of register 0x44", [](Rig& r) { r.get(0x44); });

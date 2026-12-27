@@ -48,7 +48,8 @@ void Kermit::be_exact() {
 
 std::uint64_t Kermit::bus_hz() const {
     const auto [num, den] = sysreg_->pll();
-    return std::max<std::uint64_t>(1, compat_hz_ * num * dividers_->bus_num() / (std::uint64_t{den} * dividers_->bus_den() * 2));
+    return std::max<std::uint64_t>(
+        1, compat_hz_ * num * dividers_->bus_num() / (std::uint64_t{den} * dividers_->bus_den() * 2));
 }
 
 // ---------------------------------------------------------------- the lines, PSP side
@@ -66,7 +67,10 @@ public:
         switch (offset) {
         case 0x00: return k_.pending_;
         case 0x08: return k_.enabled_;
-        case 0x10: case 0x14: case 0x18: case 0x1C: return kept_[(offset - 0x10) / 4];
+        case 0x10:
+        case 0x14:
+        case 0x18:
+        case 0x1C: return kept_[(offset - 0x10) / 4];
         case 0x20: return k_.trigger_;
         default: psp_refuse(k_.diag_, "unknown register", name(), offset, "read");
         }
@@ -77,7 +81,10 @@ public:
         switch (offset) {
         case 0x00: k_.pending_ &= ~value; break;
         case 0x08: k_.enabled_ = value; break;
-        case 0x10: case 0x14: case 0x18: case 0x1C: kept_[(offset - 0x10) / 4] = value; break;
+        case 0x10:
+        case 0x14:
+        case 0x18:
+        case 0x1C: kept_[(offset - 0x10) / 4] = value; break;
         case 0x20: {
             const std::uint32_t rose = value & ~k_.trigger_;
             k_.trigger_ = value;
@@ -257,8 +264,11 @@ private:
     static constexpr std::uint32_t kPspPorts = 0xC0;
 
     static std::map<Addr, Kind> registers() {
-        std::map<Addr, Kind> out = {{kReadStop, Kind::ReadWrite}, {kWriteStop, Kind::ReadWrite}, {0x208, Kind::ReadZero},
-                                    {0x20C, Kind::ReadZero}, {0x210, Kind::WriteOnly}};
+        std::map<Addr, Kind> out = {{kReadStop, Kind::ReadWrite},
+                                    {kWriteStop, Kind::ReadWrite},
+                                    {0x208, Kind::ReadZero},
+                                    {0x20C, Kind::ReadZero},
+                                    {0x210, Kind::WriteOnly}};
         for (Addr at = 0; at < 0x30; at += 4)
             if (grab_error_word(at))
                 out.emplace(at, Kind::ReadZero);
@@ -297,8 +307,7 @@ private:
 
 // ---------------------------------------------------------------- the whole
 
-Kermit::Kermit(Scheduler& scheduler, Diagnostics& diag, std::shared_ptr<Ram> edram,
-               std::vector<PspBus::Memory> memory)
+Kermit::Kermit(Scheduler& scheduler, Diagnostics& diag, std::shared_ptr<Ram> edram, std::vector<PspBus::Memory> memory)
     : scheduler_(scheduler),
       diag_(diag),
       bus_(std::move(edram), memory, diag),
@@ -441,7 +450,8 @@ void Kermit::update_clock() {
         cpu_->end_run();
     }
     const auto [num, den] = sysreg_->pll();
-    cpu_->set_clock_hz(std::max<std::uint64_t>(1, compat_hz_ * num * dividers_->num() / (std::uint64_t{den} * dividers_->den())));
+    cpu_->set_clock_hz(
+        std::max<std::uint64_t>(1, compat_hz_ * num * dividers_->num() / (std::uint64_t{den} * dividers_->den())));
 }
 
 Picoseconds Kermit::now() const {

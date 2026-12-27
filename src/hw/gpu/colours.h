@@ -21,12 +21,16 @@ class ColourPacking {
 public:
     // Of the surface's first word: the format and the swizzle that a packing hangs on.
     static constexpr std::uint32_t kFormat = 0xF380'0000, kSwizzle = 0x0030'0000;
-    enum class Gamma : std::uint8_t { None, First, Both };  // of one or two channels; where there are three, all of those have it
+    enum class Gamma : std::uint8_t {
+        None,
+        First,
+        Both
+    };  // of one or two channels; where there are three, all of those have it
 
     // Nothing for a format that needs none. Throws GpuUnknown.
     static std::optional<ColourPacking> of(std::uint32_t word, Gamma gamma, bool dither);
 
-    unsigned bytes() const { return bytes_; }      // of a pixel in memory
+    unsigned bytes() const { return bytes_; }  // of a pixel in memory
     unsigned registers() const { return halves_ == 4 ? 2 : 1; }
     Channels channels() const { return halves_ ? Channels::Halves : Channels::Bytes; }
 
@@ -39,11 +43,11 @@ private:
     std::uint32_t fixed(unsigned channel, std::uint32_t raw, unsigned x, unsigned y) const;
 
     Way way_ = Way::Fixed;
-    unsigned bytes_ = 4, halves_ = 0;           // how many 16-bit floats the registers hold; 0: four bytes
-    unsigned curved_ = 0;                       // the first so many channels get gamma
+    unsigned bytes_ = 4, halves_ = 0;  // how many 16-bit floats the registers hold; 0: four bytes
+    unsigned curved_ = 0;              // the first so many channels get gamma
     bool dither_ = false;
-    std::array<std::uint8_t, 4> bits_{};        // of red, green, blue and alpha; 0: not there
-    std::array<std::uint8_t, 4> order_{};       // which comes first in memory, from the low end
+    std::array<std::uint8_t, 4> bits_{};   // of red, green, blue and alpha; 0: not there
+    std::array<std::uint8_t, 4> order_{};  // which comes first in memory, from the low end
 };
 
 }  // namespace vitaemu

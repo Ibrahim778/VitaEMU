@@ -14,19 +14,22 @@ namespace vitaemu {
 
 namespace {
 // The control word.
-constexpr std::uint32_t kLoadForced = 0x2, kStoreForced = 0x4, kLoadTiled = 0x1000, kStoreTiled = 0x1'0000, kEnabled = 0x10'0000;
+constexpr std::uint32_t kLoadForced = 0x2, kStoreForced = 0x4, kLoadTiled = 0x1000, kStoreTiled = 0x1'0000,
+                        kEnabled = 0x10'0000;
 // The lowest bit: there is no colour, only depth is drawn. Nothing comes of it here.
 constexpr std::uint32_t kKnown = 0x07FF'F7FF;
 }  // namespace
 
-void DepthSurface::set_up(GpuView& memory, std::uint32_t control, const std::array<std::uint32_t, 4>& at, unsigned width, unsigned height, bool begun, bool goes_on) {
+void DepthSurface::set_up(GpuView& memory, std::uint32_t control, const std::array<std::uint32_t, 4>& at,
+                          unsigned width, unsigned height, bool begun, bool goes_on) {
     load_ = {};
     store_ = {};
     if (control & ~kKnown)
         throw GpuUnknown("a depth surface with control " + std::to_string(control));
     const unsigned format = control >> 24 & 7;
     all_ = control & kLoadForced;
-    const bool loads = all_ || (begun && (control & kEnabled)), stores = (control & kStoreForced) || (goes_on && (control & kEnabled));
+    const bool loads = all_ || (begun && (control & kEnabled)),
+               stores = (control & kStoreForced) || (goes_on && (control & kEnabled));
     if (!loads && !stores)
         return;
     stride_ = ((control >> 3 & 0xFF) + 1) * kTile;
@@ -38,9 +41,11 @@ void DepthSurface::set_up(GpuView& memory, std::uint32_t control, const std::arr
         side(memory, store_, control >> 17 & 7, format, control & kStoreTiled, at[1], at[3], height);
 }
 
-void DepthSurface::side(GpuView& memory, Side& s, unsigned planes, unsigned format, bool tiled, std::uint32_t depth, std::uint32_t stencil, unsigned height) {
+void DepthSurface::side(GpuView& memory, Side& s, unsigned planes, unsigned format, bool tiled, std::uint32_t depth,
+                        std::uint32_t stencil, unsigned height) {
     if (format > 2 || (format && !(planes & kDepth)) || ((planes & kMask) && (format || !(planes & kDepth))))
-        throw GpuUnknown("a depth surface of format " + std::to_string(format) + " with planes " + std::to_string(planes));
+        throw GpuUnknown("a depth surface of format " + std::to_string(format) + " with planes " +
+                         std::to_string(planes));
     s.planes = planes;
     s.tiled = tiled;
     s.format = static_cast<Format>(format);
@@ -48,7 +53,8 @@ void DepthSurface::side(GpuView& memory, Side& s, unsigned planes, unsigned form
     const auto map = [&](Plane& plane, std::uint32_t at, unsigned bytes) {
         plane.at = at & ~15u;  // the low bits say something else
         plane.bytes = bytes;
-        for (std::uint32_t page = plane.at / GpuView::kPage; page <= (plane.at + stride_ * rows * bytes - 1) / GpuView::kPage; page++)
+        for (std::uint32_t page = plane.at / GpuView::kPage;
+             page <= (plane.at + stride_ * rows * bytes - 1) / GpuView::kPage; page++)
             plane.pages.push_back(memory.page(page * GpuView::kPage));
     };
     if (planes & kDepth)
@@ -58,7 +64,9 @@ void DepthSurface::side(GpuView& memory, Side& s, unsigned planes, unsigned form
 }
 
 std::uint8_t* DepthSurface::sample_at(const Plane& plane, bool tiled, unsigned x, unsigned y) const {
-    const std::uint32_t n = tiled ? (y / kTile * (stride_ / kTile) + x / kTile) * kTile * kTile + y % kTile * kTile + x % kTile : y * stride_ + x;
+    const std::uint32_t n =
+        tiled ? (y / kTile * (stride_ / kTile) + x / kTile) * kTile * kTile + y % kTile * kTile + x % kTile
+              : y * stride_ + x;
     const std::uint32_t at = plane.at % GpuView::kPage + n * plane.bytes;
     return plane.pages[at / GpuView::kPage] + at % GpuView::kPage;
 }
@@ -123,15 +131,21 @@ struct ColourFormat {
     unsigned count;  // of those
 };
 constexpr ColourFormat kColourFormats[] = {
-    {0x0000'0000, Channels::Bytes, 4},        {0x1000'0000, Channels::Bytes, 3},        {0x8080'0000, Channels::Bytes, 1},       {0xB080'0000, Channels::Bytes, 2},
-    {0x9080'0000, Channels::SignedBytes, 1},  {0xC080'0000, Channels::SignedBytes, 2},  {0xE080'0000, Channels::SignedBytes, 4}, {0x4080'0000, Channels::Shorts, 1},
-    {0x5080'0000, Channels::Shorts, 2},       {0x2080'0000, Channels::SignedShorts, 1}, {0x3080'0000, Channels::SignedShorts, 2}, {0xF000'0000, Channels::Halves, 1},
-    {0x0080'0000, Channels::Halves, 2},       {0x0100'0000, Channels::Halves, 4},       {0x1080'0000, Channels::Floats, 1},      {0x1100'0000, Channels::Floats, 2},
+    {0x0000'0000, Channels::Bytes, 4},        {0x1000'0000, Channels::Bytes, 3},
+    {0x8080'0000, Channels::Bytes, 1},        {0xB080'0000, Channels::Bytes, 2},
+    {0x9080'0000, Channels::SignedBytes, 1},  {0xC080'0000, Channels::SignedBytes, 2},
+    {0xE080'0000, Channels::SignedBytes, 4},  {0x4080'0000, Channels::Shorts, 1},
+    {0x5080'0000, Channels::Shorts, 2},       {0x2080'0000, Channels::SignedShorts, 1},
+    {0x3080'0000, Channels::SignedShorts, 2}, {0xF000'0000, Channels::Halves, 1},
+    {0x0080'0000, Channels::Halves, 2},       {0x0100'0000, Channels::Halves, 4},
+    {0x1080'0000, Channels::Floats, 1},       {0x1100'0000, Channels::Floats, 2},
 };
-constexpr std::uint32_t kWritten = 0x1'0000, kFormat = ColourPacking::kFormat, kSwizzle = ColourPacking::kSwizzle, kType = 0x0C00'0000;
+constexpr std::uint32_t kWritten = 0x1'0000, kFormat = ColourPacking::kFormat, kSwizzle = ColourPacking::kSwizzle,
+                        kType = 0x0C00'0000;
 }  // namespace
 
-void ColourSurface::set_up(GpuView& memory, const std::array<std::uint32_t, 6>& words, ColourPacking::Gamma gamma, bool dither, unsigned width, unsigned height) {
+void ColourSurface::set_up(GpuView& memory, const std::array<std::uint32_t, 6>& words, ColourPacking::Gamma gamma,
+                           bool dither, unsigned width, unsigned height) {
     const auto refuse = [&](const char* what) {
         char text[96];
         std::snprintf(text, sizeof text, "a picture %s: %08x %08x %08x", what, words[0], words[2], words[4]);
@@ -155,15 +169,22 @@ void ColourSurface::set_up(GpuView& memory, const std::array<std::uint32_t, 6>& 
         if (format == std::end(kColourFormats))
             refuse("of a format");
         channels_ = format->channels;
-        channel_ = channels_ == Channels::Floats ? 4 : channels_ == Channels::Bytes || channels_ == Channels::SignedBytes ? 1 : 2;
+        channel_ = channels_ == Channels::Floats                                        ? 4
+                   : channels_ == Channels::Bytes || channels_ == Channels::SignedBytes ? 1
+                                                                                        : 2;
         count_ = format->count;
         bytes_ = channel_ * count_;
     }
-    static constexpr std::array<std::uint8_t, 4> kOfFour[4] = {{0, 1, 2, 3}, {2, 1, 0, 3}, {3, 2, 1, 0}, {3, 0, 1, 2}}, kOfTwo[4] = {{0, 1}, {1, 0}, {3, 0}, {0, 3}};
+    static constexpr std::array<std::uint8_t, 4> kOfFour[4] = {{0, 1, 2, 3}, {2, 1, 0, 3}, {3, 2, 1, 0}, {3, 0, 1, 2}},
+                                                 kOfTwo[4] = {{0, 1}, {1, 0}, {3, 0}, {0, 3}};
     // Of two channels of bytes one may be the fourth; one alone is the first or the last that a register has.
-    if (!packing_ && swizzle >= (count_ == 4 || (count_ == 2 && channel_ == 1) ? 4u : channel_ == 4 && count_ == 1 ? 1u : 2u))
+    if (!packing_ && swizzle >= (count_ == 4 || (count_ == 2 && channel_ == 1) ? 4u
+                                 : channel_ == 4 && count_ == 1                ? 1u
+                                                                               : 2u))
         refuse("of a swizzle");
-    order_ = count_ >= 3 ? kOfFour[swizzle] : count_ == 2 ? kOfTwo[swizzle] : std::array<std::uint8_t, 4>{static_cast<std::uint8_t>(swizzle * (4 / channel_ - 1))};
+    order_ = count_ >= 3   ? kOfFour[swizzle]
+             : count_ == 2 ? kOfTwo[swizzle]
+                           : std::array<std::uint8_t, 4>{static_cast<std::uint8_t>(swizzle * (4 / channel_ - 1))};
     at_ = words[1];
     stride_ = (words[2] + 1) * 2;
     // The least x and y that are written and the greatest; above them, the size's logarithm in tiles of 16
@@ -176,14 +197,15 @@ void ColourSurface::set_up(GpuView& memory, const std::array<std::uint32_t, 6>& 
     if (layout_ == kTiled && stride_ % kTile)
         refuse("that is tiled with that stride");
     const auto logarithm = [](unsigned v) { return static_cast<unsigned>(std::bit_width(((v + 15) >> 4) - 1)); };
-    if (layout_ == kSwizzled && (!std::has_single_bit(width_) || !std::has_single_bit(height_) || (words[4] >> 24 & 15) != logarithm(width_) ||
-                                 words[4] >> 28 != logarithm(height_)))
+    if (layout_ == kSwizzled && (!std::has_single_bit(width_) || !std::has_single_bit(height_) ||
+                                 (words[4] >> 24 & 15) != logarithm(width_) || words[4] >> 28 != logarithm(height_)))
         refuse("that is swizzled and clipped");
     if (left_ >= right_ || top_ >= bottom_)
         return;
-    const std::size_t pixels = layout_ == kLinear   ? std::size_t{stride_} * (bottom_ - 1) + right_
-                               : layout_ == kTiled ? std::size_t{(bottom_ + kTile - 1) / kTile} * (stride_ / kTile) * kTile * kTile
-                                                   : std::size_t{width_} * height_;
+    const std::size_t pixels = layout_ == kLinear ? std::size_t{stride_} * (bottom_ - 1) + right_
+                               : layout_ == kTiled
+                                   ? std::size_t{(bottom_ + kTile - 1) / kTile} * (stride_ / kTile) * kTile * kTile
+                                   : std::size_t{width_} * height_;
     for (std::uint32_t page = at_ / GpuView::kPage; page <= (at_ + pixels * bytes_ - 1) / GpuView::kPage; page++)
         pages_.push_back(memory.page(page * GpuView::kPage));
 }
@@ -191,7 +213,8 @@ void ColourSurface::set_up(GpuView& memory, const std::array<std::uint32_t, 6>& 
 void ColourSurface::put(std::size_t at, const std::uint8_t* from, std::size_t size) const {
     at += at_ % GpuView::kPage;
     for (std::size_t done = 0; done < size;) {
-        const std::size_t here = at + done, inside = here % GpuView::kPage, length = std::min(size - done, GpuView::kPage - inside);
+        const std::size_t here = at + done, inside = here % GpuView::kPage,
+                          length = std::min(size - done, GpuView::kPage - inside);
         std::memcpy(pages_[here / GpuView::kPage] + inside, from + done, length);
         done += length;
     }
@@ -200,7 +223,8 @@ void ColourSurface::put(std::size_t at, const std::uint8_t* from, std::size_t si
 void ColourSurface::load_eight(unsigned x, unsigned y, std::uint32_t* to) const {
     const std::size_t line = at_ % GpuView::kPage + std::size_t{std::min(y, bottom_ - 1)} * stride_ * 4;
     const auto pixel = [&](std::size_t at) { return pages_[at / GpuView::kPage] + at % GpuView::kPage; };
-    if (const std::size_t at = line + std::size_t{x} * 4; x + 8 <= right_ && at % GpuView::kPage <= GpuView::kPage - 32) {
+    if (const std::size_t at = line + std::size_t{x} * 4;
+        x + 8 <= right_ && at % GpuView::kPage <= GpuView::kPage - 32) {
         std::memcpy(to, pixel(at), 32);
         return;
     }
@@ -231,7 +255,8 @@ void ColourSurface::store(const std::uint32_t* pixels, unsigned tile_x, unsigned
         if (packing_) {
             std::uint8_t* to = reinterpret_cast<std::uint8_t*>(turned);
             for (unsigned x = 0; x < kTile; x++, to += bytes_) {
-                const std::uint32_t pixel = packing_->pack(line[x], packing_->registers() > 1 ? line[kTile * kTile + x] : 0, x0 + x, y);
+                const std::uint32_t pixel =
+                    packing_->pack(line[x], packing_->registers() > 1 ? line[kTile * kTile + x] : 0, x0 + x, y);
                 std::memcpy(to, &pixel, bytes_);
             }
             from = reinterpret_cast<const std::uint8_t*>(turned);
@@ -240,7 +265,9 @@ void ColourSurface::store(const std::uint32_t* pixels, unsigned tile_x, unsigned
             if (kind) {
                 for (unsigned x = 0; x < kTile; x++) {
                     const std::uint32_t p = line[x], r = p & 255, g = p >> 8 & 255, b = p >> 16 & 255, a = p >> 24;
-                    turned[x] = order_[1] == 1 ? b | g << 8 | r << 16 | a << 24 : order_[1] == 2 ? a | b << 8 | g << 16 | r << 24 : a | r << 8 | g << 16 | b << 24;
+                    turned[x] = order_[1] == 1   ? b | g << 8 | r << 16 | a << 24
+                                : order_[1] == 2 ? a | b << 8 | g << 16 | r << 24
+                                                 : a | r << 8 | g << 16 | b << 24;
                 }
                 from = reinterpret_cast<const std::uint8_t*>(turned);
             }
@@ -260,8 +287,10 @@ void ColourSurface::store(const std::uint32_t* pixels, unsigned tile_x, unsigned
         if (layout_ == kLinear)
             put((std::size_t{y} * stride_ + first) * bytes_, from, std::size_t{end - first} * bytes_);
         else if (layout_ == kTiled)  // a line of a tile lies together
-            put(((std::size_t{y / kTile} * (stride_ / kTile) + tile_x) * kTile * kTile + (y % kTile) * kTile + first % kTile) * bytes_, from,
-                std::size_t{end - first} * bytes_);
+            put(((std::size_t{y / kTile} * (stride_ / kTile) + tile_x) * kTile * kTile + (y % kTile) * kTile +
+                 first % kTile) *
+                    bytes_,
+                from, std::size_t{end - first} * bytes_);
         else
             for (unsigned x = first; x < end; x++, from += bytes_)
                 put(swizzled(x, y, width_, height_) * bytes_, from, bytes_);

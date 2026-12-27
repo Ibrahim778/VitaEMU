@@ -15,14 +15,18 @@ constexpr std::uint64_t kFarNs = 360;
 }  // namespace
 
 CmepMachine::CmepMachine(const MachineOptions& options)
-    : diagnostics(options.diagnostics ? options.diagnostics : std::make_shared<Diagnostics>()), diag(*diagnostics), cpu(bus, diag), random_(seeded(options.seed)) {
+    : diagnostics(options.diagnostics ? options.diagnostics : std::make_shared<Diagnostics>()),
+      diag(*diagnostics),
+      cpu(bus, diag),
+      random_(seeded(options.seed)) {
     const EventSink sink = [this](const std::string& kind, const std::string& text) { event(kind, text); };
     diag.begin_anew();
 
     auto sram_ram = std::make_shared<Ram>(cmepmap::sram_size);
     bus.map_ram(cmepmap::sram, sram_ram, 0, cmepmap::sram_size, "sram");
     bus.map_ram(cmepmap::sram_cached, sram_ram, 0, cmepmap::sram_size, "sram (cached)");
-    bus.map_ram(cmepmap::cache_tags, std::make_shared<Ram>(cmepmap::cache_tags_size), 0, cmepmap::cache_tags_size, "cache tags");
+    bus.map_ram(cmepmap::cache_tags, std::make_shared<Ram>(cmepmap::cache_tags_size), 0, cmepmap::cache_tags_size,
+                "cache tags");
     secure_ram0_ = std::make_shared<Ram>(cmepmap::secure_ram0_size);
     bus.map_ram(cmepmap::secure_ram0, secure_ram0_, 0, cmepmap::secure_ram0_size, "secure sram 0");
     secure_ram1_ = std::make_shared<Ram>(cmepmap::secure_ram1_size);
@@ -80,10 +84,10 @@ CmepMachine::CmepMachine(const MachineOptions& options)
     bus.map_device(cmepmap::ddrc, 0x10000, ddrc_);
     bus.map_device(cmepmap::bignum, 0x1000, bignum_);
     bus.map_device(cmepmap::dmac5_keyring, 0x1000, dma_keyring);
-    diag.mask_range(cmepmap::bignum, 0x800);  // operands and results
+    diag.mask_range(cmepmap::bignum, 0x800);      // operands and results
     diag.mask_range(cmepmap::bignum + 0x808, 4);  // exponent words: a private key, in a signing operation
-    diag.mask_range(cmepmap::spi0, 8);  // the FIFOs carry syscon payloads
-    diag.mask_range(cmepmap::sdif0 + 0x20, 4);  // the data register carries eMMC sectors
+    diag.mask_range(cmepmap::spi0, 8);            // the FIFOs carry syscon payloads
+    diag.mask_range(cmepmap::sdif0 + 0x20, 4);    // the data register carries eMMC sectors
     bus.map_device(cmepmap::gpio0, 0x100, gpios_[0]);
     bus.map_device(cmepmap::pervasive, 0x11000, pervasive_);
     for (unsigned port = 0; port < cmepmap::uart_ports; port++) {
@@ -92,15 +96,15 @@ CmepMachine::CmepMachine(const MachineOptions& options)
     }
 
     // Values that must never reach a trace or a stop report.
-    diag.mask_range(cmepmap::keyring, 0x20);   // the keyring's data port
+    diag.mask_range(cmepmap::keyring, 0x20);            // the keyring's data port
     diag.mask_range(cmepmap::keyring_readout, 0x8000);  // slot contents
     diag.mask_range(cmepmap::bigmac + 0x200, 0x100);    // external keys
     diag.mask_range(cmepmap::bigmac + 0x3C, 4);         // random numbers
     diag.mask_range(cmepmap::bigmac + 0xBC, 4);
     diag.mask_range(cmepmap::status_block + 0x100, 0x40);  // key words
-    diag.mask_range(cmepmap::dmac5_keyring, 0x400);     // DMA controller 5's key slots
-    diag.mask_range(cmepmap::dmac5 + 0x200, 0x100);     // its external keys, on the ARM's bus
-    diag.mask_range(cmepmap::dmac5 + 0x3C, 4);          // its random numbers
+    diag.mask_range(cmepmap::dmac5_keyring, 0x400);        // DMA controller 5's key slots
+    diag.mask_range(cmepmap::dmac5 + 0x200, 0x100);        // its external keys, on the ARM's bus
+    diag.mask_range(cmepmap::dmac5 + 0x3C, 4);             // its random numbers
     diag.mask_range(cmepmap::dmac5 + 0xBC, 4);
 
     bus.set_observer(&diag);
@@ -123,8 +127,9 @@ void CmepMachine::build_syscon() {
     syscon_.reset();
     if (!syscon_inputs_)
         return;
-    syscon_ = std::make_unique<SysconModel>(*syscon_inputs_, random_, diag,
-                                            [this](const std::string& kind, const std::string& text) { event(kind, text); });
+    syscon_ =
+        std::make_unique<SysconModel>(*syscon_inputs_, random_, diag,
+                                      [this](const std::string& kind, const std::string& text) { event(kind, text); });
     syscon_->on_voltage = [this](unsigned rail, unsigned code) { voltages_.emplace_back(rail, code); };
 }
 

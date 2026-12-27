@@ -46,15 +46,15 @@ public:
     void receive(unsigned link, unsigned channel, ByteSpan packet);
     std::function<void(unsigned link, unsigned channel, Bytes packet)> send;
     const CpClock& clock() const { return clock_; }  // when the machine's was 0, as it is set now
-    std::function<void()> on_alarm_set;  // an event was scheduled
+    std::function<void()> on_alarm_set;              // an event was scheduled
     // The kit has the CP switch it off, or off and on again: its updater does. Just after the answer.
     std::function<void(bool restart)> on_power;
     std::uint32_t firmware() const { return firmware_; }  // its version; another one after an update
-    bool holds_power() const { return holds_power_; }  // nobody is to switch it off: it is being updated
+    bool holds_power() const { return holds_power_; }     // nobody is to switch it off: it is being updated
 
     // The PC. While there is none, the kit's links are told that they are down.
     void pc(bool there);
-    void from_pc(ByteSpan packet);             // whole; what nobody takes comes back behind an error
+    void from_pc(ByteSpan packet);  // whole; what nobody takes comes back behind an error
     std::function<void(ByteSpan packet)> to_pc;
     std::function<std::size_t()> waiting;      // of what `send` got, the packets the kit has not taken
     bool takes(std::uint32_t protocol) const;  // the kit has it, and is awake
@@ -71,7 +71,8 @@ private:
     void dcmp(unsigned link, unsigned channel, ByteSpan packet);
     void cpup(unsigned link, unsigned channel, ByteSpan packet);
     void power_order(std::uint32_t order);
-    bool update(std::uint32_t code, ByteSpan own, const std::function<void(std::initializer_list<std::uint32_t>)>& reply);
+    bool update(std::uint32_t code, ByteSpan own,
+                const std::function<void(std::initializer_list<std::uint32_t>)>& reply);
     void power_goes(bool restart);
     void answer(unsigned link, unsigned channel, Bytes packet);
     void connection(const Link& to, bool up);

@@ -79,7 +79,7 @@ public:
     // has kept no run yet: its battery is new.
     struct Clock {
         std::uint32_t half_seconds = 0;
-        std::uint64_t stopped = 0;  // on the PC's clock, in seconds since 1970
+        std::uint64_t stopped = 0;                  // on the PC's clock, in seconds since 1970
         std::uint32_t at(std::uint64_t now) const;  // it went on in between
     };
     std::optional<Clock>& clock() { return clock_; }
@@ -91,7 +91,7 @@ public:
     // replaces with a random number on every boot, so nothing set there would be seen.
     void set_dip_switch(unsigned n, bool on);
     static void set_switch(Bytes& scratchpad, unsigned n, bool on);  // the same, of a copy
-    static void check_dip_switch_can_be_set(unsigned n);  // throws what set_dip_switch would
+    static void check_dip_switch_can_be_set(unsigned n);             // throws what set_dip_switch would
     bool dip_switch(unsigned n) const;
     // What the communication processor puts there before the kit starts: the time with and
     // without the difference its user has set, and its version and board. A console that

@@ -22,8 +22,8 @@ void VideoUnit::reset() {
     forget();
 }
 
-// What a program's reset does: the settings stay. After a broken MPEG-4 packet the firmware goes on with neither the mode nor
-// the tables' sizes set again.
+// What a program's reset does: the settings stay. After a broken MPEG-4 packet the firmware goes on with neither the
+// mode nor the tables' sizes set again.
 void VideoUnit::forget() {
     reg_[kRunStatus] = reg_[kRemaining] = reg_[kBits] = reg_[kInterrupt] = 0;
     stream_.clear();
@@ -81,9 +81,7 @@ void VideoUnit::write(Addr offset, unsigned size, std::uint32_t value) {
     case kArgument:
     case kRowLeft:
     case kPicture:
-    case kSlice:
-        reg_[r] = value;
-        return;
+    case kSlice: reg_[r] = value; return;
     case kColumn:
         reg_[r] = value;
         begins_ = true;
@@ -112,7 +110,10 @@ void VideoUnit::write(Addr offset, unsigned size, std::uint32_t value) {
             break;
         {
             const std::uint32_t type = reg_[kSlice] >> 24 & 3, width = (reg_[kPicture] >> 8 & 0x7F) + 1;
-            const AvcSlice::Setup setup{static_cast<AvcSlice::Type>(type), {reg_[kSlice] >> 8 & 3, reg_[kSlice] & 3}, width, reg_[kColumn] >> 16 & 0x7F};
+            const AvcSlice::Setup setup{static_cast<AvcSlice::Type>(type),
+                                        {reg_[kSlice] >> 8 & 3, reg_[kSlice] & 3},
+                                        width,
+                                        reg_[kColumn] >> 16 & 0x7F};
             if (type > AvcSlice::kI || setup.column >= width)
                 break;
             slice_.begin(setup, StreamBits(stream_, true));
@@ -139,8 +140,8 @@ void VideoUnit::load(Addr descriptor) {
         const std::size_t room = kMostStream - stream_.size();
         const std::uint8_t* from = word[3] <= room ? bus_.ram(word[2], word[3]) : nullptr;
         if (word[3] > room)
-            // The hardware reads as it needs. The firmware asks for -1 bytes where it looked for a packet past the end of
-            // damaged data.
+            // The hardware reads as it needs. The firmware asks for -1 bytes where it looked for a packet past the end
+            // of damaged data.
             for (word[3] = static_cast<std::uint32_t>(room); !from && word[3];)
                 if (from = bus_.ram(word[2], word[3]); !from)
                     word[3] /= 2;

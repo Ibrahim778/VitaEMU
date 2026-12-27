@@ -165,7 +165,7 @@ void motion_device_info() {
     CHECK(le16(info, 4) == 0 && le16(info, 6) == 0);  // the serial number our blocks have
     CHECK(le16(info, 8) == 1);                        // the loader's version
     CHECK(info[10] == 0x21 && info[12] == 0x21);
-    CHECK(info[26] == 0);                             // the self test found nothing
+    CHECK(info[26] == 0);  // the self test found nothing
     for (unsigned axis = 0; axis < 3; axis++)
         CHECK(le16(info, 27 + 2 * axis) == 1975);
 }

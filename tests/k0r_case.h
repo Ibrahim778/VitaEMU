@@ -22,7 +22,9 @@ struct K0rState {
     std::map<std::uint32_t, std::uint8_t> mem;  // RAM, flash, or registers of the rig's device
 
     std::uint8_t &x = r[0], &a = r[1], &c = r[2], &b = r[3];
-    std::uint16_t rp(unsigned n) const { return static_cast<std::uint16_t>(r[2 * n] | r[2 * n + 1] << 8); }  // AX BC DE HL
+    std::uint16_t rp(unsigned n) const {
+        return static_cast<std::uint16_t>(r[2 * n] | r[2 * n + 1] << 8);
+    }  // AX BC DE HL
     void rp(unsigned n, unsigned value) {
         r[2 * n] = static_cast<std::uint8_t>(value);
         r[2 * n + 1] = static_cast<std::uint8_t>(value >> 8);
@@ -40,8 +42,8 @@ struct K0rState {
 };
 
 struct K0rCase {
-    std::string text;  // as the table has it
-    Bytes code;        // at 0x02000
+    std::string text;                              // as the table has it
+    Bytes code;                                    // at 0x02000
     std::function<void(K0rState&)> before, after;  // pc is behind the code unless `after` sets it
     unsigned clocks = 1;
     bool keeps_flags = false;  // Z, AC and CY stay, whatever they were

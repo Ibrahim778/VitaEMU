@@ -21,7 +21,8 @@ public:
     Value& of(std::span<const std::uint32_t> words, bool& made) {
         const std::uint64_t hash = hash_of(words);
         for (auto [it, end] = known_.equal_range(hash); it != end; ++it)
-            if (Known& known = it->second; std::equal(known.words.begin(), known.words.end(), words.begin(), words.end())) {
+            if (Known& known = it->second;
+                std::equal(known.words.begin(), known.words.end(), words.begin(), words.end())) {
                 known.asked = now_;
                 made = false;
                 return known.value;
@@ -51,7 +52,9 @@ private:
 class KeptTiles {
 public:
     // The colours that came of the same words before, or nullptr. now grows from picture to picture.
-    const std::uint32_t* find(std::span<const std::uint32_t> from, std::uint64_t now) { return find(hash_of(from), from, now); }
+    const std::uint32_t* find(std::span<const std::uint32_t> from, std::uint64_t now) {
+        return find(hash_of(from), from, now);
+    }
     const std::uint32_t* find(std::uint64_t hash, std::span<const std::uint32_t> from, std::uint64_t now);
     // After find() has found nothing: whether it saw the words before, so that they are worth
     // keeping, and then what came of them.

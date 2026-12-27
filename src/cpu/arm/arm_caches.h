@@ -22,9 +22,14 @@ public:
     static constexpr Addr kLine = 32;
 
     enum class Access : std::uint8_t {
-        Load, Store, Fetch, Preload,
-        Clean, Drop, CleanAndDrop,  // of the line of an address
-        Way,                        // of a set and way: `slack` is 1 to clean it, 2 to drop it, 3 for both
+        Load,
+        Store,
+        Fetch,
+        Preload,
+        Clean,
+        Drop,
+        CleanAndDrop,  // of the line of an address
+        Way,           // of a set and way: `slack` is 1 to clean it, 2 to drop it, 3 for both
         Barrier,
     };
     // What the page tables say of the memory.
@@ -46,12 +51,13 @@ public:
     struct Counts {
         std::uint64_t code_misses = 0, data_misses = 0, evictions = 0, mispredicted = 0;
         std::uint64_t near_code_misses = 0, near_data_misses = 0, table_walks = 0;  // of the TLBs
-        std::uint64_t asked_others = 0, others_had = 0;  // for a line that the first cache did not have
+        std::uint64_t asked_others = 0, others_had = 0;                 // for a line that the first cache did not have
         std::uint64_t code_waits = 0, load_waits = 0, store_waits = 0;  // in parts of a clock
     };
     // Of the level 2 cache: what its event counters can count, by their numbers.
     struct Shared {
-        std::uint64_t evictions = 0, read_hits = 0, reads = 0, write_hits = 0, writes = 0, written_through = 0, fetch_hits = 0, fetches = 0, allocated = 0;
+        std::uint64_t evictions = 0, read_hits = 0, reads = 0, write_hits = 0, writes = 0, written_through = 0,
+                      fetch_hits = 0, fetches = 0, allocated = 0;
     };
 
     ArmCaches();
@@ -60,7 +66,9 @@ public:
     void set_clock(std::uint64_t picoseconds);
 
     // What stands for a line of 32 bytes in `seen`, in the regime (0 to 15) that its address is of.
-    static constexpr std::uint32_t tag(std::uint32_t address, unsigned regime) { return (address / kLine << 4 | regime) + 1; }
+    static constexpr std::uint32_t tag(std::uint32_t address, unsigned regime) {
+        return (address / kLine << 4 | regime) + 1;
+    }
     static constexpr std::uint32_t tagged(std::uint32_t tag) { return (tag - 1) >> 4; }  // address / 32
 
     // What the core waits for this, in parts of a clock.
@@ -81,7 +89,7 @@ public:
 
     // The level 2 cache's controller
     void set_shared(bool on);
-    void drop_shared(std::uint32_t ways);              // by a bit for each
+    void drop_shared(std::uint32_t ways);  // by a bit for each
     void drop_shared_line(Addr physical);
 
     const Counts& counts(unsigned core) const { return cores_[core].counts; }
@@ -98,11 +106,11 @@ private:
     struct Line {
         std::uint32_t line = kNone;  // physical address / 32
         State state = State::Shared;
-        std::uint64_t ready = 0;     // when it is there
+        std::uint64_t ready = 0;                      // when it is there
         std::array<std::uint32_t, 2> tag{}, place{};  // in `seen`, for loads (and fetches) and for stores
     };
     using Cache = std::vector<Line>;
-    struct Store {  // a line that is being written to and that the first cache does not have
+    struct Store {                   // a line that is being written to and that the first cache does not have
         std::uint32_t line = kNone;  // none: it is on its way
         std::uint32_t bytes = 0;     // written so far, by a bit for each
         bool outer = false;
@@ -117,13 +125,14 @@ private:
         std::array<std::uint64_t, kFills> fills{};
         std::array<Store, kStores> stores{};
         std::uint64_t shared_free = 0, memory_free = 0;
-        std::array<std::pair<std::uint32_t, std::uint64_t>, 8> preloaded{};  // lines on their way to the level 2 cache, and when they are there
+        std::array<std::pair<std::uint32_t, std::uint64_t>, 8>
+            preloaded{};  // lines on their way to the level 2 cache, and when they are there
         unsigned next_preloaded = 0;
         std::uint64_t preloads_until = 0;
         std::uint32_t last_far = 0, last_plain = kNone, last_code = kNone;  // lines: of the memory, not kept, of code
         std::uint64_t last_plain_at = 0, last_plain_ready = 0;
         std::uint32_t last_plain_store = kNone;
-        std::uint64_t stall_from = 0, stall_until = 0;  // the last wait for a load
+        std::uint64_t stall_from = 0, stall_until = 0;                      // the last wait for a load
         std::array<std::array<std::uint64_t, kNearPages>, 2> near_pages{};  // the first TLBs, for data and for code
         std::array<unsigned, 2> next_near{};
         std::array<std::array<std::uint8_t, kLikely>, 2> likely_near{};  // where a page was found last: only for speed

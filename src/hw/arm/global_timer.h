@@ -50,7 +50,7 @@ private:
     std::uint64_t counted_ = 0;  // what it held when it was last switched on or off
     Picoseconds since_ = 0;      // when that was
     std::array<Comparator, kCores> comparators_;
-    std::uint64_t event_ = 0;    // in the scheduler; 0: none
+    std::uint64_t event_ = 0;  // in the scheduler; 0: none
 };
 
 }  // namespace vitaemu

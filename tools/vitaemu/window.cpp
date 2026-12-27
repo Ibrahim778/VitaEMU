@@ -13,8 +13,8 @@
 #include <vector>
 
 #ifdef _WIN32
-#define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+
 #include <timeapi.h>
 
 #include <shlobj.h>
@@ -33,16 +33,29 @@ constexpr struct {
     int key;
     std::uint32_t button;
 } kKeys[] = {
-    {VK_UP, button::up},      {VK_RIGHT, button::right}, {VK_DOWN, button::down},     {VK_LEFT, button::left},
-    {'X', button::cross},     {'C', button::circle},     {'V', button::triangle},     {'Z', button::square},
-    {'Q', button::l},         {'E', button::r},          {VK_RETURN, button::start},  {VK_BACK, button::select},
-    {'H', button::ps},        {'P', button::power},      {VK_OEM_PLUS, button::volume_up}, {VK_OEM_MINUS, button::volume_down},
+    {VK_UP, button::up},
+    {VK_RIGHT, button::right},
+    {VK_DOWN, button::down},
+    {VK_LEFT, button::left},
+    {'X', button::cross},
+    {'C', button::circle},
+    {'V', button::triangle},
+    {'Z', button::square},
+    {'Q', button::l},
+    {'E', button::r},
+    {VK_RETURN, button::start},
+    {VK_BACK, button::select},
+    {'H', button::ps},
+    {'P', button::power},
+    {VK_OEM_PLUS, button::volume_up},
+    {VK_OEM_MINUS, button::volume_down},
 };
 constexpr struct {
     int key;
     unsigned axis;
     std::uint8_t value;
-} kSticks[] = {{'A', 0, 0}, {'D', 0, 255}, {'W', 1, 0}, {'S', 1, 255}, {'J', 2, 0}, {'L', 2, 255}, {'I', 3, 0}, {'K', 3, 255}};
+} kSticks[] = {{'A', 0, 0}, {'D', 0, 255}, {'W', 1, 0}, {'S', 1, 255},
+               {'J', 2, 0}, {'L', 2, 255}, {'I', 3, 0}, {'K', 3, 255}};
 
 // Windows' own library for controllers of the Xbox kind, if it is there.
 class XInput {
@@ -106,33 +119,33 @@ struct Window::State {
     std::atomic<bool> closed = false;
     bool has_monitor = false;
     std::atomic<bool> monitor = false;  // its picture is shown
-    std::mutex lock;  // for what is below
+    std::mutex lock;                    // for what is below
     vitaemu::Controls controls;
     unsigned width = 960, height = 544;
     std::vector<std::uint32_t> pixels;
-    bool fresh = false;                   // `pixels` is not `painted` yet
-    std::vector<std::uint32_t> painted;   // the window's thread's own
+    bool fresh = false;                  // `pixels` is not `painted` yet
+    std::vector<std::uint32_t> painted;  // the window's thread's own
     Clock::time_point shown{};
-    std::vector<std::uint32_t> turned;    // of put(), which one thread is in at a time
+    std::vector<std::uint32_t> turned;            // of put(), which one thread is in at a time
     std::function<void(vitaemu::Picture&)> next;  // for `artist`
     bool drawing = false, ending = false;
-    std::condition_variable changed;      // of these three
-    std::thread artist;                   // there once it had something to draw
-    std::optional<POINT> dragged;  // the right button's last place, in points of the picture
-    MouseFingers mouse;            // the left button's
+    std::condition_variable changed;  // of these three
+    std::thread artist;               // there once it had something to draw
+    std::optional<POINT> dragged;     // the right button's last place, in points of the picture
+    MouseFingers mouse;               // the left button's
     unsigned mouse_x = 0, mouse_y = 0;
-    int wheeled = 0;               // of the wheel, what has not made a step yet
+    int wheeled = 0;                          // of the wheel, what has not made a step yet
     std::optional<gamepads::Pad> xbox, sony;  // what the controllers hold, while the window is in front
     HANDLE sony_device = nullptr;
-    XInput xinput;                 // for the window's thread, as the next one is
+    XInput xinput;                               // for the window's thread, as the next one is
     std::optional<WINDOWPLACEMENT> small_place;  // where the window goes back to, while it fills the screen
     // The row of buttons, for the window's thread
-    std::optional<unsigned> pressed;      // the one that the mouse went down on
-    std::uint32_t held = 0;               // the console's button that it holds
-    bool letting_go = false;              // as soon as it was down for long enough
+    std::optional<unsigned> pressed;  // the one that the mouse went down on
+    std::uint32_t held = 0;           // the console's button that it holds
+    bool letting_go = false;          // as soon as it was down for long enough
     Clock::time_point pressed_at{}, said{};
-    const char* says = nullptr;           // what became of the last screenshot
-    bool on_the_back = false;             // as `mouse` has it
+    const char* says = nullptr;  // what became of the last screenshot
+    bool on_the_back = false;    // as `mouse` has it
 
     void draw_all() {
         vitaemu::Picture picture;
@@ -197,7 +210,9 @@ struct Window::State {
                 controls.buttons = down ? controls.buttons | k.button : controls.buttons & ~k.button;
         for (const auto& s : kSticks)
             if (s.key == code)
-                controls.sticks[s.axis] = down ? s.value : controls.sticks[s.axis] == s.value ? std::uint8_t{0x80} : controls.sticks[s.axis];
+                controls.sticks[s.axis] = down                                 ? s.value
+                                          : controls.sticks[s.axis] == s.value ? std::uint8_t{0x80}
+                                                                               : controls.sticks[s.axis];
     }
     void look_at_xbox(HWND of) {
         const auto pad = GetForegroundWindow() == of ? xinput.look() : std::nullopt;
@@ -209,17 +224,20 @@ struct Window::State {
         UINT size = 0;
         GetRawInputData(input, RID_INPUT, nullptr, &size, sizeof(RAWINPUTHEADER));
         std::vector<std::uint64_t> room((size + 7) / 8);
-        if (size < sizeof(RAWINPUTHEADER) || GetRawInputData(input, RID_INPUT, room.data(), &size, sizeof(RAWINPUTHEADER)) != size)
+        if (size < sizeof(RAWINPUTHEADER) ||
+            GetRawInputData(input, RID_INPUT, room.data(), &size, sizeof(RAWINPUTHEADER)) != size)
             return;
         const RAWINPUT& in = *reinterpret_cast<const RAWINPUT*>(room.data());
         RID_DEVICE_INFO device{};
         device.cbSize = sizeof device;
         UINT length = sizeof device;
-        if (in.header.dwType != RIM_TYPEHID || GetRawInputDeviceInfoA(in.header.hDevice, RIDI_DEVICEINFO, &device, &length) == UINT(-1) ||
+        if (in.header.dwType != RIM_TYPEHID ||
+            GetRawInputDeviceInfoA(in.header.hDevice, RIDI_DEVICEINFO, &device, &length) == UINT(-1) ||
             device.hid.dwVendorId != gamepads::kSony)
             return;
         for (DWORD n = 0; n < in.data.hid.dwCount; n++) {
-            const std::span report(in.data.hid.bRawData + std::size_t{n} * in.data.hid.dwSizeHid, in.data.hid.dwSizeHid);
+            const std::span report(in.data.hid.bRawData + std::size_t{n} * in.data.hid.dwSizeHid,
+                                   in.data.hid.dwSizeHid);
             if (const auto pad = gamepads::sony(static_cast<std::uint16_t>(device.hid.dwProductId), report)) {
                 const std::lock_guard hold(lock);
                 sony = pad;
@@ -233,7 +251,8 @@ struct Window::State {
         if (small_place) {
             SetWindowLongPtrA(of, GWL_STYLE, style | WS_OVERLAPPEDWINDOW);
             SetWindowPlacement(of, &*small_place);
-            SetWindowPos(of, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+            SetWindowPos(of, nullptr, 0, 0, 0, 0,
+                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
             small_place.reset();
             return;
         }
@@ -246,11 +265,14 @@ struct Window::State {
         small_place = now;
         const RECT& all = screen.rcMonitor;
         SetWindowLongPtrA(of, GWL_STYLE, style & ~static_cast<LONG_PTR>(WS_OVERLAPPEDWINDOW));
-        SetWindowPos(of, HWND_TOP, all.left, all.top, all.right - all.left, all.bottom - all.top, SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+        SetWindowPos(of, HWND_TOP, all.left, all.top, all.right - all.left, all.bottom - all.top,
+                     SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
     }
     // The row of buttons below the picture is there unless the picture has the whole screen. Any thread may ask.
     static int bar_height(HWND of) {
-        return (GetWindowLongPtrA(of, GWL_STYLE) & WS_CAPTION) == WS_CAPTION ? MulDiv(button_bar::kHeight, static_cast<int>(GetDpiForWindow(of)), 96) : 0;
+        return (GetWindowLongPtrA(of, GWL_STYLE) & WS_CAPTION) == WS_CAPTION
+                   ? MulDiv(button_bar::kHeight, static_cast<int>(GetDpiForWindow(of)), 96)
+                   : 0;
     }
     static RECT picture_area(HWND of) {
         RECT area{};
@@ -315,7 +337,8 @@ struct Window::State {
         {
             const std::lock_guard hold(lock);
             now = fresh ? pixels : painted;
-            across = width, down = height;
+            across = width;
+            down = height;
         }
         for (std::uint32_t& v : now)  // back to red in the low byte
             v = (v & 0xFF00) | (v & 0xFF) << 16 | (v >> 16 & 0xFF);
@@ -352,8 +375,9 @@ struct Window::State {
             DeleteObject(brush);
         };
         fill(all, RGB(32, 32, 32));
-        const HFONT font = CreateFontA(-MulDiv(13, dpi, 96), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-                                       CLEARTYPE_QUALITY, DEFAULT_PITCH, "Segoe UI");
+        const HFONT font =
+            CreateFontA(-MulDiv(13, dpi, 96), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                        OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, "Segoe UI");
         const HGDIOBJ before = SelectObject(to, font);
         SetBkMode(to, TRANSPARENT);
         SetTextColor(to, RGB(240, 240, 240));
@@ -363,7 +387,9 @@ struct Window::State {
             RECT where{box.left, box.top, box.right, box.bottom};
             const bool back = item.what == button_bar::What::Side && on_the_back;
             fill(where, pressed == n ? RGB(104, 104, 104) : back ? RGB(0, 103, 192) : RGB(60, 60, 60));
-            const char* const text = back ? button_bar::kBack : item.what == button_bar::What::Picture && says ? says : item.text;
+            const char* const text = back                                             ? button_bar::kBack
+                                     : item.what == button_bar::What::Picture && says ? says
+                                                                                      : item.text;
             DrawTextA(to, text, -1, &where, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
         }
         SelectObject(to, before);
@@ -372,7 +398,8 @@ struct Window::State {
     // The picture's place in the window: as large as it fits, in its own proportions.
     RECT place(const RECT& area) const {
         const double scale = std::min(double(area.right) / width, double(area.bottom) / height);
-        const int pw = static_cast<int>(width * scale), ph = static_cast<int>(height * scale), x = (area.right - pw) / 2, y = (area.bottom - ph) / 2;
+        const int pw = static_cast<int>(width * scale), ph = static_cast<int>(height * scale),
+                  x = (area.right - pw) / 2, y = (area.bottom - ph) / 2;
         return {x, y, x + pw, y + ph};
     }
     // The left button is down; with `two` there is a second finger, opposite.
@@ -385,7 +412,8 @@ struct Window::State {
         const auto part = [](int v, int from, int to, int points) {
             return static_cast<unsigned>(std::clamp((v - from) * points / (to - from), 0, points - 1));
         };
-        mouse_x = part(x, at.left, at.right, 1920), mouse_y = part(y, at.top, at.bottom, 1088);
+        mouse_x = part(x, at.left, at.right, 1920);
+        mouse_y = part(y, at.top, at.bottom, 1088);
         mouse.move(controls, mouse_x, mouse_y, two);
     }
     // The right button pressed (`begins`) or moved with it held.
@@ -419,7 +447,7 @@ struct Window::State {
         if (everything) {
             const bool cable = controls.usb_cable, adapter = controls.network_adapter;  // they stay in
             const vitaemu::Jack jack = controls.jack;
-            auto motion = controls.motion;          // and it stays as it is held
+            auto motion = controls.motion;  // and it stays as it is held
             motion.shake = false;
             controls = {};
             controls.usb_cable = cable;
@@ -436,7 +464,7 @@ struct Window::State {
     void paint(HDC to, const RECT& area) {
         BITMAPINFO info{};
         RECT at;
-        {   // Not for longer: to paint takes milliseconds, and the machine asks for its buttons meanwhile.
+        {  // Not for longer: to paint takes milliseconds, and the machine asks for its buttons meanwhile.
             const std::lock_guard hold(lock);
             if (std::exchange(fresh, false))
                 painted.swap(pixels);
@@ -444,9 +472,11 @@ struct Window::State {
             info.bmiHeader.biHeight = -static_cast<LONG>(height);
             at = place(area);
         }
-        const int w = area.right, h = area.bottom, x = at.left, y = at.top, pw = at.right - at.left, ph = at.bottom - at.top;
+        const int w = area.right, h = area.bottom, x = at.left, y = at.top, pw = at.right - at.left,
+                  ph = at.bottom - at.top;
         const HBRUSH black = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
-        for (const RECT& edge : {RECT{0, 0, w, y}, RECT{0, y + ph, w, h}, RECT{0, y, x, y + ph}, RECT{x + pw, y, w, y + ph}})
+        for (const RECT& edge :
+             {RECT{0, 0, w, y}, RECT{0, y + ph, w, h}, RECT{0, y, x, y + ph}, RECT{x + pw, y, w, y + ph}})
             FillRect(to, &edge, black);
         if (painted.empty()) {
             const RECT all{x, y, x + pw, y + ph};
@@ -457,7 +487,8 @@ struct Window::State {
         info.bmiHeader.biPlanes = 1;
         info.bmiHeader.biBitCount = 32;
         SetStretchBltMode(to, HALFTONE);
-        StretchDIBits(to, x, y, pw, ph, 0, 0, info.bmiHeader.biWidth, -info.bmiHeader.biHeight, painted.data(), &info, DIB_RGB_COLORS, SRCCOPY);
+        StretchDIBits(to, x, y, pw, ph, 0, 0, info.bmiHeader.biWidth, -info.bmiHeader.biHeight, painted.data(), &info,
+                      DIB_RGB_COLORS, SRCCOPY);
     }
 
     static LRESULT CALLBACK handle(HWND window, UINT message, WPARAM w, LPARAM l) {
@@ -480,7 +511,8 @@ struct Window::State {
             return DefWindowProcA(window, message, w, l);
         case WM_GETMINMAXINFO: {
             const int dpi = static_cast<int>(GetDpiForWindow(window));
-            RECT least{0, 0, MulDiv(button_bar::kLeastWidth, dpi, 96), MulDiv(button_bar::kLeastHeight + button_bar::kHeight, dpi, 96)};
+            RECT least{0, 0, MulDiv(button_bar::kLeastWidth, dpi, 96),
+                       MulDiv(button_bar::kLeastHeight + button_bar::kHeight, dpi, 96)};
             AdjustWindowRect(&least, WS_OVERLAPPEDWINDOW, FALSE);
             reinterpret_cast<MINMAXINFO*>(l)->ptMinTrackSize = {least.right - least.left, least.bottom - least.top};
             return 0;
@@ -552,7 +584,8 @@ struct Window::State {
             [[fallthrough]];
         case WM_MOUSEMOVE:
             if (self && (w & MK_LBUTTON) && !self->monitor)  // that is no touchscreen
-                self->finger(window, static_cast<short>(LOWORD(l)), static_cast<short>(HIWORD(l)), (w & MK_CONTROL) != 0);
+                self->finger(window, static_cast<short>(LOWORD(l)), static_cast<short>(HIWORD(l)),
+                             (w & MK_CONTROL) != 0);
             if (self && (w & MK_RBUTTON)) {
                 self->tilt(window, static_cast<short>(LOWORD(l)), static_cast<short>(HIWORD(l)), false);
                 self->retitle(window);
@@ -599,12 +632,14 @@ Window::Window(bool has_monitor, bool monitor_first) : state_(std::make_unique<S
         RegisterClassA(&kind);
         RECT area{0, 0, 960, 544};
         AdjustWindowRect(&area, WS_OVERLAPPEDWINDOW, FALSE);
-        s->window = CreateWindowExA(0, "VitaEMU", "VitaEMU", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, area.right - area.left,
-                                    area.bottom - area.top, nullptr, nullptr, kind.hInstance, nullptr);
+        s->window =
+            CreateWindowExA(0, "VitaEMU", "VitaEMU", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
+                            area.right - area.left, area.bottom - area.top, nullptr, nullptr, kind.hInstance, nullptr);
         if (s->window) {
             area = {0, 0, 960, 544 + State::bar_height(s->window)};  // which its screen decides
             AdjustWindowRect(&area, WS_OVERLAPPEDWINDOW, FALSE);
-            SetWindowPos(s->window, nullptr, 0, 0, area.right - area.left, area.bottom - area.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+            SetWindowPos(s->window, nullptr, 0, 0, area.right - area.left, area.bottom - area.top,
+                         SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
             SetWindowLongPtrA(s->window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(s));
             ShowWindow(s->window, SW_SHOWNORMAL);
             SetTimer(s->window, 1, 10, nullptr);
@@ -669,7 +704,8 @@ vitaemu::Controls Window::controls() const {
 }
 bool Window::wants_more() const {
     const std::lock_guard hold(state_->lock);
-    return !state_->closed && !state_->next && !state_->drawing && Clock::now() - state_->shown >= std::chrono::milliseconds(8);
+    return !state_->closed && !state_->next && !state_->drawing &&
+           Clock::now() - state_->shown >= std::chrono::milliseconds(8);
 }
 bool Window::monitor() const { return state_->monitor; }
 bool Window::closed() const { return state_->closed; }

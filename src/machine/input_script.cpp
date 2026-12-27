@@ -14,11 +14,21 @@ constexpr unsigned kEach = 10;  // milliseconds, between the steps of a slow mov
 constexpr struct {
     const char* name;
     std::uint32_t value;
-} kButtons[] = {{"select", button::select},     {"start", button::start},   {"up", button::up},
-                {"right", button::right},       {"down", button::down},     {"left", button::left},
-                {"l", button::l},               {"r", button::r},           {"triangle", button::triangle},
-                {"circle", button::circle},     {"cross", button::cross},   {"square", button::square},
-                {"ps", button::ps},             {"power", button::power},   {"volume_up", button::volume_up},
+} kButtons[] = {{"select", button::select},
+                {"start", button::start},
+                {"up", button::up},
+                {"right", button::right},
+                {"down", button::down},
+                {"left", button::left},
+                {"l", button::l},
+                {"r", button::r},
+                {"triangle", button::triangle},
+                {"circle", button::circle},
+                {"cross", button::cross},
+                {"square", button::square},
+                {"ps", button::ps},
+                {"power", button::power},
+                {"volume_up", button::volume_up},
                 {"volume_down", button::volume_down}};
 
 struct Change {
@@ -29,7 +39,8 @@ struct Change {
 unsigned number(std::istringstream& in, unsigned limit) {
     std::string word;
     in >> word;
-    if (word.empty() || word.size() > 9 || word.find_first_not_of("0123456789") != std::string::npos || std::stoul(word) > limit)
+    if (word.empty() || word.size() > 9 || word.find_first_not_of("0123456789") != std::string::npos ||
+        std::stoul(word) > limit)
         throw std::invalid_argument("a number from 0 to " + std::to_string(limit) + " is missing");
     return static_cast<unsigned>(std::stoul(word));
 }
@@ -40,8 +51,10 @@ std::int16_t degrees(std::istringstream& in, int limit) {
     in >> word;
     const bool minus = !word.empty() && word[0] == '-';
     const std::string digits = word.substr(minus ? 1 : 0);
-    if (digits.empty() || digits.size() > 3 || digits.find_first_not_of("0123456789") != std::string::npos || std::stoi(digits) > limit)
-        throw std::invalid_argument("degrees from -" + std::to_string(limit) + " to " + std::to_string(limit) + " are missing");
+    if (digits.empty() || digits.size() > 3 || digits.find_first_not_of("0123456789") != std::string::npos ||
+        std::stoi(digits) > limit)
+        throw std::invalid_argument("degrees from -" + std::to_string(limit) + " to " + std::to_string(limit) +
+                                    " are missing");
     return static_cast<std::int16_t>((minus ? -10 : 10) * std::stoi(digits));
 }
 
@@ -62,10 +75,12 @@ unsigned duration(std::istringstream& in) {
 int half_turn(int angle) { return (angle % 3600 + 5400) % 3600 - 1800; }
 
 // In steps, each its share of what is left at that moment.
-void move(std::vector<Change>& out, Picoseconds at, unsigned time, const std::function<void(Controls::Motion&, int left)>& step) {
+void move(std::vector<Change>& out, Picoseconds at, unsigned time,
+          const std::function<void(Controls::Motion&, int left)>& step) {
     const int steps = std::max(static_cast<int>(time / kEach), 1);
     for (int n = 1; n <= steps; n++)
-        out.push_back({time ? at + n * (time * kMillisecond / steps) : at, [step, left = steps - n + 1](Controls& c) { step(c.motion, left); }});
+        out.push_back({time ? at + n * (time * kMillisecond / steps) : at,
+                       [step, left = steps - n + 1](Controls& c) { step(c.motion, left); }});
 }
 
 std::uint32_t button_named(std::istringstream& in) {
@@ -116,10 +131,13 @@ void parse_line(const std::string& line, std::vector<Change>& out) {
         if (what != "press")
             out.push_back({what == "push" ? at + kShort : at, [b](Controls& c) { c.buttons &= ~b; }});
     } else if (what == "touch" || what == "tap") {
-        const auto x = static_cast<std::uint16_t>(2 * number(in, 959)), y = static_cast<std::uint16_t>(2 * number(in, 543));
+        const auto x = static_cast<std::uint16_t>(2 * number(in, 959)),
+                   y = static_cast<std::uint16_t>(2 * number(in, 543));
         const Which finger = which_finger(in);
         if (finger.back && (y < Controls::kBackTop || y > Controls::kBackBottom))
-            throw std::invalid_argument("the pad on the back is behind lines " + std::to_string(Controls::kBackTop / 2) + " to " + std::to_string(Controls::kBackBottom / 2));
+            throw std::invalid_argument("the pad on the back is behind lines " +
+                                        std::to_string(Controls::kBackTop / 2) + " to " +
+                                        std::to_string(Controls::kBackBottom / 2));
         out.push_back({at, [=](Controls& c) { finger.of(c) = {true, x, y}; }});
         if (what == "tap")
             out.push_back({at + kShort, [=](Controls& c) { finger.of(c).down = false; }});
@@ -152,7 +170,10 @@ void parse_line(const std::string& line, std::vector<Change>& out) {
         out.push_back({at, [in = where == "in"](Controls& c) { c.charger = in; }});
     } else if (what == "battery") {
         const auto percent = static_cast<std::uint8_t>(number(in, 100));
-        out.push_back({at, [percent](Controls& c) { c.battery.percent = percent, c.battery.turn++; }});
+        out.push_back({at, [percent](Controls& c) {
+                           c.battery.percent = percent;
+                           c.battery.turn++;
+                       }});
     } else if (what == "hdmi") {
         std::string where;
         in >> where;
@@ -191,7 +212,10 @@ void parse_line(const std::string& line, std::vector<Change>& out) {
             throw std::invalid_argument("there is a left stick and a right one");
         const unsigned first = side == "right" ? 2 : 0;
         const auto x = static_cast<std::uint8_t>(number(in, 255)), y = static_cast<std::uint8_t>(number(in, 255));
-        out.push_back({at, [first, x, y](Controls& c) { c.sticks[first] = x, c.sticks[first + 1] = y; }});
+        out.push_back({at, [first, x, y](Controls& c) {
+                           c.sticks[first] = x;
+                           c.sticks[first + 1] = y;
+                       }});
     } else {
         throw std::invalid_argument("\"" + what + "\" is not an action");
     }

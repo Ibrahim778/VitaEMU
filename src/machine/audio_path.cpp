@@ -6,10 +6,11 @@ namespace vitaemu {
 
 namespace {
 constexpr Addr kNothing = 0x1D000000;  // reads as zero, takes anything
-constexpr Addr kI2s0 = 0xE0420000, kPort = 0x10000, kI2sData = 0x100, kCodecPort = 7, kMixer0 = 0xE04A0000, kDigital = 0xE04D8000;
+constexpr Addr kI2s0 = 0xE0420000, kPort = 0x10000, kI2sData = 0x100, kCodecPort = 7, kMixer0 = 0xE04A0000,
+               kDigital = 0xE04D8000;
 constexpr Addr kSpeakers = kI2s0 + kCodecPort * kPort + kI2sData;
 constexpr std::uint32_t kMasterClock = 512;  // of the clocks' source for one sample at 48,000 a second
-constexpr std::uint32_t kFastest = 4;        // times the output's rate: the most that the driver's program can bring down
+constexpr std::uint32_t kFastest = 4;  // times the output's rate: the most that the driver's program can bring down
 constexpr std::uint64_t kBehind = kSoundRate / 10;
 
 bool is_i2s(Addr at) { return at >= kI2s0 && at < kMixer0 && at % kPort == kI2sData && (at - kI2s0) / kPort != 6; }
@@ -26,8 +27,10 @@ bool is_output(Addr at) { return is_mixer(at) && at % kPort == AudioMixer::kOutp
 Bytes bytes_of(const std::vector<SoundFrame>& frames) {
     Bytes out;
     for (const SoundFrame& frame : frames)
-        for (const std::int16_t side : frame)
-            out.push_back(static_cast<std::uint8_t>(side)), out.push_back(static_cast<std::uint8_t>(side >> 8));
+        for (const std::int16_t side : frame) {
+            out.push_back(static_cast<std::uint8_t>(side));
+            out.push_back(static_cast<std::uint8_t>(side >> 8));
+        }
     return out;
 }
 }  // namespace
@@ -36,7 +39,10 @@ AudioPath::AudioPath(Diagnostics& diag, std::shared_ptr<AudioCodec> codec, std::
                      std::shared_ptr<RegisterList> speaker_port, const Bytes& program)
     : mixers{std::make_shared<AudioMixer>(0, diag, program), std::make_shared<AudioMixer>(1, diag, program),
              std::make_shared<AudioMixer>(2, diag, program)},
-      diag_(diag), codec_(std::move(codec)), clocks_(std::move(clocks)), speaker_port_(std::move(speaker_port)) {}
+      diag_(diag),
+      codec_(std::move(codec)),
+      clocks_(std::move(clocks)),
+      speaker_port_(std::move(speaker_port)) {}
 
 AudioPath::~AudioPath() = default;
 
@@ -61,7 +67,8 @@ std::optional<SoundRate> AudioPath::rate(std::optional<Addr> from, std::optional
 std::optional<SoundRate> AudioPath::clock(unsigned mixer, unsigned input) const {
     const Addr divider = 0x08 + 0x18 * mixer + 8 * input;
     const std::uint32_t one = clocks_->peek(divider), other = clocks_->peek(divider + 4);
-    const std::uint32_t periods = (one >> 16) + (other >> 16), ticks = (one >> 16) * (one & 0xFFFF) + (other >> 16) * (other & 0xFFFF);
+    const std::uint32_t periods = (one >> 16) + (other >> 16),
+                        ticks = (one >> 16) * (one & 0xFFFF) + (other >> 16) * (other & 0xFFFF);
     if (!(clocks_->peek(0) >> (3 * mixer + input) & 1) || !periods || !ticks)
         return std::nullopt;
     const std::uint32_t frames = periods * kMasterClock, common = std::gcd(frames, ticks);

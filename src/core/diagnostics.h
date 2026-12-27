@@ -26,7 +26,7 @@ struct MmioRecord {
     bool write = false;
     std::uint32_t value = 0;  // 0 when masked
     bool masked = false;
-    bool control_bus = false;  // addr is a control-bus register number, not a memory address
+    bool control_bus = false;    // addr is a control-bus register number, not a memory address
     std::uint8_t processor = 0;  // whose it was: Diagnostics::select_processor
 };
 
@@ -56,8 +56,9 @@ public:
     std::uint64_t instructions_before_stop() const {
         const Window& w = windows_[selected_];
         const std::uint64_t waited = w.excused + w.instructions;
-        return w.instructions >= stuck_window_ || waited >= kPatience * stuck_window_ ? 0
-               : std::min(stuck_window_ - w.instructions, kPatience * stuck_window_ - waited);
+        return w.instructions >= stuck_window_ || waited >= kPatience * stuck_window_
+                   ? 0
+                   : std::min(stuck_window_ - w.instructions, kPatience * stuck_window_ - waited);
     }
     void event(Channel channel, const std::string& text);
     void payload(Channel channel, const std::string& what, std::size_t length);
@@ -90,7 +91,8 @@ public:
     // instructions reported from then on are that processor's. 0 is the processor of a
     // machine with only one, and the one selected to begin with. std::out_of_range for
     // an index of kProcessors or more.
-    static constexpr unsigned kProcessors = 18;  // the Cmep, four ARM cores, the syscon, Venezia's eight, the VIP's two, the PSP's, the motion chip's
+    static constexpr unsigned kProcessors =
+        18;  // the Cmep, four ARM cores, the syscon, Venezia's eight, the VIP's two, the PSP's, the motion chip's
     static constexpr std::uint64_t kPollGap = 256;
     static constexpr unsigned kPatience = 4;
     void select_processor(unsigned index) {
@@ -122,7 +124,9 @@ public:
         set_processors_running(1u << index, running ? ~0u : 0);
     }
     // The same for several, a bit for each: those in `which` are as `running` says.
-    void set_processors_running(std::uint32_t which, std::uint32_t running) { running_ = (running_ & ~which) | (running & which); }
+    void set_processors_running(std::uint32_t which, std::uint32_t running) {
+        running_ = (running_ & ~which) | (running & which);
+    }
 
     static std::string format(const MmioRecord& record);
     // The same with the processor's name in front, if it has one: "core 2: ...".
@@ -151,25 +155,25 @@ private:
     struct Window {
         std::string name;
         bool apart = false;
-        Recent recent;                   // its own, if it is apart
-        std::uint64_t instructions = 0;  // in this wait, with nobody busy to excuse it
-        std::uint64_t excused = 0;       // in this wait, before that
-        unsigned excuse = 0;             // the busy one, while excused is not 0
+        Recent recent;                         // its own, if it is apart
+        std::uint64_t instructions = 0;        // in this wait, with nobody busy to excuse it
+        std::uint64_t excused = 0;             // in this wait, before that
+        unsigned excuse = 0;                   // the busy one, while excused is not 0
         std::uint64_t seen[kProcessors] = {};  // the others' restarts when it last looked
         std::uint64_t all_seen = 0;            // and the sum of all of them
-        unsigned addresses = 0;  // 0, 1 or 2
-        std::uint64_t key[2] = {};  // address, with bit 32 set for a control-bus register
-        std::uint32_t value[2] = {};  // what each last read as
+        unsigned addresses = 0;                // 0, 1 or 2
+        std::uint64_t key[2] = {};             // address, with bit 32 set for a control-bus register
+        std::uint32_t value[2] = {};           // what each last read as
         std::uint32_t pc = 0;
     };
     std::uint64_t stuck_window_ = 50'000'000;
     std::array<Window, kProcessors> windows_;
     // What every processor looks at in all the others, at each turn, so it is kept together.
-    std::uint32_t running_ = 0;                    // a bit for each
-    std::uint32_t reading_ = 0;                    // a bit for each that has addresses in its window
-    std::uint64_t since_read_[kProcessors] = {};   // instructions since the last read in the window
-    std::uint64_t restarts_[kProcessors] = {};     // how often it has made progress, ever
-    std::uint64_t all_restarts_ = 0;               // the sum of them
+    std::uint32_t running_ = 0;                   // a bit for each
+    std::uint32_t reading_ = 0;                   // a bit for each that has addresses in its window
+    std::uint64_t since_read_[kProcessors] = {};  // instructions since the last read in the window
+    std::uint64_t restarts_[kProcessors] = {};    // how often it has made progress, ever
+    std::uint64_t all_restarts_ = 0;              // the sum of them
     unsigned selected_ = 0;
     bool window_has_device() const;
     const Window* busy_other();  // some other processor that is busy, or none

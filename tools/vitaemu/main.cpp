@@ -2,10 +2,6 @@
 // loader's hand-over into second_loader, and the ARM cores once second_loader lets them go.
 #ifdef _MSC_VER
 #ifdef _MSC_VER
-#define WIN32_LEAN_AND_MEAN
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
 #include <windows.h>
 #endif
 #include <crtdbg.h>
@@ -69,7 +65,8 @@ void usage(std::FILE* to) {
         "               --sd-adapter <file> [--sd-driver] [--sd-wiring <wires>]]\n"
         "              [--scene room] [--keep-writes] [--resume <file>]\n"
         "              [--cp-time <seconds>] [--kit-port <n>] [--battery <percent>]\n"
-        "              [--gpu-model] [--mixer-model] [--arm-caches] [--arm-watch] [--bus-errors] [--device-times] [--media-times] [--psp-times] [--psp-exact] [--accurate]\n"
+        "              [--gpu-model] [--mixer-model] [--arm-caches] [--arm-watch] [--bus-errors] [--device-times] "
+        "[--media-times] [--psp-times] [--psp-exact] [--accurate]\n"
         "              [--retail-memory] [--interpreter <processors>] [--measure]\n"
         "\n"
         "run    starts the security processor where its boot ROM would hand over to\n"
@@ -102,7 +99,8 @@ void usage(std::FILE* to) {
         "--input presses buttons and touches the screen as a file says, one action a line:\n"
         "       <milliseconds> press|release|push <button>, touch|tap <x> <y>, lift, all three with\n"
         "       back or finger <n> behind for another finger, or\n"
-        "       stick left|right <x> <y>, cable in|out, network in|out, hdmi in|out, charger in|out, memory stick in|out,\n"
+        "       stick left|right <x> <y>, cable in|out, network in|out, hdmi in|out, charger in|out, memory stick "
+        "in|out,\n"
         "       headphones in|out, headset in|out (it has a microphone),\n"
         "       battery <percent>, tilt <pitch> <roll>, turn <yaw>, both in degrees and slowly with\n"
         "       in <milliseconds> behind, shake or still. The keys work when it is over.\n"
@@ -237,11 +235,56 @@ struct UsageError : std::runtime_error {
 using Options = std::map<std::string, std::string>;
 
 // Every option there is, and whether it takes a value.
-const std::map<std::string, bool> kOptions = {
-    {"console", true}, {"image", true},     {"pup", true},        {"overlay", true},   {"keys", true}, {"trace", true},
-    {"syscon", true}, {"picture", true}, {"sound", true}, {"microphone", true}, {"seconds", true}, {"keep-writes", false}, {"resume", true}, {"window", false}, {"input", true},
-    {"max-instructions", true}, {"until", true}, {"arm-slice", true}, {"arm-fresh", false}, {"measure", false}, {"mixer-model", false}, {"arm-caches", false}, {"arm-watch", false}, {"bus-errors", false}, {"device-times", false}, {"media-times", false}, {"psp-times", false}, {"psp-exact", false}, {"accurate", false}, {"retail-memory", false}, {"interpreter", true}, {"usb", true}, {"cp-time", true}, {"kit-port", true}, {"network", true}, {"network-lan", false}, {"network-imported", false}, {"network-record", true}, {"usb-hub", false}, {"network-adapter", true}, {"battery", true}, {"hdmi", true}, {"memory-stick", true}, {"sd-card", true}, {"sd-adapter", true}, {"sd-wiring", true}, {"sd-driver", false}, {"memory-card", true}, {"scene", true}, {"gpu-model", false}
-};
+const std::map<std::string, bool> kOptions = {{"console", true},
+                                              {"image", true},
+                                              {"pup", true},
+                                              {"overlay", true},
+                                              {"keys", true},
+                                              {"trace", true},
+                                              {"syscon", true},
+                                              {"picture", true},
+                                              {"sound", true},
+                                              {"microphone", true},
+                                              {"seconds", true},
+                                              {"keep-writes", false},
+                                              {"resume", true},
+                                              {"window", false},
+                                              {"input", true},
+                                              {"max-instructions", true},
+                                              {"until", true},
+                                              {"arm-slice", true},
+                                              {"arm-fresh", false},
+                                              {"measure", false},
+                                              {"mixer-model", false},
+                                              {"arm-caches", false},
+                                              {"arm-watch", false},
+                                              {"bus-errors", false},
+                                              {"device-times", false},
+                                              {"media-times", false},
+                                              {"psp-times", false},
+                                              {"psp-exact", false},
+                                              {"accurate", false},
+                                              {"retail-memory", false},
+                                              {"interpreter", true},
+                                              {"usb", true},
+                                              {"cp-time", true},
+                                              {"kit-port", true},
+                                              {"network", true},
+                                              {"network-lan", false},
+                                              {"network-imported", false},
+                                              {"network-record", true},
+                                              {"usb-hub", false},
+                                              {"network-adapter", true},
+                                              {"battery", true},
+                                              {"hdmi", true},
+                                              {"memory-stick", true},
+                                              {"sd-card", true},
+                                              {"sd-adapter", true},
+                                              {"sd-wiring", true},
+                                              {"sd-driver", false},
+                                              {"memory-card", true},
+                                              {"scene", true},
+                                              {"gpu-model", false}};
 
 const std::string& need(const Options& options, const char* name) {
     const auto it = options.find(name);
@@ -305,7 +348,8 @@ std::string key_dir(const Options& options) {
 std::uint64_t instruction_count(const std::string& option, const std::string& text, bool hex) {
     char* end = nullptr;
     errno = 0;
-    const unsigned long long n = std::strtoull(text.c_str(), &end, hex && text.size() > 1 && (text[1] | 0x20) == 'x' ? 16 : 10);
+    const unsigned long long n =
+        std::strtoull(text.c_str(), &end, hex && text.size() > 1 && (text[1] | 0x20) == 'x' ? 16 : 10);
     // strtoull takes a sign and leading spaces, and makes a huge number of -1.
     if (text.empty() || text[0] < '0' || text[0] > '9' || *end != 0 || n == 0 || errno != 0)
         throw UsageError(option + " takes a whole number, at least 1");
@@ -358,8 +402,10 @@ RunRequest request_from(const Options& options) {
             throw UsageError("--network-imported needs --network internet");
         request.internet = internet;
         if (internet || it->second == "test") {
-            request.network = [internet, lan](RunRequest::Say log, RunRequest::Say trace, RunRequest::Say) -> std::unique_ptr<NetLink> {
-                return std::make_unique<Router>(std::move(log), std::move(trace), internet ? make_outside(lan) : nullptr);
+            request.network = [internet, lan](RunRequest::Say log, RunRequest::Say trace,
+                                              RunRequest::Say) -> std::unique_ptr<NetLink> {
+                return std::make_unique<Router>(std::move(log), std::move(trace),
+                                                internet ? make_outside(lan) : nullptr);
             };
         } else {
             const std::filesystem::path file = it->second;
@@ -385,16 +431,20 @@ RunRequest request_from(const Options& options) {
         // On a console too: its driver asks this adapter for 16 KB at a time, and at full speed its
         // USB driver ends such a request only with every second frame (kernel_finds_realtek_hub).
         if (request.usb_hub && request.network_adapter == NetAdapter::Kind::Realtek)
-            throw UsageError("--usb-hub does not go with --network-adapter realtek: at full speed the console's own "
-                             "drivers get each frame from it only when the next one comes");
-    } else if (options.count("network-lan") || options.count("network-imported") || options.count("network-record") || options.count("network-adapter") || options.count("usb-hub")) {
-        throw UsageError("--network-lan, --network-imported, --network-record, --network-adapter and --usb-hub need --network");
+            throw UsageError(
+                "--usb-hub does not go with --network-adapter realtek: at full speed the console's own "
+                "drivers get each frame from it only when the next one comes");
+    } else if (options.count("network-lan") || options.count("network-imported") || options.count("network-record") ||
+               options.count("network-adapter") || options.count("usb-hub")) {
+        throw UsageError(
+            "--network-lan, --network-imported, --network-record, --network-adapter and --usb-hub need --network");
     }
     if (const auto it = options.find("input"); it != options.end()) {
         Controls start;
         start.network_adapter = Plugs(options.count("usb") != 0, options.count("network") != 0).network_at_first();
         start.hdmi_cable = options.count("hdmi") != 0;
-        start.memory_stick = options.count("memory-stick") + options.count("sd-card") + options.count("sd-adapter") != 0;
+        start.memory_stick =
+            options.count("memory-stick") + options.count("sd-card") + options.count("sd-adapter") != 0;
         const Bytes text = read_file(it->second);
         try {
             request.input = parse_input_script(std::string(text.begin(), text.end()), start);
@@ -404,7 +454,9 @@ RunRequest request_from(const Options& options) {
     }
     if (const auto it = options.find("usb"); it != options.end()) {
         if (it->second == "qcma") {
-            request.usb = [](Scheduler& scheduler, UsbLog log, std::int64_t) { return std::make_unique<QcmaBridge>(scheduler, std::move(log)); };
+            request.usb = [](Scheduler& scheduler, UsbLog log, std::int64_t) {
+                return std::make_unique<QcmaBridge>(scheduler, std::move(log));
+            };
         } else {
             const std::filesystem::path folder = it->second;
             std::error_code ec;
@@ -529,7 +581,10 @@ int run(const Options& options) {
             throw UsageError(std::string("--sd-wiring: ") + e.what());
         }
     }
-    if (const auto it = options.find(request.sd_card ? "sd-card" : request.sd_adapter ? "sd-adapter" : "memory-stick"); it != options.end()) {
+    if (const auto it = options.find(request.sd_card      ? "sd-card"
+                                     : request.sd_adapter ? "sd-adapter"
+                                                          : "memory-stick");
+        it != options.end()) {
         const bool keep = options.count("keep-writes") != 0;
         request.memory_stick = FileBlockDevice::open(it->second, keep);
         if (!keep)
@@ -563,7 +618,8 @@ int run(const Options& options) {
     if (syscon_firmware)
         request.motion_flash = console.motion_flash();
     if (request.machine.scene && request.motion_flash.empty())
-        throw UsageError("--scene needs --syscon firmware and a console with a motion sensor chip, which knows how it is held");
+        throw UsageError(
+            "--scene needs --syscon firmware and a console with a motion sensor chip, which knows how it is held");
     if (console.cp_firmware())
         request.machine.cp_firmware = *console.cp_firmware();
     if (options.count("keep-writes"))
@@ -591,7 +647,8 @@ int run(const Options& options) {
         storage = FileBlockDevice::open(options.at("image"), options.count("keep-writes") != 0);
     } else if (options.count("pup") && options.count("overlay") && !options.count("image")) {
         std::vector<std::string> warnings;
-        const PupImages pup = unpack_pup_to_memory(options.at("pup"), KeyStore::load_sceutils_dir(keys_at.string(), &warnings));
+        const PupImages pup =
+            unpack_pup_to_memory(options.at("pup"), KeyStore::load_sceutils_dir(keys_at.string(), &warnings));
         for (const auto& w : warnings)
             std::fprintf(stderr, "warning: %s\n", w.c_str());
         if (!pup.report.failures.empty()) {
@@ -635,7 +692,8 @@ int run(const Options& options) {
     const std::filesystem::path sleeps_in = options.at("resume");
     if (std::filesystem::exists(sleeps_in)) {
         try {
-            request.sleeping = std::make_shared<SleepingConsole>(read_sleeping_console(sleeps_in, sleeps_over(options, console)));
+            request.sleeping =
+                std::make_shared<SleepingConsole>(read_sleeping_console(sleeps_in, sleeps_over(options, console)));
             // From now on the storage changes, and the file no longer goes with it.
             std::filesystem::remove(sleeps_in);
         } catch (const FormatError& e) {
@@ -658,7 +716,8 @@ int run(const Options& options) {
 int program(int argc, char** argv) {
 #ifdef _MSC_VER
     // A failure ends with a message and an exit status, never a dialog box.
-    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);  // nor the system's own fault box
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX |
+                 SEM_NOOPENFILEERRORBOX);  // nor the system's own fault box
     _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
     _set_error_mode(_OUT_TO_STDERR);
     for (int kind : {_CRT_WARN, _CRT_ERROR, _CRT_ASSERT}) {

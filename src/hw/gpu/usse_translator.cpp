@@ -71,7 +71,10 @@ Shelf& shelf() {
 class UsseWriter {
 public:
     // No piece is longer than `most`, so that what it writes can be kept until its end.
-    UsseWriter(const UsseProgram& program, std::uint32_t most) : program_(program), size_(static_cast<std::uint32_t>(program.direct ? program.steps.size() : program.instructions.size())), most_(most) {}
+    UsseWriter(const UsseProgram& program, std::uint32_t most)
+        : program_(program),
+          size_(static_cast<std::uint32_t>(program.direct ? program.steps.size() : program.instructions.size())),
+          most_(most) {}
     std::unique_ptr<const UsseTranslation> write();
 
 private:
@@ -83,7 +86,8 @@ private:
     }
     template <class Member>
     static std::uint32_t place(const Member& member) {
-        return static_cast<std::uint32_t>(reinterpret_cast<const std::byte*>(&member) - reinterpret_cast<const std::byte*>(&measure()));
+        return static_cast<std::uint32_t>(reinterpret_cast<const std::byte*>(&member) -
+                                          reinterpret_cast<const std::byte*>(&measure()));
     }
     bool starts_pair(std::size_t n) const;
     bool has_code(std::size_t n) const;
@@ -97,9 +101,11 @@ private:
 bool UsseWriter::starts_pair(std::size_t n) const {
     const auto& i = program_.instructions;
     const auto& e = program_.eights;
-    return n + 1 < i.size() && i[n].with_next && !i[n + 1].with_next && (!n || !i[n - 1].with_next) && e[n].kernel && e[n + 1].kernel && e[n].apart && e[n + 1].apart &&
-           i[n].when == i[n + 1].when && i[n].unless == i[n + 1].unless &&
-           std::none_of(i.begin(), i.end(), [&](const UsseInstruction& other) { return other.operation == Operation::Branch && other.offset == n + 1; });
+    return n + 1 < i.size() && i[n].with_next && !i[n + 1].with_next && (!n || !i[n - 1].with_next) && e[n].kernel &&
+           e[n + 1].kernel && e[n].apart && e[n + 1].apart && i[n].when == i[n + 1].when &&
+           i[n].unless == i[n + 1].unless && std::none_of(i.begin(), i.end(), [&](const UsseInstruction& other) {
+               return other.operation == Operation::Branch && other.offset == n + 1;
+           });
 }
 bool UsseWriter::has_code(std::size_t n) const {
     if (program_.direct)
@@ -118,7 +124,8 @@ void UsseWriter::divide(UsseTranslation& out) const {
     do {
         std::uint32_t end = std::min(n + 1, size_);
         if (end && has_code(n))
-            while (end < size_ && has_code(end) && !starts.contains(end) && (end - n < most_ || (!program_.direct && starts_pair(end - 1))))
+            while (end < size_ && has_code(end) && !starts.contains(end) &&
+                   (end - n < most_ || (!program_.direct && starts_pair(end - 1))))
                 end++;
         out.pieces.push_back({n, end});
         n = end;
@@ -149,7 +156,9 @@ std::unique_ptr<EightCode> UsseWriter::note(const UsseTranslation::Piece& piece,
             const UsseInstruction& op = program_.instructions[n];
             Value active = all ? EightCode::kNone : code->load(place(machine.active_), true);
             if (op.when >= 0) {
-                const Value no = code->make(EightOp::Equal32, code->load(place(machine.predicate_[static_cast<unsigned>(op.when)]), true), code->same(0));
+                const Value no = code->make(EightOp::Equal32,
+                                            code->load(place(machine.predicate_[static_cast<unsigned>(op.when)]), true),
+                                            code->same(0));
                 const Value where = op.unless ? no : code->make(EightOp::Xor, no, code->same(~0u));
                 active = all ? where : code->make(EightOp::And, active, where);
             }
@@ -163,7 +172,9 @@ std::unique_ptr<EightCode> UsseWriter::note(const UsseTranslation::Piece& piece,
     }
     if (!program_.splits && piece.end == size_) {
         for (const std::uint32_t at : kept_in_vain) {
-            const bool asked = std::any_of(program_.results.begin(), program_.results.end(), [&](const UsseProgram::Result& r) { return !r.same && !r.untouched && r.at == at; });
+            const bool asked =
+                std::any_of(program_.results.begin(), program_.results.end(),
+                            [&](const UsseProgram::Result& r) { return !r.same && !r.untouched && r.at == at; });
             if (!asked)
                 code->forget(at);
             else if (whole && !code->is_put(at))

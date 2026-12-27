@@ -5,7 +5,8 @@
 
 namespace vitaemu {
 namespace {
-constexpr unsigned kMode = 0x04, kArgument = 0x08, kRunStatus = 0x0A, kRemaining = 0x0B, kBits = 0x0D, kRowLeft = 0x40, kEnable = 0x80;
+constexpr unsigned kMode = 0x04, kArgument = 0x08, kRunStatus = 0x0A, kRemaining = 0x0B, kBits = 0x0D, kRowLeft = 0x40,
+                   kEnable = 0x80;
 constexpr std::uint32_t kModeAvcEncode = 0xF'0100;
 constexpr std::uint32_t kFinish = 5, kLoad = 6, kRun = 16, kEndSlice = 18;
 constexpr std::uint32_t kOverflow = 16;

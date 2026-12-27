@@ -18,8 +18,8 @@ constexpr Addr kMemory = 0x40000000, kFrames = 0x40001000, kHead = 0x40002000, k
                kSecond = 0x400020C0, kTransfers = 0x40003000, kData = 0x40010000;
 constexpr std::uint32_t kEnd = 1, kQueueHead = 2;
 constexpr std::uint32_t kHigh = 0x2000, kDtc = 0x4000, kListHead = 0x8000, kMult = 0x40000000;
-constexpr std::uint32_t kPing = 1, kXact = 8, kHalted = 0x40, kActive = 0x80, kOut = 0, kIn = 0x100, kSetup = 0x200, kThree = 0xC00,
-                        kIoc = 0x8000, kToggle = 0x80000000;
+constexpr std::uint32_t kPing = 1, kXact = 8, kHalted = 0x40, kActive = 0x80, kOut = 0, kIn = 0x100, kSetup = 0x200,
+                        kThree = 0xC00, kIoc = 0x8000, kToggle = 0x80000000;
 
 constexpr std::uint32_t bytes(std::uint32_t n) { return n << 16; }
 constexpr std::uint32_t left(std::uint32_t token) { return token >> 16 & 0x7FFF; }
@@ -34,7 +34,10 @@ struct Toy : UsbLink {
     std::vector<Bytes> from_host;
 
     bool pulled_up() const override { return up; }
-    void begin_bus_reset() override { resets_begun++, address = 0; }
+    void begin_bus_reset() override {
+        resets_begun++;
+        address = 0;
+    }
     void end_bus_reset() override { resets_ended++; }
     bool wants_frames() const override { return frames; }
     void start_of_frame(unsigned number) override { numbers.push_back(number); }
@@ -54,7 +57,10 @@ struct Toy : UsbLink {
             reply = {18, 1, 0, 2, 0, 0, 0, 64, 0x24, 0x04, 0x00, 0x95, 0, 1, 0, 0, 0, 1};
         else if (packet[1] == 6 && value >> 8 == 2) {
             reply.assign(100, 0x5A);
-            reply[0] = 9, reply[1] = 2, reply[2] = 100, reply[3] = 0;
+            reply[0] = 9;
+            reply[1] = 2;
+            reply[2] = 100;
+            reply[3] = 0;
         } else if (packet[1] == 5)
             address = value;
         else if (packet[1] == 9)
@@ -323,7 +329,8 @@ void async() {
             g.run(kMs);
             const Addr took = with_alternate ? c : b, not_taken = with_alternate ? b : c;
             CHECK(!(g.get(took + 8) & kActive) && left(g.get(took + 8)) == 0 && g.get(not_taken + 8) & kActive);
-            CHECK(g.read(with_alternate ? kData + 0x2000 : kData + 0x1000, 512) == pattern(512, 3) && !g.diag.stopped());
+            CHECK(g.read(with_alternate ? kData + 0x2000 : kData + 0x1000, 512) == pattern(512, 3) &&
+                  !g.diag.stopped());
         }
         // A whole last packet is not short: no word without IOC.
         Rig g;
@@ -398,7 +405,8 @@ void async() {
         g.transfer(c, kActive | kOut | kThree | bytes(1024), kData);
         g.pipe(0, 2, 512, 0, a);
         g.run(kMicroframe);
-        CHECK(g.get(a + 8) & kToggle && !(g.get(b + 8) & kToggle) && !(g.get(c + 8) & kToggle));  // 1, 0, then 2 packets
+        CHECK(g.get(a + 8) & kToggle && !(g.get(b + 8) & kToggle) &&
+              !(g.get(c + 8) & kToggle));  // 1, 0, then 2 packets
         CHECK(g.get(kPipe + 24) >> 31 == 0);
         g.transfer(a, kActive | kOut | kThree | bytes(8) | kToggle, kData);
         g.pipe(0, 2, 512, kDtc, a);
@@ -419,7 +427,8 @@ void async() {
             g.pipe(0, 2, 512, 0, kTransfers);
             g.toy.stall = true;
             g.run(10 * kMs);
-            CHECK(g.get(kTransfers + 8) == (pid | kThree | bytes(8) | kHalted) && g.get(kPipe + 24) == g.get(kTransfers + 8));
+            CHECK(g.get(kTransfers + 8) == (pid | kThree | bytes(8) | kHalted) &&
+                  g.get(kPipe + 24) == g.get(kTransfers + 8));
             CHECK(g.status() == 2 && g.toy.log.size() == 1 && g.get(kTransfers + 0x48) & kActive);
             g.toy.stall = false;
             g.toy.to_host[2] = {pattern(8)};
@@ -545,8 +554,8 @@ struct Control {
     Rig& g;
     static constexpr Addr kSetupAt = kData, kStages = kTransfers + 0x800;
     Bytes operator()(std::uint8_t type, std::uint8_t request, std::uint16_t value, std::uint16_t length) {
-        const Bytes packet{type, request, static_cast<std::uint8_t>(value), static_cast<std::uint8_t>(value >> 8), 0, 0,
-                           static_cast<std::uint8_t>(length), static_cast<std::uint8_t>(length >> 8)};
+        const Bytes packet{type, request, static_cast<std::uint8_t>(value),  static_cast<std::uint8_t>(value >> 8),
+                           0,    0,       static_cast<std::uint8_t>(length), static_cast<std::uint8_t>(length >> 8)};
         CHECK(g.bus.write_block(kSetupAt, packet));
         const Addr setup = kStages, data = kStages + 0x40, status = kStages + 0x80, to = kData + 0x100;
         const bool in = type & 0x80;
@@ -652,7 +661,8 @@ void unknown() {
         const bool ok = g.diag.stopped() && g.diag.report().detail.find("usb host 2") == 0 &&
                         g.diag.report().detail.find(word) != std::string::npos;
         if (!ok)
-            throw TestFailure("no stop with '" + std::string(word) + "': " + (g.diag.stopped() ? g.diag.report().detail : "none"));
+            throw TestFailure("no stop with '" + std::string(word) +
+                              "': " + (g.diag.stopped() ? g.diag.report().detail : "none"));
         g.run(10 * kMs);
         return g.idle();
     };
@@ -661,11 +671,22 @@ void unknown() {
             g.set(kFrames + 4 * i, link);
     };
     constexpr Addr kItd = 0x40004000;
-    CHECK(stops("iTD", [&](Rig& g) { g.set(kItd, kEnd), g.set(kItd + 32, 0x80000000), frame(g, kItd); }));
-    CHECK(stops("siTD", [&](Rig& g) { g.set(kItd, kEnd), g.set(kItd + 12, 0x80), frame(g, kItd | 4); }));
+    CHECK(stops("iTD", [&](Rig& g) {
+        g.set(kItd, kEnd);
+        g.set(kItd + 32, 0x80000000);
+        frame(g, kItd);
+    }));
+    CHECK(stops("siTD", [&](Rig& g) {
+        g.set(kItd, kEnd);
+        g.set(kItd + 12, 0x80);
+        frame(g, kItd | 4);
+    }));
     CHECK(stops("FSTN", [&](Rig& g) { frame(g, kItd | 6); }));
     CHECK(stops("periodic", [&](Rig& g) { frame(g, kItd | 0x0A); }));
-    CHECK(stops("does not end", [&](Rig& g) { g.set(kItd, kItd), frame(g, kItd); }));
+    CHECK(stops("does not end", [&](Rig& g) {
+        g.set(kItd, kItd);
+        frame(g, kItd);
+    }));
     CHECK(stops("microframe", [&](Rig& g) {
         g.queue(kItd, 0, 1 << 8 | kHigh | 16 << 16, kTransfers);
         g.set(kItd, kEnd);
@@ -675,7 +696,10 @@ void unknown() {
     CHECK(stops("split", [](Rig& g) { g.set(kPipe + 8, kMult | 0x1C00); }));
     CHECK(stops("PID", [](Rig& g) { g.set(kTransfers + 8, kActive | 0x300 | bytes(8)); }));
     CHECK(stops("SETUP", [](Rig& g) { g.set(kTransfers + 8, kActive | kSetup | bytes(8)); }));
-    CHECK(stops("SETUP", [](Rig& g) { g.pipe(0, 0, 64, 0, kTransfers), g.set(kTransfers + 8, kActive | kSetup | bytes(7)); }));
+    CHECK(stops("SETUP", [](Rig& g) {
+        g.pipe(0, 0, 64, 0, kTransfers);
+        g.set(kTransfers + 8, kActive | kSetup | bytes(7));
+    }));
     CHECK(stops("ring", [](Rig& g) { g.set(kPipe, kHead); }));
     CHECK(stops("ring", [](Rig& g) { g.set(kPipe, kHead | kQueueHead | 8); }));
     CHECK(stops("ring", [](Rig& g) { g.set(kPipe, kEnd | kQueueHead); }));
@@ -683,7 +707,10 @@ void unknown() {
     CHECK(stops("no head", [](Rig& g) { g.set(kHead + 4, 0); }));
     CHECK(stops("memory", [](Rig& g) { g.w(0x28, 0x30000000); }));
     CHECK(stops("memory", [](Rig& g) { g.set(kPipe + 16, 0x30000000); }));
-    CHECK(stops("outside memory", [](Rig& g) { g.set(kTransfers + 12, 0x30000000), g.toy.to_host[1] = {pattern(8)}; }));
+    CHECK(stops("outside memory", [](Rig& g) {
+        g.set(kTransfers + 12, 0x30000000);
+        g.toy.to_host[1] = {pattern(8)};
+    }));
     CHECK(stops("next pointer", [](Rig& g) { g.set(kPipe + 16, kTransfers | 2); }));
     CHECK(stops("next pointer", [](Rig& g) { g.set(kTransfers, kTransfers | 4); }));
     CHECK(stops("next pointer", [](Rig& g) { g.set(kTransfers + 4, kTransfers | 0x10); }));
@@ -705,7 +732,10 @@ void unknown() {
     CHECK(stops("impossible bits", [](Rig& g) { g.set(kPipe + 4, g.get(kPipe + 4) | 0x08000000); }));
     CHECK(stops("impossible bits", [](Rig& g) { g.set(kPipe + 8, 0); }));
     CHECK(stops("room", [](Rig& g) { g.toy.to_host[1] = {pattern(513)}; }));
-    CHECK(stops("room", [](Rig& g) { g.set(kTransfers + 8, kActive | kIn | bytes(4)), g.toy.to_host[1] = {pattern(8)}; }));
+    CHECK(stops("room", [](Rig& g) {
+        g.set(kTransfers + 8, kActive | kIn | bytes(4));
+        g.toy.to_host[1] = {pattern(8)};
+    }));
     CHECK(stops("frame list", [](Rig& g) { g.w(0x10, g.r(0x10) | 0x0C); }));
     // What is allowed: idle isochronous descriptors, and the other sizes of the frame list.
     Rig g;

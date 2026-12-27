@@ -40,9 +40,12 @@ struct Places {
         Neighbours out;
         out.apart = true;
         for (std::size_t n = 0; n < share.size(); n++) {
-            std::uint32_t one = first[n], two = second[n], shares = (256 - share[n]) | static_cast<std::uint32_t>(share[n]) << 16;
-            if (one == two && one)
-                one--, shares = 256u << 16;
+            std::uint32_t one = first[n], two = second[n],
+                          shares = (256 - share[n]) | static_cast<std::uint32_t>(share[n]) << 16;
+            if (one == two && one) {
+                one--;
+                shares = 256u << 16;
+            }
             out.apart = out.apart && two == one + 1;
             out.first.push_back(static_cast<std::int32_t>(one));
             out.second.push_back(static_cast<std::int32_t>(two));
@@ -54,12 +57,16 @@ struct Places {
     // From `start` on in steps, both 16.16 of the source's pixels, of which `low` to `high` are there. Of a plane
     // with one sample for two pixels it lies on the first of them, or between both. All of it as measured on a
     // dev kit (docs/hardware/display.md): the first pixel on the first, and the place rounded to 256ths.
-    Places(std::size_t count, std::int64_t start, std::int64_t step, unsigned low, unsigned high, unsigned pixels, bool between, bool smooth) {
+    Places(std::size_t count, std::int64_t start, std::int64_t step, unsigned low, unsigned high, unsigned pixels,
+           bool between, bool smooth) {
         const unsigned halves = pixels == 2 ? 1 : 0;
-        const std::int64_t least = low >> halves, most = std::max<std::int64_t>(least, ((std::int64_t{high} + 1) >> halves) - 1);
+        const std::int64_t least = low >> halves,
+                           most = std::max<std::int64_t>(least, ((std::int64_t{high} + 1) >> halves) - 1);
         for (std::size_t n = 0; n < count; n++) {
             const std::int64_t at = start + static_cast<std::int64_t>(n) * step;
-            const std::int64_t place = smooth ? (at - (between ? 0x8000 : 0) + (std::int64_t{128} << halves)) >> (8 + halves) : (at >> (16 + halves)) * 256;
+            const std::int64_t place =
+                smooth ? (at - (between ? 0x8000 : 0) + (std::int64_t{128} << halves)) >> (8 + halves)
+                       : (at >> (16 + halves)) * 256;
             first.push_back(static_cast<std::uint32_t>(std::clamp(place >> 8, least, most)));
             second.push_back(static_cast<std::uint32_t>(std::clamp((place >> 8) + 1, least, most)));
             share.push_back(static_cast<std::int32_t>(place & 0xFF));
@@ -71,7 +78,8 @@ struct Places {
 // needed at a time, and as a rule the next row needs them again.
 class MixedRows {
 public:
-    MixedRows(const std::vector<std::uint16_t>& plane, std::size_t width, const Neighbours& across) : plane_(plane), width_(width), across_(across) {}
+    MixedRows(const std::vector<std::uint16_t>& plane, std::size_t width, const Neighbours& across)
+        : plane_(plane), width_(width), across_(across) {}
     const std::int32_t* at(std::uint32_t row) {
         Row& r = rows_[row & 1];
         if (r.mixed.empty() || r.number != row) {
@@ -109,11 +117,11 @@ bool IftuEngine::has(Addr o) {
     if (o >= 0x200) {
         o &= 0xFF;
         return o <= 0x08 || (o >= 0x20 && o <= 0x28) || (o >= 0x40 && o <= 0x4C) || o == 0x54 || o == 0x58 ||
-               (o >= 0x60 && o <= 0x6C) || (o >= 0x80 && o <= 0x88) || (o >= 0xA0 && o <= 0xA8) || o == 0xB4 || o == 0xB8 ||
-               (o >= 0xC0 && o <= 0xD4);
+               (o >= 0x60 && o <= 0x6C) || (o >= 0x80 && o <= 0x88) || (o >= 0xA0 && o <= 0xA8) || o == 0xB4 ||
+               o == 0xB8 || (o >= 0xC0 && o <= 0xD4);
     }
-    return o == kEnable || o == kPath || (o >= kBackground && o <= kField) || o == kOwnAlpha || (o >= kColours && o <= 0x168) ||
-           o == kFilter;
+    return o == kEnable || o == kPath || (o >= kBackground && o <= kField) || o == kOwnAlpha ||
+           (o >= kColours && o <= 0x168) || o == kFilter;
 }
 
 bool IftuEngine::knows(Addr o, std::uint32_t value) {
@@ -121,8 +129,14 @@ bool IftuEngine::knows(Addr o, std::uint32_t value) {
     case kPath: return value == 0x108 || value == 0;  // no driver has another
     case kEnable: return value <= 3;
     case kAlpha: return value <= 0xFF;
-    case kBackground: case kBackground + 4: case kBackground + 8: return value <= 0x3FF;
-    case kField: case kOwnAlpha: case kColours: case kFilter: case 0x24C: return value <= 1;
+    case kBackground:
+    case kBackground + 4:
+    case kBackground + 8: return value <= 0x3FF;
+    case kField:
+    case kOwnAlpha:
+    case kColours:
+    case kFilter:
+    case 0x24C: return value <= 1;
     default: return true;
     }
 }
@@ -167,7 +181,8 @@ Colours IftuEngine::colours() const { return at(kColours) & 1 ? Colours::OnFirst
 bool IftuEngine::matrix_in_doubt(unsigned bank) const {
     const PixelKind kind = kind_of(source(bank).format);
     Matrix k;
-    return kind != PixelKind::Unknown && kind == kind_of(target(bank).format) && (matrix(kind == PixelKind::Converted, k) || !k.nothing);
+    return kind != PixelKind::Unknown && kind == kind_of(target(bank).format) &&
+           (matrix(kind == PixelKind::Converted, k) || !k.nothing);
 }
 
 const char* IftuEngine::convert(Bus& bus, unsigned bank, Planes& out, const VipMemory& vip_memory) const {
@@ -220,28 +235,36 @@ const char* IftuEngine::convert(Bus& bus, unsigned bank, Planes& out, const VipM
         const std::int64_t end = (there << 16) - first;
         return static_cast<std::size_t>(end <= 0 ? 0 : std::min(room, (end + step - 1) / step));
     };
-    const std::size_t wide = count(to.width - to_x, first_x, step_x, across), high = count(to.height - to_y, first_y, step_y, down);
+    const std::size_t wide = count(to.width - to_x, first_x, step_x, across),
+                      high = count(to.height - to_y, first_y, step_y, down);
     // From YCbCr to YCbCr without a scale the colours stay as they are: measured from 4:2:0 to 4:2:0.
     const bool smooth = at(kFilter) & 1;
     const bool as_it_is = step_x == 0x10000 && step_y == 0x10000 && !first_x && !first_y && !two_kinds;
     const std::int64_t start_x = (std::int64_t{left} << 16) + first_x, start_y = (std::int64_t{top} << 16) + first_y;
     const auto columns = [&](unsigned pixels) {
-        return Places(wide, start_x, step_x, left, from.width - right - 1, pixels, pixels == 2 && colours() == Colours::Between, smooth && !(pixels == 2 && as_it_is));
+        return Places(wide, start_x, step_x, left, from.width - right - 1, pixels,
+                      pixels == 2 && colours() == Colours::Between, smooth && !(pixels == 2 && as_it_is));
     };
     const auto rows = [&](unsigned pixels) {
-        return Places(high, start_y, step_y, top, from.height - bottom - 1, pixels, pixels == 2, smooth && !(pixels == 2 && as_it_is));
+        return Places(high, start_y, step_y, top, from.height - bottom - 1, pixels, pixels == 2,
+                      smooth && !(pixels == 2 && as_it_is));
     };
     const Neighbours bright_x = columns(1).neighbours(), colour_x = columns(in.across).neighbours();
     const Places bright_y = rows(1), colour_y = rows(in.down);
 
-    out.width = to.width, out.height = to.height, out.across = out.down = 1;
+    out.width = to.width;
+    out.height = to.height;
+    out.across = out.down = 1;
     const std::size_t all = std::size_t{to.width} * to.height;
     for (unsigned i = 0; i < 3; i++)
         out.c[i].assign(all, static_cast<std::uint16_t>(background[i]));
     out.alpha.clear();
     if (!in.alpha.empty())
         out.alpha.assign(all, 255);
-    MixedRows planes[4] = {{in.c[0], in.width, bright_x}, {in.c[1], in.wide(1), colour_x}, {in.c[2], in.wide(2), colour_x}, {in.alpha, in.width, bright_x}};
+    MixedRows planes[4] = {{in.c[0], in.width, bright_x},
+                           {in.c[1], in.wide(1), colour_x},
+                           {in.c[2], in.wide(2), colour_x},
+                           {in.alpha, in.width, bright_x}};
     std::vector<std::int32_t> line[4];
     for (std::vector<std::int32_t>& one : line)
         one.resize(wide);
@@ -250,7 +273,8 @@ const char* IftuEngine::convert(Bus& bus, unsigned bank, Planes& out, const VipM
         const unsigned used = in.alpha.empty() ? 3 : 4;
         for (unsigned i = 0; i < used; i++) {
             const Places& places = i == 1 || i == 2 ? colour_y : bright_y;
-            const std::int32_t *const upper = planes[i].at(places.first[y]), *const lower = planes[i].at(places.second[y]);
+            const std::int32_t *const upper = planes[i].at(places.first[y]), *const lower =
+                                                                                 planes[i].at(places.second[y]);
             mix_down(upper, lower, places.share[y], line[i].data(), wide);
         }
         if (!k.nothing)
@@ -271,14 +295,16 @@ bool IftuEngine::as_it_is(unsigned bank) const {
         if (at(b + other))
             return false;
     Matrix k;
-    return kind_of(from.format) == kind_of(to.format) || (!matrix(kind_of(from.format) == PixelKind::Converted, k) && k.nothing);
+    return kind_of(from.format) == kind_of(to.format) ||
+           (!matrix(kind_of(from.format) == PixelKind::Converted, k) && k.nothing);
 }
 
 bool IftuEngine::plain(const Bus& bus, unsigned bank, Glance::Layer& out) const {
     const Surface from = source(bank);
     out.red_low = from.format == 0x10 || from.format == 0x2000;
-    if ((!out.red_low && from.format != 0x20 && from.format != 0x1000) || kind_of(target(bank).format) == PixelKind::Unknown || !as_it_is(bank) ||
-        !from.width || !from.height || from.width > 4096 || from.height > 4096)
+    if ((!out.red_low && from.format != 0x20 && from.format != 0x1000) ||
+        kind_of(target(bank).format) == PixelKind::Unknown || !as_it_is(bank) || !from.width || !from.height ||
+        from.width > 4096 || from.height > 4096)
         return false;
     out.step = std::size_t{from.width} * 4 + from.padding;
     out.pixels = bus.kept_ram(from.at[0], out.step * (from.height - 1) + std::size_t{from.width} * 4);
@@ -312,7 +338,8 @@ void Glance::draw(Picture& out) const {
     }
 }
 
-IftuHead::IftuHead(unsigned head, Bus& bus, Diagnostics& diag) : name_("iftu " + std::to_string(head)), bus_(bus), diag_(diag) {}
+IftuHead::IftuHead(unsigned head, Bus& bus, Diagnostics& diag)
+    : name_("iftu " + std::to_string(head)), bus_(bus), diag_(diag) {}
 
 void IftuHead::reset() {
     for (unsigned p = 0; p < 2; p++) {
@@ -332,7 +359,8 @@ std::vector<Stretch> IftuHead::take(const IftuHead& of) {
         if (p.engine.shows(p.bank)) {
             Surface from = p.engine.source(p.bank);
             if (from.format == kVipPicture)
-                from.at[1] = vip_memory && from.at[0] >> 29 < 2 ? vip_memory(static_cast<unsigned>(from.at[0] >> 29)) : 0;
+                from.at[1] =
+                    vip_memory && from.at[0] >> 29 < 2 ? vip_memory(static_cast<unsigned>(from.at[0] >> 29)) : 0;
             for (const Stretch& one : stretches(from))
                 all.push_back(one);
         }
@@ -358,7 +386,8 @@ void IftuHead::fetch(Lines lines) {
     if (!(control_[0] & 1))
         return;
     for (unsigned p = 0; p < 2; p++) {
-        if (planes_[p].engine.shows(control_[kSelect[p] / 4] & 1) && bool(control_[1] & kByFields[p]) != (lines != Lines::All))
+        if (planes_[p].engine.shows(control_[kSelect[p] / 4] & 1) &&
+            bool(control_[1] & kByFields[p]) != (lines != Lines::All))
             return stop(p, "fields on one side of the head, and whole pictures on the other");
         planes_[p].bank = control_[kSelect[p] / 4] & 1;
         planes_[p].status |= kFrame;
@@ -372,14 +401,16 @@ const char* IftuHead::refused(unsigned plane) const {
     const std::uint32_t to = p.engine.target(p.bank).format;
     if (to != 0x10 && to != 0x40 && to != 0x2000 && to != 0x8000)
         return "a target that no panel here is given";
-    return p.engine.matrix_in_doubt(p.bank) ? "two formats of one kind, with a matrix that may or may not be for them" : nullptr;
+    return p.engine.matrix_in_doubt(p.bank) ? "two formats of one kind, with a matrix that may or may not be for them"
+                                            : nullptr;
 }
 
 bool IftuHead::glance(Glance& out) const {
     const Plane &a = planes_[0], &b = planes_[1];
     const bool a_shows = a.engine.shows(a.bank), b_shows = b.engine.shows(b.bank), blend = control_[1] & 1;
     const std::uint32_t way = control_[kBlend / 4];
-    if (!(control_[0] & 1) || (a_shows && refused(0)) || (b_shows && refused(1)) || (b_shows && blend && way != kMixed && way != kMixedToo && way != kAdded))
+    if (!(control_[0] & 1) || (a_shows && refused(0)) || (b_shows && refused(1)) ||
+        (b_shows && blend && way != kMixed && way != kMixedToo && way != kAdded))
         return false;
     const Surface screen = a.engine.target(a.bank);
     out = {};
@@ -430,7 +461,8 @@ bool IftuHead::picture(Picture& out) {
         if (!plane(0, shown))
             return false;
     } else {
-        shown.width = screen.width, shown.height = screen.height;
+        shown.width = screen.width;
+        shown.height = screen.height;
         for (std::vector<std::uint16_t>& c : shown.c)
             c.assign(std::size_t{screen.width} * screen.height, 0);
     }
@@ -482,7 +514,8 @@ void IftuHead::write(Addr offset, unsigned size, std::uint32_t value) {
         else if (!IftuEngine::has(o))
             throw UnmappedOffset(name(), offset);
         // Only plane B is ever made transparent: the driver refuses to for the other.
-        else if (IftuEngine::knows(o, value) && !(o == kField && value) && !(offset == kOwnAlpha && value) && !(offset == kAlpha && value && value != 0xFF))
+        else if (IftuEngine::knows(o, value) && !(o == kField && value) && !(offset == kOwnAlpha && value) &&
+                 !(offset == kAlpha && value && value != 0xFF))
             p.engine.at(o) = value;
         else
             return unknown_value(diag_, name(), offset, value);
@@ -539,8 +572,10 @@ void IftuConverter::write(Addr offset, unsigned size, std::uint32_t value) {
         const Lines lines = value == kUpperField ? Lines::Upper : value == kLowerField ? Lines::Lower : Lines::All;
         // Without a scale nothing is written, and that is all: measured on a console.
         const bool nothing = !engine_.at(bank_at(0) + 0xC0) && !engine_.at(bank_at(0) + 0xC4);
-        const char* why = engine_.at(kField) || (lines == Lines::All && value != 1) ? "a mode for fields that is not known"
-                          : nothing || rearranged(lines) ? nullptr : engine_.convert(bus_, 0, pixels, vip_memory);
+        const char* why = engine_.at(kField) || (lines == Lines::All && value != 1)
+                              ? "a mode for fields that is not known"
+                          : nothing || rearranged(lines) ? nullptr
+                                                         : engine_.convert(bus_, 0, pixels, vip_memory);
         if (!why && !pixels.c[0].empty()) {
             pixels.alpha.assign(pixels.c[0].size(), static_cast<std::uint16_t>(engine_.at(kAlpha) & 0xFF));
             if (!store_surface(bus_, engine_.target(0), pixels, engine_.colours(), lines))
@@ -549,7 +584,8 @@ void IftuConverter::write(Addr offset, unsigned size, std::uint32_t value) {
         if (why) {
             const Surface s = engine_.source(0), t = engine_.target(0);
             char text[200];
-            std::snprintf(text, sizeof text, "iftu 2: format 0x%x, %u by %u at 0x%08x to format 0x%x, %u by %u at 0x%08x: %s",
+            std::snprintf(text, sizeof text,
+                          "iftu 2: format 0x%x, %u by %u at 0x%08x to format 0x%x, %u by %u at 0x%08x: %s",
                           static_cast<unsigned>(s.format), s.width, s.height, static_cast<unsigned>(s.at[0]),
                           static_cast<unsigned>(t.format), t.width, t.height, static_cast<unsigned>(t.at[0]), why);
             return diag_.stop("unknown picture", text);

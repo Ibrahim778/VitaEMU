@@ -15,14 +15,15 @@ constexpr std::uint32_t kRun = 1, kReset = 2, kListSize = 0xC, kPeriodic = 0x10,
                         kCommandBits = 0x00FF0B3D;
 constexpr std::uint32_t kAdvanced = 0x20, kHalted = 0x1000, kStatusEvents = 0x3F, kRollover = 8;
 constexpr std::uint32_t kPortChange = 0x04;
-constexpr std::uint32_t kConnected = 0x1, kConnectChange = 0x2, kEnabled = 0x4, kEnableChange = 0x8, kOverCurrentChange = 0x20,
-                        kResume = 0x40, kSuspend = 0x80, kPortReset = 0x100, kLineK = 0x400, kLineJ = 0x800, kPortPower = 0x1000,
-                        kPortCompanions = 0x2000, kPortBits = 0x3DFF;
+constexpr std::uint32_t kConnected = 0x1, kConnectChange = 0x2, kEnabled = 0x4, kEnableChange = 0x8,
+                        kOverCurrentChange = 0x20, kResume = 0x40, kSuspend = 0x80, kPortReset = 0x100, kLineK = 0x400,
+                        kLineJ = 0x800, kPortPower = 0x1000, kPortCompanions = 0x2000, kPortBits = 0x3DFF;
 // How long transfers to a device pulled out still fail, so that the driver hears of them.
 constexpr Picoseconds kGone = 100 * kFrame;
 // OHCI: HcControl, HcCommandStatus, HcInterruptStatus, HcRhPortStatus.
 constexpr std::uint32_t kStates = 0xC0, kOperational = 0x80, kControlFilled = 2, kBulkFilled = 4, kSlowLists = 0x3C;
-constexpr std::uint32_t kFrameBegins = 4, kNumberOverflow = 0x20, kHubChanged = 0x40, kMaster = 0x80000000, kInterrupts = 0xC000007F;
+constexpr std::uint32_t kFrameBegins = 4, kNumberOverflow = 0x20, kHubChanged = 0x40, kMaster = 0x80000000,
+                        kInterrupts = 0xC000007F;
 constexpr std::uint32_t kThere = 1, kOn = 2, kInReset = 0x10, kPowerOn = 0x100, kLow = 0x200, kConnectChanged = 0x10000,
                         kOnChanged = 0x20000, kResetChanged = 0x100000, kChanges = 0x1F0000;
 // The same register as commands: 1 disables, 2 enables, 4 suspends, 8 resumes, 0x10 resets, 0x200 switches off.
@@ -37,8 +38,15 @@ std::string hex(std::uint32_t value) {
 
 }  // namespace
 
-UsbHostPorts::UsbHostPorts(std::string name, Bus& memory, Diagnostics& diag, Scheduler& scheduler, std::function<Picoseconds()> now)
-    : name_(std::move(name)), memory_(memory), diag_(diag), scheduler_(scheduler), now_(std::move(now)), lists_(memory), slow_lists_(memory) {
+UsbHostPorts::UsbHostPorts(std::string name, Bus& memory, Diagnostics& diag, Scheduler& scheduler,
+                           std::function<Picoseconds()> now)
+    : name_(std::move(name)),
+      memory_(memory),
+      diag_(diag),
+      scheduler_(scheduler),
+      now_(std::move(now)),
+      lists_(memory),
+      slow_lists_(memory) {
     ehci_reset();
     ohci_reset();
 }
@@ -101,7 +109,8 @@ void UsbHostPorts::write(Addr offset, unsigned size, std::uint32_t value) {
 }
 
 void UsbHostPorts::lines() {
-    const bool ehci = ehci_.status & ehci_.interrupts, ohci = (ohci_.enabled & kMaster) && (ohci_.status & ohci_.enabled);
+    const bool ehci = ehci_.status & ehci_.interrupts,
+               ohci = (ohci_.enabled & kMaster) && (ohci_.status & ohci_.enabled);
     if (std::exchange(ehci_line_, ehci) != ehci && on_ehci_interrupt)
         on_ehci_interrupt(ehci);
     if (std::exchange(ohci_line_, ohci) != ohci && on_ohci_interrupt)
@@ -136,7 +145,8 @@ std::uint32_t UsbHostPorts::ehci_read(Addr offset) const {
     }
     case 0x18: return ehci_.interrupts;
     case 0x1C: {
-        const std::uint64_t passed = ehci_.command & kRun && now_() > ehci_.started ? (now_() - ehci_.started) / kMicroframe : 0;
+        const std::uint64_t passed =
+            ehci_.command & kRun && now_() > ehci_.started ? (now_() - ehci_.started) / kMicroframe : 0;
         return (ehci_.frame + passed) & 0x3FFF;
     }
     case 0x24: return ehci_.periodic;
@@ -247,7 +257,8 @@ void UsbHostPorts::update_port() {
 // ---- EHCI's lists
 
 bool UsbHostPorts::lists_run() const {
-    return ehci_.command & kRun && ehci_.command & (kPeriodic | kAsync) && (ehci_.port & kEnabled || time() < gone_until_);
+    return ehci_.command & kRun && ehci_.command & (kPeriodic | kAsync) &&
+           (ehci_.port & kEnabled || time() < gone_until_);
 }
 
 // The asking processor's time may be ahead of the scheduler's.
@@ -458,8 +469,8 @@ void UsbHostPorts::ohci_connect(bool there) {
 bool UsbHostPorts::frames_wanted() const {
     if ((ohci_.control & kStates) != kOperational)
         return false;
-    const bool work = ohci_.port & kThere || slow_lists_.control.filled || slow_lists_.bulk.filled || slow_lists_.done_head() ||
-                      time() < slow_gone_until_;
+    const bool work = ohci_.port & kThere || slow_lists_.control.filled || slow_lists_.bulk.filled ||
+                      slow_lists_.done_head() || time() < slow_gone_until_;
     return ohci_.enabled & (kFrameBegins | kNumberOverflow) || (ohci_.control & kSlowLists && work);
 }
 

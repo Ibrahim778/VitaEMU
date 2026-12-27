@@ -66,14 +66,16 @@ Bytes packet(std::uint8_t type, std::uint8_t offset, std::uint16_t size, std::ui
 
 // The package as its packets, so that a test can spoil one.
 std::vector<Bytes> made_packets(const Made& made, const KeyIv& key = made_key()) {
-    std::vector<Bytes> packets = {packet(0x01, 0x10, 0, made.version, made.hardware_info), packet(0x02, 0x10, 0, 0, made.firmware_type)};
+    std::vector<Bytes> packets = {packet(0x01, 0x10, 0, made.version, made.hardware_info),
+                                  packet(0x02, 0x10, 0, 0, made.firmware_type)};
     Bytes plain;
     for (const auto& [number, data] : made.blocks)
         plain.insert(plain.end(), data.begin(), data.end());
     const Bytes secret = plain.empty() ? Bytes{} : aes_cbc_encrypt(key.key, key.iv, plain);
     std::size_t at = 0;
     for (const auto& [number, data] : made.blocks) {
-        Bytes p = packet(0x10, 0x10, static_cast<std::uint16_t>(data.size()), number, static_cast<std::uint32_t>(data.size()));
+        Bytes p = packet(0x10, 0x10, static_cast<std::uint16_t>(data.size()), number,
+                         static_cast<std::uint32_t>(data.size()));
         p.insert(p.end(), secret.begin() + at, secret.begin() + at + data.size());
         at += data.size();
         packets.push_back(std::move(p));
@@ -265,8 +267,10 @@ void syscon_update_real() {
             CHECK(u.blocks.count(rd16(image, 2 * n) / 0x400u) == 1);
         CHECK(rd16(image, 0) >= 0xC000);
     }
-    CHECK(seen == (std::vector<Row>{{0x00102603, 0x01000306, 146}, {0x00415200, 0x0100060D, 145},
-                                    {0x00416000, 0x0100060D, 145}, {0x00601000, 0x0100060B, 144}}));
+    CHECK(seen == (std::vector<Row>{{0x00102603, 0x01000306, 146},
+                                    {0x00415200, 0x0100060D, 145},
+                                    {0x00416000, 0x0100060D, 145},
+                                    {0x00601000, 0x0100060B, 144}}));
 }
 
 }  // namespace

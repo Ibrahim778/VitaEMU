@@ -47,7 +47,7 @@ public:
     std::function<VipWindows()> windows;                          // asked for as the cores are let go
     std::function<void(unsigned core, bool level)> on_interrupt;  // to the ARM
     std::function<void()> on_work;                                // the cores have something to do
-    std::function<std::uint64_t()> clock;                         // the time as a turn begins, as instructions() counts, at kClockHz
+    std::function<std::uint64_t()> clock;  // the time as a turn begins, as instructions() counts, at kClockHz
 
     void hold(bool held);  // in reset
     bool held() const { return !running_; }

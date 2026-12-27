@@ -19,16 +19,24 @@ std::uint32_t expand(std::uint32_t pixel, std::uint32_t format) {
     std::uint32_t r, g, b;
     switch (format) {
     case 0:  // 5-6-5
-        r = wide(pixel & 31, 5), g = wide(pixel >> 5 & 63, 6), b = wide(pixel >> 11 & 31, 5);
+        r = wide(pixel & 31, 5);
+        g = wide(pixel >> 5 & 63, 6);
+        b = wide(pixel >> 11 & 31, 5);
         break;
     case 1:  // 5-5-5-1
-        r = wide(pixel & 31, 5), g = wide(pixel >> 5 & 31, 5), b = wide(pixel >> 10 & 31, 5);
+        r = wide(pixel & 31, 5);
+        g = wide(pixel >> 5 & 31, 5);
+        b = wide(pixel >> 10 & 31, 5);
         break;
     case 2:  // 4-4-4-4
-        r = wide(pixel & 15, 4), g = wide(pixel >> 4 & 15, 4), b = wide(pixel >> 8 & 15, 4);
+        r = wide(pixel & 15, 4);
+        g = wide(pixel >> 4 & 15, 4);
+        b = wide(pixel >> 8 & 15, 4);
         break;
     default:
-        r = pixel & 255, g = pixel >> 8 & 255, b = pixel >> 16 & 255;
+        r = pixel & 255;
+        g = pixel >> 8 & 255;
+        b = pixel >> 16 & 255;
         break;
     }
     return r | g << 8 | b << 16 | 0xFF000000u;  // the display has no use for an alpha
@@ -43,9 +51,9 @@ std::uint32_t expand(std::uint32_t pixel, std::uint32_t format) {
 // from 0x180 the scaler of later chips, which must stay off.
 
 namespace {
-constexpr std::array<Addr, 25> kLcdcWords = {0x00, 0x04, 0x08, 0x10, 0x14, 0x18, 0x1C, 0x20, 0x24, 0x28, 0x2C, 0x40,
-                                             0x44, 0x48, 0x4C, 0x70, 0x180, 0x184, 0x188, 0x18C, 0x190, 0x194, 0x198,
-                                             0x1A0, 0x1B0};
+constexpr std::array<Addr, 25> kLcdcWords = {0x00,  0x04,  0x08,  0x10,  0x14,  0x18,  0x1C, 0x20,  0x24,
+                                             0x28,  0x2C,  0x40,  0x44,  0x48,  0x4C,  0x70, 0x180, 0x184,
+                                             0x188, 0x18C, 0x190, 0x194, 0x198, 0x1A0, 0x1B0};
 constexpr Addr kCounterH = 0x30, kCounterV = 0x34, kBlank = 0x50, kScaler = 0x180, kLater = 0x200;
 
 bool lcdc_word(Addr offset) {
@@ -185,7 +193,8 @@ void PspLineTimer::write(Addr offset, unsigned size, std::uint32_t value) {
         only(value == 0xFFFFFFFF);
         limit_ = value;
         break;
-    case 0x10: case 0x14: only(value == 0); break;
+    case 0x10:
+    case 0x14: only(value == 0); break;
     case 0x24:
         only(value == 1 && control_ == kMode && source_() == kLines);
         running_ = true;
@@ -212,8 +221,8 @@ namespace {
 constexpr Addr kStop = 0x00, kAck = 0x04, kActive = 0x08, kStatus = 0x30, kBuffer = 0x4C, kStride = 0x50,
                kFormat = 0x94, kEnable = 0x98, kStopControl = 0xBC, kStart = 0xC0;
 constexpr std::uint32_t kGo = 1u << 24, kResetAll = 0x11100000;
-constexpr std::array<Addr, 15> kDmaWords = {0x24, 0x28, 0x34, 0x38, 0x3C, 0x40, 0x4C, 0x50, 0x78, 0x84, 0x94, 0x98,
-                                            kStopControl, kStart, kAck};
+constexpr std::array<Addr, 15> kDmaWords = {0x24, 0x28, 0x34, 0x38, 0x3C,         0x40,   0x4C, 0x50,
+                                            0x78, 0x84, 0x94, 0x98, kStopControl, kStart, kAck};
 }  // namespace
 
 std::uint32_t PspLcdDma::reg(Addr offset) const {

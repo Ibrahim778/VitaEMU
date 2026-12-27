@@ -51,9 +51,9 @@ std::unique_ptr<NetAdapter> make_net_adapter(NetAdapter::Kind kind, const NetAda
 
 // What both chips do alike.
 constexpr std::size_t kShortestFrame = 60, kLongestFrame = 1518;  // without check sequence; the longest with a VLAN tag
-std::uint32_t ethernet_crc(ByteSpan data);  // CRC-32, bits taken low first, without the final inversion
-bool to_everyone(ByteSpan frame);           // its destination is the broadcast address
+std::uint32_t ethernet_crc(ByteSpan data);       // CRC-32, bits taken low first, without the final inversion
+bool to_everyone(ByteSpan frame);                // its destination is the broadcast address
 unsigned multicast_index(ByteSpan destination);  // 0 to 63: the top six bits of the CRC as it goes on the wire
-Bytes usb_string(const char* text);         // a string descriptor
+Bytes usb_string(const char* text);              // a string descriptor
 
 }  // namespace vitaemu

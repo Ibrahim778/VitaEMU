@@ -21,12 +21,15 @@ constexpr char kPage[] =
     "</html>\n";
 
 std::string response(const std::string& status, const std::string& body, bool head, const std::string& more = {}) {
-    return "HTTP/1.1 " + status + "\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: " + std::to_string(body.size())
-           + "\r\n" + more + "Connection: close\r\n\r\n" + (head ? std::string() : body);
+    return "HTTP/1.1 " + status +
+           "\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: " + std::to_string(body.size()) + "\r\n" +
+           more + "Connection: close\r\n\r\n" + (head ? std::string() : body);
 }
 
 std::string error(const std::string& status, bool head, const std::string& more = {}) {
-    return response(status, "<!DOCTYPE html>\n<html><head><title>" + status + "</title></head><body><h1>" + status + "</h1></body></html>\n",
+    return response(status,
+                    "<!DOCTYPE html>\n<html><head><title>" + status + "</title></head><body><h1>" + status +
+                        "</h1></body></html>\n",
                     head, more);
 }
 

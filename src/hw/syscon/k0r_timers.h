@@ -24,7 +24,7 @@ private:
         unsigned number;
         std::uint32_t tcr, tmr, tdr, tps;
         std::uint16_t vector;
-        std::uint64_t event = 0;       // 0: not running
+        std::uint64_t event = 0;         // 0: not running
         Picoseconds due = 0, count = 0;  // when it is through, and how long a count is
     };
     void start(Channel& channel);

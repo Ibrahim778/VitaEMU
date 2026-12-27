@@ -2,10 +2,10 @@
 // What is implemented, and where each rule comes from: docs/hardware/mep.md.
 #pragma once
 
-#include <bit>
-#include <cstring>
 #include <algorithm>
+#include <bit>
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <span>
 #include <vector>
@@ -92,8 +92,8 @@ public:
     std::uint32_t read_ctrl(unsigned number) const;
     void write_ctrl(unsigned number, std::uint32_t value);
 
-    std::uint32_t control_bus_read(std::uint32_t reg);                 // ldcb
-    void control_bus_write(std::uint32_t reg, std::uint32_t value);   // stcb
+    std::uint32_t control_bus_read(std::uint32_t reg);               // ldcb
+    void control_bus_write(std::uint32_t reg, std::uint32_t value);  // stcb
 
     void set_clock_hz(std::uint64_t hz) { clock_hz_ = hz; }  // one cycle is one instruction
     std::uint64_t clock_hz() const { return clock_hz_; }
@@ -141,14 +141,19 @@ private:
     void store(std::uint32_t addr, unsigned size, std::uint32_t value);
     std::uint32_t load_slowly(Addr at, unsigned size);
     void store_slowly(Addr at, unsigned size, std::uint32_t value);
-    bool at_hand(const Bus::Window& window, Addr at, unsigned size) const { return window.has(at, size) && mappings_ == bus_.mappings(); }
+    bool at_hand(const Bus::Window& window, Addr at, unsigned size) const {
+        return window.has(at, size) && mappings_ == bus_.mappings();
+    }
     void look_at(Bus::Window& window, Addr at);
     std::uint8_t* memory(Addr at, unsigned size);  // at hand, or nullptr
     void fault(BusFault f);
     Addr lane(std::uint32_t addr, unsigned size) const { return swapped_lanes ? addr ^ (8 - size) : addr; }
     bool of_the_chip(std::uint32_t reg) const { return control_registers && (reg == 1 || reg == 3 || reg >= 0x800); }
     bool bundles() const { return ctrl[mepreg::psw] & meppsw::om; }
-    void branch(std::uint32_t target) { next_pc_ = target & (bundles() ? ~7u : ~1u); branched_ = true; }
+    void branch(std::uint32_t target) {
+        next_pc_ = target & (bundles() ? ~7u : ~1u);
+        branched_ = true;
+    }
     // A jump whose target carries in bit 0 whether the mode changes.
     void branch_or_change_mode(std::uint32_t target);
     void call_in_other_mode(std::uint32_t target);
@@ -157,7 +162,8 @@ private:
     struct Run;
     const Run* run_here();
     bool run_some(std::uint64_t most, std::uint32_t& at, std::uint64_t& before);
-    static std::uint32_t writable(unsigned number, std::uint32_t value, bool media_core);  // bits of a control register, for ldc and stc
+    static std::uint32_t writable(unsigned number, std::uint32_t value,
+                                  bool media_core);  // bits of a control register, for ldc and stc
     void tell_access();
     void note_progress() {  // to the diagnostics, 64 instructions at a time
         for (; instructions_ - noted_ >= 64; noted_ += 64)
@@ -165,7 +171,10 @@ private:
     }
     bool interrupted() const;  // take_pending_interrupt has something to take
     // At every access to memory or the control bus: where the core is, for whoever sees it.
-    void show_pc() { bus_.set_pc(pc_); diag_.set_pc(pc_); }
+    void show_pc() {
+        bus_.set_pc(pc_);
+        diag_.set_pc(pc_);
+    }
     void vector_instruction(std::uint32_t op, std::uint32_t ext);
 
     std::uint32_t vector_base() const;
@@ -183,7 +192,7 @@ private:
         std::uint16_t op = 0, ext = 0;
         std::uint8_t offset = 0, length = 0;  // from where the run begins
         MepTouches touches = MepTouches::Registers;
-        bool vector = false;                  // the vector unit has a part too
+        bool vector = false;  // the vector unit has a part too
     };
     struct VectorPart {
         Ivc2::Slot slot = Ivc2::Slot::P0Short;  // of `first`
@@ -198,17 +207,17 @@ private:
     struct Run {
         static constexpr unsigned kMost = 16, kGroups = 8;
         static constexpr std::uint32_t kNone = 3;
-        std::uint32_t at = kNone;         // bit 0: of bundles, which lie at multiples of 8
+        std::uint32_t at = kNone;  // bit 0: of bundles, which lie at multiples of 8
         std::uint8_t count = 0, groups = 0, length = 0;
-        std::uint64_t code[kGroups];      // from at & ~7 on
+        std::uint64_t code[kGroups];  // from at & ~7 on
         Step steps[kMost];
-        VectorPart parts[kGroups];        // of bundles
+        VectorPart parts[kGroups];  // of bundles
     };
     static constexpr unsigned kRunBits = 11;
-    std::vector<Run> runs_;               // none before the first
+    std::vector<Run> runs_;                   // none before the first
     const std::uint8_t* run_code_ = nullptr;  // of the run that is going on, in the host's memory
     std::size_t run_bytes_ = 0;
-    bool elsewhere_ = false;  // something else than plain memory was reached, or the code of this run changed
+    bool elsewhere_ = false;      // something else than plain memory was reached, or the code of this run changed
     Bus::Window code_, data_[2];  // where the last instruction came from, and what was last loaded or stored
     std::size_t mappings_ = 0;    // the bus's when that was asked
     MepControlBus cbus_;
@@ -234,9 +243,10 @@ private:
             std::uint32_t base = 0, size = 0;  // both multiples of 8
             std::uint8_t* bytes = nullptr;
         };
-        Window window[4];              // plain memory; the first is looked at first
-        unsigned oldest = 1;           // of the others
-        std::uint32_t last_access = 1;  // where the last access to plain memory was, which show_pc was not told; 1: it was
+        Window window[4];     // plain memory; the first is looked at first
+        unsigned oldest = 1;  // of the others
+        std::uint32_t last_access =
+            1;  // where the last access to plain memory was, which show_pc was not told; 1: it was
         std::uint8_t* link = nullptr;  // the jump that led out, for the next time
         std::uint64_t ends = 0;        // instructions_ when nothing is left
         std::uint64_t budget = 0;      // budget_ as translated code began

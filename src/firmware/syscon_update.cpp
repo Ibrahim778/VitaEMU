@@ -44,7 +44,8 @@ void need_layout(ByteSpan packet, std::uint8_t offset, std::size_t at) {
 ByteSpan expect(ByteSpan package, std::size_t at, std::uint8_t type) {
     const ByteSpan packet = part(package, at, kPacketHeader);
     if (rd8(packet, 0) != type)
-        bad("expected type " + hex(type, 2) + " at offset " + hex(static_cast<std::uint32_t>(at)) + ", found " + hex(rd8(packet, 0), 2));
+        bad("expected type " + hex(type, 2) + " at offset " + hex(static_cast<std::uint32_t>(at)) + ", found " +
+            hex(rd8(packet, 0), 2));
     need_layout(packet, kPacketHeader, at);
     return packet;
 }
@@ -81,7 +82,8 @@ SysconUpdate decrypt_syscon_update(ByteSpan package, const KeyIv& key) {
             const ByteSpan packet = part(package, at, kPacketHeader);
             const std::uint32_t number = rd32(packet, 4);
             const std::string block = "block " + hex(number);
-            if (rd8(packet, 1) != kPacketHeader || data_size(packet) != kSysconBlockSize || rd32(packet, 8) != kSysconBlockSize)
+            if (rd8(packet, 1) != kPacketHeader || data_size(packet) != kSysconBlockSize ||
+                rd32(packet, 8) != kSysconBlockSize)
                 bad(block + " is not laid out as a block of 0x400 bytes");
             if (number > kLastBlock)
                 bad(block + " lies outside any syscon's flash");
@@ -92,7 +94,8 @@ SysconUpdate decrypt_syscon_update(ByteSpan package, const KeyIv& key) {
             data.insert(data.end(), secret.begin(), secret.end());
             at += kPacketHeader + kSysconBlockSize;
         } else {
-            bad("a packet of type " + hex(type, 2) + " at offset " + hex(static_cast<std::uint32_t>(at)) + ", where only blocks and the checksum can be");
+            bad("a packet of type " + hex(type, 2) + " at offset " + hex(static_cast<std::uint32_t>(at)) +
+                ", where only blocks and the checksum can be");
         }
     }
     if (at != package.size())
@@ -102,7 +105,8 @@ SysconUpdate decrypt_syscon_update(ByteSpan package, const KeyIv& key) {
 
     data = aes_cbc_decrypt(key.key, key.iv, data);
     if (sha1(data) != checksum)
-        throw KeyError("syscon update for board " + hex(update.header.hardware_info) + ": the checksum does not match: the wrong key, or a damaged package");
+        throw KeyError("syscon update for board " + hex(update.header.hardware_info) +
+                       ": the checksum does not match: the wrong key, or a damaged package");
     for (std::size_t n = 0; n < order.size(); n++) {
         const auto first = data.begin() + static_cast<std::ptrdiff_t>(n * kSysconBlockSize);
         update.blocks.emplace(order[n], Bytes(first, first + kSysconBlockSize));
@@ -122,7 +126,8 @@ Bytes syscon_flash_image(const SysconUpdate& update) {
         if (!update.blocks.count(needed))
             bad("block " + hex(needed) + " is missing");
     if (rd32(flash, kInfo) != update.header.hardware_info)
-        bad("the firmware is for board " + hex(rd32(flash, kInfo)) + ", the package for " + hex(update.header.hardware_info));
+        bad("the firmware is for board " + hex(rd32(flash, kInfo)) + ", the package for " +
+            hex(update.header.hardware_info));
     if (rd32(flash, kInfo + 4) != update.header.version)
         bad("the firmware has version " + hex(rd32(flash, kInfo + 4)) + ", the package " + hex(update.header.version));
     const std::uint16_t reset = rd16(flash, 0);

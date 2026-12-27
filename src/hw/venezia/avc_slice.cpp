@@ -143,7 +143,8 @@ constexpr std::uint8_t kPatterns[2][48] = {
 // Which lists the halves of a B macroblock's types 4, 6, ... 20 use: bit 0 list 0, bit 1 list 1.
 constexpr std::uint8_t kHalves[9][2] = {{1, 1}, {2, 2}, {1, 2}, {2, 1}, {1, 3}, {2, 3}, {3, 1}, {3, 2}, {3, 3}};
 // Its quarters' types: the lists, and how many vectors.
-constexpr std::uint8_t kQuarters[13][2] = {{0, 0}, {1, 1}, {2, 1}, {3, 1}, {1, 2}, {1, 2}, {2, 2}, {2, 2}, {3, 2}, {3, 2}, {1, 4}, {2, 4}, {3, 4}};
+constexpr std::uint8_t kQuarters[13][2] = {{0, 0}, {1, 1}, {2, 1}, {3, 1}, {1, 2}, {1, 2}, {2, 2},
+                                           {2, 2}, {3, 2}, {3, 2}, {1, 4}, {2, 4}, {3, 4}};
 
 unsigned limited(std::uint32_t value, unsigned most) {
     if (value > most)

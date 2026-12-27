@@ -7,18 +7,26 @@
 #include "hw/board/controls.h"
 
 // One finger while the left button is down: on the front, or on the back if that was asked for as it
-// went down; the other way round after turn(). A second one is opposite, as far from the middle on the other side: to zoom.
+// went down; the other way round after turn(). A second one is opposite, as far from the middle on the other side: to
+// zoom.
 class MouseFingers {
 public:
-    void press(bool other_side) { on_ = true, back_ = other_side != on_the_back_; }
-    bool turn() { return on_the_back_ = !on_the_back_; }  // which side it is without asking for the other; true: the back
+    void press(bool other_side) {
+        on_ = true;
+        back_ = other_side != on_the_back_;
+    }
+    bool turn() {
+        return on_the_back_ = !on_the_back_;
+    }  // which side it is without asking for the other; true: the back
     // Where it is, 0-1919 and 0-1087
     void move(vitaemu::Controls& c, unsigned x, unsigned y, bool two) const {
         if (!on_)
             return;
         using vitaemu::Controls;
         const unsigned top = back_ ? Controls::kBackTop : 0, bottom = back_ ? Controls::kBackBottom : 1087;
-        const auto at = [](unsigned to_x, unsigned to_y) { return Controls::Finger{true, static_cast<std::uint16_t>(to_x), static_cast<std::uint16_t>(to_y)}; };
+        const auto at = [](unsigned to_x, unsigned to_y) {
+            return Controls::Finger{true, static_cast<std::uint16_t>(to_x), static_cast<std::uint16_t>(to_y)};
+        };
         Controls::Finger* const fingers = back_ ? c.back.data() : c.front.data();
         y = std::clamp(y, top, bottom);
         fingers[0] = at(x, y);

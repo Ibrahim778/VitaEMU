@@ -23,7 +23,9 @@ constexpr std::uint32_t kMain = 0x801000, kData = 0x810000, kFar = 0x40000;
 
 // Below 800000 no cache helps.
 constexpr unsigned kReach = 7;
-constexpr MepClock::Kind kKind = {.cache = 1024, .ways = 2, .miss = 20, .reach = [](std::uint32_t addr) { return addr >= 0x800000 ? MepClock::kCached : int{kReach}; }};
+constexpr MepClock::Kind kKind = {.cache = 1024, .ways = 2, .miss = 20, .reach = [](std::uint32_t addr) {
+                                      return addr >= 0x800000 ? MepClock::kCached : int{kReach};
+                                  }};
 
 struct Timed {
     Bus bus;
@@ -87,24 +89,66 @@ void mep_clock_lines() {
 
 // Results that come late, what holds everything up, and branches.
 void mep_clock_waits() {
-    CHECK(clocks_of([](Asm& a) { a.nop(); a.addi(r1, 1); a.add3(r2, r1, r1); }) == 3);
+    CHECK(clocks_of([](Asm& a) {
+              a.nop();
+              a.addi(r1, 1);
+              a.add3(r2, r1, r1);
+          }) == 3);
     // A load's result is there for the instruction after the next.
-    const auto load = [](auto then) { return clocks_of([&](Asm& a) { a.li(r1, kData); a.lw(r2, r1); then(a); }); };
+    const auto load = [](auto then) {
+        return clocks_of([&](Asm& a) {
+            a.li(r1, kData);
+            a.lw(r2, r1);
+            then(a);
+        });
+    };
     const std::uint64_t loaded = load([](Asm&) {});
     CHECK(loaded == 3);
     CHECK(load([](Asm& a) { a.addi(r2, 1); }) == loaded + 2);
     CHECK(load([](Asm& a) { a.addi(r3, 1); }) == loaded + 1);
-    CHECK(load([](Asm& a) { a.nop(); a.addi(r2, 1); }) == loaded + 2);
+    CHECK(load([](Asm& a) {
+              a.nop();
+              a.addi(r2, 1);
+          }) == loaded + 2);
     CHECK(load([](Asm& a) { a.movi8(r2, 1); }) == loaded + 1);  // writes it only
     // A product's, one clock later still; and who waited once does not wait again.
-    CHECK(clocks_of([](Asm& a) { a.mulr(r1, r2); a.addi(r1, 1); a.addi(r1, 1); }) == 5);
-    CHECK(clocks_of([](Asm& a) { a.mulr(r1, r2); a.nop(); a.addi(r1, 1); }) == 4);
-    CHECK(clocks_of([](Asm& a) { a.mulr(r1, r2); a.nop(); a.nop(); a.addi(r1, 1); }) == 4);
-    CHECK(clocks_of([](Asm& a) { a.mul(r1, r2); a.ldc(r3, c_lo); }) == 4);
-    CHECK(clocks_of([](Asm& a) { a.movi8(r2, 3); a.div(r1, r2); a.nop(); }) == 3 + 33);
+    CHECK(clocks_of([](Asm& a) {
+              a.mulr(r1, r2);
+              a.addi(r1, 1);
+              a.addi(r1, 1);
+          }) == 5);
+    CHECK(clocks_of([](Asm& a) {
+              a.mulr(r1, r2);
+              a.nop();
+              a.addi(r1, 1);
+          }) == 4);
+    CHECK(clocks_of([](Asm& a) {
+              a.mulr(r1, r2);
+              a.nop();
+              a.nop();
+              a.addi(r1, 1);
+          }) == 4);
+    CHECK(clocks_of([](Asm& a) {
+              a.mul(r1, r2);
+              a.ldc(r3, c_lo);
+          }) == 4);
+    CHECK(clocks_of([](Asm& a) {
+              a.movi8(r2, 3);
+              a.div(r1, r2);
+              a.nop();
+          }) == 3 + 33);
     // Only a branch that is taken.
-    CHECK(clocks_of([](Asm& a) { a.movi8(r1, 1); a.beqz(r1, "on"); a.label("on"); }) == 2);
-    CHECK(clocks_of([](Asm& a) { a.movi8(r1, 1); a.bnez(r1, "on"); a.nop(); a.label("on"); }) == 3);
+    CHECK(clocks_of([](Asm& a) {
+              a.movi8(r1, 1);
+              a.beqz(r1, "on");
+              a.label("on");
+          }) == 2);
+    CHECK(clocks_of([](Asm& a) {
+              a.movi8(r1, 1);
+              a.bnez(r1, "on");
+              a.nop();
+              a.label("on");
+          }) == 3);
 }
 
 // Lines that have to come, and memory without a cache.
@@ -112,10 +156,14 @@ void mep_clock_memory() {
     // A line comes once, for loads and stores.
     const auto body = [](std::initializer_list<std::uint32_t> loads, std::initializer_list<std::uint32_t> stores) {
         return program([&](Asm& a) {
-            for (std::uint32_t at : loads)
-                a.li(r1, at), a.lw(r2, r1);
-            for (std::uint32_t at : stores)
-                a.li(r1, at), a.sw(r2, r1);
+            for (std::uint32_t at : loads) {
+                a.li(r1, at);
+                a.lw(r2, r1);
+            }
+            for (std::uint32_t at : stores) {
+                a.li(r1, at);
+                a.sw(r2, r1);
+            }
         });
     };
     const auto takes = [&](std::initializer_list<std::uint32_t> loads, std::initializer_list<std::uint32_t> stores) {
@@ -180,7 +228,10 @@ void mep_clock_uses() {
     struct Core {
         Bus bus;
         Diagnostics diag;
-        MepClock clock{{.cache = 1024, .ways = 2, .reach = [](std::uint32_t addr) { reached.insert(addr & (kSize - 4)); return MepClock::kCached; }}};
+        MepClock clock{{.cache = 1024, .ways = 2, .reach = [](std::uint32_t addr) {
+                            reached.insert(addr & (kSize - 4));
+                            return MepClock::kCached;
+                        }}};
         MepCpu cpu{bus, diag};
         explicit Core(const std::shared_ptr<Ram>& ram) {
             bus.map_ram(0, ram, 0, kSize, "ram");
@@ -249,7 +300,8 @@ void mep_clock_uses() {
                 continue;
             if (after.r[changed] == other[changed] && before.r[changed] == r[changed])  // it only stayed as it was
                 after.r[changed] = r[changed];
-            const bool matters = after.r != before.r || after.pc != before.pc || after.lp != before.lp || after.memory != before.memory;
+            const bool matters =
+                after.r != before.r || after.pc != before.pc || after.lp != before.lp || after.memory != before.memory;
             if (matters && !(uses.reads & (changed < 16 ? 1u << changed : MepUses::kProduct)))
                 throw TestFailure(std::string(insn->name) + " reads register " + std::to_string(changed));
         }
@@ -272,14 +324,19 @@ void cmep_takes_time() {
             m.take_time();
         if (mhz)
             m.pervasive().on_cmep_clock(mhz);
-        CHECK(m.bus.write_block(kMain, program([&](Asm& a) { a.li(r1, at), a.lw(r2, r1), a.addi(r2, 1), a.sw(r2, r1); }).bytes()));
+        CHECK(m.bus.write_block(kMain, program([&](Asm& a) {
+                                           a.li(r1, at);
+                                           a.lw(r2, r1);
+                                           a.addi(r2, 1);
+                                           a.sw(r2, r1);
+                                       }).bytes()));
         m.cpu.set_pc(kMain);
         CHECK(m.cpu.run(10'000).reason == StopReason::Sleep);
         return m.cpu.instructions() - 1;
     };
     CHECK(clocks(kData, false) == 5 && clocks(cmepmap::dram, false) == 5);
     CHECK(clocks(kData, true) == 6 && clocks(cmepmap::sram + 0x10000, true) == 6);  // the load's result
-    CHECK(clocks(cmepmap::dram, true) == 6 + 2 * 20);  // 0.36 us at 56 MHz
+    CHECK(clocks(cmepmap::dram, true) == 6 + 2 * 20);                               // 0.36 us at 56 MHz
     CHECK(clocks(cmepmap::dram, true, 166) == 6 + 2 * 59);
 }
 }  // namespace

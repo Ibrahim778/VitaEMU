@@ -17,7 +17,8 @@ constexpr std::uint32_t kTty = 0x80030000, kSecureText = 0x900300C0;
 constexpr std::size_t kLongestLine = 4096;
 
 bool is_text(std::uint32_t protocol) {
-    return (protocol >= kTty && protocol < kTty + 8) || (protocol >= deci4p::kKernelText && protocol < deci4p::kKernelText + 4) || protocol == kSecureText;
+    return (protocol >= kTty && protocol < kTty + 8) ||
+           (protocol >= deci4p::kKernelText && protocol < deci4p::kKernelText + 4) || protocol == kSecureText;
 }
 }  // namespace
 

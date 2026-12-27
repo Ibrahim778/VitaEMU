@@ -2,10 +2,6 @@
 // Tests that need Sony firmware read VITAEMU_FW_365 / VITAEMU_FW_400 and skip when unset.
 #ifdef _MSC_VER
 #ifdef _MSC_VER
-#define WIN32_LEAN_AND_MEAN
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
 #include <windows.h>
 #endif
 #include <crtdbg.h>
@@ -104,20 +100,29 @@ void inflate_roundtrip() {
 
 void keys_parse() {
     const std::string text = std::string("from scetypes import *\n") +
-        "ENC_KEY = binascii.a2b_hex('00000000000000000000000000000000')\n"
-        "ENC_IV =  binascii.a2b_hex('00000000000000000000000000000000')\n"
-        "SCE_KEYS = KeyStore()\n"
-        "SCE_KEYS.register(\n    KeyType.METADATA,\n    SceType.SPKG, \n    0, \n    '" + kFakeKey32 + "', \n    '" +
-        kFakeIv + "', \n    0x10000000000, \n    0x20000000000, \n    SelfType.NONE\n)\n"
-        "SCE_KEYS.register(KeyType.METADATA, SceType.SRVK, 2, '" + kOtherKey32 + "', '" + kFakeIv + "')\n"
-        "SCE_KEYS.register(KeyType.METADATA, SceType.FUTURE, 0, 'zz', 'zz')\n"
-        // an upper limit wider than 64 bits means "no limit"
-        "SCE_KEYS.register(KeyType.NPDRM, SceType.SELF, 1, '" + kFakeIv + "', '" + kFakeIv +
-        "', 0x00000000000, 0xFFFFFFFFFFFFFFFFFFFFFFFF, SelfType.APP)\n"
-        // the PSP crypto engine's keys go by their whole name; the first of a name wins
-        "KIRK1_KEY = binascii.a2b_hex('" + kFakeIv + "')\n"
-        "KIRK7_KEY_43 = binascii.a2b_hex( \"" + kFakeKey32 + "\" )\n"
-        "KIRK7_KEY_43 = binascii.a2b_hex('" + kFakeIv + "')\n";
+                             "ENC_KEY = binascii.a2b_hex('00000000000000000000000000000000')\n"
+                             "ENC_IV =  binascii.a2b_hex('00000000000000000000000000000000')\n"
+                             "SCE_KEYS = KeyStore()\n"
+                             "SCE_KEYS.register(\n    KeyType.METADATA,\n    SceType.SPKG, \n    0, \n    '" +
+                             kFakeKey32 + "', \n    '" + kFakeIv +
+                             "', \n    0x10000000000, \n    0x20000000000, \n    SelfType.NONE\n)\n"
+                             "SCE_KEYS.register(KeyType.METADATA, SceType.SRVK, 2, '" +
+                             kOtherKey32 + "', '" + kFakeIv +
+                             "')\n"
+                             "SCE_KEYS.register(KeyType.METADATA, SceType.FUTURE, 0, 'zz', 'zz')\n"
+                             // an upper limit wider than 64 bits means "no limit"
+                             "SCE_KEYS.register(KeyType.NPDRM, SceType.SELF, 1, '" +
+                             kFakeIv + "', '" + kFakeIv +
+                             "', 0x00000000000, 0xFFFFFFFFFFFFFFFFFFFFFFFF, SelfType.APP)\n"
+                             // the PSP crypto engine's keys go by their whole name; the first of a name wins
+                             "KIRK1_KEY = binascii.a2b_hex('" +
+                             kFakeIv +
+                             "')\n"
+                             "KIRK7_KEY_43 = binascii.a2b_hex( \"" +
+                             kFakeKey32 +
+                             "\" )\n"
+                             "KIRK7_KEY_43 = binascii.a2b_hex('" +
+                             kFakeIv + "')\n";
     KeyStore keys;
     std::vector<std::string> warnings;
     keys.load_sceutils_text(text, &warnings);
@@ -148,7 +153,8 @@ void keys_parse() {
     const auto found = keys.candidates(KeyType::Metadata, SceType::Srvk, 5, 2, SelfType::None);
     CHECK(found[0].key == hex(kOtherKey32) && found[0].iv == hex(kFakeIv));
 
-    CHECK(throws<std::runtime_error>([] { KeyStore::load_sceutils_dir(fs::temp_directory_path() / "vitaemu-no-such-dir"); }));
+    CHECK(throws<std::runtime_error>(
+        [] { KeyStore::load_sceutils_dir(fs::temp_directory_path() / "vitaemu-no-such-dir"); }));
 }
 
 // ---------------------------------------------------------------- PUP
@@ -202,7 +208,7 @@ void pup_names() {
 void pup_truncated() {
     Bytes pup = build_pup({{0x100, Bytes(64, 1)}});
     CHECK(throws<FormatError>([&] { parse_pup(ByteSpan(pup).first(pup.size() - 1)); }));  // entry past the end
-    CHECK(throws<FormatError>([&] { parse_pup(ByteSpan(pup).first(0x40)); }));           // header cut short
+    CHECK(throws<FormatError>([&] { parse_pup(ByteSpan(pup).first(0x40)); }));            // header cut short
     Bytes huge_count = pup;
     wr32(huge_count, 0x18, 0xFFFFFFFF);
     CHECK(throws<FormatError>([&] { parse_pup(huge_count); }));
@@ -217,10 +223,10 @@ void pup_truncated() {
 // ---------------------------------------------------------------- SCE
 
 struct SpkgShape {
-    int payload_section = 0;      // sections before it are unencrypted and produce no segment
-    std::uint8_t kind = 1;        // package type: os0
+    int payload_section = 0;  // sections before it are unencrypted and produce no segment
+    std::uint8_t kind = 1;    // package type: os0
     std::uint64_t part_index = 3, total_parts = 5;
-    bool nothing = false;         // the section has no bytes at all, and is still marked compressed
+    bool nothing = false;  // the section has no bytes at all, and is still marked compressed
 };
 
 // A system package whose payload is one compressed AES-CTR section, encrypted with made-up keys.
@@ -458,7 +464,8 @@ int compare_tree(const fs::path& ours, const fs::path& reference, int& bad) {
 }
 
 // Counts reference files, chosen by `wanted`, that have no counterpart under `ours`.
-int count_missing(const fs::path& ours, const fs::path& reference, const std::function<bool(const std::string&)>& wanted) {
+int count_missing(const fs::path& ours, const fs::path& reference,
+                  const std::function<bool(const std::string&)>& wanted) {
     int missing = 0;
     for (const auto& item : fs::directory_iterator(reference)) {
         if (!item.is_regular_file())
@@ -630,12 +637,12 @@ void unpack_join() {
     };
     const Bytes pup = build_pup({
         {0x300, pkg(filled(100, 0xEE), 0x0D, 1, 1, hex(kOtherKey32))},  // bbmc: no key for it
-        {0x301, pkg(filled(3000, 0xB2), 0x0A, 2, 2, key)},               // vs0 part 2, stored first
-        {0x302, pkg(filled(2000, 0xB1), 0x0A, 1, 2, key)},               // vs0 part 1
-        {0x303, pkg(filled(500, 0xA0), 0x01, 1, 1, key)},                // os0, single package
-        {0x304, pkg(filled(400, 0xC0), 0x16, 1, 2, key)},                // vs0_tarpatch: never joined
-        {0x305, pkg(Bytes{}, 0x17, 1, 1, key)},                          // sa0 with an empty payload
-        {0x306, pkg(slb2, 0x09, 1, 1, key)},                             // boot_slb2, after all the above
+        {0x301, pkg(filled(3000, 0xB2), 0x0A, 2, 2, key)},              // vs0 part 2, stored first
+        {0x302, pkg(filled(2000, 0xB1), 0x0A, 1, 2, key)},              // vs0 part 1
+        {0x303, pkg(filled(500, 0xA0), 0x01, 1, 1, key)},               // os0, single package
+        {0x304, pkg(filled(400, 0xC0), 0x16, 1, 2, key)},               // vs0_tarpatch: never joined
+        {0x305, pkg(Bytes{}, 0x17, 1, 1, key)},                         // sa0 with an empty payload
+        {0x306, pkg(slb2, 0x09, 1, 1, key)},                            // boot_slb2, after all the above
     });
     write_file(dir / "test.pup", pup);
 
@@ -712,9 +719,12 @@ struct OwnTemp {
         // What a run that was killed left behind, after a day
         std::error_code ignored;
         // (others make and delete files there meanwhile, with any name: nothing here may throw)
-        for (fs::directory_iterator old(fs::temp_directory_path(), ignored), end; !ignored && old != end; old.increment(ignored)) {
+        for (fs::directory_iterator old(fs::temp_directory_path(), ignored), end; !ignored && old != end;
+             old.increment(ignored)) {
             std::error_code gone;
-            if (old->path().filename().u8string().starts_with(u8"vitaemu_tests_") && fs::last_write_time(old->path(), gone) < fs::file_time_type::clock::now() - std::chrono::hours(24) && !gone)
+            if (old->path().filename().u8string().starts_with(u8"vitaemu_tests_") &&
+                fs::last_write_time(old->path(), gone) < fs::file_time_type::clock::now() - std::chrono::hours(24) &&
+                !gone)
                 fs::remove_all(old->path(), gone);
         }
 #ifdef _WIN32
@@ -737,7 +747,8 @@ struct OwnTemp {
 int main(int argc, char** argv) {
 #ifdef _MSC_VER
     // A failing run must end with an exit status, never a dialog box waiting for a click.
-    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);  // nor the system's own fault box
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX |
+                 SEM_NOOPENFILEERRORBOX);  // nor the system's own fault box
     _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
     _set_error_mode(_OUT_TO_STDERR);
     for ([[maybe_unused]] int kind : {_CRT_WARN, _CRT_ERROR, _CRT_ASSERT}) {

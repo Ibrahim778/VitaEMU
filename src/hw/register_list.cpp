@@ -17,7 +17,8 @@ RegisterList::Kind RegisterList::kind(Addr offset, unsigned size) const {
 std::uint32_t RegisterList::read(Addr offset, unsigned size) {
     switch (kind(offset, size)) {
     case Kind::WriteOnly: throw UnmappedOffset(name_, offset);
-    case Kind::ReadZero: case Kind::Starts: return 0;
+    case Kind::ReadZero:
+    case Kind::Starts: return 0;
     case Kind::Refresh: return peek(offset) & 0x10 ? 0x30 : 0;
     default: return peek(offset);
     }

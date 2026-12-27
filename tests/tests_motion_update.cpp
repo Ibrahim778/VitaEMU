@@ -133,7 +133,8 @@ void motion_console_folder() {
     // Block 0 as it was made at first, with the accelerometer in whole counts, is made anew; one
     // that is not ours stays.
     SensorScale whole;
-    whole.accel_zero /= 16, whole.accel_per_g /= 16;
+    whole.accel_zero /= 16;
+    whole.accel_per_g /= 16;
     for (const bool ours : {true, false}) {
         put(loaded.motion_flash(), 0xFC00, neutral_inertial_block(whole, 7));
         loaded.motion_flash()[0xFC04] = ours ? 0 : 1;
@@ -149,12 +150,13 @@ void motion_console_folder() {
 }
 
 void motion_script() {
-    const auto steps = parse_input_script("10 tilt 45 -30\n"
-                                          "20 turn -180\n"
-                                          "30 shake\n"
-                                          "40 still\n"
-                                          "50 tilt -90 180\n"
-                                          "60 turn 7\n");
+    const auto steps = parse_input_script(
+        "10 tilt 45 -30\n"
+        "20 turn -180\n"
+        "30 shake\n"
+        "40 still\n"
+        "50 tilt -90 180\n"
+        "60 turn 7\n");
     CHECK(steps.size() == 6);
     CHECK(steps[0].controls.motion == (Controls::Motion{450, -300, 0, false}));
     CHECK(steps[1].controls.motion == (Controls::Motion{450, -300, -1800, false}));
@@ -164,13 +166,18 @@ void motion_script() {
     // Slowly: a step every 10 ms, the last at the end; over the half turn it takes the short way.
     const auto slow = parse_input_script("0 turn 170\n1000 turn -170 in 200\n2000 tilt 30 -9 in 25\n");
     CHECK(slow.size() == 23 && slow[1].at == 1'010'000'000'000 && slow[20].at == 1'200'000'000'000);
-    CHECK(slow[1].controls.motion.yaw == 1710 && slow[9].controls.motion.yaw == 1790 && slow[10].controls.motion.yaw == -1800 && slow[20].controls.motion.yaw == -1700);
-    CHECK(slow[21].controls.motion == (Controls::Motion{150, -45, -1700, false}) && slow[22].controls.motion == (Controls::Motion{300, -90, -1700, false}));
+    CHECK(slow[1].controls.motion.yaw == 1710 && slow[9].controls.motion.yaw == 1790 &&
+          slow[10].controls.motion.yaw == -1800 && slow[20].controls.motion.yaw == -1700);
+    CHECK(slow[21].controls.motion == (Controls::Motion{150, -45, -1700, false}) &&
+          slow[22].controls.motion == (Controls::Motion{300, -90, -1700, false}));
     CHECK(slow[22].at == 2'025'000'000'000);
     const auto uneven = parse_input_script("0 turn 1 in 70\n");
     CHECK(uneven.size() == 7 && uneven[0].controls.motion.yaw == 1 && uneven[6].controls.motion.yaw == 10);
-    for (const char* bad : {"10 turn 5 in", "10 turn 5 in 9", "10 turn 5 in 600001", "10 turn 5 on 100", "10 tilt 5 5 in 100 1", "10 tilt", "10 tilt 1", "10 tilt 91 0", "10 tilt -91 0", "10 tilt 0 181", "10 tilt 0 -181", "10 turn 181",
-                            "10 turn -181", "10 turn", "10 turn -", "10 turn 1.5", "10 turn +1", "10 turn --1", "10 turn 1 2", "10 shake 1"}) {
+    for (const char* bad :
+         {"10 turn 5 in",   "10 turn 5 in 9", "10 turn 5 in 600001", "10 turn 5 on 100", "10 tilt 5 5 in 100 1",
+          "10 tilt",        "10 tilt 1",      "10 tilt 91 0",        "10 tilt -91 0",    "10 tilt 0 181",
+          "10 tilt 0 -181", "10 turn 181",    "10 turn -181",        "10 turn",          "10 turn -",
+          "10 turn 1.5",    "10 turn +1",     "10 turn --1",         "10 turn 1 2",      "10 shake 1"}) {
         std::string said;
         try {
             (void)parse_input_script(std::string("1 lift\n") + bad);
@@ -233,7 +240,8 @@ void motion_update_real() {
         const std::optional<Bytes> package = find_motion_package(file, keys, type);
         CHECK(package && pup.motion_updates.at(type) == *package);
         const MotionProgram program = parse_motion_program(*package);  // the sum is right
-        std::printf("  type %u version 0x%04x address 0x%08x, %zu bytes\n", type, program.version, program.address, program.code.size());
+        std::printf("  type %u version 0x%04x address 0x%08x, %zu bytes\n", type, program.version, program.address,
+                    program.code.size());
         CHECK(program.version == version && program.address == 0x08003000 && program.code.size() == 50176);
     }
     CHECK(!find_motion_package(file, keys, 8));

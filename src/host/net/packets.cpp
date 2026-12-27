@@ -82,7 +82,9 @@ void add_name(Bytes& out, const std::string& name) {
 }  // namespace
 
 std::uint16_t be16(ByteSpan data, std::size_t at) { return static_cast<std::uint16_t>(data[at] << 8 | data[at + 1]); }
-std::uint32_t be32(ByteSpan data, std::size_t at) { return static_cast<std::uint32_t>(be16(data, at)) << 16 | be16(data, at + 2); }
+std::uint32_t be32(ByteSpan data, std::size_t at) {
+    return static_cast<std::uint32_t>(be16(data, at)) << 16 | be16(data, at + 2);
+}
 
 void add16(Bytes& out, std::uint16_t v) {
     out.push_back(static_cast<std::uint8_t>(v >> 8));
@@ -266,8 +268,14 @@ bool read_tcp(ByteSpan data, std::uint32_t from, std::uint32_t to, Tcp& out) {
     const std::size_t header = (data[12] >> 4) * 4u;
     if (header < 20 || header > data.size() || checksum(data, pseudo_header(from, to, kTcp, data.size())) != 0)
         return false;
-    out = {be16(data, 0), be16(data, 2), be32(data, 4), be32(data, 8), static_cast<std::uint8_t>(data[13] & 0x3F),
-           be16(data, 14), 0, data.subspan(header)};
+    out = {be16(data, 0),
+           be16(data, 2),
+           be32(data, 4),
+           be32(data, 8),
+           static_cast<std::uint8_t>(data[13] & 0x3F),
+           be16(data, 14),
+           0,
+           data.subspan(header)};
     for (std::size_t at = 20; at < header && data[at] != 0;) {
         if (data[at] == 1) {  // filler
             at++;
@@ -311,9 +319,12 @@ const Bytes* Dhcp::option(std::uint8_t code) const {
 }
 
 bool read_dhcp(ByteSpan data, Dhcp& out) {
-    if (data.size() < kDhcpFixed || (data[0] != 1 && data[0] != 2) || data[1] != 1 || data[2] != 6 || be32(data, 236) != kDhcpCookie)
+    if (data.size() < kDhcpFixed || (data[0] != 1 && data[0] != 2) || data[1] != 1 || data[2] != 6 ||
+        be32(data, 236) != kDhcpCookie)
         return false;
-    out = {data[0], be32(data, 4), be16(data, 10), be32(data, 12), be32(data, 16), be32(data, 20), be32(data, 24), mac_at(data, 28), {}};
+    out = {data[0],        be32(data, 4),    be16(data, 10),
+           be32(data, 12), be32(data, 16),   be32(data, 20),
+           be32(data, 24), mac_at(data, 28), {}};
     // The options must end with their end mark, each inside the packet.
     for (std::size_t at = kDhcpFixed; at < data.size();) {
         const std::uint8_t code = data[at++];

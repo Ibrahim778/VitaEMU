@@ -1,0 +1,42 @@
+# What counts as idiomatic here, checked by clang-tidy 19 or later:
+#   clang-tidy -p <a build directory with compile_commands.json> <file>
+Checks: >
+  -*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-implicit-widening-of-multiplication-result,
+  clang-diagnostic-comma,
+  cppcoreguidelines-avoid-goto,
+  cppcoreguidelines-missing-std-forward,
+  cppcoreguidelines-prefer-member-initializer,
+  cppcoreguidelines-pro-type-cstyle-cast,
+  cppcoreguidelines-pro-type-member-init,
+  cppcoreguidelines-slicing,
+  cppcoreguidelines-special-member-functions,
+  cppcoreguidelines-virtual-class-destructor,
+  google-build-using-namespace,
+  misc-*,
+  -misc-const-correctness,
+  -misc-include-cleaner,
+  -misc-non-private-member-variables-in-classes,
+  -misc-no-recursion,
+  modernize-*,
+  -modernize-avoid-c-arrays,
+  -modernize-use-designated-initializers,
+  -modernize-use-nodiscard,
+  -modernize-use-trailing-return-type,
+  performance-*,
+  -performance-enum-size,
+  readability-*,
+  -readability-function-cognitive-complexity,
+  -readability-identifier-length,
+  -readability-implicit-bool-conversion,
+  -readability-magic-numbers,
+  -readability-math-missing-parentheses,
+  -readability-uppercase-literal-suffix
+CheckOptions:
+  readability-simplify-boolean-expr.SimplifyDeMorgan: false
+  readability-braces-around-statements.ShortStatementLines: 2
+  cppcoreguidelines-special-member-functions.AllowSoleDefaultDtor: true
+HeaderFilterRegex: 'VitaEMU.(src|tools|tests).'
+ExtraArgsBefore: ['-Wcomma']

@@ -7,7 +7,8 @@
 namespace vitaemu {
 
 namespace {
-constexpr Addr kLoad = 0x00, kCounter = 0x04, kControl = 0x08, kStatus = 0x0C, kWatchdog = 0x20, kResetStatus = 0x30, kDisable = 0x34;
+constexpr Addr kLoad = 0x00, kCounter = 0x04, kControl = 0x08, kStatus = 0x0C, kWatchdog = 0x20, kResetStatus = 0x30,
+               kDisable = 0x34;
 constexpr std::uint32_t kEnable = 1, kAgain = 2, kAsk = 4, kGuards = 8, kPrescaler = 0xFF00;
 constexpr std::uint32_t kFirstWord = 0x12345678, kSecondWord = 0x87654321;
 
@@ -26,7 +27,9 @@ std::uint32_t PrivateTimers::count(const Countdown& c) const {
     const std::uint64_t gone = ticks(c);
     if (gone <= c.counted)
         return c.counted - static_cast<std::uint32_t>(gone);
-    return goes_round(c.control) ? c.load - static_cast<std::uint32_t>((gone - c.counted - 1) % (std::uint64_t{c.load} + 1)) : 0;
+    return goes_round(c.control)
+               ? c.load - static_cast<std::uint32_t>((gone - c.counted - 1) % (std::uint64_t{c.load} + 1))
+               : 0;
 }
 
 // One that is at 0 already does not come to it, and with 0 to load it stays there (docs/STANDINS.md, 398).
@@ -34,7 +37,8 @@ std::uint64_t PrivateTimers::zeros(const Countdown& c) const {
     const std::uint64_t gone = ticks(c);
     if (gone < c.counted || !(c.control & kEnable))
         return 0;
-    return (c.counted ? 1 : 0) + (goes_round(c.control) && c.load ? (gone - c.counted) / (std::uint64_t{c.load} + 1) : 0);
+    return (c.counted ? 1 : 0) +
+           (goes_round(c.control) && c.load ? (gone - c.counted) / (std::uint64_t{c.load} + 1) : 0);
 }
 
 void PrivateTimers::begin(Countdown& c, std::uint32_t at, Picoseconds now) {
@@ -78,7 +82,8 @@ void PrivateTimers::arrange() {
         for (const Countdown* const c : {&own.timer, &own.watchdog}) {
             if (!(c->control & kEnable) || (c->zero && !(c->control & kGuards)))
                 continue;
-            const std::uint64_t round = goes_round(c->control) && c->load ? std::uint64_t{c->load} + 1 : 0, times = c->seen + (c->counted ? 0 : 1);
+            const std::uint64_t round = goes_round(c->control) && c->load ? std::uint64_t{c->load} + 1 : 0,
+                                times = c->seen + (c->counted ? 0 : 1);
             if (times && !round)
                 continue;  // it has been there, and stays
             next = std::min(next, c->since + periph_clock::time((c->counted + times * round) * divider(c->control)));

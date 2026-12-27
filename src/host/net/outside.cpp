@@ -9,22 +9,22 @@
 #include "host/net/router.h"
 
 #ifdef _WIN32
-#define WIN32_LEAN_AND_MEAN
 #include <winsock2.h>
-#include <ws2tcpip.h>
+
 #include <iphlpapi.h>
 #include <mswsock.h>
+#include <ws2tcpip.h>
 #else
 #include <arpa/inet.h>
-#include <cerrno>
 #include <fcntl.h>
-#include <fstream>
 #include <ifaddrs.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#include <cerrno>
+#include <fstream>
 #endif
 
 namespace vitaemu {
@@ -37,7 +37,10 @@ constexpr int kSendFlags = 0;
 constexpr int kShutSend = SD_SEND;
 void start() {
     struct Winsock {
-        Winsock() { WSADATA data; WSAStartup(MAKEWORD(2, 2), &data); }
+        Winsock() {
+            WSADATA data;
+            WSAStartup(MAKEWORD(2, 2), &data);
+        }
         ~Winsock() { WSACleanup(); }
     };
     static Winsock once;
@@ -274,13 +277,15 @@ bool read_pc(PcNetwork& out) {
     std::vector<std::uint64_t> buffer;
     for (int tries = 0; tries < 3 && result == ERROR_BUFFER_OVERFLOW; tries++) {
         buffer.resize(size / 8 + 1);
-        result = GetAdaptersAddresses(AF_INET, flags, nullptr, reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buffer.data()), &size);
+        result = GetAdaptersAddresses(AF_INET, flags, nullptr, reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buffer.data()),
+                                      &size);
     }
     if (result != NO_ERROR)
         return false;
     const auto ipv4 = [](const SOCKET_ADDRESS& a) {
         return a.lpSockaddr && a.lpSockaddr->sa_family == AF_INET
-                   ? ntohl(reinterpret_cast<const sockaddr_in*>(a.lpSockaddr)->sin_addr.s_addr) : 0u;
+                   ? ntohl(reinterpret_cast<const sockaddr_in*>(a.lpSockaddr)->sin_addr.s_addr)
+                   : 0u;
     };
     ULONG best = 0;
     for (auto* a = reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buffer.data()); a; a = a->Next) {
@@ -288,7 +293,8 @@ bool read_pc(PcNetwork& out) {
             if (const std::uint32_t address = ipv4(u->Address))
                 out.own.push_back(address);
         // The DNS server of the connected adapter that the PC likes best.
-        if (a->OperStatus != IfOperStatusUp || a->IfType == IF_TYPE_SOFTWARE_LOOPBACK || (out.name_server && a->Ipv4Metric >= best))
+        if (a->OperStatus != IfOperStatusUp || a->IfType == IF_TYPE_SOFTWARE_LOOPBACK ||
+            (out.name_server && a->Ipv4Metric >= best))
             continue;
         for (auto* d = a->FirstDnsServerAddress; d; d = d->Next)
             if (const std::uint32_t address = ipv4(d->Address)) {
@@ -343,11 +349,15 @@ public:
         struct Held : Datagrams {
             const PcOutside& outside;
             std::unique_ptr<Datagrams> socket;
-            Held(const PcOutside& outside, std::unique_ptr<Datagrams> socket) : outside(outside), socket(std::move(socket)) {}
+            Held(const PcOutside& outside, std::unique_ptr<Datagrams> socket)
+                : outside(outside), socket(std::move(socket)) {}
             bool send(std::uint32_t to, std::uint16_t port, ByteSpan data) override {
-                return net::may_send(to, port, outside.name_server(), !outside.refusal(to).empty()) && socket->send(to, port, data);
+                return net::may_send(to, port, outside.name_server(), !outside.refusal(to).empty()) &&
+                       socket->send(to, port, data);
             }
-            bool receive(std::uint32_t& from, std::uint16_t& port, Bytes& data) override { return socket->receive(from, port, data); }
+            bool receive(std::uint32_t& from, std::uint16_t& port, Bytes& data) override {
+                return socket->receive(from, port, data);
+            }
         };
         return std::make_unique<Held>(*this, std::move(socket));
     }

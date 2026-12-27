@@ -21,8 +21,8 @@ constexpr unsigned kMostInsns = 32;
 constexpr std::uint32_t kN = 8, kZ = 4, kC = 2, kV = 1, kAll = 15;
 constexpr unsigned kTaken = 2;  // cycles more for a change of the PC
 // What the PC's registers hold all the time. rbx is the processor's state.
-constexpr Reg kLeft = r15, kDone = rbp;     // cycles that are left; instructions since the way in
-constexpr Reg kRam = r12, kFlash = r13;     // where address 0 would be, if there were nothing but this memory
+constexpr Reg kLeft = r15, kDone = rbp;  // cycles that are left; instructions since the way in
+constexpr Reg kRam = r12, kFlash = r13;  // where address 0 would be, if there were nothing but this memory
 
 // The quotient, and above it the cycles.
 std::uint64_t divide_there(std::uint32_t a, std::uint32_t b, std::uint32_t with_sign) {
@@ -66,7 +66,10 @@ private:
     void load_or_store_two();
     void load_or_store_several();
 
-    Mem at(const void* member) const { return {rbx, static_cast<std::int32_t>(static_cast<const char*>(member) - reinterpret_cast<const char*>(&cpu_))}; }
+    Mem at(const void* member) const {
+        return {rbx,
+                static_cast<std::int32_t>(static_cast<const char*>(member) - reinterpret_cast<const char*>(&cpu_))};
+    }
     void get(Reg to, unsigned n) { n == 15 ? e_.keep(to, now_->pc + 4) : e_.load(to, at(&cpu_.r[n])); }
     void put(unsigned n, Reg from) {  // changes `from` for the stack pointer
         if (n == 13)
@@ -149,10 +152,14 @@ private:
 
 bool CortexM3Writer::goes_elsewhere(const Insn& i) {
     switch (i.op) {
-    case Op::B: case Op::Bl: case Op::Blx: case Op::Bx: return true;
+    case Op::B:
+    case Op::Bl:
+    case Op::Blx:
+    case Op::Bx: return true;
     case Op::Load: return i.rd == 15;
     case Op::Ldm: return i.imm & 0x8000;
-    case Op::Add: case Op::Mov: return i.rd == 15;  // the only ones that can
+    case Op::Add:
+    case Op::Mov: return i.rd == 15;  // the only ones that can
     default: return false;
     }
 }
@@ -297,7 +304,9 @@ void CortexM3Writer::hand_over(If c) {
     e_.jump(c, out);
     later([this, &out, now = now_, done = done_, used = used_] {
         e_.bind(out);
-        now_ = now, done_ = done, used_ = used;
+        now_ = now;
+        done_ = done;
+        used_ = used;
         hand_over_now();
     });
 }
@@ -393,7 +402,9 @@ If CortexM3Writer::condition(unsigned cond) {
 // ---- memory
 
 void CortexM3Writer::reach(unsigned size, bool writes) {
-    const auto distance = [this](Reg to, const CortexM3::Memory& m) { e_.lea(to, Mem{rax, static_cast<std::int32_t>(0u - m.base)}); };
+    const auto distance = [this](Reg to, const CortexM3::Memory& m) {
+        e_.lea(to, Mem{rax, static_cast<std::int32_t>(0u - m.base)});
+    };
     const auto last = [size](const CortexM3::Memory& m) { return static_cast<std::uint32_t>(m.bytes.size() - size); };
     e_.mov64(r9, kRam);
     distance(rdx, cpu_.ram);
@@ -412,7 +423,9 @@ void CortexM3Writer::reach(unsigned size, bool writes) {
         distance(rdx, cpu_.flash);
         e_.alu(Alu::Cmp, rdx, last(cpu_.flash));
         e_.jump_to(If::NotAbove, on.at);
-        now_ = now, done_ = done, used_ = used;
+        now_ = now;
+        done_ = done;
+        used_ = used;
         hand_over_now();
     });
 }
@@ -425,14 +438,23 @@ bool CortexM3Writer::native() {
         return false;
     const std::uint32_t here = now_->pc + 4;
     switch (i.op) {
-    case Op::And: case Op::Bic: case Op::Orr: case Op::Orn: case Op::Eor: case Op::Mov: case Op::Mvn:
-    case Op::Tst: case Op::Teq: case Op::Add: case Op::Adc: case Op::Sbc: case Op::Sub: case Op::Rsb:
-    case Op::Cmp: case Op::Cmn:
-        compute();
-        return true;
-    case Op::ShiftReg:
-        shift_by_register();
-        return true;
+    case Op::And:
+    case Op::Bic:
+    case Op::Orr:
+    case Op::Orn:
+    case Op::Eor:
+    case Op::Mov:
+    case Op::Mvn:
+    case Op::Tst:
+    case Op::Teq:
+    case Op::Add:
+    case Op::Adc:
+    case Op::Sbc:
+    case Op::Sub:
+    case Op::Rsb:
+    case Op::Cmp:
+    case Op::Cmn: compute(); return true;
+    case Op::ShiftReg: shift_by_register(); return true;
     case Op::Adr:
         e_.mov(rax, i.flags & kAdd ? (here & ~3u) + i.imm : (here & ~3u) - i.imm);
         put(i.rd, rax);
@@ -488,7 +510,10 @@ bool CortexM3Writer::native() {
         e_.alu(Alu::Sub, kLeft, rax);
         at_most_ = 11;
         return true;
-    case Op::Sxtb: case Op::Sxth: case Op::Uxtb: case Op::Uxth:
+    case Op::Sxtb:
+    case Op::Sxth:
+    case Op::Uxtb:
+    case Op::Uxth:
         get(rax, i.rm);
         if (i.amount)
             e_.shift(Shift::Ror, rax, i.amount);
@@ -499,24 +524,16 @@ bool CortexM3Writer::native() {
         put(i.rd, rax);
         return true;
     case Op::Load:
-    case Op::Store:
-        load_or_store();
-        return true;
+    case Op::Store: load_or_store(); return true;
     case Op::Ldrd:
-    case Op::Strd:
-        load_or_store_two();
-        return true;
+    case Op::Strd: load_or_store_two(); return true;
     case Op::Ldm:
-    case Op::Stm:
-        load_or_store_several();
-        return true;
+    case Op::Stm: load_or_store_several(); return true;
     case Op::B:
         cycles_ += kTaken;
         branch(here + i.imm);
         return true;
-    case Op::Bcond:
-        branch_if(condition(i.ra), here + i.imm);
-        return true;
+    case Op::Bcond: branch_if(condition(i.ra), here + i.imm); return true;
     case Op::Cbz:
     case Op::Cbnz:
         get(rax, i.rn);
@@ -542,18 +559,17 @@ bool CortexM3Writer::native() {
         check_jump(rax);
         branch_to_eax();
         return true;
-    case Op::It:   // gather() has seen it
-    case Op::Nop:
-        return true;
-    default:
-        return false;
+    case Op::It:  // gather() has seen it
+    case Op::Nop: return true;
+    default: return false;
     }
 }
 
 // The result is in eax.
 void CortexM3Writer::compute() {
     const Insn& i = now_->i;
-    const bool arithmetic = i.op == Op::Add || i.op == Op::Cmn || i.op == Op::Adc || i.op == Op::Sub || i.op == Op::Cmp || i.op == Op::Sbc || i.op == Op::Rsb;
+    const bool arithmetic = i.op == Op::Add || i.op == Op::Cmn || i.op == Op::Adc || i.op == Op::Sub ||
+                            i.op == Op::Cmp || i.op == Op::Sbc || i.op == Op::Rsb;
     const bool keeps = i.op != Op::Tst && i.op != Op::Teq && i.op != Op::Cmp && i.op != Op::Cmn;
     // The second operand, in ecx.
     if (i.flags & kImm) {
@@ -621,7 +637,10 @@ void CortexM3Writer::compute() {
             e_.mov(rax, rcx);
         } else {
             get(rax, i.rn);
-            e_.alu(i.op == Op::Orr || i.op == Op::Orn ? Alu::Or : i.op == Op::Eor || i.op == Op::Teq ? Alu::Xor : Alu::And, rax, rcx);
+            e_.alu(i.op == Op::Orr || i.op == Op::Orn   ? Alu::Or
+                   : i.op == Op::Eor || i.op == Op::Teq ? Alu::Xor
+                                                        : Alu::And,
+                   rax, rcx);
         }
         sign_and_zero(rax);
     }
@@ -690,7 +709,8 @@ void CortexM3Writer::load_or_store() {
         e_.test(rax, 3u);
         hand_over(If::NotEqual);
     }
-    if (i.rn == 15 && i.flags & kImm && in_flash(i.flags & kAdd ? ((now_->pc + 4) & ~3u) + i.imm : ((now_->pc + 4) & ~3u) - i.imm, i.type))
+    if (i.rn == 15 && i.flags & kImm &&
+        in_flash(i.flags & kAdd ? ((now_->pc + 4) & ~3u) + i.imm : ((now_->pc + 4) & ~3u) - i.imm, i.type))
         e_.mov64(r9, kFlash);  // a number that lies beside the program
     else
         reach(i.type, stores);
@@ -706,9 +726,9 @@ void CortexM3Writer::load_or_store() {
     if (i.type == 4)
         e_.load(rcx, there);
     else if (i.type == 2)
-        i.flags & kSign ? e_.load16s(rcx, there) : e_.load16(rcx, there);
+        i.flags& kSign ? e_.load16s(rcx, there) : e_.load16(rcx, there);
     else
-        i.flags & kSign ? e_.load8s(rcx, there) : e_.load8(rcx, there);
+        i.flags& kSign ? e_.load8s(rcx, there) : e_.load8(rcx, there);
     cycles_ = 2;
     if (i.rd == 15)
         check_jump(rcx);
@@ -794,12 +814,16 @@ void CortexM3Writer::load_or_store_several() {
 
 // ---- the translator
 
-CortexM3Translator::CortexM3Translator(CortexM3::State& cpu) : cpu_(cpu), memory_(kRoom), page_is_used_((cpu.flash.bytes.size() + kPage - 1) / kPage) {
+CortexM3Translator::CortexM3Translator(CortexM3::State& cpu)
+    : cpu_(cpu), memory_(kRoom), page_is_used_((cpu.flash.bytes.size() + kPage - 1) / kPage) {
     write_common();
 }
 
 void CortexM3Translator::write_common() {
-    const auto at = [&](const void* member) { return Mem{rbx, static_cast<std::int32_t>(static_cast<const char*>(member) - reinterpret_cast<const char*>(&cpu_))}; };
+    const auto at = [&](const void* member) {
+        return Mem{rbx,
+                   static_cast<std::int32_t>(static_cast<const char*>(member) - reinterpret_cast<const char*>(&cpu_))};
+    };
     Emitter e(memory_.begin(), memory_.end());
     way_in_ = e.here();
     e.address(kRam, cpu_.ram.bytes.data() - cpu_.ram.base);
@@ -832,7 +856,8 @@ void CortexM3Translator::forget_all() {
 
 void CortexM3Translator::flash_changed(std::uint32_t address, std::uint32_t size) {
     const std::uint64_t base = cpu_.flash.base, end = base + cpu_.flash.bytes.size();
-    const std::uint64_t from = std::max<std::uint64_t>(address, base), to = std::min<std::uint64_t>(std::uint64_t{address} + size, end);
+    const std::uint64_t from = std::max<std::uint64_t>(address, base),
+                        to = std::min<std::uint64_t>(std::uint64_t{address} + size, end);
     for (std::uint64_t page = (from - base) / kPage; from < to && page <= (to - 1 - base) / kPage; page++)
         if (page_is_used_[page])
             return forget_all();
@@ -847,7 +872,8 @@ const std::uint8_t* CortexM3Translator::translate(std::uint32_t pc) {
                 at_ = writer.end();
                 blocks_++;
             }
-            for (std::uint32_t page = (pc - cpu_.flash.base) / kPage; page <= (writer.read_to() - 1 - cpu_.flash.base) / kPage; page++)
+            for (std::uint32_t page = (pc - cpu_.flash.base) / kPage;
+                 page <= (writer.read_to() - 1 - cpu_.flash.base) / kPage; page++)
                 page_is_used_[page] = true;
             places_.set(pc, code);
             return code;

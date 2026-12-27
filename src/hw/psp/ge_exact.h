@@ -40,8 +40,8 @@ float sum(std::initializer_list<Term> terms);
 inline float dot(const float* a, const float* b) { return sum({term(a[0], b[0]), term(a[1], b[1]), term(a[2], b[2])}); }
 
 float reciprocal(float v);
-float root(float v);           // 1 / sqrt(v), for v above 0
-float normalize(float* v);     // three numbers, to length 1; returns the length, 0 for one that stays as it is
+float root(float v);        // 1 / sqrt(v), for v above 0
+float normalize(float* v);  // three numbers, to length 1; returns the length, 0 for one that stays as it is
 // u or v of a pixel, from what goes straight across the screen: 24 bits instead of 16.
 float texture_coordinate(float straight, float reciprocal_of_q);
 

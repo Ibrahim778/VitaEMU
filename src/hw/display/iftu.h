@@ -31,7 +31,7 @@ struct Glance {
     };
     unsigned width = 0, height = 0;
     Layer lower, upper;
-    int alpha = 255;     // the upper one's: see mix_over
+    int alpha = 255;  // the upper one's: see mix_over
     bool added = false;
     void draw(Picture& out) const;
 };
@@ -39,13 +39,13 @@ struct Glance {
 // The registers of one engine, and what they ask for.
 class IftuEngine {
 public:
-    static bool has(Addr offset);       // a register that keeps what is written
+    static bool has(Addr offset);                         // a register that keeps what is written
     static bool knows(Addr offset, std::uint32_t value);  // a value with a meaning here
     std::uint32_t& at(Addr offset) { return regs_[offset / 4]; }
     std::uint32_t at(Addr offset) const { return regs_[offset / 4]; }
     void clear() { regs_.fill(0); }
 
-    bool shows(unsigned bank) const;    // the bank is not switched off
+    bool shows(unsigned bank) const;  // the bank is not switched off
     Surface source(unsigned bank) const;
     Surface target(unsigned bank) const;
     // A source of 32 bits a pixel that is shown as it is. False: use convert().
@@ -56,7 +56,7 @@ public:
     // kinds, and placed on the background. Null, or why it cannot be done. Of one field
     // the target is half as high as its registers say.
     const char* convert(Bus& bus, unsigned bank, Planes& out, const VipMemory& vip_memory) const;
-    Colours colours() const;            // where the samples of the colours lie, in what is read and what is written
+    Colours colours() const;  // where the samples of the colours lie, in what is read and what is written
     // Two formats of one kind take no matrix, as measured on the converter. For a panel the
     // driver has one ready all the same: whether it is used there is not known (docs/STANDINS.md, 251).
     bool matrix_in_doubt(unsigned bank) const;
@@ -77,7 +77,7 @@ public:
     IftuHead(unsigned head, Bus& bus, Diagnostics& diag);
 
     std::function<void(unsigned plane, bool level)> on_interrupt;
-    std::function<bool()> scanning;     // a picture is on its way out
+    std::function<bool()> scanning;  // a picture is on its way out
     VipMemory vip_memory;
 
     void fetch(Lines lines = Lines::All);  // a new picture or field begins: the chosen banks are taken
@@ -103,7 +103,7 @@ private:
     Diagnostics& diag_;
     struct Plane {
         IftuEngine engine;
-        unsigned bank = 0;              // the one being shown
+        unsigned bank = 0;  // the one being shown
         std::uint32_t status = 0;
         bool level = false;
     };

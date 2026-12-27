@@ -311,13 +311,13 @@ std::uint8_t K0rCpu::read8(std::uint32_t addr) {
         return flash_[addr < kFlashSize ? addr : (addr & 0xFFFF) | static_cast<std::uint32_t>(pmc_) << 16];
     }
     switch (addr) {
-        case kSpl: return static_cast<std::uint8_t>(sp_);
-        case kSph: return static_cast<std::uint8_t>(sp_ >> 8);
-        case kPsw: return psw_;
-        case kCs: return cs_;
-        case kEs: return es_;
-        case kPmc: return pmc_;
-        default: return static_cast<std::uint8_t>(bus_read(addr, 1));
+    case kSpl: return static_cast<std::uint8_t>(sp_);
+    case kSph: return static_cast<std::uint8_t>(sp_ >> 8);
+    case kPsw: return psw_;
+    case kCs: return cs_;
+    case kEs: return es_;
+    case kPmc: return pmc_;
+    default: return static_cast<std::uint8_t>(bus_read(addr, 1));
     }
 }
 
@@ -345,17 +345,17 @@ void K0rCpu::write8(std::uint32_t addr, std::uint8_t value) {
     if (is_flash(addr))
         return fail("write to flash", "at " + hex5(addr));
     switch (addr) {
-        case kSpl: set_sp(static_cast<std::uint16_t>((sp_ & 0xFF00) | value)); return;
-        case kSph: set_sp(static_cast<std::uint16_t>((sp_ & 0x00FF) | value << 8)); return;
-        case kPsw:
-            set_psw(value);
-            hold_ = true;
-            extra_clocks_ += 2;
-            return;
-        case kCs: set_cs(value); return;
-        case kEs: set_es(value); return;
-        case kPmc: pmc_ = value & 1; return;
-        default: bus_write(addr, 1, value);
+    case kSpl: set_sp(static_cast<std::uint16_t>((sp_ & 0xFF00) | value)); return;
+    case kSph: set_sp(static_cast<std::uint16_t>((sp_ & 0x00FF) | value << 8)); return;
+    case kPsw:
+        set_psw(value);
+        hold_ = true;
+        extra_clocks_ += 2;
+        return;
+    case kCs: set_cs(value); return;
+    case kEs: set_es(value); return;
+    case kPmc: pmc_ = value & 1; return;
+    default: bus_write(addr, 1, value);
     }
 }
 

@@ -42,7 +42,8 @@ struct RealFirmware {
     vitaemu::PupImages pup;
     vitaemu::Console console;
     vitaemu::MemoryBlockDevice dev;
-    RealFirmware(const std::filesystem::path& fw, const std::filesystem::path& key_dir, const std::vector<unsigned>& dip_switches = {})
+    RealFirmware(const std::filesystem::path& fw, const std::filesystem::path& key_dir,
+                 const std::vector<unsigned>& dip_switches = {})
         : page(vitaemu::KeysPage::load(key_dir / "keys_page.txt")),
           keys(vitaemu::machine_keys_from(page)),
           pup(vitaemu::unpack_pup_to_memory(fw / "PSP2UPDAT.PUP", vitaemu::KeyStore::load_sceutils_dir(key_dir))),
@@ -51,8 +52,8 @@ struct RealFirmware {
         CHECK(pup.report.failures.empty() && pup.version == 0x03650000);
         for (unsigned n : dip_switches)
             console.set_dip_switch(n, true);
-        vitaemu::adopt_firmware(console, pup, vitaemu::smi_keys_from(page), vitaemu::console_seeds_for(pup, console, keys.loader),
-                                keys.loader);
+        vitaemu::adopt_firmware(console, pup, vitaemu::smi_keys_from(page),
+                                vitaemu::console_seeds_for(pup, console, keys.loader), keys.loader);
         vitaemu::write_firmware(pup, console, keys.loader, dev);
     }
 };

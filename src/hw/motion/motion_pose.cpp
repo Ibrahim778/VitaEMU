@@ -16,8 +16,8 @@ namespace {
 constexpr std::int64_t kDegree = 640'000, kTenth = kDegree / 10, kTurn = 360 * kDegree;
 // Per step: 360 degrees a second, reached in the 1600 steps of a tenth of a second.
 constexpr std::int64_t kRamp = 1600, kGain = 9, kTop = kRamp * kGain;
-constexpr unsigned kShakeSteps = 4000;  // 4 times a second
-constexpr double kShake = 2;            // g
+constexpr unsigned kShakeSteps = 4000;     // 4 times a second
+constexpr double kShake = 2;               // g
 constexpr double kNorth = 25, kDown = 40;  // the Earth's field (docs/STANDINS.md)
 
 // The largest speed from which it can still stop within `distance`: it goes that far, then
@@ -63,10 +63,13 @@ SinCos sin_cos(std::int64_t angle) {
     if (mirrored)
         rest = kQuarter - rest;
     const double x = static_cast<double>(rest) * kRadians, x2 = x * x;
-    double s = x * (1 + x2 * (-1.0 / 6 + x2 * (1.0 / 120 + x2 * (-1.0 / 5040 + x2 * (1.0 / 362880 +
-               x2 * (-1.0 / 39916800 + x2 * (1.0 / 6227020800.0)))))));
-    double c = 1 + x2 * (-1.0 / 2 + x2 * (1.0 / 24 + x2 * (-1.0 / 720 + x2 * (1.0 / 40320 +
-               x2 * (-1.0 / 3628800 + x2 * (1.0 / 479001600))))));
+    double s =
+        x * (1 + x2 * (-1.0 / 6 +
+                       x2 * (1.0 / 120 + x2 * (-1.0 / 5040 + x2 * (1.0 / 362880 + x2 * (-1.0 / 39916800 +
+                                                                                        x2 * (1.0 / 6227020800.0)))))));
+    double c = 1 + x2 * (-1.0 / 2 +
+                         x2 * (1.0 / 24 + x2 * (-1.0 / 720 +
+                                                x2 * (1.0 / 40320 + x2 * (-1.0 / 3628800 + x2 * (1.0 / 479001600))))));
     if (mirrored)
         std::swap(s, c);
     switch (angle / kQuarter) {

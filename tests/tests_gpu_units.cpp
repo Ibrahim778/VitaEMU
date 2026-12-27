@@ -36,16 +36,27 @@ struct Units : Scene {
     Units() {
         gpu.on_interrupt = [this](bool level) { line = level; };
         gpu.run_microkernel();
-        const std::uint32_t name = shader({
-            kSteps, number(r(10), state), load(r(0), r(10), 0, 1, kOne), load(r(1), r(10), 1, 1, kOne),
-            store(r(1), 1, pa(0), 1, kOne | kNext), store(r(1), 1, pa(1), 1, kOne | kNext),
-            load(r(2), r(0), 1, 1, kOne | kNext),  // 6: what to do next
-            test(0, kTestAnd, r(2), num(3), kIsZero), jump(18, 1),
-            load(r(3), r(0), 1, 1, kOne | kNext), load(r(4), r(0), 1, 1, kOne | kNext),
-            test(1, kTestAnd, r(2), num(1), kIsNot), jump(16, 2),
-            get_by(r(5), r(3)), store(r(4), 0, r(5), 1, kOne), jump(6),
-            set_by(r(3), r(4)), jump(6),                                          // 16
-            store(r(10), 0, r(0), 1, kOne), store(r(10), 1, r(1), 1, kOne), kDone});  // 18
+        const std::uint32_t name = shader({kSteps,
+                                           number(r(10), state),
+                                           load(r(0), r(10), 0, 1, kOne),
+                                           load(r(1), r(10), 1, 1, kOne),
+                                           store(r(1), 1, pa(0), 1, kOne | kNext),
+                                           store(r(1), 1, pa(1), 1, kOne | kNext),
+                                           load(r(2), r(0), 1, 1, kOne | kNext),  // 6: what to do next
+                                           test(0, kTestAnd, r(2), num(3), kIsZero),
+                                           jump(18, 1),
+                                           load(r(3), r(0), 1, 1, kOne | kNext),
+                                           load(r(4), r(0), 1, 1, kOne | kNext),
+                                           test(1, kTestAnd, r(2), num(1), kIsNot),
+                                           jump(16, 2),
+                                           get_by(r(5), r(3)),
+                                           store(r(4), 0, r(5), 1, kOne),
+                                           jump(6),
+                                           set_by(r(3), r(4)),
+                                           jump(6),  // 16
+                                           store(r(10), 0, r(0), 1, kOne),
+                                           store(r(10), 1, r(1), 1, kOne),
+                                           kDone});  // 18
         const Small program = small({0, 0x100, name, 1}, {0x0702'0806, 0x0702'1906, 0x0700'0B85});
         gpu.write(0xC84, 4, kDirectory);
         for (Addr n = 0; n < 16; n++)
@@ -121,7 +132,8 @@ void gpu_units_start() {
     CHECK(w.line);
     w.kick({put_in(0x114, 2), put_in(0x134, 0x8000)});  // or it does so itself
     CHECK(!w.line && w.gpu.read(0x118, 4) == 0 && w.gpu.read(0x12C, 4) == 0);
-    CHECK(throws<UnmappedOffset>([&] { (void)w.gpu.read(0x018, 4); }) && throws<UnmappedOffset>([&] { w.gpu.write(0xC84, 2, 0); }));
+    CHECK(throws<UnmappedOffset>([&] { (void)w.gpu.read(0x018, 4); }) &&
+          throws<UnmappedOffset>([&] { w.gpu.write(0xC84, 2, 0); }));
     // Nothing is left of it after a reset
     w.gpu.reset();
     CHECK(w.gpu.read(0xB10, 4) == 0x1'0000 && w.gpu.read(0xC84, 4) == 0 && w.gpu.read(0x024, 4) == 0x20106);
@@ -146,13 +158,17 @@ void gpu_units_answers() {
         Addr status;
         std::uint32_t bit;
         Addr clear;
-    } kAsked[] = {{0x380, 1, 0x118, 0x20, 0x114}, {0x694, 1, 0x12C, 0x10, 0x134}, {0x694, 4, 0x12C, 0x20, 0x134}, {0x698, 2, 0x12C, 0x200, 0x134},
-                  {0x24C, 1, 0x12C, 0x10'0000, 0x134}, {0x224, 0x4000'0000, 0x12C, 0x400, 0x134}, {0x810, 1, 0x118, 0x80, 0x114},
-                  {0xAD0, 1, 0x138, 2, 0x140}, {0x4D2C, 0x40, 0x4D10, 2, 0x4D14}, {0x4D28, 0x44, 0x4D10, 1, 0x4D14}, {0x4368, 1, 0x436C, 1, 0x4370}};
+    } kAsked[] = {{0x380, 1, 0x118, 0x20, 0x114},      {0x694, 1, 0x12C, 0x10, 0x134},
+                  {0x694, 4, 0x12C, 0x20, 0x134},      {0x698, 2, 0x12C, 0x200, 0x134},
+                  {0x24C, 1, 0x12C, 0x10'0000, 0x134}, {0x224, 0x4000'0000, 0x12C, 0x400, 0x134},
+                  {0x810, 1, 0x118, 0x80, 0x114},      {0xAD0, 1, 0x138, 2, 0x140},
+                  {0x4D2C, 0x40, 0x4D10, 2, 0x4D14},   {0x4D28, 0x44, 0x4D10, 1, 0x4D14},
+                  {0x4368, 1, 0x436C, 1, 0x4370}};
     for (const auto& a : kAsked) {
         w.kick(std::vector<Do>{put_in(a.asked, a.with), read_to(a.status, w.found)} + a_while() +
                std::vector<Do>{read_to(a.status, w.found + 4), put_in(a.clear, a.bit), read_to(a.status, w.found + 8)});
-        CHECK(!w.diag.stopped() && w.memory().word(w.found) == 0 && w.memory().word(w.found + 4) == a.bit && w.memory().word(w.found + 8) == 0);
+        CHECK(!w.diag.stopped() && w.memory().word(w.found) == 0 && w.memory().word(w.found + 4) == a.bit &&
+              w.memory().word(w.found + 8) == 0);
     }
     // One that keeps what it is given, for each core too
     w.kick({put_in(0x410, 0x1234), put_in(0x844C0, 0)});
@@ -163,8 +179,10 @@ void gpu_units_unknown() {
     Units w;
     w.start();
     w.kick({put_in(0x410, 0x1234), put_in(0x84C0, 1), put_in(0x144C0, 4)});
-    CHECK(w.read(0x410) == 0x1234 && w.read(0x84C0) == 1 && w.read(0xC4C0) == 0 && w.read(0x144C0) == 4 && !w.diag.stopped());
-    CHECK(stops(put_in(0x018, 1)) && stops(read_to(0x018, w.found)) && stops(put_in(0x694, 8)) && stops(put_in(0x1'FFFC, 1)) && !stops(put_in(0x410, 1)));
+    CHECK(w.read(0x410) == 0x1234 && w.read(0x84C0) == 1 && w.read(0xC4C0) == 0 && w.read(0x144C0) == 4 &&
+          !w.diag.stopped());
+    CHECK(stops(put_in(0x018, 1)) && stops(read_to(0x018, w.found)) && stops(put_in(0x694, 8)) &&
+          stops(put_in(0x1'FFFC, 1)) && !stops(put_in(0x410, 1)));
 }
 
 void gpu_units_timer() {
@@ -189,16 +207,22 @@ void gpu_units_timer() {
 void gpu_units_page_lists() {
     Units w;
     w.start();
-    w.kick(std::vector<Do>{put_in(0x664, 7), put_in(0x61C, 0x0012'0034), put_in(0x648, 0x0056'0000), put_in(0x638, 0x0007'0009), put_in(0x684, 1),
-                           put_in(0x604, 0x0078'009A), put_in(0x64C, 0x00BC'0000), put_in(0x660, 0x0003'0005), put_in(0x680, 1)} + a_while() + std::vector<Do>{read_to(0x118, w.found)});
+    w.kick(std::vector<Do>{put_in(0x664, 7), put_in(0x61C, 0x0012'0034), put_in(0x648, 0x0056'0000),
+                           put_in(0x638, 0x0007'0009), put_in(0x684, 1), put_in(0x604, 0x0078'009A),
+                           put_in(0x64C, 0x00BC'0000), put_in(0x660, 0x0003'0005), put_in(0x680, 1)} +
+           a_while() + std::vector<Do>{read_to(0x118, w.found)});
     CHECK(w.memory().word(w.found) == 3);
-    CHECK(w.read(0x700) == 0x0012'0034 && w.read(0x710) == 0x56 && w.read(0x724) == 0x0009'0000 && w.read(0x72C) == 0x0007'0000);
-    CHECK(w.read(0x70C) == 0x0078'009A && w.read(0x71C) == 0xBC && w.read(0x728) == 5 && w.read(0x730) == 3 && w.read(0x4754) == 7);
+    CHECK(w.read(0x700) == 0x0012'0034 && w.read(0x710) == 0x56 && w.read(0x724) == 0x0009'0000 &&
+          w.read(0x72C) == 0x0007'0000);
+    CHECK(w.read(0x70C) == 0x0078'009A && w.read(0x71C) == 0xBC && w.read(0x728) == 5 && w.read(0x730) == 3 &&
+          w.read(0x4754) == 7);
     // One for both, which each of them may load
     w.kick({put_in(0x664, 5), put_in(0x61C, 0x0022'0011), put_in(0x638, 4), put_in(0x684, 1)});
-    CHECK(w.read(0x700) == 0x0022'0011 && w.read(0x70C) == 0x0022'0011 && w.read(0x724) == 0x0004'0000 && w.read(0x728) == 4);
+    CHECK(w.read(0x700) == 0x0022'0011 && w.read(0x70C) == 0x0022'0011 && w.read(0x724) == 0x0004'0000 &&
+          w.read(0x728) == 4);
     w.kick({put_in(0x604, 0x0044'0033), put_in(0x660, 6), put_in(0x680, 1)});
-    CHECK(w.read(0x700) == 0x0044'0033 && w.read(0x70C) == 0x0044'0033 && w.read(0x724) == 0x0006'0000 && w.read(0x728) == 6);
+    CHECK(w.read(0x700) == 0x0044'0033 && w.read(0x70C) == 0x0044'0033 && w.read(0x724) == 0x0006'0000 &&
+          w.read(0x728) == 6);
     // Apart again, the picture still has it
     w.kick({put_in(0x664, 3), put_in(0x61C, 0x0066'0055), put_in(0x638, 1), put_in(0x684, 1)});
     CHECK(w.read(0x700) == 0x0066'0055 && w.read(0x70C) == 0x0044'0033 && w.read(0x728) == 6 && !w.diag.stopped());
@@ -216,7 +240,8 @@ void gpu_units_time_of_instructions() {
     const std::uint32_t before = w.gpu.read(0x144, 4);
     w.gpu.write(0x8AC8, 4, 1);
     // The first of a core's clocks is the pixels', and the microkernel waits for that one itself
-    CHECK(w.works() && !w.line && w.gpu.read(0x8010, 4) != 0 && w.gpu.read(0x8008, 4) == 0xFFFF'FFFE && w.gpu.read(0x4008, 4) != 0);
+    CHECK(w.works() && !w.line && w.gpu.read(0x8010, 4) != 0 && w.gpu.read(0x8008, 4) == 0xFFFF'FFFE &&
+          w.gpu.read(0x4008, 4) != 0);
     w.scheduler.advance(5'000'000);
     w.gpu.write(0x8AC8, 4, 1);  // which it is told once it is done
     CHECK(w.works() && !w.line && w.seen().size() == 2);
@@ -227,7 +252,8 @@ void gpu_units_time_of_instructions() {
     CHECK(clocks > 100 * 8 * 4 && clocks < 102 * 14 * 4 && w.gpu.read(0x12C, 4) == 0x4000);
     w.settle();
     CHECK(w.gpu.read(0x12C, 4) == 0xC000 && w.memory().word(w.found) == 2 && w.seen().size() == 6);
-    CHECK(!w.works() && w.gpu.read(0x8010, 4) == 0 && w.gpu.read(0x8008, 4) == 0 && w.gpu.read(0x4008, 4) == 0 && w.read(0x8008) == 0xFFFF'FFFE && w.gpu.read(0x144, 4) > before);
+    CHECK(!w.works() && w.gpu.read(0x8010, 4) == 0 && w.gpu.read(0x8008, 4) == 0 && w.gpu.read(0x4008, 4) == 0 &&
+          w.read(0x8008) == 0xFFFF'FFFE && w.gpu.read(0x144, 4) > before);
     // A reset ends whatever it is at
     w.next({what});
     w.gpu.write(0x8AC8, 4, 1);
@@ -241,7 +267,15 @@ void gpu_units_copy() {
     Units w;
     w.start();
     const std::uint32_t to = w.put(Words(16));
-    const Words fill{0x4000'0000 | 6 << 16 | 16, to, 0x5000'0000 | 6 << 16 | 16, to, 0x6000'0010, 0x8765'4321, 0, 4u << 13 | 4, 0x8000'0000};
+    const Words fill{0x4000'0000 | 6 << 16 | 16,
+                     to,
+                     0x5000'0000 | 6 << 16 | 16,
+                     to,
+                     0x6000'0010,
+                     0x8765'4321,
+                     0,
+                     4u << 13 | 4,
+                     0x8000'0000};
     std::vector<Do> what{put_in(0xC38 + 4 * 2, kDirectory), put_in(0xC78, 3u << 16)};
     for (const std::uint32_t word : fill)
         what.push_back(put_in(0x4180, word));
@@ -262,7 +296,8 @@ void gpu_units_pages() {
     w.start();
     const std::uint32_t at = w.put(Words(1024), 4096), page = (at - kGpu) / 0x1000;
     w.memory().set_word(at, 5);
-    const std::uint32_t name = w.shader({number(r(1), at), load(r(1), r(1), 0, 1, kOne), number(r(2), w.found), store(r(2), 0, r(1), 1, kOne), kDone});
+    const std::uint32_t name = w.shader(
+        {number(r(1), at), load(r(1), r(1), 0, 1, kOne), number(r(2), w.found), store(r(2), 0, r(1), 1, kOne), kDone});
     const auto program = w.small({0, 0x100, name, 1}, {0x0702'0806, 0x0702'1906, 0x0700'0B85});
     const auto look = [&] {
         w.gpu.write(0x8A68, 4, program.at);
@@ -298,7 +333,8 @@ void gpu_units_device_pages() {
         w.bus.map_device(0xE50D'0000, 0x1000, marks);
         const std::uint32_t at = w.put(Words(1024), 4096);
         w.bus.write(kTable + 4 * ((at - kGpu) / 0x1000), 4, 0xE50D'0001);
-        const std::uint32_t name = w.shader({number(r(1), at + inside), number(r(2), 0x3400'1234), store(r(1), 0, r(2), 1, kOne), kDone});
+        const std::uint32_t name =
+            w.shader({number(r(1), at + inside), number(r(2), 0x3400'1234), store(r(1), 0, r(2), 1, kOne), kDone});
         w.gpu.write(0x8A68, 4, w.small({0, 0x100, name, 1}, {0x0702'0806, 0x0702'1906, 0x0700'0B85}).at);
         w.start();
         if (inside == 8)
@@ -314,12 +350,19 @@ struct PageTable {
     std::uint32_t at, count, first = 0x40;
     PageTable(Units& w, std::uint32_t pages) : at(w.put(Words(0x40 + pages), 4096)), count(pages) {
         for (std::uint32_t n = 0; n < count; n++)
-            w.memory().set_word(at + 4 * (first + n), (n + 1 < count ? first + n + 1 : 0xFFFF) | (n ? first + n - 1 : 0xFFFF) << 16);
+            w.memory().set_word(at + 4 * (first + n),
+                                (n + 1 < count ? first + n + 1 : 0xFFFF) | (n ? first + n - 1 : 0xFFFF) << 16);
     }
     std::uint32_t last() const { return first + count - 1; }
     std::vector<Do> load(std::uint32_t most) const {
-        return {put_in(0x618, at), put_in(0x600, at), put_in(0x61C, first | last() << 16), put_in(0x648, (last() - 1) << 16), put_in(0x638, 0),
-                put_in(0x624, most), put_in(0x664, 0), put_in(0x684, 1)};
+        return {put_in(0x618, at),
+                put_in(0x600, at),
+                put_in(0x61C, first | last() << 16),
+                put_in(0x648, (last() - 1) << 16),
+                put_in(0x638, 0),
+                put_in(0x624, most),
+                put_in(0x664, 0),
+                put_in(0x684, 1)};
     }
 };
 
@@ -332,21 +375,26 @@ Drawing drawing(Units& w) {
     constexpr struct {
         unsigned word;
         Addr offset;
-    } kCommand[] = {{19, 0x821C}, {142, 0x204}, {143, 0x208}, {144, 0x20C}, {148, 0x238}, {149, 0x23C}, {158, 0x240}, {159, 0x244}, {160, 0x248}, {161, 0xA04}, {165, 0x250}};
+    } kCommand[] = {{19, 0x821C}, {142, 0x204}, {143, 0x208}, {144, 0x20C}, {148, 0x238}, {149, 0x23C},
+                    {158, 0x240}, {159, 0x244}, {160, 0x248}, {161, 0xA04}, {165, 0x250}};
     Drawing d;
-    d.geometry = {put_in(0x63C, 3), put_in(0x24C, 1), put_in(0xA74, c[7] | 0x800'0000), put_in(0x218, c[147] | 0x0130'0000)};
+    d.geometry = {put_in(0x63C, 3), put_in(0x24C, 1), put_in(0xA74, c[7] | 0x800'0000),
+                  put_in(0x218, c[147] | 0x0130'0000)};
     for (const auto& [word, offset] : kCommand)
         d.geometry.push_back(put_in(offset, c[word]));
     d.geometry.push_back(put_in(0x200, 1));
-    constexpr Addr kDetails[] = {0x084C0, 0x0C4C0, 0x104C0, 0x144C0, 0x0CAC, 0x0CB0, 0x0400, 0x0414, 0x042C, 0x0424, 0x044C, 0x0408, 0x4510, 0x4514, 0x4518, 0x451C,
-                                 0x00528, 0x00520, 0x00524, 0x00148, 0x0418, 0x041C, 0x0420, 0x850C, 0xC50C, 0x1050C, 0x1450C, 0x0480, 0x0484, 0x0488, 0x048C, 0x0490,
-                                 0x004B8, 0x004BC, 0x004C4, 0x004CC, 0x04C8, 0x04DC, 0x0800, 0x0A5C, 0x0A60};
+    constexpr Addr kDetails[] = {0x084C0, 0x0C4C0, 0x104C0, 0x144C0, 0x0CAC, 0x0CB0,  0x0400,  0x0414,  0x042C,
+                                 0x0424,  0x044C,  0x0408,  0x4510,  0x4514, 0x4518,  0x451C,  0x00528, 0x00520,
+                                 0x00524, 0x00148, 0x0418,  0x041C,  0x0420, 0x850C,  0xC50C,  0x1050C, 0x1450C,
+                                 0x0480,  0x0484,  0x0488,  0x048C,  0x0490, 0x004B8, 0x004BC, 0x004C4, 0x004CC,
+                                 0x04C8,  0x04DC,  0x0800,  0x0A5C,  0x0A60};
     for (unsigned n = 0; n < std::size(kDetails); n++)
         d.picture.push_back(put_in(kDetails[n], w.memory().word(c[16] + 4 * n)));
     // The object for what is behind all: its programs, three texture coordinates, flags, three corners
     constexpr std::uint32_t kFar = 0x3F80'0000, kFirst = 0x4000;
     const std::uint32_t background = w.put({c[2], c[3], c[4], 0, 0, kFar, 0, 0, kFar, 2, 0, kFirst << 16 | kFirst, kFar,
-                                            (kFirst + 16 * Scene::kWidth) << 16 | kFirst, kFar, kFirst << 16 | (kFirst + 16 * Scene::kHeight), kFar});
+                                            (kFirst + 16 * Scene::kWidth) << 16 | kFirst, kFar,
+                                            kFirst << 16 | (kFirst + 16 * Scene::kHeight), kFar});
     d.picture.push_back(put_in(0x4C4, background >> 4));
     d.picture.push_back(put_in(0x408, c[19]));
     d.picture.push_back(put_in(0x428, 1));
@@ -370,7 +418,8 @@ void gpu_units_scene() {
     w.scheduler.advance(2'000'000);
     const std::uint32_t before = w.read(0x904);
     w.scheduler.advance(2'000'000);
-    CHECK(w.read(0x904) != before && w.read(0x910) == 0 && (w.read(0x8B18) & 0xFFFF) != 0 && (w.read(0x8B14) & 0x1'FFFF) == 0x1'0000);
+    CHECK(w.read(0x904) != before && w.read(0x910) == 0 && (w.read(0x8B18) & 0xFFFF) != 0 &&
+          (w.read(0x8B14) & 0x1'FFFF) == 0x1'0000);
     const std::size_t so_far = w.seen().size();
     w.next({{read_to(0x12C, w.found), put_in(0x134, 0x2000)}});
     w.scheduler.advance(100 * kMillisecond);
@@ -384,7 +433,8 @@ void gpu_units_scene() {
     const std::size_t then = w.seen().size();
     w.next({{read_to(0x12C, w.found)}});
     w.scheduler.advance(100 * kMillisecond);
-    CHECK(w.seen().size() == then + 2 && w.seen()[then] == 0xC && (w.memory().word(w.found) & 0x4'0001) == 0x4'0001 && !w.diag.stopped());
+    CHECK(w.seen().size() == then + 2 && w.seen()[then] == 0xC && (w.memory().word(w.found) & 0x4'0001) == 0x4'0001 &&
+          !w.diag.stopped());
     for (unsigned y = 0; y < Scene::kHeight; y++)
         for (unsigned x = 0; x < Scene::kWidth; x++)
             CHECK(w.at(x, y) == plain.at(x, y));
@@ -401,13 +451,15 @@ void gpu_units_held() {
         w.draw(sheet(-0.5f, -0.5f, 0.5f, 0.75f, 0.25f, 1, 0.5f, 0.25f, 1), {0, 1, 2, 2, 1, 3});
         const Drawing d = drawing(w);
         w.kick(PageTable(w, 64).load(64) + d.geometry);
-        CHECK(w.read(0xCAA4) == 0xAAAA'AAA6 && w.read(0x8AA4) == 0xAAAA'AAA7 && w.read(0x8B80) == 0xAAAA'AAA6 && !(w.read(0x8B18) >> 16));
+        CHECK(w.read(0xCAA4) == 0xAAAA'AAA6 && w.read(0x8AA4) == 0xAAAA'AAA7 && w.read(0x8B80) == 0xAAAA'AAA6 &&
+              !(w.read(0x8B18) >> 16));
         const std::uint32_t masters = w.read(0xA74);
         if (holds) {
             w.kick({put_in(0xA74, masters | 7)});
             const std::uint32_t before = w.read(0x904);
             w.scheduler.advance(kMillisecond);
-            CHECK(w.read(0x904) == before && w.read(0xCAA4) == 0xAAAA'AAAA && w.read(0x8B80) == 0xAAAA'AAAA && w.read(0x8B18) >> 16 == 1);
+            CHECK(w.read(0x904) == before && w.read(0xCAA4) == 0xAAAA'AAAA && w.read(0x8B80) == 0xAAAA'AAAA &&
+                  w.read(0x8B18) >> 16 == 1);
             w.kick({put_in(0xA74, masters)});
         }
         const std::size_t so_far = w.seen().size();
@@ -452,8 +504,10 @@ void gpu_units_not_twice() {
 Words layers(unsigned count, Words& indices) {
     Words all;
     for (unsigned n = 0; n < count; n++) {
-        const float x = -1.0f + 0.17f * static_cast<float>(n % 9), y = -1.0f + 0.13f * static_cast<float>(n % 11), z = 0.25f + 0.5f * static_cast<float>((n * 7) % 16) / 16;
-        const Words one = sheet(x, y, x + 0.6f, y + 0.7f, z, static_cast<float>(n % 3) / 2, static_cast<float>(n % 5) / 4, static_cast<float>(n % 7) / 6, 1);
+        const float x = -1.0f + 0.17f * static_cast<float>(n % 9), y = -1.0f + 0.13f * static_cast<float>(n % 11),
+                    z = 0.25f + 0.5f * static_cast<float>((n * 7) % 16) / 16;
+        const Words one = sheet(x, y, x + 0.6f, y + 0.7f, z, static_cast<float>(n % 3) / 2,
+                                static_cast<float>(n % 5) / 4, static_cast<float>(n % 7) / 6, 1);
         all.insert(all.end(), one.begin(), one.end());
         for (const std::uint32_t k : {0u, 1u, 2u, 2u, 1u, 3u})
             indices.push_back(4 * n + k);
@@ -501,11 +555,13 @@ struct InParts {
         w.next({taken()});
         for (wait(); last() == 0x200; wait()) {
             const Addr core = 0x8000 + 0x4000 * (w.read(0x720) >> 5 & 3);
-            kick({{put_in(core + 0x69C, 4), read_to(core + 0x260, w.found), put_in(0x469C, 4)}, {}});  // an event comes of it at once
+            kick({{put_in(core + 0x69C, 4), read_to(core + 0x260, w.found), put_in(0x469C, 4)},
+                  {}});  // an event comes of it at once
             CHECK(w.memory().word(w.found) == 1 && last() == 0x20);
             picture((parts++ ? then : first) + part);
             CHECK(parts < 100 && w.read(0x724) == 0);
-            kick({{put_in(0x4800, 0), put_in(0x658, 0), put_in(0x624, w.read(0x624) + more), put_in(core + 0x69C, 1), put_in(0x69C, 1)}});
+            kick({{put_in(0x4800, 0), put_in(0x658, 0), put_in(0x624, w.read(0x624) + more), put_in(core + 0x69C, 1),
+                   put_in(0x69C, 1)}});
         }
         CHECK(last() == 0x10);
         picture(parts ? then : first);
@@ -525,15 +581,19 @@ void gpu_units_geometry_memory() {
     w.kick(table.load(64) + d.geometry);
     w.scheduler.advance(100 * kMillisecond);
     const std::uint32_t taken = w.read(0x724) >> 16;
-    // Four vertices of 16 bytes at least for each two shapes, and two kinds of pages for what is in one part of the picture
+    // Four vertices of 16 bytes at least for each two shapes, and two kinds of pages for what is in one part of the
+    // picture
     CHECK(taken >= 200 * 4 * 16 / 4096 + 1 && taken < 40 && !w.diag.stopped());
-    CHECK(w.read(0x700) == (table.first + taken | table.last() << 16) && w.read(0x710) == table.last() - 1 && w.read(0x728) == taken);
+    CHECK(w.read(0x700) == (table.first + taken | table.last() << 16) && w.read(0x710) == table.last() - 1 &&
+          w.read(0x728) == taken);
     w.kick(d.picture);
     CHECK(w.read(0x724) >> 16 == taken);
     w.scheduler.advance(100 * kMillisecond);
-    CHECK(w.read(0x724) == 0 && w.read(0x700) == (table.first + taken | (table.first + taken - 1) << 16) && w.read(0x710) == table.first + taken - 2);
+    CHECK(w.read(0x724) == 0 && w.read(0x700) == (table.first + taken | (table.first + taken - 1) << 16) &&
+          w.read(0x710) == table.first + taken - 2);
     // The list goes on behind its old end
-    CHECK(w.memory().word(table.at + 4 * table.last()) == (table.first | (table.last() - 1) << 16) && w.memory().word(table.at + 4 * table.first) == (table.first + 1 | table.last() << 16));
+    CHECK(w.memory().word(table.at + 4 * table.last()) == (table.first | (table.last() - 1) << 16) &&
+          w.memory().word(table.at + 4 * table.first) == (table.first + 1 | table.last() << 16));
     CHECK(!w.diag.stopped());
 
     // A picture that gives nothing back, and then the scene's all at once
@@ -560,9 +620,11 @@ void gpu_units_scenes_apart() {
     w.kick(table.load(64) + d.geometry);
     w.scheduler.advance(100 * kMillisecond);
     const std::uint32_t taken = w.read(0x724) >> 16, elsewhere = w.put(Words(64));
-    w.kick({put_in(0x62C, elsewhere), put_in(0x694, 1), put_in(0x694, 2), put_in(0x6A0, 1)});  // stored, none, given back
+    w.kick(
+        {put_in(0x62C, elsewhere), put_in(0x694, 1), put_in(0x694, 2), put_in(0x6A0, 1)});  // stored, none, given back
     CHECK(taken && w.read(0x724) >> 16 == taken);
-    w.kick({put_in(0x630, 1), put_in(0x62C, elsewhere + 64), put_in(0x694, 4), put_in(0x630, 5), put_in(0x6A0, 1)});  // another's: none
+    w.kick({put_in(0x630, 1), put_in(0x62C, elsewhere + 64), put_in(0x694, 4), put_in(0x630, 5),
+            put_in(0x6A0, 1)});  // another's: none
     CHECK(w.read(0x724) >> 16 == taken);
     w.kick({put_in(0x62C, elsewhere), put_in(0x694, 4), put_in(0x6A0, 1)});  // the other of the two at hand
     CHECK(w.read(0x724) == 0 && !w.diag.stopped());
@@ -586,7 +648,8 @@ void gpu_units_out_of_memory() {
     const std::size_t so_far = w.seen().size();
     w.next({{read_to(0x12C, w.found)}, {read_to(0x12C, w.found + 4)}});
     w.scheduler.advance(100 * kMillisecond);
-    CHECK(w.seen().size() == so_far + 2 && w.seen()[so_far] == 0x200 && (w.memory().word(w.found) & 0x2004) == 4 && w.read(0x724) >> 16 == 4);
+    CHECK(w.seen().size() == so_far + 2 && w.seen()[so_far] == 0x200 && (w.memory().word(w.found) & 0x2004) == 4 &&
+          w.read(0x724) >> 16 == 4);
     CHECK((w.read(0x720) & ~0xEFu) == 0);
     w.kick({put_in(0x134, 6), put_in(0x69C, 1)});  // still no more: it says so again
     w.scheduler.advance(100 * kMillisecond);
@@ -594,7 +657,8 @@ void gpu_units_out_of_memory() {
     w.kick({put_in(0x134, 6), put_in(0x624, 64), put_in(0x69C, 1)});
     w.next({{read_to(0x12C, w.found)}});
     w.scheduler.advance(100 * kMillisecond);
-    CHECK(w.seen()[w.seen().size() - 2] == 0x10 && (w.memory().word(w.found) & 0x2004) == 0x2000 && w.read(0x724) >> 16 > 4);
+    CHECK(w.seen()[w.seen().size() - 2] == 0x10 && (w.memory().word(w.found) & 0x2004) == 0x2000 &&
+          w.read(0x724) >> 16 > 4);
     w.kick(d.picture);
     w.scheduler.advance(100 * kMillisecond);
     CHECK(!w.diag.stopped() && w.read(0x724) == 0);
@@ -613,9 +677,13 @@ void gpu_units_picture_in_parts() {
             std::uint32_t before = 0, after = 0;
             const auto prepare = [&](Scene& s) {
                 s.front = 0x00C0'0000;  // nearer or as near passes, and the depth changes
-                if (samples)
-                    s.samples = 0xC000'0000, s.places = 0xEAA6'2E62, s.mean = 0x40'0000;
-                before = s.put(Words(std::size_t{across} * down, bits(0.5f)), 4096), after = s.put(Words(std::size_t{across} * down, 0xABAB'ABAB), 4096);
+                if (samples) {
+                    s.samples = 0xC000'0000;
+                    s.places = 0xEAA6'2E62;
+                    s.mean = 0x40'0000;
+                }
+                before = s.put(Words(std::size_t{across} * down, bits(0.5f)), 4096);
+                after = s.put(Words(std::size_t{across} * down, 0xABAB'ABAB), 4096);
                 s.detail_words = {{27, kThere | kPlanes | kept | (across / 32 - 1) << 3}, {28, before}, {29, after}};
                 s.background = s.held(s.picture);  // as the library has it, for scenes in parts too
             };
@@ -664,7 +732,8 @@ void gpu_units_samples_in_parts() {
         w.front = kNearerAndKept;
         w.keep_every(four, nothing);
         const std::uint32_t depths = w.put(Words(160 * 96, 0), 4096);
-        w.detail_words = {{27, 0x10'0000 | 2u << 13 | 2u << 17 | ((four ? 160 : 96) / 32 - 1) << 3}, {28, depths}, {29, depths}};
+        w.detail_words = {
+            {27, 0x10'0000 | 2u << 13 | 2u << 17 | ((four ? 160 : 96) / 32 - 1) << 3}, {28, depths}, {29, depths}};
         w.start();
         w.draw(shapes, indices);
         const Drawing d = drawing(w);
@@ -728,12 +797,19 @@ void gpu_units_geometry_size() {
     // What a triangle takes in a picture of 512 x 512, in bytes, as a dev kit has it
     struct Kind {
         double takes;
-        unsigned bytes;   // of each corner's values
-        float wide;       // in tiles, both ways from its right angle
+        unsigned bytes;  // of each corner's values
+        float wide;      // in tiles, both ways from its right angle
         enum { There, InTurns, Net } where;
     };
-    for (const Kind& k : {Kind{45.84, 0, 0.1f, Kind::There}, {69.91, 8, 0.1f, Kind::There}, {190.17, 48, 0.1f, Kind::There}, {57.91, 4, 0.1f, Kind::There}, {97.48, 16, 33 / 32.0f, Kind::There},
-                          {344.6, 16, 500 / 32.0f, Kind::There}, {109.64, 16, 0.1f, Kind::InTurns}, {37.59, 16, 1 / 32.0f, Kind::Net}, {19.02, 0, 1 / 32.0f, Kind::Net}}) {
+    for (const Kind& k : {Kind{45.84, 0, 0.1f, Kind::There},
+                          {69.91, 8, 0.1f, Kind::There},
+                          {190.17, 48, 0.1f, Kind::There},
+                          {57.91, 4, 0.1f, Kind::There},
+                          {97.48, 16, 33 / 32.0f, Kind::There},
+                          {344.6, 16, 500 / 32.0f, Kind::There},
+                          {109.64, 16, 0.1f, Kind::InTurns},
+                          {37.59, 16, 1 / 32.0f, Kind::Net},
+                          {19.02, 0, 1 / 32.0f, Kind::Net}}) {
         pages = {};
         GeometrySize of;
         of.divide(1u << 31 | 4u << 22 | 8u << 12 | 12, 4u << 22 | 8u << 12 | 12);
@@ -748,16 +824,23 @@ void gpu_units_geometry_size() {
             std::array<std::array<float, 2>, 3> at{};
             std::array<std::uint32_t, 3> corners{3 * t, 3 * t + 1, 3 * t + 2};
             if (k.where == Kind::Net)
-                corners = t % 2 ? std::array{square + 65, square + 1, square + 66} : std::array{square, square + 1, square + 65};
+                corners = t % 2 ? std::array{square + 65, square + 1, square + 66}
+                                : std::array{square, square + 1, square + 65};
             for (std::size_t c = 0; c < 3; c++) {
                 if (k.where == Kind::Net)
-                    at[c] = {(3 + static_cast<float>(corners[c] % 65)) / 32, (3 + static_cast<float>(corners[c] / 65)) / 32};
+                    at[c] = {(3 + static_cast<float>(corners[c] % 65)) / 32,
+                             (3 + static_cast<float>(corners[c] / 65)) / 32};
                 else
-                    at[c] = {5.3f / 32 + (c == 1 ? k.wide : 0) + (k.where == Kind::InTurns ? static_cast<float>(t % 16) : 0), 5.3f / 32 + (c == 2 ? k.wide : 0) + (k.where == Kind::InTurns ? static_cast<float>(t / 16 % 16) : 0)};
+                    at[c] = {
+                        5.3f / 32 + (c == 1 ? k.wide : 0) + (k.where == Kind::InTurns ? static_cast<float>(t % 16) : 0),
+                        5.3f / 32 + (c == 2 ? k.wide : 0) +
+                            (k.where == Kind::InTurns ? static_cast<float>(t / 16 % 16) : 0)};
             }
             const auto [left, right] = std::minmax({at[0][0], at[1][0], at[2][0]});
             const auto [top, bottom] = std::minmax({at[0][1], at[1][1], at[2][1]});
-            of.shape({static_cast<int>(left), static_cast<int>(top), static_cast<int>(right), static_cast<int>(bottom), corners, &at}, more);
+            of.shape({static_cast<int>(left), static_cast<int>(top), static_cast<int>(right), static_cast<int>(bottom),
+                      corners, &at},
+                     more);
         }
         const double takes = (all() - half) * double{GeometrySize::kPage} / (kEach * kDraws / 2);
         CHECK(std::abs(takes / k.takes - 1) < 0.025);
@@ -770,7 +853,8 @@ void gpu_units_depth_of_parts() {
         w.start();
         w.front = 0x00C0'0000;
         const std::uint32_t depth = w.put(Words(96 * 64, bits(0.125f)), 4096);
-        w.detail_words = {{27, 0x10'0000 | 2u << 13 | 2u << 17 | 2u << 3}, {28, depth}, {29, depth}, {7, every ? 0x100 : 0}};
+        w.detail_words = {
+            {27, 0x10'0000 | 2u << 13 | 2u << 17 | 2u << 3}, {28, depth}, {29, depth}, {7, every ? 0x100 : 0}};
         w.background = w.held(w.picture);
         w.draw(sheet(-1, 0.5f, -0.75f, 1, 0.25f, 1, 0, 0, 1), {0, 1, 2, 2, 1, 3});  // in the first tile
         w.draw(sheet(-1, -1, 1, 1, 0.5f, 0, 1, 0, 1), {0, 1, 2, 2, 1, 3});          // and all over, behind it

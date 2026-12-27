@@ -72,10 +72,10 @@ private:
     Diagnostics& diag_;
     State state_ = State::Held;
     const Bytes known_;
-    Bytes program_;                             // what was loaded, as words
-    std::vector<std::uint32_t> words_;          // of the packet that is being written
-    std::array<std::uint32_t, 0x29> given_{};   // the program's words at 0x10 to 0x28
-    std::array<std::uint32_t, 8> settings_{};   // 0x80 to 0x9C
+    Bytes program_;                            // what was loaded, as words
+    std::vector<std::uint32_t> words_;         // of the packet that is being written
+    std::array<std::uint32_t, 0x29> given_{};  // the program's words at 0x10 to 0x28
+    std::array<std::uint32_t, 8> settings_{};  // 0x80 to 0x9C
     std::array<SoundLine, 2> input_;
 
     bool runs_ = true;

@@ -25,7 +25,8 @@ namespace {
 
 using Access = ArmCaches::Access;
 constexpr unsigned kClock = ArmCore::kParts;
-constexpr std::uint32_t kKept = ArmCaches::kInner | ArmCaches::kOuter | ArmCaches::kNormal | ArmCaches::kDataOn | ArmCaches::kFetchOn;
+constexpr std::uint32_t kKept =
+    ArmCaches::kInner | ArmCaches::kOuter | ArmCaches::kNormal | ArmCaches::kDataOn | ArmCaches::kFetchOn;
 constexpr std::uint32_t kPlain = ArmCaches::kNormal | ArmCaches::kDataOn | ArmCaches::kFetchOn;  // not kept in a cache
 constexpr std::uint32_t kMain = 0x4000'0000;
 
@@ -33,17 +34,29 @@ struct Caches : ArmCaches {
     std::uint64_t at = 0;
     unsigned core = 0;
     // The core waits, and then this long after.
-    unsigned go(Access what, std::uint32_t address, unsigned size = 4, std::uint32_t memory = kKept, std::uint32_t slack = 0, std::uint64_t after = 10'000) {
+    unsigned go(Access what, std::uint32_t address, unsigned size = 4, std::uint32_t memory = kKept,
+                std::uint32_t slack = 0, std::uint64_t after = 10'000) {
         Touch t;
         t.address = t.physical = address;
-        t.what = what, t.size = size, t.memory = memory, t.slack = slack, t.at = at, t.tag = tag(address, 0);
+        t.what = what;
+        t.size = size;
+        t.memory = memory;
+        t.slack = slack;
+        t.at = at;
+        t.tag = tag(address, 0);
         const unsigned waited = touch(core, t);
         at += waited + after;
         return waited;
     }
-    unsigned load(std::uint32_t address, std::uint64_t after = 10'000) { return go(Access::Load, address, 4, kKept, 0, after); }
-    unsigned store(std::uint32_t address, std::uint64_t after = 10'000) { return go(Access::Store, address, 4, kKept, 0, after); }
-    bool at_once(Access what, std::uint32_t address) { return seen(core, what)[address / kLine % kSeen] == tag(address, 0); }
+    unsigned load(std::uint32_t address, std::uint64_t after = 10'000) {
+        return go(Access::Load, address, 4, kKept, 0, after);
+    }
+    unsigned store(std::uint32_t address, std::uint64_t after = 10'000) {
+        return go(Access::Store, address, 4, kKept, 0, after);
+    }
+    bool at_once(Access what, std::uint32_t address) {
+        return seen(core, what)[address / kLine % kSeen] == tag(address, 0);
+    }
     const Counts& now() const { return counts(core); }
 };
 
@@ -75,7 +88,8 @@ void arm_caches_levels() {
     c.set_shared(true);
     c.load(kMain);
     CHECK(c.go(Access::Drop, kMain) == 0 && !c.at_once(Access::Load, kMain));
-    CHECK(c.load(kMain) == 21 * kClock && c.shared().reads == 2 && c.shared().read_hits == 1 && c.shared(3) == 2 && c.shared(2) == 1);
+    CHECK(c.load(kMain) == 21 * kClock && c.shared().reads == 2 && c.shared().read_hits == 1 && c.shared(3) == 2 &&
+          c.shared(2) == 1);
     c.go(Access::Drop, kMain);
     c.drop_shared_line(kMain + 4);
     CHECK(c.load(kMain) > 100 * kClock);
@@ -91,7 +105,8 @@ void arm_caches_levels() {
     CHECK(c.go(Access::Preload, kMain + 0x40) == 0 && c.load(kMain + 0x40) == 0);
 
     // What is not kept is fetched each time, and the video memory is the slower one.
-    const unsigned plain = c.go(Access::Load, kMain + 0x100, 4, kPlain), video = c.go(Access::Load, 0x2000'0000, 4, kPlain);
+    const unsigned plain = c.go(Access::Load, kMain + 0x100, 4, kPlain),
+                   video = c.go(Access::Load, 0x2000'0000, 4, kPlain);
     CHECK(plain > 90 * kClock && c.go(Access::Load, kMain + 0x100, 4, kPlain) > 90 * kClock && video > plain);
     CHECK(!c.at_once(Access::Load, kMain + 0x100));
 }
@@ -102,7 +117,8 @@ void arm_caches_stores() {
     for (std::uint32_t at = 0; at < 0x400; at += 4)
         CHECK(c.store(kMain + at) == 0);
     CHECK(c.now().data_misses == 0);
-    CHECK(c.go(Access::Store, kMain + 0x800, 32) == 0 && c.go(Access::Store, kMain + 0x820, 4) == 0 && c.now().data_misses == 0);
+    CHECK(c.go(Access::Store, kMain + 0x800, 32) == 0 && c.go(Access::Store, kMain + 0x820, 4) == 0 &&
+          c.now().data_misses == 0);
     CHECK(c.go(Access::Store, kMain + 0x840, 4) == 0 && c.now().data_misses == 1);  // the line before was not whole
     c.go(Access::Barrier, 0);
     CHECK(c.store(kMain + 0x820) == 0 && c.now().data_misses == 2 && c.at_once(Access::Store, kMain + 0x820));
@@ -118,7 +134,8 @@ void arm_caches_stores() {
     // What has been written goes to the level 2 cache before it is forgotten.
     c.set_shared(true);
     const std::uint64_t writes = c.shared().writes;
-    CHECK(c.go(Access::Clean, kMain + 0x820) > 0 && c.shared().writes == writes + 1 && !c.at_once(Access::Store, kMain + 0x820));
+    CHECK(c.go(Access::Clean, kMain + 0x820) > 0 && c.shared().writes == writes + 1 &&
+          !c.at_once(Access::Store, kMain + 0x820));
     CHECK(c.go(Access::Clean, kMain + 0x820) == 0 && c.load(kMain + 0x820) == 0);
 }
 
@@ -169,7 +186,8 @@ void arm_caches_translations() {
     const auto round = [](Caches& c, unsigned pages, std::uint32_t apart, std::uint32_t size) {
         std::uint64_t waited = 0;
         for (unsigned n = 0; n < pages; n++)
-            waited += c.go(Access::Load, kMain + n * apart + n * 0x20 % 0x1000, 4, kKept | ArmCaches::kWalked | ArmCaches::kGlobal | size << ArmCaches::kPageShift);
+            waited += c.go(Access::Load, kMain + n * apart + n * 0x20 % 0x1000, 4,
+                           kKept | ArmCaches::kWalked | ArmCaches::kGlobal | size << ArmCaches::kPageShift);
         return waited;
     };
     Caches c;
@@ -180,7 +198,8 @@ void arm_caches_translations() {
     CHECK(round(c, 32, 0x1000, 0) == 32 * 15 * kClock && c.now().table_walks == 64);
     round(c, 64, 0x1000, 0);
     const std::uint64_t walks = c.now().table_walks;
-    CHECK(round(c, 64, 0x1000, 0) == 64 * 7 * kClock && c.now().table_walks == walks);  // each has gone when its turn comes
+    CHECK(round(c, 64, 0x1000, 0) == 64 * 7 * kClock &&
+          c.now().table_walks == walks);  // each has gone when its turn comes
     c.reset();
     const std::uint64_t before = c.now().near_data_misses;
     round(c, 64, 0x1000, 2);
@@ -207,8 +226,9 @@ void arm_caches_branches() {
     CHECK(wrong(20) >= 50 && wrong(20) <= 150);
 
     ArmCaches c;
-    CHECK(c.branch(0, ArmBranch::If, 0x100, 0x104, 0x104) == 0);             // not known, and not taken
-    CHECK(c.branch(0, ArmBranch::Direct, 0x200, 0x204, 0x300) == 8 * kClock);  // where it goes is seen only when it is there
+    CHECK(c.branch(0, ArmBranch::If, 0x100, 0x104, 0x104) == 0);  // not known, and not taken
+    CHECK(c.branch(0, ArmBranch::Direct, 0x200, 0x204, 0x300) ==
+          8 * kClock);  // where it goes is seen only when it is there
     CHECK(c.branch(0, ArmBranch::Direct, 0x200, 0x204, 0x300) == 0);
     // Three in 16 bytes are more than it keeps.
     for (unsigned n = 0; n < 10; n++)
@@ -222,7 +242,8 @@ void arm_caches_branches() {
     CHECK(c.branch(0, ArmBranch::Return, 0x710, 0x714, 0x900) == 11 * kClock);
     // One to a register's address is taken to go where it went last.
     c.branch(0, ArmBranch::Indirect, 0x800, 0x804, 0x900);
-    CHECK(c.branch(0, ArmBranch::Indirect, 0x800, 0x804, 0x900) == 0 && c.branch(0, ArmBranch::Indirect, 0x800, 0x804, 0xA00) == 11 * kClock);
+    CHECK(c.branch(0, ArmBranch::Indirect, 0x800, 0x804, 0x900) == 0 &&
+          c.branch(0, ArmBranch::Indirect, 0x800, 0x804, 0xA00) == 11 * kClock);
     CHECK(c.counts(1).mispredicted == 0);
 }
 
@@ -258,7 +279,10 @@ void arm_caches_on_a_core() {
     struct Clock : Device {
         std::function<void()> on_read;
         const char* name() const override { return "clock"; }
-        std::uint32_t read(Addr, unsigned) override { on_read(); return 0; }
+        std::uint32_t read(Addr, unsigned) override {
+            on_read();
+            return 0;
+        }
         void write(Addr offset, unsigned, std::uint32_t) override { throw UnmappedOffset(name(), offset); }
         void reset() override {}
     };
@@ -286,18 +310,28 @@ void arm_caches_on_a_core() {
         };
         put(kTables, {0x0001'1C0E, 0x0011'1C0E});  // sections, kept in both caches
         put(kTables + 0xE00 * 4, {0xE000'0C06});   // a device
-        put(0, {0xE3A0'0901u /* mov r0, #0x4000 */, 0xEE02'0F10u /* TTBR0 */, 0xE3E0'0000u /* mvn r0, #0 */, 0xEE03'0F10u /* DACR */,
-                0xEE11'0F10u /* mrc SCTLR */, 0xE380'0B06u /* orr r0, #0x1800 */, 0xE380'0005u /* orr r0, #5 */, 0xEE01'0F10u, 0xF57F'F06Fu /* isb */,
+        put(0, {0xE3A0'0901u /* mov r0, #0x4000 */, 0xEE02'0F10u /* TTBR0 */, 0xE3E0'0000u /* mvn r0, #0 */,
+                0xEE03'0F10u /* DACR */, 0xEE11'0F10u /* mrc SCTLR */, 0xE380'0B06u /* orr r0, #0x1800 */,
+                0xE380'0005u /* orr r0, #5 */, 0xEE01'0F10u, 0xF57F'F06Fu /* isb */,
                 0xE3A0'120Eu /* mov r1, #0xE0000000 */, 0xE3A0'6000u /* mov r6, #0 */,
                 // Event counter 0 counts what the data cache does not have.
-                0xE3A0'0000u /* mov r0, #0 */, 0xEE09'0FBCu /* PMSELR */, 0xE3A0'0003u /* mov r0, #3 */, 0xEE09'0F3Du /* PMXEVTYPER */,
-                0xE3A0'0001u /* mov r0, #1 */, 0xEE09'0F3Cu /* PMCNTENSET */, 0xEE09'0F1Cu /* PMCR */, 0xEA00'002Du /* b 0x104 */});
-        put(0x104, {0xE3A0'2601u /* mov r2, #0x100000 */, 0xE282'3802u /* add r3, r2, #0x20000 */,
-                    0xE492'4020u /* 10C: ldr r4, [r2], #32 */, 0xE086'6004u /* add r6, r6, r4 */, 0xE286'6001u /* add r6, r6, #1 */, 0xE502'6010u /* str r6, [r2, #-16] */,
-                    0xE312'0060u /* tst r2, #0x60 */, 0x0286'6003u /* addeq r6, r6, #3 */, 0xE152'0003u /* cmp r2, r3 */, 0x3AFF'FFF7u /* blo 0x10C */,
-                    0xF57F'F05Fu /* dmb */, 0xEE19'8F5Du /* mrc r8, PMXEVCNTR */, 0xE5D1'5000u /* ldrb r5, [r1] */, 0xEAFF'FFF1u /* b 0x104 */});
+                0xE3A0'0000u /* mov r0, #0 */, 0xEE09'0FBCu /* PMSELR */, 0xE3A0'0003u /* mov r0, #3 */,
+                0xEE09'0F3Du /* PMXEVTYPER */, 0xE3A0'0001u /* mov r0, #1 */, 0xEE09'0F3Cu /* PMCNTENSET */,
+                0xEE09'0F1Cu /* PMCR */, 0xEA00'002Du /* b 0x104 */});
+        put(0x104,
+            {0xE3A0'2601u /* mov r2, #0x100000 */, 0xE282'3802u /* add r3, r2, #0x20000 */,
+             0xE492'4020u /* 10C: ldr r4, [r2], #32 */, 0xE086'6004u /* add r6, r6, r4 */,
+             0xE286'6001u /* add r6, r6, #1 */, 0xE502'6010u /* str r6, [r2, #-16] */, 0xE312'0060u /* tst r2, #0x60 */,
+             0x0286'6003u /* addeq r6, r6, #3 */, 0xE152'0003u /* cmp r2, r3 */, 0x3AFF'FFF7u /* blo 0x10C */,
+             0xF57F'F05Fu /* dmb */, 0xEE19'8F5Du /* mrc r8, PMXEVCNTR */, 0xE5D1'5000u /* ldrb r5, [r1] */,
+             0xEAFF'FFF1u /* b 0x104 */});
         Seen seen;
-        clock->on_read = [&] { seen.when.push_back(core.clocks()), seen.instructions.push_back(core.instructions()), seen.values.push_back(core.reg(6)), seen.misses.push_back(core.reg(8)); };
+        clock->on_read = [&] {
+            seen.when.push_back(core.clocks());
+            seen.instructions.push_back(core.instructions());
+            seen.values.push_back(core.reg(6));
+            seen.misses.push_back(core.reg(8));
+        };
         core.set_cost(with ? &arm_work_hinted : &arm_work, 50);
         if (with) {
             caches.set_shared(true);
@@ -308,7 +342,10 @@ void arm_caches_on_a_core() {
         if (diag.stopped())
             throw TestFailure("the program stopped: " + diag.report().detail);
         seen.counts = caches.counts(0);
-        seen.misses.resize(6), seen.when.resize(6), seen.instructions.resize(6), seen.values.resize(6);
+        seen.misses.resize(6);
+        seen.when.resize(6);
+        seen.instructions.resize(6);
+        seen.values.resize(6);
         return seen;
     };
     const auto whole = [](std::uint32_t&) -> std::uint64_t { return 1'000'000; };
@@ -317,9 +354,12 @@ void arm_caches_on_a_core() {
     const std::uint64_t took = with.when[5] - with.when[4], bare = without.when[5] - without.when[4];
     // 4096 lines, of which few are still in the first cache and nearly all in the second
     CHECK(took > bare + 4096 * 5 && took < bare + 4096 * 30);
-    CHECK(with.when[1] - with.when[0] < took * 2 && with.when[0] > took + 4096 * 10 && with.counts.data_misses > 6 * 3000 && with.counts.mispredicted < 100 && with.counts.evictions > 6 * 2000);
+    CHECK(with.when[1] - with.when[0] < took * 2 && with.when[0] > took + 4096 * 10 &&
+          with.counts.data_misses > 6 * 3000 && with.counts.mispredicted < 100 && with.counts.evictions > 6 * 2000);
     CHECK(without.misses[5] == 0 && with.misses[5] > 6 * 3000 && with.misses[5] <= with.counts.data_misses);
-    CHECK(run(true, [](std::uint32_t& s) -> std::uint64_t { return (s = s * 1'103'515'245 + 12'345) >> 16 & 255; }, 1).when == with.when);
+    CHECK(run(
+              true, [](std::uint32_t& s) -> std::uint64_t { return (s = s * 1'103'515'245 + 12'345) >> 16 & 255; }, 1)
+              .when == with.when);
     CHECK(run(true, [](std::uint32_t&) -> std::uint64_t { return 1; }, 0).when == with.when);
 }
 
@@ -374,8 +414,10 @@ void arm_caches_controller() {
     // The performance monitor of a core counts what the caches say.
     ArmCounts counts;
     const std::pair<unsigned, std::uint64_t ArmCounts::*> events[] = {
-        {0x01, &ArmCounts::code_misses}, {0x02, &ArmCounts::near_code_misses}, {0x03, &ArmCounts::data_misses}, {0x05, &ArmCounts::near_data_misses}, {0x10, &ArmCounts::mispredicted},
-        {0x50, &ArmCounts::asked_others}, {0x51, &ArmCounts::others_had}, {0x60, &ArmCounts::code_waits}, {0x61, &ArmCounts::load_waits}, {0x65, &ArmCounts::evictions}, {0x81, &ArmCounts::store_waits}};
+        {0x01, &ArmCounts::code_misses},      {0x02, &ArmCounts::near_code_misses}, {0x03, &ArmCounts::data_misses},
+        {0x05, &ArmCounts::near_data_misses}, {0x10, &ArmCounts::mispredicted},     {0x50, &ArmCounts::asked_others},
+        {0x51, &ArmCounts::others_had},       {0x60, &ArmCounts::code_waits},       {0x61, &ArmCounts::load_waits},
+        {0x65, &ArmCounts::evictions},        {0x81, &ArmCounts::store_waits}};
     for (const auto& [event, member] : events) {
         ArmMonitor monitor;
         counts.*member += 9;

@@ -19,9 +19,15 @@ std::uint8_t reversed(std::uint32_t v) {
 // Commands that set something about the picture: taken, and nothing comes of them.
 bool sets_picture(std::uint8_t c) {
     switch (c) {
-    case 0x13: case 0x26: case 0x36: case 0x3A: case 0xF0: case 0xF1: return true;
-    default: return (c >= 0xB0 && c <= 0xB5) || (c >= 0xC0 && c <= 0xC3) || (c >= 0xC6 && c <= 0xC9) ||
-                    (c >= 0xD0 && c <= 0xD3) || (c >= 0xF3 && c <= 0xFA);
+    case 0x13:
+    case 0x26:
+    case 0x36:
+    case 0x3A:
+    case 0xF0:
+    case 0xF1: return true;
+    default:
+        return (c >= 0xB0 && c <= 0xB5) || (c >= 0xC0 && c <= 0xC3) || (c >= 0xC6 && c <= 0xC9) ||
+               (c >= 0xD0 && c <= 0xD3) || (c >= 0xF3 && c <= 0xFA);
     }
 }
 
@@ -72,7 +78,8 @@ void OledPanel::command(std::uint8_t code) {
     units_ = 0;
     answering_ = code == kPowerMode || code == kIdentify;
     switch (code) {
-    case kPowerMode: case kIdentify: return;
+    case kPowerMode:
+    case kIdentify: return;
     case kSleepIn: awake_ = false; return;
     case kSleepOut: awake_ = true; return;
     case kOff: shown_ = false; return;

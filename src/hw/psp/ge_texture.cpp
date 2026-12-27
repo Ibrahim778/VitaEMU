@@ -2,8 +2,8 @@
 #include <algorithm>
 #include <cstring>
 
-#include "hw/psp/ge_exact.h"
 #include "hw/psp/ge.h"
+#include "hw/psp/ge_exact.h"
 
 namespace vitaemu {
 
@@ -17,14 +17,25 @@ enum : unsigned { k5650, k5551, k4444, k8888, kIndex4, kIndex8, kIndex16, kIndex
 std::uint32_t widen(unsigned format, std::uint32_t v) {
     std::uint32_t r, g, b, a = 255;
     if (format == k5650) {
-        r = v & 31, g = v >> 5 & 63, b = v >> 11 & 31;
-        r = r << 3 | r >> 2, g = g << 2 | g >> 4, b = b << 3 | b >> 2;
+        r = v & 31;
+        g = v >> 5 & 63;
+        b = v >> 11 & 31;
+        r = r << 3 | r >> 2;
+        g = g << 2 | g >> 4;
+        b = b << 3 | b >> 2;
     } else if (format == k5551) {
-        r = v & 31, g = v >> 5 & 31, b = v >> 10 & 31;
-        r = r << 3 | r >> 2, g = g << 3 | g >> 2, b = b << 3 | b >> 2;
+        r = v & 31;
+        g = v >> 5 & 31;
+        b = v >> 10 & 31;
+        r = r << 3 | r >> 2;
+        g = g << 3 | g >> 2;
+        b = b << 3 | b >> 2;
         a = v >> 15 ? 255 : 0;
     } else {
-        r = (v & 15) * 17, g = (v >> 4 & 15) * 17, b = (v >> 8 & 15) * 17, a = (v >> 12 & 15) * 17;
+        r = (v & 15) * 17;
+        g = (v >> 4 & 15) * 17;
+        b = (v >> 8 & 15) * 17;
+        a = (v >> 12 & 15) * 17;
     }
     return r | g << 8 | b << 16 | a << 24;
 }
@@ -38,16 +49,29 @@ void dxt_block(unsigned format, const std::uint8_t* p, bool exact, std::uint32_t
     std::uint32_t r[4], g[4], b[4], alpha[4] = {255, 255, 255, 255};
     const std::uint32_t c[2] = {c0, c1};
     for (int i = 0; i < 2; i++) {
-        r[i] = c[i] >> 11 & 31, g[i] = c[i] >> 5 & 63, b[i] = c[i] & 31;
-        r[i] <<= 3, g[i] <<= 2, b[i] <<= 3;
-        if (!exact)
-            r[i] |= r[i] >> 5, g[i] |= g[i] >> 6, b[i] |= b[i] >> 5;
+        r[i] = c[i] >> 11 & 31;
+        g[i] = c[i] >> 5 & 63;
+        b[i] = c[i] & 31;
+        r[i] <<= 3;
+        g[i] <<= 2;
+        b[i] <<= 3;
+        if (!exact) {
+            r[i] |= r[i] >> 5;
+            g[i] |= g[i] >> 6;
+            b[i] |= b[i] >> 5;
+        }
     }
     if ((format != kDxt1 && !exact) || c0 > c1) {
-        r[2] = (2 * r[0] + r[1]) / 3, g[2] = (2 * g[0] + g[1]) / 3, b[2] = (2 * b[0] + b[1]) / 3;
-        r[3] = (r[0] + 2 * r[1]) / 3, g[3] = (g[0] + 2 * g[1]) / 3, b[3] = (b[0] + 2 * b[1]) / 3;
+        r[2] = (2 * r[0] + r[1]) / 3;
+        g[2] = (2 * g[0] + g[1]) / 3;
+        b[2] = (2 * b[0] + b[1]) / 3;
+        r[3] = (r[0] + 2 * r[1]) / 3;
+        g[3] = (g[0] + 2 * g[1]) / 3;
+        b[3] = (b[0] + 2 * b[1]) / 3;
     } else {
-        r[2] = (r[0] + r[1]) / 2, g[2] = (g[0] + g[1]) / 2, b[2] = (b[0] + b[1]) / 2;
+        r[2] = (r[0] + r[1]) / 2;
+        g[2] = (g[0] + g[1]) / 2;
+        b[2] = (b[0] + b[1]) / 2;
         r[3] = g[3] = b[3] = alpha[3] = 0;
     }
     for (int n = 0; n < 16; n++) {
@@ -75,7 +99,8 @@ void dxt_block(unsigned format, const std::uint8_t* p, bool exact, std::uint32_t
         } else {
             for (std::uint32_t i = 1; i < 5; i++)
                 a[i + 1] = between(i, 5);
-            a[6] = 0, a[7] = 255;
+            a[6] = 0;
+            a[7] = 255;
         }
         for (int n = 0; n < 16; n++)
             out[n] = (out[n] & 0xFFFFFF) | a[indices >> (3 * n) & 7] << 24;
@@ -141,8 +166,10 @@ Ge::Kept Ge::texture_level(unsigned level) {
             throw GeUnknown("a texture in a mirror of the video RAM: its order is not known");
         low = (physical - kVideoRam) % kVideoRamSize;
         up = static_cast<std::uint32_t>(std::min<std::size_t>(low + total, kVideoRamSize));
-        if (low + total > kVideoRamSize)
-            low = 0, up = kVideoRamSize;  // it goes round to the start
+        if (low + total > kVideoRamSize) {
+            low = 0;
+            up = kVideoRamSize;
+        }  // it goes round to the start
         if (mirror & 1) {  // from anywhere in the same blocks
             const std::uint32_t block = ge_exact::depth_block(depth_order());
             low = low / block * block;

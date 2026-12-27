@@ -194,7 +194,11 @@ constexpr const char* kSysconFamilies[] = {"0x10/0x30/0x31/0x40/0x41", "0x60"};
 
 const char* syscon_family(std::uint32_t hardware_info) {
     switch (hardware_info >> 16) {
-    case 0x10: case 0x30: case 0x31: case 0x40: case 0x41: return kSysconFamilies[0];
+    case 0x10:
+    case 0x30:
+    case 0x31:
+    case 0x40:
+    case 0x41: return kSysconFamilies[0];
     case 0x60: return kSysconFamilies[1];
     default: return nullptr;
     }
@@ -220,8 +224,7 @@ KeysPage KeysPage::load(const std::filesystem::path& file) {
     try {
         data = read_file(file);
     } catch (const std::exception&) {
-        throw KeyError("keys page: cannot read " + file.string() + "; save the wikitext of " + kPageAddress +
-                       " there");
+        throw KeyError("keys page: cannot read " + file.string() + "; save the wikitext of " + kPageAddress + " there");
     }
     return parse(std::string_view(reinterpret_cast<const char*>(data.data()), data.size()));
 }

@@ -64,40 +64,25 @@ std::uint32_t MepCpu::writable(unsigned number, std::uint32_t value, bool media_
     case mepreg::id:
     case mepreg::opt:
     case mepreg::rcfg:
-    case mepreg::ccfg:
-        mask = 0;
-        break;
+    case mepreg::ccfg: mask = 0; break;
     case mepreg::lp:
     case mepreg::epc:
     case mepreg::npc:
         mask = media_core ? 0xFFFFFFFF : 0xFFFFFFFE;  // bit 0: the mode to return to
         break;
-    case mepreg::rpb:
-        mask = 0xFFFFFFFE;
-        break;
-    case mepreg::sar:
-        mask = 0x3F;
-        break;
+    case mepreg::rpb: mask = 0xFFFFFFFE; break;
+    case mepreg::sar: mask = 0x3F; break;
     case mepreg::mb0:
     case mepreg::me0:
     case mepreg::mb1:
-    case mepreg::me1:
-        mask = 0xFFFF;
-        break;
-    case mepreg::psw:
-        mask = 0x3FF;
-        break;
-    case mepreg::exc:
-        mask = 0x30F0;
-        break;
+    case mepreg::me1: mask = 0xFFFF; break;
+    case mepreg::psw: mask = 0x3FF; break;
+    case mepreg::exc: mask = 0x30F0; break;
     case mepreg::cfg:
         mask = 0x00C00018;  // the cache bits (0, 1) exist only with a cache, which $ccfg denies
         break;
-    case mepreg::dbg:
-        mask = (value & 0x400) ? 0x180 : 0x580;
-        break;
-    default:
-        break;
+    case mepreg::dbg: mask = (value & 0x400) ? 0x180 : 0x580; break;
+    default: break;
     }
     return mask;
 }
@@ -170,10 +155,12 @@ void MepCpu::store_slowly(Addr at, unsigned size, std::uint32_t value) {
 std::uint32_t MepCpu::control_bus_read(std::uint32_t reg) {
     std::uint32_t value = 0;
     show_pc();
-    if (of_the_chip(reg) ? !control_registers->read(reg, value) : !cbus_.read(reg, value) && !(media_core && reg == 1)) {
+    if (of_the_chip(reg) ? !control_registers->read(reg, value)
+                         : !cbus_.read(reg, value) && !(media_core && reg == 1)) {
         if (!faulted_) {
             faulted_ = true;
-            diag_.stop("unmapped access", pc_, "read of control bus register " + hex(reg, 4) + ", which is not modelled");
+            diag_.stop("unmapped access", pc_,
+                       "read of control bus register " + hex(reg, 4) + ", which is not modelled");
         }
         return 0;
     }
@@ -185,11 +172,13 @@ std::uint32_t MepCpu::control_bus_read(std::uint32_t reg) {
 
 void MepCpu::control_bus_write(std::uint32_t reg, std::uint32_t value) {
     show_pc();
-    if (of_the_chip(reg) ? !control_registers->write(reg, value) : !cbus_.write(reg, value) && !(media_core && reg == 1)) {
+    if (of_the_chip(reg) ? !control_registers->write(reg, value)
+                         : !cbus_.write(reg, value) && !(media_core && reg == 1)) {
         if (!faulted_) {
             faulted_ = true;
             diag_.stop("unmapped access", pc_,
-                       "write to control bus register " + hex(reg, 4) + ", which is not modelled, or of a value it does not model");
+                       "write to control bus register " + hex(reg, 4) +
+                           ", which is not modelled, or of a value it does not model");
         }
         return;
     }
@@ -277,7 +266,8 @@ bool MepCpu::take_pending_interrupt() {
     const int channel = cbus_.request();
     if (channel >= 0 && (psw & meppsw::hie)) {
         cbus_.accept(static_cast<unsigned>(channel));
-        const std::uint32_t per_channel = (own_vectors || (ctrl[mepreg::cfg] & 0x08)) ? 4u * static_cast<unsigned>(channel) : 0;
+        const std::uint32_t per_channel =
+            (own_vectors || (ctrl[mepreg::cfg] & 0x08)) ? 4u * static_cast<unsigned>(channel) : 0;
         enter_exception(pc_, 0, 0x30 + per_channel);
         pc_ = next_pc_;
         return true;
@@ -337,7 +327,8 @@ bool MepCpu::run_instruction() {
 // unit's own form, 1111 .... .... 0111, gives it the eight bits in the middle as well.
 // False: reserved, as far as the core's part goes.
 bool MepCpu::decode(std::uint64_t code, Step& step, VectorPart& part) {
-    const std::uint32_t op = code & 0xFFFF, ext = code >> 16 & 0xFFFF, third = code >> 32 & 0xFFFF, fourth = static_cast<std::uint32_t>(code >> 48);
+    const std::uint32_t op = code & 0xFFFF, ext = code >> 16 & 0xFFFF, third = code >> 32 & 0xFFFF,
+                        fourth = static_cast<std::uint32_t>(code >> 48);
     const std::uint32_t short_slot = ext << 4 | third >> 12;
     step = {};
     part = {};
@@ -369,7 +360,8 @@ inline void MepCpu::run_bundle(const Step& step, const VectorPart& part) {
     if (part.first && !vector.work_out(part.slot, part.first, gpr, first))
         return reserved_instruction(step.op, step.ext);
     if (part.second && !vector.work_out(Ivc2::Slot::P1, part.second, gpr, second))
-        return reserved_instruction((part.first & 0xF) << 12 | part.second >> 16, static_cast<int>(part.second & 0xFFFF));
+        return reserved_instruction((part.first & 0xF) << 12 | part.second >> 16,
+                                    static_cast<int>(part.second & 0xFFFF));
     // Every part has read the registers by now, but for the core's instruction, which is
     // why it comes before the results of the others.
     step.exec(*this, step.op, step.ext);
@@ -407,7 +399,8 @@ const MepCpu::Run* MepCpu::run_here() {
         }
     }
     run.count = 0;
-    const unsigned most = static_cast<unsigned>(std::min<std::uint64_t>(8 * Run::kGroups, there & ~7ull)), start = pc_ - first;
+    const unsigned most = static_cast<unsigned>(std::min<std::uint64_t>(8 * Run::kGroups, there & ~7ull)),
+                   start = pc_ - first;
     const auto halfword = [&](unsigned offset) {
         std::uint16_t v;
         std::memcpy(&v, bytes + lane(offset, 2), 2);
@@ -417,7 +410,8 @@ const MepCpu::Run* MepCpu::run_here() {
     while (run.count < Run::kMost && offset + (in_bundles ? 8 : 4) <= most) {
         Step& step = run.steps[run.count];
         if (in_bundles) {
-            if (!decode(swapped_lanes ? std::rotl(group(offset / 8), 32) : group(offset / 8), step, run.parts[run.count]))
+            if (!decode(swapped_lanes ? std::rotl(group(offset / 8), 32) : group(offset / 8), step,
+                        run.parts[run.count]))
                 break;
         } else {
             const std::uint16_t op = halfword(offset), ext = halfword(offset + 2);
@@ -527,7 +521,8 @@ RunResult MepCpu::run(std::uint64_t max_cycles) {
 
         std::uint32_t at = pc_;  // of the last one
         std::uint64_t before = 0;
-        std::uint64_t most = repeat_tail_ || cbus_.timer_enabled() || clock ? 1 : std::min(budget_ - done, 64 - done % 64);
+        std::uint64_t most =
+            repeat_tail_ || cbus_.timer_enabled() || clock ? 1 : std::min(budget_ - done, 64 - done % 64);
         bool fetched = true, finish = false;
         if (translator_ && !clock && !repeat_tail_ && !cbus_.timer_enabled()) {
             if (diag_.instructions_before_stop() > budget_ - done + 64)

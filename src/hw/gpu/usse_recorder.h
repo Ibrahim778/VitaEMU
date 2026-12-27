@@ -11,7 +11,8 @@ namespace vitaemu {
 class UsseRecorder {
 public:
     // The program's `sames` are where a machine has them from `at` on; those that are values are constants.
-    UsseRecorder(EightCode& code, std::span<const UsseProgram::Same> sames, std::uint32_t at) : code_(code), sames_(sames), at_(at) {}
+    UsseRecorder(EightCode& code, std::span<const UsseProgram::Same> sames, std::uint32_t at)
+        : code_(code), sames_(sames), at_(at) {}
 
     // active: all ones for the lanes that take part, or EightCode::kNone if all do.
     void add(const UsseEights& op, EightCode::Value active) const;

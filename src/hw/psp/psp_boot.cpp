@@ -62,9 +62,9 @@ PspBoot::PspBoot(const Files& files, KeyStore keys, Bytes console_seed)
 
     kermit_->set_reset(false);
     const std::pair<Addr, std::uint32_t> writes[] = {
-        {0x24, 0xFF0000}, {0x28, 0},       {0xC0, 0},   {0x34, kWidth}, {0x38, 0}, {0x3C, kHeight}, {0x40, 0},
-        {0x4C, kBuffer},  {0x78, 0},       {0x84, 0},   {0x50, kStride}, {0x94, 2}, {0x98, 1},      {0xC0, 0x1000000},
-        {0x04, 1}};
+        {0x24, 0xFF0000}, {0x28, 0}, {0xC0, 0},       {0x34, kWidth},    {0x38, 0},
+        {0x3C, kHeight},  {0x40, 0}, {0x4C, kBuffer}, {0x78, 0},         {0x84, 0},
+        {0x50, kStride},  {0x94, 2}, {0x98, 1},       {0xC0, 0x1000000}, {0x04, 1}};
     for (const auto& [to, value] : writes)
         kermit_->lcd_dma()->write(to, 4, value);
     scheduler_.schedule(kLook, [this] { look(); });
@@ -131,8 +131,9 @@ void PspBoot::line(unsigned n) {
         raise(n);  // taken
         if (const auto result = on_call ? on_call(calls_.back()) : std::nullopt) {
             const std::uint32_t box = kAnswers + 32 * pipe, from = request & 0x1FFFFFFF;
-            const std::uint32_t words[] = {static_cast<std::uint32_t>(*result), static_cast<std::uint32_t>(*result >> 32),
-                                           word(from + 4), 0, word(from + 8)};
+            const std::uint32_t words[] = {static_cast<std::uint32_t>(*result),
+                                           static_cast<std::uint32_t>(*result >> 32), word(from + 4), 0,
+                                           word(from + 8)};
             for (unsigned i = 0; i < 5; i++)
                 sram.write(box + 4 * i, 4, words[i]);
             raise(7 + pipe);

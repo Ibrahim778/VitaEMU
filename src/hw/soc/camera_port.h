@@ -22,7 +22,8 @@ std::shared_ptr<RegisterList> make_csi_receiver();  // 0xE3050000, 0xE3060000; s
 
 class CameraPort : public Device {  // 0xE3020000, 0xE3030000; size 0x1000
 public:
-    CameraPort(unsigned port, std::shared_ptr<const RegisterList> receiver, Bus& bus, Diagnostics& diag, Scheduler& scheduler);
+    CameraPort(unsigned port, std::shared_ptr<const RegisterList> receiver, Bus& bus, Diagnostics& diag,
+               Scheduler& scheduler);
     ~CameraPort() override;
     CameraPort(const CameraPort&) = delete;
     CameraPort& operator=(const CameraPort&) = delete;
@@ -53,9 +54,9 @@ private:
     Diagnostics& diag_;
     Scheduler& scheduler_;
     std::array<std::uint32_t, 0x31> regs_{};
-    std::uint64_t event_ = 0;    // not 0: started
-    std::uint64_t number_ = 0;   // of the next picture
-    unsigned buffer_ = 0;        // the one it goes to
+    std::uint64_t event_ = 0;   // not 0: started
+    std::uint64_t number_ = 0;  // of the next picture
+    unsigned buffer_ = 0;       // the one it goes to
     std::uint32_t filled_ = 0, status_ = 0;
     bool level_ = false;
 };

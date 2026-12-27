@@ -69,7 +69,8 @@ bool stops(const std::function<void(Rig&)>& f, const std::string& word) {
     if (rig.diag.stopped())
         return false;
     f(rig);
-    return rig.diag.stopped() && rig.diag.report().kind == "unknown hdmi register" && rig.diag.report().detail.find(word) != std::string::npos;
+    return rig.diag.stopped() && rig.diag.report().kind == "unknown hdmi register" &&
+           rig.diag.report().detail.find(word) != std::string::npos;
 }
 
 void hdmi_registers() {
@@ -80,9 +81,10 @@ void hdmi_registers() {
     // A transfer writes one register after another, and the four maps are apart
     t.w(kMain, 0x18, {1, 2, 3});
     t.w(kPackets, 0x18, {4, 5});
-    CHECK((t.r(kMain, 0x18, 3) == std::vector<unsigned>{1, 2, 3}) && (t.r(kPackets, 0x18, 3) == std::vector<unsigned>{4, 5, 0}));
+    CHECK((t.r(kMain, 0x18, 3) == std::vector<unsigned>{1, 2, 3}) &&
+          (t.r(kPackets, 0x18, 3) == std::vector<unsigned>{4, 5, 0}));
     t.w(kMain, 0xAF, 0x02);
-    CHECK(t.r(kMain, 0xAF) == 0x06);  // one bit is always there
+    CHECK(t.r(kMain, 0xAF) == 0x06);                            // one bit is always there
     CHECK(t.r(kMain, 0xB0, 5) == std::vector<unsigned>(5, 0));  // it has no key of its own
     CHECK(!t.diag.stopped() && t.line.empty());
 
@@ -121,7 +123,8 @@ void hdmi_hot_plug() {
     t.scheduler.advance(68 * kMs);
     CHECK(!t.asks() && t.r(kEdid, 1) == 0);
     t.scheduler.advance(kMs);
-    CHECK(t.asks() && t.r(kMain, 0x96) == 0x04 && t.r(kEdid, 0, 8) == std::vector<unsigned>(edid.begin(), edid.begin() + 8) && t.r(kEdid, 0x80) == 2);
+    CHECK(t.asks() && t.r(kMain, 0x96) == 0x04 &&
+          t.r(kEdid, 0, 8) == std::vector<unsigned>(edid.begin(), edid.begin() + 8) && t.r(kEdid, 0x80) == 2);
     // Again when it is told to
     t.clear();
     t.w(kMain, 0xC9, 0x01);
@@ -144,7 +147,8 @@ void hdmi_hot_plug() {
     // Out: the chip switches itself off
     t.clear();
     t.chip.unplug();
-    CHECK(t.asks() && t.r(kMain, 0x42) == 0 && t.r(kMain, 0x96) == 0xC0 && t.r(kMain, 0x41) == 0x50 && t.r(kEdid, 1) == 0);
+    CHECK(t.asks() && t.r(kMain, 0x42) == 0 && t.r(kMain, 0x96) == 0xC0 && t.r(kMain, 0x41) == 0x50 &&
+          t.r(kEdid, 1) == 0);
     t.clear();
     t.scheduler.advance(200 * kMs);
     CHECK(!t.asks());
@@ -185,7 +189,8 @@ void hdmi_without_hdcp() {
     t.w(kMain, 0xAF, 0x82);
     CHECK(!t.asks());
     t.scheduler.advance(10 * kMs);
-    CHECK(t.asks() && t.r(kMain, 0x97) == 0x80 && t.r(kMain, 0xC8) == 0x42 && t.r(kMain, 0xB8) == 0 && t.r(kMain, 0xBF, 5) == std::vector<unsigned>(5, 0));
+    CHECK(t.asks() && t.r(kMain, 0x97) == 0x80 && t.r(kMain, 0xC8) == 0x42 && t.r(kMain, 0xB8) == 0 &&
+          t.r(kMain, 0xBF, 5) == std::vector<unsigned>(5, 0));
     t.clear();
     t.w(kMain, 0xAF, 0x92);  // no edge
     t.scheduler.advance(100 * kMs);
@@ -259,12 +264,19 @@ void hdmi_range() {
     };
     CHECK(t.chip.sent(pixel) == pixel && whole());
     std::vector<unsigned> how(24, 0);
-    how[0] = 0xA8, how[10] = 0x08, how[20] = 0x08;
+    how[0] = 0xA8;
+    how[10] = 0x08;
+    how[20] = 0x08;
     t.w(kMain, 0x18, how);
     CHECK(t.chip.sent(pixel) == pixel && whole());
-    how[0] = 0xA0, how[2] = 0x02, how[4] = 0x08, how[6] = 0x1F, how[7] = 0x80;
+    how[0] = 0xA0;
+    how[2] = 0x02;
+    how[4] = 0x08;
+    how[6] = 0x1F;
+    how[7] = 0x80;
     t.w(kMain, 0x18, how);
-    CHECK(t.chip.sent(pixel) == 0xFF30'2028 && t.chip.sent(0xFF00'0000) == 0xFF00'0000 && t.chip.sent(0xFFFF'FF00) == 0xFFFF'FFFF && whole());
+    CHECK(t.chip.sent(pixel) == 0xFF30'2028 && t.chip.sent(0xFF00'0000) == 0xFF00'0000 &&
+          t.chip.sent(0xFFFF'FF00) == 0xFFFF'FFFF && whole());
     how[0] = 0x20;
     t.w(kMain, 0x18, how);
     CHECK(t.chip.sent(pixel) == pixel && whole());  // off
@@ -281,20 +293,24 @@ void hdmi_monitor() {
     CHECK(Bytes(e.begin(), e.begin() + 8) == hex("00ffffffffffff00") && e[126] == 1 && e[128] == 2 && e[129] == 3);
     // Its own timing: 74.25 MHz, 1650 x 750 of which 1280 x 720 show
     const std::uint8_t* t = e.data() + 54;
-    CHECK((t[0] | t[1] << 8) == 7425 && (t[2] | (t[4] >> 4) << 8) == 1280 && (t[3] | (t[4] & 0xF) << 8) == 370 && (t[5] | (t[7] >> 4) << 8) == 720 && t[6] == 30);
+    CHECK((t[0] | t[1] << 8) == 7425 && (t[2] | (t[4] >> 4) << 8) == 1280 && (t[3] | (t[4] & 0xF) << 8) == 370 &&
+          (t[5] | (t[7] >> 4) << 8) == 720 && t[6] == 30);
     CHECK(t[8] == 110 && t[9] == 40 && t[10] == 0x55 && t[17] == 0x1E);
     // The pieces of the second block fill it up to the timings, and say HDMI
     unsigned at = 132, hdmi = 0, pictures = 0;
     while (at < 128u + e[130]) {
         const unsigned tag = e[at] >> 5, size = e[at] & 0x1F;
         hdmi += tag == 3 && size == 5 && e[at + 1] == 0x03 && e[at + 2] == 0x0C && e[at + 3] == 0x00;
-        pictures += tag == 2 && size == 3 && (e[at + 1] & 0x7F) == 4 && e[at + 2] == 2 && e[at + 3] == 5;  // 720p, 480p, 1080i
+        pictures +=
+            tag == 2 && size == 3 && (e[at + 1] & 0x7F) == 4 && e[at + 2] == 2 && e[at + 3] == 5;  // 720p, 480p, 1080i
         at += 1 + size;
     }
-    CHECK(at == 128u + e[130] && hdmi == 1 && pictures == 1 && Bytes(t, t + 18) == Bytes(e.begin() + at, e.begin() + at + 18));
+    CHECK(at == 128u + e[130] && hdmi == 1 && pictures == 1 &&
+          Bytes(t, t + 18) == Bytes(e.begin() + at, e.begin() + at + 18));
     // Then the one with fields, whose lines are those of one: 2200 x 562.5, of which 1920 x 540 show
     const std::uint8_t* i = e.data() + at + 18;
-    CHECK((i[0] | i[1] << 8) == 7425 && (i[2] | (i[4] >> 4) << 8) == 1920 && (i[3] | (i[4] & 0xF) << 8) == 280 && (i[5] | (i[7] >> 4) << 8) == 540 && i[6] == 22);
+    CHECK((i[0] | i[1] << 8) == 7425 && (i[2] | (i[4] >> 4) << 8) == 1920 && (i[3] | (i[4] & 0xF) << 8) == 280 &&
+          (i[5] | (i[7] >> 4) << 8) == 540 && i[6] == 22);
     CHECK(i[8] == 88 && i[9] == 44 && i[10] == 0x25 && i[17] == 0x9E);
 }
 
@@ -310,19 +326,22 @@ void pixel_clocks() {
     CHECK(near(hz({{}, 0, {0x4C074C, 0x904, 0}, {0x2B, 0x000, 0}}), 74.25e6 * 2));
     CHECK(near(hz({{}, 0, {0x4C074C, 0x904, 0}, {0x36, 0x000, 0}}), 74.25e6 * 5 / 2));
     CHECK(near(hz({{}, 0x10, {0x31, 0xC00, 0}, {0x6004F, 0x000, 0}}), 74.25e6 / 1.001 * 2));
-    CHECK(near(hz({{}, 0x10, {0x1A, 0xC01, 0}, {0x1001F, 0x000, 0}}), 37'384'615.4 * 3));   // the panel's
+    CHECK(near(hz({{}, 0x10, {0x1A, 0xC01, 0}, {0x1001F, 0x000, 0}}), 37'384'615.4 * 3));     // the panel's
     CHECK(near(hz({{}, 0x10, {0x20147, 0xA00, 0}, {0x9004F, 0x000, 0}}), 39'272'727.3 * 3));  // and the other panel's
     CHECK((count_time({{}, 0, {}, {0x2B, 0, 0}}) == CountTime{2'000'000, 297}));
-    CHECK(count_time({{1, 0, 0}, 0x10, {0x31, 0xC00, 0}, {0x6004F, 0, 0}}).over == 0 && count_time({{1, 0, 0}, 0, {}, {0x2B, 0, 0}}).over != 0);
+    CHECK(count_time({{1, 0, 0}, 0x10, {0x31, 0xC00, 0}, {0x6004F, 0, 0}}).over == 0 &&
+          count_time({{1, 0, 0}, 0, {}, {0x2B, 0, 0}}).over != 0);
     CHECK(count_time({{}, 0x10, {0x2014F, 0xA00, 0}, {0x140713, 0x100, 0}}).over == 0);  // not understood
-    CHECK(count_time({{0, 1, 0}, 0, {}, {0x2B, 0, 0}}).over == 0 && count_time({{0, 0, 1}, 0, {}, {0x2B, 0, 0}}).over == 0);
+    CHECK(count_time({{0, 1, 0}, 0, {}, {0x2B, 0, 0}}).over == 0 &&
+          count_time({{0, 0, 1}, 0, {}, {0x2B, 0, 0}}).over == 0);
 }
 
 // The panel's own words, as the firmware sets them: 60 pictures take 1.001 s. Without them its head has no clock.
 void panel_clock() {
     VitaMachine m;
     const auto w = [&](Addr at, std::uint32_t v) { CHECK(m.arm_bus.write(at, 4, v)); };
-    const std::pair<Addr, std::uint32_t> clock[] = {{0x24, 0x10}, {0x30, 0x1A}, {0x34, 0xC01}, {0x40, 0x1001F}, {0x44, 0}};
+    const std::pair<Addr, std::uint32_t> clock[] = {
+        {0x24, 0x10}, {0x30, 0x1A}, {0x34, 0xC01}, {0x40, 0x1001F}, {0x44, 0}};
     for (const auto& [offset, value] : clock)
         w(0xE3103180 + offset, value);
     const std::pair<Addr, std::uint32_t> timing[] = {{0x08, 3150}, {0x0C, 594}, {0x40, 1}};
@@ -333,7 +352,8 @@ void panel_clock() {
     w(armmap::dsi0, 1);
     while (begun.size() < 601 && !m.cmep.diag.stopped())
         m.scheduler.advance(5 * kMs);
-    CHECK(!m.cmep.diag.stopped() && begun[600] - begun[0] <= 10'010 * kMs && begun[600] - begun[0] >= 10'010 * kMs - 600);  // each is cut to whole picoseconds
+    CHECK(!m.cmep.diag.stopped() && begun[600] - begun[0] <= 10'010 * kMs &&
+          begun[600] - begun[0] >= 10'010 * kMs - 600);  // each is cut to whole picoseconds
     w(armmap::dsi0, 0);
     w(0xE3103180 + 0x24, 0);
     w(0xE3103180 + 0x40, 0);
@@ -357,7 +377,8 @@ void dsi_clock_of_the_mode() {
     clock = count_time({{}, 0, {}, {0x2B, 0, 0}});
     dsi.write(0x00, 4, 1);
     scheduler.advance(1'000'000'000'000);
-    CHECK(!diag.stopped() && fetched.size() == 61 && fetched[60] >= 999'999'999'900 && fetched[60] <= 1'000'000'000'000);
+    CHECK(!diag.stopped() && fetched.size() == 61 && fetched[60] >= 999'999'999'900 &&
+          fetched[60] <= 1'000'000'000'000);
     dsi.write(0x00, 4, 0);
     clock = {};
     dsi.write(0x00, 4, 1);
@@ -369,7 +390,8 @@ void dsi_clock_of_the_mode() {
 void hdmi_in_the_machine() {
     Picture p;
     VitaMachine without;
-    CHECK(!without.hdmi_picture(p) && without.hdmi_dark() && throws<std::logic_error>([&] { without.set_hdmi_cable(true); }));
+    CHECK(!without.hdmi_picture(p) && without.hdmi_dark() &&
+          throws<std::logic_error>([&] { without.set_hdmi_cable(true); }));
     without.set_hdmi_cable(false);
     VitaMachine m;
     m.attach_hdmi();
@@ -398,7 +420,9 @@ void hdmi_in_the_machine() {
     CHECK(!m.cmep.diag.stopped() && !m.hdmi_dark());
     CHECK(!m.hdmi_picture(p));  // nothing is sent by the IFTU
     w(armmap::dram, 0xFF12'3456);
-    const std::pair<Addr, std::uint32_t> all[] = {{0x00, armmap::dram}, {0x40, 0x10}, {0x44, 1}, {0x48, 1}, {0xA0, 0x2000}, {0xA4, 1}, {0xA8, 1}, {0xC0, 0x10000}, {0xC4, 0x10000}};
+    const std::pair<Addr, std::uint32_t> all[] = {{0x00, armmap::dram}, {0x40, 0x10}, {0x44, 1}, {0x48, 1},
+                                                  {0xA0, 0x2000},       {0xA4, 1},    {0xA8, 1}, {0xC0, 0x10000},
+                                                  {0xC4, 0x10000}};
     for (const auto& [offset, value] : all)
         w(armmap::iftu0 + 0x10200 + offset, value);
     for (const Addr one : {0x138, 0x148, 0x158})
@@ -414,7 +438,9 @@ void hdmi_in_the_machine() {
     chip(kMain, 0x18, 0);
     CHECK(m.hdmi_picture(p) && p.pixels == std::vector<std::uint32_t>{0xFF12'3456});
     // What was sent stays on the monitor when the next picture is drawn over it, if it is to be kept
-    const auto shows = [&](std::uint32_t pixel) { return m.hdmi_picture(p) && p.pixels == std::vector<std::uint32_t>{pixel}; };
+    const auto shows = [&](std::uint32_t pixel) {
+        return m.hdmi_picture(p) && p.pixels == std::vector<std::uint32_t>{pixel};
+    };
     m.scheduler.advance(17 * kMs);
     w(armmap::dram, 0xFF65'4321);
     CHECK(shows(0xFF65'4321));
@@ -479,15 +505,30 @@ void hdmi_fields() {
     chip(kCec, 0x25, 0x92);
     chip(kMain, 0x57, 0x08);
     w(0xE3103140, 0x2B);  // 74.25 MHz: 1920 x 1080 with its blanking, 60 fields a second
-    const std::pair<Addr, std::uint32_t> timing[] = {{0x04, 3}, {0x08, 4400}, {0x0C, 1125u << 16 | 563}, {0x1C, 20u << 16 | 561}, {0x20, 583u << 16 | 1124}, {0x40, 576u << 16 | 13}};
+    const std::pair<Addr, std::uint32_t> timing[] = {{0x04, 3},
+                                                     {0x08, 4400},
+                                                     {0x0C, 1125u << 16 | 563},
+                                                     {0x1C, 20u << 16 | 561},
+                                                     {0x20, 583u << 16 | 1124},
+                                                     {0x40, 576u << 16 | 13}};
     for (const auto& [offset, value] : timing)
         w(armmap::dsi0 + 0x10000 + offset, value);
     // Two buffers of 1 x 4, each of one colour
     const std::uint32_t one = 0xFF11'1111, two = 0xFF22'2222;
-    for (Addr n = 0; n < 4; n++)
-        w(armmap::dram + 4 * n, one), w(armmap::dram + 0x100 + 4 * n, two);
+    for (Addr n = 0; n < 4; n++) {
+        w(armmap::dram + 4 * n, one);
+        w(armmap::dram + 0x100 + 4 * n, two);
+    }
     for (Addr bank = 0; bank < 2; bank++) {
-        const std::pair<Addr, std::uint32_t> all[] = {{0x00, armmap::dram + 0x100 * bank}, {0x40, 0x10}, {0x44, 1}, {0x48, 4}, {0xA0, 0x2000}, {0xA4, 1}, {0xA8, 4}, {0xC0, 0x10000}, {0xC4, 0x10000}};
+        const std::pair<Addr, std::uint32_t> all[] = {{0x00, armmap::dram + 0x100 * bank},
+                                                      {0x40, 0x10},
+                                                      {0x44, 1},
+                                                      {0x48, 4},
+                                                      {0xA0, 0x2000},
+                                                      {0xA4, 1},
+                                                      {0xA8, 4},
+                                                      {0xC0, 0x10000},
+                                                      {0xC4, 0x10000}};
         for (const auto& [offset, value] : all)
             w(armmap::iftu0 + 0x10200 + 0x100 * bank + offset, value);
     }
@@ -528,7 +569,8 @@ void hdmi_script() {
     Controls start;
     start.hdmi_cable = true;
     const auto steps = parse_input_script("100 hdmi out\n200 hdmi in\n300 cable in\n", start);
-    CHECK(steps.size() == 3 && !steps[0].controls.hdmi_cable && steps[1].controls.hdmi_cable && steps[2].controls.hdmi_cable);
+    CHECK(steps.size() == 3 && !steps[0].controls.hdmi_cable && steps[1].controls.hdmi_cable &&
+          steps[2].controls.hdmi_cable);
     CHECK(!parse_input_script("100 lift")[0].controls.hdmi_cable);
     CHECK(throws<std::invalid_argument>([] { parse_input_script("100 hdmi up"); }));
     // It has a socket of its own

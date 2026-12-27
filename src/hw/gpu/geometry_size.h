@@ -24,7 +24,9 @@ public:
     void divide(std::uint32_t across, std::uint32_t down, int samples_across = 1, int samples_down = 1) {
         const bool many = across >> 31;
         const auto starts = [&](std::uint32_t v, int samples) {
-            const int second = static_cast<int>(v >> 22 & 0x1FF) * samples, third = static_cast<int>(v >> 12 & 0x3FF) * samples, fourth = static_cast<int>(v & 0xFFF) * samples;
+            const int second = static_cast<int>(v >> 22 & 0x1FF) * samples,
+                      third = static_cast<int>(v >> 12 & 0x3FF) * samples,
+                      fourth = static_cast<int>(v & 0xFFF) * samples;
             return many ? std::array<int, 3>{second, third, fourth} : std::array<int, 3>{third, 0, 0};
         };
         across_ = starts(across, samples_across);
@@ -43,8 +45,8 @@ public:
             in_block_.resize(vertices);
     }
     struct Shape {
-        int left, top, right, bottom;                      // the tiles that it may be in, the last ones included
-        std::span<const std::uint32_t> corners;            // the numbers of its vertices
+        int left, top, right, bottom;                             // the tiles that it may be in, the last ones included
+        std::span<const std::uint32_t> corners;                   // the numbers of its vertices
         const std::array<std::array<float, 2>, 3>* at = nullptr;  // where they are, in tiles, if it is a triangle
     };
     // more(core, part) is called for each page that it needs.
@@ -63,10 +65,15 @@ public:
         unsigned count = first ? 0 : add();
         if (first || corners_in_ + count > kMost) {
             first = true;
-            open_ = draws_, core_ = core, corners_in_ = 0, parts_in_ = 0, all_ = 0;
+            open_ = draws_;
+            core_ = core;
+            corners_in_ = 0;
+            parts_in_ = 0;
+            all_ = 0;
             block_++;
             std::fill_n(rows_.begin() + top_, bottom_ + 1 - top_, Row{});
-            top_ = all_top_ = s.top, bottom_ = all_bottom_ = s.bottom;
+            top_ = all_top_ = s.top;
+            bottom_ = all_bottom_ = s.bottom;
             count = add();
         }
         corners_in_ += count;
@@ -75,7 +82,8 @@ public:
                 more(core, part);
             left -= bytes;
         };
-        unsigned shared = (first ? kHead : 0) + kShape + count * vertex_;  // what is there once, whatever parts it is in
+        unsigned shared =
+            (first ? kHead : 0) + kShape + count * vertex_;  // what is there once, whatever parts it is in
         const auto put = [&](unsigned number, unsigned tiles) {
             Part& part = parts_[core][number];
             use(part.data, number, std::exchange(shared, 0u) + (tiles && !(parts_in_ >> number & 1) ? kInPart : 0));
@@ -98,8 +106,10 @@ public:
                 const std::uint64_t bits = bits_of(std::max(from, left), std::min(to, right), word);
                 tiles += static_cast<unsigned>(std::popcount(bits & ~row.any[static_cast<std::size_t>(word)]));
                 row.any[static_cast<std::size_t>(word)] |= bits;
-                if (first)
-                    row.all[static_cast<std::size_t>(word)] |= bits, all_ += static_cast<unsigned>(std::popcount(bits));
+                if (first) {
+                    row.all[static_cast<std::size_t>(word)] |= bits;
+                    all_ += static_cast<unsigned>(std::popcount(bits));
+                }
             }
             return tiles;
         };
@@ -111,14 +121,17 @@ public:
         } else if (!there) {
             for (int across = part_of(across_, s.left); across <= part_of(across_, s.right); across++)
                 for (int down = part_of(down_, s.top); down <= part_of(down_, s.bottom); down++) {
-                    const int left = std::max(s.left, start_of(across_, across)), right = std::min(s.right, end_of(across_, across));
+                    const int left = std::max(s.left, start_of(across_, across)),
+                              right = std::min(s.right, end_of(across_, across));
                     unsigned tiles = 0;
-                    for (int y = std::max(s.top, start_of(down_, down)); y <= std::min(s.bottom, end_of(down_, down)); y++)
+                    for (int y = std::max(s.top, start_of(down_, down)); y <= std::min(s.bottom, end_of(down_, down));
+                         y++)
                         tiles += brought(y, left, right);
                     put(static_cast<unsigned>(across * parts_down_ + down), tiles);  // as the driver numbers them
                 }
         }
-        top_ = std::min(top_, s.top), bottom_ = std::max(bottom_, s.bottom);
+        top_ = std::min(top_, s.top);
+        bottom_ = std::max(bottom_, s.bottom);
         if (first)
             return;
         // Tiles that all of the block's shapes were in so far, and this one is not
@@ -153,11 +166,12 @@ private:
     // A block of shapes has up to so many corners. Bytes: a corner's place, depth and 1/w; what a block has once,
     // and for each part of the picture that it is in; a shape's corners in it; and what a tile has for each
     // block, with or without a word that says which of the shapes are in it.
-    static constexpr unsigned kTiles = 256, kMost = 16, kPlace = 12, kHead = 12, kInPart = 20, kShape = 2, kInTile = 8, kSome = 4;
+    static constexpr unsigned kTiles = 256, kMost = 16, kPlace = 12, kHead = 12, kInPart = 20, kShape = 2, kInTile = 8,
+                              kSome = 4;
     struct Part {
         unsigned data = 0, tiles = 0;  // what is left of the last page of each
     };
-    struct Row {  // a bit for each tile across
+    struct Row {                                    // a bit for each tile across
         std::array<std::uint64_t, 4> any{}, all{};  // that some, or all, of the block's shapes are in
     };
 
@@ -179,11 +193,17 @@ private:
         explicit Lines(const Shape& s) : shape_(s), slanted_(s.at && s.left != s.right && s.top != s.bottom) {
             if (!slanted_)
                 return;
-            const __m128 two = _mm_loadu_ps((*s.at)[0].data()), third = _mm_castsi128_ps(_mm_loadl_epi64(reinterpret_cast<const __m128i*>((*s.at)[2].data())));
-            const __m128 x = _mm_shuffle_ps(two, third, _MM_SHUFFLE(0, 0, 2, 0)), y = _mm_shuffle_ps(two, third, _MM_SHUFFLE(1, 1, 3, 1));  // the last one twice
-            const __m128 next_x = _mm_shuffle_ps(x, x, _MM_SHUFFLE(0, 0, 2, 1)), next_y = _mm_shuffle_ps(y, y, _MM_SHUFFLE(0, 0, 2, 1));
+            const __m128 two = _mm_loadu_ps((*s.at)[0].data()),
+                         third = _mm_castsi128_ps(_mm_loadl_epi64(reinterpret_cast<const __m128i*>((*s.at)[2].data())));
+            const __m128 x = _mm_shuffle_ps(two, third, _MM_SHUFFLE(0, 0, 2, 0)),
+                         y = _mm_shuffle_ps(two, third, _MM_SHUFFLE(1, 1, 3, 1));  // the last one twice
+            const __m128 next_x = _mm_shuffle_ps(x, x, _MM_SHUFFLE(0, 0, 2, 1)),
+                         next_y = _mm_shuffle_ps(y, y, _MM_SHUFFLE(0, 0, 2, 1));
             const __m128 turned = _mm_cmpgt_ps(y, next_y);
-            upper_x_ = either(turned, next_x, x), upper_y_ = either(turned, next_y, y), lower_x_ = either(turned, x, next_x), lower_y_ = either(turned, y, next_y);
+            upper_x_ = either(turned, next_x, x);
+            upper_y_ = either(turned, next_y, y);
+            lower_x_ = either(turned, x, next_x);
+            lower_y_ = either(turned, y, next_y);
         }
         std::pair<int, int> reach(int y) const {
             if (!slanted_)
@@ -191,38 +211,58 @@ private:
             const __m128 upper = _mm_set1_ps(static_cast<float>(y)), lower = _mm_add_ps(upper, _mm_set1_ps(1));
             const __m128 apart = _mm_or_ps(_mm_cmpgt_ps(upper_y_, lower), _mm_cmplt_ps(lower_y_, upper));
             // Where a side meets the line's upper and lower edge, or ends before
-            const auto across = [&](__m128 down) { return _mm_add_ps(upper_x_, _mm_mul_ps(_mm_sub_ps(lower_x_, upper_x_), _mm_div_ps(_mm_sub_ps(down, upper_y_), _mm_sub_ps(lower_y_, upper_y_)))); };
-            const __m128 first = either(_mm_cmplt_ps(upper_y_, upper), across(upper), upper_x_), last = either(_mm_cmpgt_ps(lower_y_, lower), across(lower), lower_x_);
+            const auto across = [&](__m128 down) {
+                return _mm_add_ps(upper_x_,
+                                  _mm_mul_ps(_mm_sub_ps(lower_x_, upper_x_),
+                                             _mm_div_ps(_mm_sub_ps(down, upper_y_), _mm_sub_ps(lower_y_, upper_y_))));
+            };
+            const __m128 first = either(_mm_cmplt_ps(upper_y_, upper), across(upper), upper_x_),
+                         last = either(_mm_cmpgt_ps(lower_y_, lower), across(lower), lower_x_);
             const __m128 away = _mm_set1_ps(1e9f);
-            __m128 from = either(apart, away, _mm_min_ps(first, last)), to = either(apart, _mm_sub_ps(_mm_setzero_ps(), away), _mm_max_ps(first, last));
-            from = _mm_min_ps(from, _mm_movehl_ps(from, from)), to = _mm_max_ps(to, _mm_movehl_ps(to, to));
-            from = _mm_min_ss(from, _mm_shuffle_ps(from, from, 1)), to = _mm_max_ss(to, _mm_shuffle_ps(to, to, 1));
+            __m128 from = either(apart, away, _mm_min_ps(first, last)),
+                   to = either(apart, _mm_sub_ps(_mm_setzero_ps(), away), _mm_max_ps(first, last));
+            from = _mm_min_ps(from, _mm_movehl_ps(from, from));
+            to = _mm_max_ps(to, _mm_movehl_ps(to, to));
+            from = _mm_min_ss(from, _mm_shuffle_ps(from, from, 1));
+            to = _mm_max_ss(to, _mm_shuffle_ps(to, to, 1));
             if (_mm_comigt_ss(from, to))
                 return {shape_.left, shape_.right};
-            const auto tile = [&](__m128 at) { return std::clamp(_mm_cvttss_si32(_mm_max_ss(_mm_min_ss(at, _mm_set_ss(255)), _mm_setzero_ps())), shape_.left, shape_.right); };
+            const auto tile = [&](__m128 at) {
+                return std::clamp(_mm_cvttss_si32(_mm_max_ss(_mm_min_ss(at, _mm_set_ss(255)), _mm_setzero_ps())),
+                                  shape_.left, shape_.right);
+            };
             return {tile(from), tile(to)};
         }
 
     private:
-        static __m128 either(__m128 which, __m128 one, __m128 other) { return _mm_or_ps(_mm_and_ps(which, one), _mm_andnot_ps(which, other)); }
+        static __m128 either(__m128 which, __m128 one, __m128 other) {
+            return _mm_or_ps(_mm_and_ps(which, one), _mm_andnot_ps(which, other));
+        }
         const Shape& shape_;
         const std::size_t slanted_;
         __m128 upper_x_, upper_y_, lower_x_, lower_y_;  // the two ends of each side
     };
     static std::uint64_t bits_of(int from, int to, int word) {
-        from = std::max(from - word * 64, 0), to = std::min(to - word * 64, 63);
+        from = std::max(from - word * 64, 0);
+        to = std::min(to - word * 64, 63);
         return from > to ? 0 : ~std::uint64_t{0} >> (63 - (to - from)) << from;
     }
 
-    unsigned part_at(int across, int down) const { return unsigned{column_[static_cast<std::size_t>(across)]} + line_[static_cast<std::size_t>(down)]; }
+    unsigned part_at(int across, int down) const {
+        return unsigned{column_[static_cast<std::size_t>(across)]} + line_[static_cast<std::size_t>(down)];
+    }
     static int part_of(const std::array<int, 3>& starts, int tile) {
         int part = 0;
         for (const int start : starts)
             part += start && tile >= start;
         return part;
     }
-    static int start_of(const std::array<int, 3>& starts, int part) { return part ? starts[static_cast<unsigned>(part) - 1] : 0; }
-    static int end_of(const std::array<int, 3>& starts, int part) { return part < 3 && starts[static_cast<unsigned>(part)] ? starts[static_cast<unsigned>(part)] - 1 : 4096; }
+    static int start_of(const std::array<int, 3>& starts, int part) {
+        return part ? starts[static_cast<unsigned>(part) - 1] : 0;
+    }
+    static int end_of(const std::array<int, 3>& starts, int part) {
+        return part < 3 && starts[static_cast<unsigned>(part)] ? starts[static_cast<unsigned>(part)] - 1 : 4096;
+    }
 
     std::array<int, 3> across_{}, down_{};
     int parts_down_ = 4;
@@ -233,10 +273,11 @@ private:
     // of tiles that it is in, and the lines where all of its shapes may be
     std::uint32_t open_ = 0, parts_in_ = 0;
     unsigned core_ = 0, corners_in_ = 0;
-    std::uint32_t block_ = 1;                // its number, which each of its corners has here
+    std::uint32_t block_ = 1;  // its number, which each of its corners has here
     std::vector<std::uint32_t> in_block_;
-    unsigned all_ = 0;                       // tiles that all of its shapes are in
-    std::array<std::uint8_t, kTiles> column_{}, line_{};  // the part that a tile is in: the first one down there, and how many further
+    unsigned all_ = 0;  // tiles that all of its shapes are in
+    std::array<std::uint8_t, kTiles> column_{},
+        line_{};  // the part that a tile is in: the first one down there, and how many further
     int top_ = 0, bottom_ = -1, all_top_ = 0, all_bottom_ = -1;
     std::array<Row, kTiles> rows_{};
 };

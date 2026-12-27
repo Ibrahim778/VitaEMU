@@ -24,7 +24,7 @@ public:
 private:
     friend struct DepthPlane;
     double x0_ = 0, y0_ = 0, x1_ = 0, y1_ = 0, x2_ = 0, y2_ = 0;  // the first; the others from there
-    double area_ = 0, over_area_ = 0;                             // twice the triangle's; and the reciprocal as the chip has it
+    double area_ = 0, over_area_ = 0;  // twice the triangle's; and the reciprocal as the chip has it
 };
 
 // The depth has its own way: a tile's first value and both slopes are the exact ones, rounded.

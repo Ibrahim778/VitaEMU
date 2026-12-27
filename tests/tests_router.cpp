@@ -15,12 +15,13 @@ namespace {
 constexpr Picoseconds kMs = 1'000'000'000, kSecond = 1000 * kMs;
 constexpr std::uint32_t kGw = 0x0A560001, kMe = 0x0A560002, kHost = 0x0A560050, kAll = 0xFFFFFFFF, kFar = 0x5DB8D822;
 
-const Bytes kMyMac = hex("02aabbccddee"), kGwMac = hex("02000a560001"), kHostMac = hex("02000a560050"), kEveryone = hex("ffffffffffff");
+const Bytes kMyMac = hex("02aabbccddee"), kGwMac = hex("02000a560001"), kHostMac = hex("02000a560050"),
+            kEveryone = hex("ffffffffffff");
 
 Bytes b16(unsigned v) { return {static_cast<std::uint8_t>(v >> 8), static_cast<std::uint8_t>(v)}; }
 Bytes b32(std::uint32_t v) {
-    return {static_cast<std::uint8_t>(v >> 24), static_cast<std::uint8_t>(v >> 16),
-        static_cast<std::uint8_t>(v >> 8), static_cast<std::uint8_t>(v)};
+    return {static_cast<std::uint8_t>(v >> 24), static_cast<std::uint8_t>(v >> 16), static_cast<std::uint8_t>(v >> 8),
+            static_cast<std::uint8_t>(v)};
 }
 Bytes join(std::initializer_list<Bytes> parts) {
     Bytes out;
@@ -45,15 +46,18 @@ std::uint16_t sum16(const Bytes& data) {
     return static_cast<std::uint16_t>(~sum);
 }
 
-Bytes eth(const Bytes& to, unsigned type, const Bytes& payload, const Bytes& from = kMyMac) { return join({to, from, b16(type), payload}); }
+Bytes eth(const Bytes& to, unsigned type, const Bytes& payload, const Bytes& from = kMyMac) {
+    return join({to, from, b16(type), payload});
+}
 
 Bytes arp(std::uint32_t sender, std::uint32_t target, unsigned operation = 1) {
-    return eth(kEveryone, 0x0806, join({b16(1), b16(0x800), Bytes{6, 4}, b16(operation), kMyMac, b32(sender), Bytes(6, 0), b32(target)}));
+    return eth(kEveryone, 0x0806,
+               join({b16(1), b16(0x800), Bytes{6, 4}, b16(operation), kMyMac, b32(sender), Bytes(6, 0), b32(target)}));
 }
 
 // `fragment`: the header's word, offset in eights with 0x2000 for "more follow".
-Bytes ip(unsigned protocol, std::uint32_t from, std::uint32_t to, const Bytes& payload, unsigned id = 7, unsigned fragment = 0,
-         const Bytes& options = {}) {
+Bytes ip(unsigned protocol, std::uint32_t from, std::uint32_t to, const Bytes& payload, unsigned id = 7,
+         unsigned fragment = 0, const Bytes& options = {}) {
     Bytes h = join({Bytes{static_cast<std::uint8_t>(0x45 + options.size() / 4), 0},
                     b16(static_cast<unsigned>(20 + options.size() + payload.size())), b16(id), b16(fragment),
                     Bytes{64, static_cast<std::uint8_t>(protocol)}, b16(0), b32(from), b32(to), options});
@@ -61,7 +65,8 @@ Bytes ip(unsigned protocol, std::uint32_t from, std::uint32_t to, const Bytes& p
     return join({h, payload});
 }
 
-Bytes ip_frame(unsigned protocol, std::uint32_t from, std::uint32_t to, const Bytes& payload, unsigned id = 7, unsigned fragment = 0) {
+Bytes ip_frame(unsigned protocol, std::uint32_t from, std::uint32_t to, const Bytes& payload, unsigned id = 7,
+               unsigned fragment = 0) {
     const Bytes& mac = to == kHost ? kHostMac : to == kAll ? kEveryone : kGwMac;
     return eth(mac, 0x0800, ip(protocol, from, to, payload, id, fragment));
 }
@@ -98,7 +103,7 @@ struct Net {
     int alarms = 0;
     Picoseconds ahead = 0;  // how far the asking processor's clock is beyond the scheduler's
     std::unique_ptr<Router> router = std::make_unique<Router>([this](const std::string& s) { log.push_back(s); },
-                                                             [this](const std::string& s) { trace.push_back(s); });
+                                                              [this](const std::string& s) { trace.push_back(s); });
     Net() {
         router->on_frame = [this](ByteSpan f) {
             got.emplace_back(f.begin(), f.end());
@@ -128,7 +133,8 @@ struct Net {
         return it == router->drops().end() ? 0 : it->second;
     }
     std::size_t lines(const std::string& part) {
-        return std::count_if(log.begin(), log.end(), [&](const std::string& s) { return s.find(part) != std::string::npos; });
+        return std::count_if(log.begin(), log.end(),
+                             [&](const std::string& s) { return s.find(part) != std::string::npos; });
     }
 };
 
@@ -157,7 +163,8 @@ Bytes udp_of(const Bytes& segment, std::uint32_t from, std::uint32_t to, unsigne
 void test_arp() {
     Net net;
     const Bytes reply = net.one(arp(kMe, kGw));
-    Bytes expected = join({kMyMac, kGwMac, b16(0x0806), b16(1), b16(0x800), Bytes{6, 4}, b16(2), kGwMac, b32(kGw), kMyMac, b32(kMe)});
+    Bytes expected = join(
+        {kMyMac, kGwMac, b16(0x0806), b16(1), b16(0x800), Bytes{6, 4}, b16(2), kGwMac, b32(kGw), kMyMac, b32(kMe)});
     expected.resize(60);
     CHECK(reply == expected);
     const Bytes host = net.one(arp(kMe, kHost));
@@ -271,8 +278,9 @@ void test_dhcp() {
     // An address it had before, without a server's name.
     CHECK(dhcp_of(net.one(dhcp_frame({.type = 3, .wanted = kMe}))).type == 5);
     // Another address: refused, to everybody, with nothing to use.
-    for (const DhcpAsk a : {DhcpAsk{.type = 3, .wanted = 0x0A560007}, DhcpAsk{.type = 3, .wanted = 0xC0A80105, .server = kGw},
-                            DhcpAsk{.type = 3, .client = 0x0A560009}}) {
+    for (const DhcpAsk a :
+         {DhcpAsk{.type = 3, .wanted = 0x0A560007}, DhcpAsk{.type = 3, .wanted = 0xC0A80105, .server = kGw},
+          DhcpAsk{.type = 3, .client = 0x0A560009}}) {
         o = dhcp_of(net.one(dhcp_frame(a)));
         CHECK(o.type == 6 && o.to == kAll && o.to_mac == kEveryone && o.yours == 0 && o.client == 0);
         CHECK(o.options.size() == 2 && o.options.at(54) == b32(kGw));
@@ -315,7 +323,8 @@ void test_dhcp_broken() {
         messages.push_back(dhcp_message(a, options));
     const Bytes good = dhcp_message(a, {53, 1, 1, 255});
     messages.push_back(cut(good, 0, 239));
-    for (const auto& [at, value] : {std::pair{0, 2}, {1, 6}, {2, 8}, {236, 0}, {27, 1}}) {  // a reply, another medium, a relay
+    for (const auto& [at, value] :
+         {std::pair{0, 2}, {1, 6}, {2, 8}, {236, 0}, {27, 1}}) {  // a reply, another medium, a relay
         messages.push_back(good);
         messages.back()[at] = static_cast<std::uint8_t>(value);
     }
@@ -324,7 +333,8 @@ void test_dhcp_broken() {
     CHECK(net.silent(udp_frame(0, kAll, 1000, 67, good)));  // not a DHCP client's port
     CHECK(net.dropped("a broken DHCP message") == messages.size() + 1);
     CHECK(dhcp_of(net.one(dhcp_frame(a, good))).type == 2);
-    CHECK(dhcp_of(net.one(dhcp_frame(a, good, 0x0A5600FF))).type == 2 && dhcp_of(net.one(dhcp_frame(a, good, kGw))).type == 2);
+    CHECK(dhcp_of(net.one(dhcp_frame(a, good, 0x0A5600FF))).type == 2 &&
+          dhcp_of(net.one(dhcp_frame(a, good, kGw))).type == 2);
 }
 
 void test_icmp() {
@@ -397,7 +407,8 @@ void test_udp() {
 }
 
 // The fragments of one IPv4 payload, as frames, `piece` bytes each.
-std::vector<Bytes> fragments(unsigned protocol, std::uint32_t to, const Bytes& payload, std::size_t piece, unsigned id) {
+std::vector<Bytes> fragments(unsigned protocol, std::uint32_t to, const Bytes& payload, std::size_t piece,
+                             unsigned id) {
     std::vector<Bytes> out;
     for (std::size_t at = 0; at < payload.size(); at += piece) {
         const std::size_t size = std::min(piece, payload.size() - at);
@@ -448,7 +459,8 @@ void test_fragments() {
 
     // Two datagrams with one number each but of different protocols do not mix.
     const Bytes ping = icmp(8, 4, pattern(40));
-    const auto a = fragments(17, kHost, udp(kMe, kHost, 9, 7, pattern(40)), 24, 200), b = fragments(1, kHost, ping, 24, 200);
+    const auto a = fragments(17, kHost, udp(kMe, kHost, 9, 7, pattern(40)), 24, 200),
+               b = fragments(1, kHost, ping, 24, 200);
     CHECK(net.silent(a[0]) && net.silent(b[0]));
     CHECK(net.one(b[1]).at(23) == 1);
     CHECK(net.one(a[1]).at(23) == 17);
@@ -529,7 +541,8 @@ void test_dns() {
     CHECK(u16(m, 2) == 0x8080 && u16(m, 6) == 1);  // recursion not asked for, so not echoed
     m = dns_answer(net, query(ours, 28));
     CHECK((u16(m, 2) & 15) == 0 && u16(m, 6) == 0);  // the name is there, an IPv6 address is not
-    for (const Bytes& other : {name({"example", "com"}), name({"test", "vitaemu", "com"}), name({"atest", "vitaemu"}), name({})}) {
+    for (const Bytes& other :
+         {name({"example", "com"}), name({"test", "vitaemu", "com"}), name({"atest", "vitaemu"}), name({})}) {
         m = dns_answer(net, query(other));
         CHECK(u16(m, 2) == 0x8185 && u16(m, 6) == 0);
         CHECK(rest(m, 12) == join({other, b16(1), b16(1)}));
@@ -540,14 +553,14 @@ void test_dns() {
     CHECK((u16(dns_answer(net, query(ours, 1, 0x1100)), 2) & 15) == 4);  // not a plain question
 
     const auto silent = [&](const Bytes& q) { return net.silent(udp_frame(kMe, kGw, 5000, 53, q)); };
-    CHECK(silent(query(ours, 1, 0x8100)));                 // a response
-    CHECK(silent(query(ours, 1, 0x0100, 2)));              // two questions
-    CHECK(silent(query(ours, 1, 0x0100, 0)));              // none
-    CHECK(silent(query({0xC0, 12})));                      // a pointer to itself
-    CHECK(silent(query({0xC0, 20})));                      // forward
-    CHECK(silent(query({1, 'a', 0xC0, 12})));              // back to where it came from
-    CHECK(silent(query({0xC0})));                          // half a pointer
-    CHECK(silent(query({0x40, 'a', 0})));                  // a label type there is not
+    CHECK(silent(query(ours, 1, 0x8100)));     // a response
+    CHECK(silent(query(ours, 1, 0x0100, 2)));  // two questions
+    CHECK(silent(query(ours, 1, 0x0100, 0)));  // none
+    CHECK(silent(query({0xC0, 12})));          // a pointer to itself
+    CHECK(silent(query({0xC0, 20})));          // forward
+    CHECK(silent(query({1, 'a', 0xC0, 12})));  // back to where it came from
+    CHECK(silent(query({0xC0})));              // half a pointer
+    CHECK(silent(query({0x40, 'a', 0})));      // a label type there is not
     CHECK(silent(query({12, 't', 'e', 's', 't', '.', 'v', 'i', 't', 'a', 'e', 'm', 'u', 0})));  // a dot in a label
     CHECK(silent(query({4, 't', 'e', 's', 0, 0})));
     CHECK(silent(cut(query(ours), 0, 11)));
@@ -561,9 +574,10 @@ void test_dns() {
     CHECK(net.dropped("a broken DNS question") == 14);
 
     // Answers with compressed names, as a server outside sends them, read and written again.
-    const Bytes response = join({b16(1), b16(0x8180), b16(1), b16(2), b16(0), b16(0), name({"a", "example"}), b16(1), b16(1),
-                                 b16(0xC00C), b16(5), b16(1), b32(30), b16(4), Bytes{1, 'b', 0xC0, 14},
-                                 Bytes{1, 'b', 0xC0, 14}, b16(1), b16(1), b32(31), b16(4), b32(kFar)});
+    const Bytes response =
+        join({b16(1), b16(0x8180), b16(1),  b16(2), b16(0),   b16(0), name({"a", "example"}),  b16(1),
+              b16(1), b16(0xC00C), b16(5),  b16(1), b32(30),  b16(4), Bytes{1, 'b', 0xC0, 14}, Bytes{1, 'b', 0xC0, 14},
+              b16(1), b16(1),      b32(31), b16(4), b32(kFar)});
     net::Dns read;
     CHECK(net::read_dns(response, read));
     CHECK(read.name == "a.example" && read.answers.size() == 2);
@@ -571,7 +585,8 @@ void test_dns() {
     CHECK(read.answers[1].name == "b.example" && read.answers[1].data == b32(kFar));
     net::Dns again;
     CHECK(net::read_dns(net::make_dns(read), again));
-    CHECK(again.answers.size() == 2 && again.answers[1].name == "b.example" && again.answers[1].ttl == 31 && again.flags == 0x8180);
+    CHECK(again.answers.size() == 2 && again.answers[1].name == "b.example" && again.answers[1].ttl == 31 &&
+          again.flags == 0x8180);
     for (std::size_t size = 0; size < response.size(); size++)
         CHECK(!net::read_dns(cut(response, 0, size), read));
 }
@@ -585,7 +600,8 @@ void test_timing() {
     net.scheduler.advance(1);
     CHECK(net.got.size() == 1 && net.at[0] == 200'000'000);
     // In the order asked, each after its own time.
-    net.got.clear(), net.at.clear();
+    net.got.clear();
+    net.at.clear();
     const Picoseconds start = net.scheduler.now();
     net.send(arp(kMe, kGw));
     net.scheduler.advance(10);
@@ -595,7 +611,8 @@ void test_timing() {
     CHECK(net.got.size() == 3 && u32(net.got[1], 28) == kHost && u32(net.got[2], 28) == kGw);
     CHECK(net.at[0] == start + Router::kAnswerAfter && net.at[1] == start + 10 + Router::kAnswerAfter);
     // A processor ahead of the clock; then one that is not, whose answer still comes second.
-    net.got.clear(), net.at.clear();
+    net.got.clear();
+    net.at.clear();
     const Picoseconds clock = net.scheduler.now();
     net.ahead = kMs;
     net.send(arp(kMe, kGw));
@@ -610,7 +627,7 @@ void test_timing() {
     net.send(arp(kMe, kGw));
     net.router->detached();
     CHECK(net.scheduler.until_next_event() == UINT64_MAX);  // nor does the router look at its sockets
-    net.send(arp(kMe, kGw));  // nowhere to
+    net.send(arp(kMe, kGw));                                // nowhere to
     Scheduler fresh;
     std::vector<Picoseconds> seen;
     net.router->on_frame = [&](ByteSpan) { seen.push_back(fresh.now()); };
@@ -704,12 +721,17 @@ void test_drops() {
 
 // Frames of every kind the router knows, then spoilt.
 std::vector<Bytes> valid_frames() {
-    std::vector<Bytes> out = {arp(kMe, kGw), arp(kMe, kHost), ip_frame(1, kMe, kGw, icmp(8, 1, pattern(30))),
+    std::vector<Bytes> out = {arp(kMe, kGw),
+                              arp(kMe, kHost),
+                              ip_frame(1, kMe, kGw, icmp(8, 1, pattern(30))),
                               eth(kGwMac, 0x0800, ip(1, kMe, kGw, icmp(8, 9, {1}), 7, 0, {1, 1, 1, 0})),
-                              udp_frame(kMe, kHost, 9, 7, pattern(30)), udp_frame(kMe, kGw, 9, 9, pattern(30)),
+                              udp_frame(kMe, kHost, 9, 7, pattern(30)),
+                              udp_frame(kMe, kGw, 9, 9, pattern(30)),
                               udp_frame(kMe, kGw, 5000, 53, query(name({"test", "vitaemu"}))),
-                              udp_frame(kMe, kGw, 5000, 53, query({1, 'a', 0xC0, 12})), dhcp_frame({.type = 1}),
-                              dhcp_frame({.type = 3, .wanted = kMe, .server = kGw}), dhcp_frame({.type = 8, .client = kMe})};
+                              udp_frame(kMe, kGw, 5000, 53, query({1, 'a', 0xC0, 12})),
+                              dhcp_frame({.type = 1}),
+                              dhcp_frame({.type = 3, .wanted = kMe, .server = kGw}),
+                              dhcp_frame({.type = 8, .client = kMe})};
     for (const Bytes& f : fragments(17, kHost, udp(kMe, kHost, 9, 7, pattern(64)), 24, 9))
         out.push_back(f);
     return out;
@@ -736,8 +758,8 @@ void test_garbage() {
             if (f.empty())
                 f.push_back(0);
             // Small numbers and the ends of ranges find more than any byte does.
-            const std::uint8_t values[] = {0, 1, 4, 5, 0x0F, 0x3F, 0x45, 0x4F, 0x7F, 0x80, 0xC0, 0xFF,
-                                           static_cast<std::uint8_t>(random(256))};
+            const std::uint8_t values[] = {
+                0, 1, 4, 5, 0x0F, 0x3F, 0x45, 0x4F, 0x7F, 0x80, 0xC0, 0xFF, static_cast<std::uint8_t>(random(256))};
             switch (random(6)) {
             case 0: f[random(f.size())] ^= static_cast<std::uint8_t>(1 << random(8)); break;
             case 1: f[random(f.size())] = values[random(13)]; break;
@@ -747,7 +769,8 @@ void test_garbage() {
             default:
                 if (f.size() > 1) {
                     const std::size_t at = random(f.size() - 1);
-                    f[at] = values[random(13)], f[at + 1] = values[random(13)];
+                    f[at] = values[random(13)];
+                    f[at + 1] = values[random(13)];
                 }
             }
         }

@@ -26,8 +26,8 @@ Bytes read_part(const std::filesystem::path& dir, const char* name, std::size_t 
         throw FormatError("console " + dir.string() + ": cannot read " + name);
     }
     if (expected != 0 && data.size() != expected)
-        throw FormatError("console " + dir.string() + ": " + name + " is " + std::to_string(data.size()) +
-                          " bytes; " + std::to_string(expected) + " expected");
+        throw FormatError("console " + dir.string() + ": " + name + " is " + std::to_string(data.size()) + " bytes; " +
+                          std::to_string(expected) + " expected");
     return data;
 }
 
@@ -172,7 +172,8 @@ void Console::set_switch(Bytes& scratchpad, unsigned n, bool on) {
 void Console::give_cp_words(Bytes& scratchpad, std::uint32_t time, std::uint32_t seconds) {
     const auto at = [](unsigned word) { return kDipSwitchOffset + 4 * word; };
     if (rd32(scratchpad, at(1)) == 0)
-        wr32(scratchpad, at(4), rd32(scratchpad, at(4)) | 1u << (kMemorySizeSwitch & 31) | 1u << (kDevelopmentSwitch & 31));
+        wr32(scratchpad, at(4),
+             rd32(scratchpad, at(4)) | 1u << (kMemorySizeSwitch & 31) | 1u << (kDevelopmentSwitch & 31));
     wr32(scratchpad, at(0), time);
     wr32(scratchpad, at(1), kCpVersion);
     wr32(scratchpad, at(2), seconds);
@@ -222,23 +223,29 @@ void Console::save_state(const std::filesystem::path& dir) const {
         write_file_atomic(dir / "qa_record.bin", qa_record_);
     char version[16];
     std::snprintf(version, sizeof version, "0x%08X", installed_version_);
-    const std::string json = std::string("{\n") +
-        "  \"format\": " + std::to_string(kFormat) + ",\n"
-        "  \"profile\": \"dev\",\n"
-        "  \"identity\": \"" + (imported_ ? "imported" : "generated") + "\",\n"
-        "  \"installed_version\": \"" + version + "\",\n"
-        "  \"generated\": [\"keyring\", \"idstorage\", \"nvs\", \"scratchpad\", \"smi_key\"],\n"
-        "  \"not_generated\": [\n"
-        "    \"idstorage leaves 0x000-0x007 and 0x020-0x027 (PSP certificates)\",\n"
-        "    \"idstorage leaves 0x040-0x04F (PSP2 certificates), except the PsCode and OpenPSID sections the loader checks\",\n"
-        "    \"idstorage leaf 0x07E (certificate signature)\",\n"
-        "    \"idstorage leaves 0x116 and 0x118 (colour and audio parameters, set to zero)\",\n"
-        "    \"SNVS management data magic and version\"\n"
-        "  ],\n"
-        "  \"standins\": [\"SMI leaf signed by smi_key.der, not by SCE\"" +
-        (imported_ ? ", \"the imported identity is sealed with keys made by VitaEMU\"" : "") +
-        (motion_flash_.empty() ? "" : ", \"motion sensor calibration made by VitaEMU\"") + "]\n"
-        "}\n";
+    const std::string json = std::string("{\n") + "  \"format\": " + std::to_string(kFormat) +
+                             ",\n"
+                             "  \"profile\": \"dev\",\n"
+                             "  \"identity\": \"" +
+                             (imported_ ? "imported" : "generated") +
+                             "\",\n"
+                             "  \"installed_version\": \"" +
+                             version +
+                             "\",\n"
+                             "  \"generated\": [\"keyring\", \"idstorage\", \"nvs\", \"scratchpad\", \"smi_key\"],\n"
+                             "  \"not_generated\": [\n"
+                             "    \"idstorage leaves 0x000-0x007 and 0x020-0x027 (PSP certificates)\",\n"
+                             "    \"idstorage leaves 0x040-0x04F (PSP2 certificates), except the PsCode and OpenPSID "
+                             "sections the loader checks\",\n"
+                             "    \"idstorage leaf 0x07E (certificate signature)\",\n"
+                             "    \"idstorage leaves 0x116 and 0x118 (colour and audio parameters, set to zero)\",\n"
+                             "    \"SNVS management data magic and version\"\n"
+                             "  ],\n"
+                             "  \"standins\": [\"SMI leaf signed by smi_key.der, not by SCE\"" +
+                             (imported_ ? ", \"the imported identity is sealed with keys made by VitaEMU\"" : "") +
+                             (motion_flash_.empty() ? "" : ", \"motion sensor calibration made by VitaEMU\"") +
+                             "]\n"
+                             "}\n";
     write_file_atomic(dir / "console.json", ByteSpan(reinterpret_cast<const std::uint8_t*>(json.data()), json.size()));
 }
 
@@ -283,7 +290,8 @@ Console Console::load(const std::filesystem::path& dir) {
     if (format != std::to_string(kFormat))
         throw FormatError("console " + dir.string() + ": console.json is not format " + std::to_string(kFormat));
     try {
-        c.installed_version_ = static_cast<std::uint32_t>(std::stoul(json_value(json, "installed_version"), nullptr, 16));
+        c.installed_version_ =
+            static_cast<std::uint32_t>(std::stoul(json_value(json, "installed_version"), nullptr, 16));
     } catch (const std::exception&) {
         throw FormatError("console " + dir.string() + ": console.json has no usable installed_version");
     }

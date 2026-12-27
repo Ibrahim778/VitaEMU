@@ -38,9 +38,7 @@ struct Writer {
             n++;
         return u(0, n).u(value + 1, n + 1);
     }
-    Writer& se(int value) {
-        return ue(static_cast<std::uint32_t>(value > 0 ? 2 * value - 1 : -2 * value));
-    }
+    Writer& se(int value) { return ue(static_cast<std::uint32_t>(value > 0 ? 2 * value - 1 : -2 * value)); }
     Data end() {
         bit(1);
         used = 0;
@@ -70,8 +68,9 @@ struct Rig {
     std::deque<int> events;  // 0 finished, 1 + half read, 3 + half write
     std::size_t cursor = 0, start = 0, length = 0;
     unsigned refills = 0, drains = 0;
-    VipBits bits{bank, [this] { events.push_back(0); },
-                 [this](bool write_stream, unsigned half) { events.push_back(1 + 2 * write_stream + static_cast<int>(half)); }};
+    VipBits bits{
+        bank, [this] { events.push_back(0); },
+        [this](bool write_stream, unsigned half) { events.push_back(1 + 2 * write_stream + static_cast<int>(half)); }};
 
     std::uint8_t& core(std::size_t at) { return bank[at ^ 7]; }
     std::uint32_t word(std::size_t at) {
@@ -226,7 +225,7 @@ void vip_scanner() {
     }
     {
         Data other(0x2000), ram(0x400);  // fw2: a code with the byte after it, then the next code
-        VipScanner s{other, ram, {}};     // bit 16 of a place chooses the second window
+        VipScanner s{other, ram, {}};    // bit 16 of a place chooses the second window
         std::uint32_t at = 0;
         for (int b : {9, 0, 0, 0, 1, 0x68, 4, 0, 0, 1, 0x65, 0, 0, 0, 2})
             ram[at++ ^ 7] = static_cast<std::uint8_t>(b);
@@ -266,7 +265,10 @@ void vip_scanner() {
         }
         // A code's header that is in the next piece.
         s.write(0x9011, 0x10);
-        ram[0x20 ^ 7] = 0, ram[0x21 ^ 7] = 0, ram[0x22 ^ 7] = 1, ram[0x40 ^ 7] = 0x41;
+        ram[0x20 ^ 7] = 0;
+        ram[0x21 ^ 7] = 0;
+        ram[0x22 ^ 7] = 1;
+        ram[0x40 ^ 7] = 0x41;
         s.write(0x9002, 0x34);
         s.write(0x9003, 0x10020);
         s.write(0x9004, 0x10023);
@@ -294,7 +296,10 @@ void vip_scanner() {
         s.write(0x9006, 2);
         CHECK(throws<UnmappedOffset>([&] { s.write(0x9001, 1); }));
         s.write(0x9006, 1);
-        CHECK(throws<UnmappedOffset>([&] { s.write(0x9002, 6), s.write(0x9001, 1); }));
+        CHECK(throws<UnmappedOffset>([&] {
+            s.write(0x9002, 6);
+            s.write(0x9001, 1);
+        }));
         CHECK(throws<UnmappedOffset>([&] { s.read(0x9012); }));
     }
 }
@@ -363,7 +368,7 @@ void vip_bits_parameters() {
     CHECK(rig.parsed(2) == static_cast<std::uint32_t>(-3) && rig.parsed(3) == 2);
     CHECK(rig.parsed(4) == (4u << 27 | 44u << 16 | 35u << 8 | 1u << 3 | 1u << 2 | 2 | 1));
     CHECK(rig.parsed(5) == (1u << 21 | 2u << 5) && rig.parsed(6) == (3u << 21 | 4u << 5));
-    CHECK(rig.parsed(7) == 3u << 30);                          // lists 0 and 1 are there
+    CHECK(rig.parsed(7) == 3u << 30);  // lists 0 and 1 are there
     CHECK(rig.parsed(8) == (8u << 24 | 0xf0u << 16) && rig.parsed(9) == 0 && rig.parsed(12) == 0xf8u << 24);
     CHECK(rig.parsed(64) == 100 && rig.parsed(65) == static_cast<std::uint32_t>(-100) && rig.parsed(318) == 0);
     CHECK(rig.read(8) == 0x80);  // the VUI's first bits are next
@@ -381,7 +386,8 @@ void vip_bits_parameters() {
     rig.open(unit(0x68, high.end()), 6);
     rig.run(0xa);
     CHECK(rig.parsed(0) >> 31 == 1 && rig.parsed(2) == 1u << 25);
-    CHECK(rig.parsed(1) == (1u << 31 | 1u << 29 | 0x3cu << 23 | 0x1eu << 18 | 1u << 17 | 1u << 16 | 1u << 15 | 5u << 10));
+    CHECK(rig.parsed(1) ==
+          (1u << 31 | 1u << 29 | 0x3cu << 23 | 0x1eu << 18 | 1u << 17 | 1u << 16 | 1u << 15 | 5u << 10));
     CHECK(rig.parsed(2 + 1 + 24) == 0xf8u << 24);
 }
 
@@ -394,10 +400,10 @@ std::uint32_t setup(bool cabac) {
 void vip_bits_slice_header() {
     Rig rig;
     Writer w;
-    w.ue(11).ue(6).ue(5).u(9, 4).u(3, 4).u(1, 1);  // a B slice, spatial direct
-    w.u(1, 1).ue(1).ue(0);                         // two references and one
-    w.u(1, 1).ue(0).ue(4).ue(2).ue(0).ue(3);       // list 0's changes
-    w.u(1, 1).ue(1).ue(0).ue(3);                   // list 1's
+    w.ue(11).ue(6).ue(5).u(9, 4).u(3, 4).u(1, 1);                                // a B slice, spatial direct
+    w.u(1, 1).ue(1).ue(0);                                                       // two references and one
+    w.u(1, 1).ue(0).ue(4).ue(2).ue(0).ue(3);                                     // list 0's changes
+    w.u(1, 1).ue(1).ue(0).ue(3);                                                 // list 1's
     w.ue(5).ue(6).u(1, 1).se(-100).se(7).u(1, 1).se(1).se(-1).se(127).se(-128);  // the first of list 0
     w.u(0, 1).u(0, 1).u(1, 1).se(3).se(4).u(0, 1);                               // the second; list 1
     w.u(1, 1).ue(1).ue(9).ue(2).ue(3).ue(3).ue(1).ue(2).ue(4).ue(5).ue(6).ue(7).ue(5).ue(0);  // marking
@@ -541,7 +547,10 @@ void vip_bits_stops() {
     CHECK(throws<UnmappedOffset>([&] { rig.w(0x7001, 0xc); }));
     CHECK(throws<UnmappedOffset>([&] { rig.w(0x7002, 1); }));
     CHECK(throws<UnmappedOffset>([&] { rig.w(0x701c, 2); }));
-    CHECK(throws<UnmappedOffset>([&] { rig.w(0x7000, 0), rig.w(0x7001, 2); }));
+    CHECK(throws<UnmappedOffset>([&] {
+        rig.w(0x7000, 0);
+        rig.w(0x7001, 2);
+    }));
     // A broken SPS is a status, not a stop.
     rig.open(unit(0x67, {122, 0, 41, 0x80}));
     rig.run(9);

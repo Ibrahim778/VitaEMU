@@ -64,30 +64,39 @@ AllegrexCaches::Bytes* AllegrexCaches::data(std::uint32_t vaddr, bool write, Fat
     return way ? &way->bytes : nullptr;
 }
 
-bool AllegrexCaches::obey(unsigned command, std::uint32_t vaddr, std::uint32_t& taglo, std::uint32_t& taghi, Fate& fate) {
+bool AllegrexCaches::obey(unsigned command, std::uint32_t vaddr, std::uint32_t& taglo, std::uint32_t& taghi,
+                          Fate& fate) {
     Cache& cache = command & 0x10 ? data_ : code_;
     Set& set = set_of(cache, vaddr);
     switch (command) {
-    case 0x00: case 0x10:
-        taglo = set.ways[0].tag, taghi = set.ways[1].tag;
+    case 0x00:
+    case 0x10:
+        taglo = set.ways[0].tag;
+        taghi = set.ways[1].tag;
         return true;
-    case 0x01: case 0x11:
-        set.ways[0].tag = taglo & (kTag | kThere | kChanged), set.ways[1].tag = taghi & (kTag | kThere | kChanged);
+    case 0x01:
+    case 0x11:
+        set.ways[0].tag = taglo & (kTag | kThere | kChanged);
+        set.ways[1].tag = taghi & (kTag | kThere | kChanged);
         return true;
-    case 0x02: case 0x12:  // the kernel reads TagLo after it and throws that away
+    case 0x02:
+    case 0x12:  // the kernel reads TagLo after it and throws that away
         return true;
-    case 0x03: case 0x13:  // the kernel's other half of "drop everything"
-    case 0x06: case 0x16:
-        set.ways[0].locked = set.ways[1].locked = false;
-        return true;
-    case 0x04: case 0x14: {
+    case 0x03:
+    case 0x13:  // the kernel's other half of "drop everything"
+    case 0x06:
+    case 0x16: set.ways[0].locked = set.ways[1].locked = false; return true;
+    case 0x04:
+    case 0x14: {
         Way& oldest = set.ways[set.older];
         Way& way = oldest.tag & kThere ? oldest : set.ways[set.older ^ 1];
         write_back(way, vaddr, fate);
         drop(set, way);
         return true;
     }
-    case 0x08: case 0x19: case 0x1B:
+    case 0x08:
+    case 0x19:
+    case 0x1B:
         if (Way* way = find(cache, vaddr)) {
             if (command == 0x1B)
                 write_back(*way, vaddr, fate);
@@ -98,8 +107,12 @@ bool AllegrexCaches::obey(unsigned command, std::uint32_t vaddr, std::uint32_t& 
         if (Way* way = find(cache, vaddr))
             write_back(*way, vaddr, fate);
         return true;
-    case 0x0A: case 0x0B: case 0x1E: case 0x1F:
-    case 0x18: case 0x1C: {
+    case 0x0A:
+    case 0x0B:
+    case 0x1E:
+    case 0x1F:
+    case 0x18:
+    case 0x1C: {
         if (!holds(vaddr))
             return true;
         const bool claims = command == 0x18 || command == 0x1C;
@@ -111,8 +124,7 @@ bool AllegrexCaches::obey(unsigned command, std::uint32_t vaddr, std::uint32_t& 
         }
         return true;
     }
-    default:
-        return false;
+    default: return false;
     }
 }
 

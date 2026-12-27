@@ -37,7 +37,10 @@ K0rTimers::K0rTimers(K0rRegisters& registers, K0rInterruptUnit& interrupts, Sche
     registers_.add(0xF01DE, {.name = "TPS1", .size = 2});
     const auto zero = [] { return std::uint16_t{0}; };
     for (unsigned unit = 0; unit < 2; ++unit)
-        registers_.add(kTs[unit], {.name = unit ? "TS1" : "TS0", .size = 2, .read = zero, .write = [this, unit](std::uint16_t bits, std::uint16_t) {
+        registers_.add(kTs[unit], {.name = unit ? "TS1" : "TS0",
+                                   .size = 2,
+                                   .read = zero,
+                                   .write = [this, unit](std::uint16_t bits, std::uint16_t) {
                                        for_each(kTs[unit], unit, bits, &K0rTimers::start);
                                    }});
     registers_.add(kTt0, {.name = "TT0", .size = 2, .read = zero, .write = [this](std::uint16_t bits, std::uint16_t) {

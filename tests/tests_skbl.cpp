@@ -19,19 +19,19 @@
 #include <string>
 #include <vector>
 
+#include "boot/install.h"
+#include "common/io.h"
 #include "crypto/crypto.h"
+#include "firmware/card_seed.h"
 #include "firmware/keys.h"
 #include "firmware/sce.h"
-#include "boot/install.h"
-#include "firmware/card_seed.h"
 #include "firmware/slb2.h"
-#include "hw/board/card_auth.h"
-#include "storage/volume_format.h"
-#include "common/io.h"
 #include "host/kit/kit_text.h"
+#include "hw/board/card_auth.h"
 #include "machine/run_command.h"
 #include "machine/stage0.h"
 #include "machine/vita_machine.h"
+#include "storage/volume_format.h"
 #include "test_firmware.h"
 #include "test_util.h"
 
@@ -49,12 +49,13 @@ constexpr Picoseconds kEndAt = 2'000'000'000'000;
 constexpr const char *kEndKind = "end of the test", *kEndDetail = "the set time";
 // The kernel's core modules in its own order, and before them the one that starts them.
 const std::vector<std::string> kModules = {
-    "ScePsp2BootConfig", "SceSysmem", "SceExcpmgr", "SceKernelIntrMgr", "SceKernelBusError", "SceSystimer", "SceSblACMgr",
-    "SceKernelThreadMgr", "SceKernelDmacMgr", "SceSblSmschedProxy", "SceSblAuthMgr", "SceProcessmgr", "SceIofilemgr", "SceKernelModulemgr"};
+    "ScePsp2BootConfig", "SceSysmem",     "SceExcpmgr",         "SceKernelIntrMgr",  "SceKernelBusError",
+    "SceSystimer",       "SceSblACMgr",   "SceKernelThreadMgr", "SceKernelDmacMgr",  "SceSblSmschedProxy",
+    "SceSblAuthMgr",     "SceProcessmgr", "SceIofilemgr",       "SceKernelModulemgr"};
 // What a development kit starts next: its debug channel to the communication processor.
 const std::vector<std::string> kKitModules = {"SceSDbgSdio", "SceDeci4pSDfMgr"};
-constexpr std::size_t kCodesToA9 = 18 + 3 * 10;  // progress codes, core 0's and the others'
-constexpr std::uint64_t kLimit = 200'000'000;  // about three times what a run to 0xA9 takes
+constexpr std::size_t kCodesToA9 = 18 + 3 * 10;       // progress codes, core 0's and the others'
+constexpr std::uint64_t kLimit = 200'000'000;         // about three times what a run to 0xA9 takes
 constexpr std::uint64_t kWholeLimit = 2'000'000'000;  // far more than a run to kEndAt takes
 
 std::string hex_of(ByteSpan s) {
@@ -76,8 +77,7 @@ struct Skbl {
     bool release_seen = false;
 
     // `model`: the syscon model in place of the syscon's own firmware.
-    Skbl(RealFirmware& real, const MachineOptions& options = {}, bool model = false)
-        : vm(options) {
+    Skbl(RealFirmware& real, const MachineOptions& options = {}, bool model = false) : vm(options) {
         const LoadedLoader sl = run_stage0(real.dev, real.console, real.keys.loader);
         machine_stage0(vm.cmep, Stage0Inputs{real.console, real.keys, sl, true});
         vm.first_loader = [&real](CmepMachine& c) { machine_stage0_reload(c, real.keys); };
@@ -140,7 +140,8 @@ struct Skbl {
         std::uint32_t told = 0;
         CHECK(vm.cmep.bus.read(0x1F000164, 4, told));
         const std::uint32_t kept = rd32(vm.cmep.keyring.value(0x513), 0);
-        std::printf("  the memory's size: %08x, %08x in slot 0x513 (flags %08x)\n", told, kept, vm.cmep.keyring.flags(0x513));
+        std::printf("  the memory's size: %08x, %08x in slot 0x513 (flags %08x)\n", told, kept,
+                    vm.cmep.keyring.flags(0x513));
         CHECK(told == 0x40000000 && kept == 0x40000000);
     }
     // Runs until every core has shown 0xA9, the last progress code there is, and checks
@@ -191,14 +192,16 @@ struct Skbl {
         // The interrupt controller is on for both worlds, as core 0 sees it from the secure
         // one, and has had nothing to do.
         std::uint32_t interface = 0, distributor = 0;
-        CHECK(vm.arm_bus.read(armmap::gic_cpu, 4, interface) && vm.arm_bus.read(armmap::gic_distributor, 4, distributor));
+        CHECK(vm.arm_bus.read(armmap::gic_cpu, 4, interface) &&
+              vm.arm_bus.read(armmap::gic_distributor, 4, distributor));
         CHECK(interface == 0xB && distributor == 3 && interrupts == 0);
         // Secure_kernel waits for the next request.
         CHECK(vm.cmep.cpu.sleeping() && vm.cmep.cpu.can_wake());
     }
     // Runs on from 0xA9 to kEndAt. No further progress code comes.
     void to_the_end() {
-        vm.scheduler.schedule(kEndAt - vm.scheduler.now(), [this] { vm.cmep.diag.stop(kEndKind, 0, kEndDetail); });  // of no processor
+        vm.scheduler.schedule(kEndAt - vm.scheduler.now(),
+                              [this] { vm.cmep.diag.stop(kEndKind, 0, kEndDetail); });  // of no processor
         const VitaMachine::End end = vm.run(kWholeLimit);
         const StopReport& r = vm.cmep.diag.report();
         std::printf("  the end: %s: %s\n", r.kind.c_str(), r.detail.substr(0, 60).c_str());
@@ -263,15 +266,16 @@ void skbl_reaches_83() {
         vm.run(1000);
     CHECK(vm.arm_released() && s.release_seen && !vm.cmep.diag.stopped());
     ArmCore& core = vm.core(0);
-    CHECK(core.instructions() == 0 && core.pc() == 0);              // the reset vector
-    CHECK(core.secure() && (core.cpsr() & 0x1F) == 0x13);           // secure Supervisor
-    CHECK((core.cpsr() & 0x20) == 0);                               // ARM state
+    CHECK(core.instructions() == 0 && core.pc() == 0);     // the reset vector
+    CHECK(core.secure() && (core.cpsr() & 0x1F) == 0x13);  // secure Supervisor
+    CHECK((core.cpsr() & 0x20) == 0);                      // ARM state
 
     // What is at address 0: the kernel boot loader's fourth load, the one whose address
     // is below 0x8000, which second_loader put at 0x1F000000 (the same memory).
     const Bytes self = slb2_read(real.pup.images.at("boot_slb2"), "kernel_boot_loader.self");
     const std::vector<SceSegment> segments = sce_decrypt(self, KeyStore::load_sceutils_dir(key_dir));
-    const std::size_t elf_at = static_cast<std::size_t>(rd64(self, 0x40)), phdr_at = static_cast<std::size_t>(rd64(self, 0x48));
+    const std::size_t elf_at = static_cast<std::size_t>(rd64(self, 0x40)),
+                      phdr_at = static_cast<std::size_t>(rd64(self, 0x48));
     const std::uint32_t entry = rd32(self, elf_at + 0x18);
     const unsigned phnum = rd16(self, elf_at + 0x2C);
     unsigned loads = 0, low_loads = 0;
@@ -329,14 +333,16 @@ void skbl_reaches_83() {
     }
     std::printf("  banner: %zu bytes in %zu lines on UART 1\n", text.size(), lines.size());
     CHECK(lengths == (std::vector<std::size_t>{51, 50, 19, 37, 18, 45}));
-    CHECK(hex_of(sha256(ByteSpan(reinterpret_cast<const std::uint8_t*>(lines[0].data()), lines[0].size()))) == "9ac0f932b9bf37a9adc502ed8d63e4156a2c0e3bd86d01662e4e7c1228ced28e");
+    CHECK(hex_of(sha256(ByteSpan(reinterpret_cast<const std::uint8_t*>(lines[0].data()), lines[0].size()))) ==
+          "9ac0f932b9bf37a9adc502ed8d63e4156a2c0e3bd86d01662e4e7c1228ced28e");
 
     for (unsigned code : {0x81u, 0x82u, 0x83u}) {
         const MachineEvent& e = s.arm_event(code);
-        std::printf("  0x%02x: core 0 instruction %llu, at %llu ps\n", code, static_cast<unsigned long long>(e.instruction),
-                    static_cast<unsigned long long>(e.time));
+        std::printf("  0x%02x: core 0 instruction %llu, at %llu ps\n", code,
+                    static_cast<unsigned long long>(e.instruction), static_cast<unsigned long long>(e.time));
     }
-    std::printf("  the Cmep ran %llu instructions, core 0 %llu\n", static_cast<unsigned long long>(vm.cmep.cpu.instructions()),
+    std::printf("  the Cmep ran %llu instructions, core 0 %llu\n",
+                static_cast<unsigned long long>(vm.cmep.cpu.instructions()),
                 static_cast<unsigned long long>(core.instructions()));
 }
 
@@ -354,7 +360,8 @@ void skbl_silent_console() {
     s.memory_is_a_gigabyte();  // the hardware's, whatever the switches say
     for (unsigned port = 0; port < cmepmap::uart_ports; port++)
         CHECK(s.sent_since_release(port).empty());
-    std::printf("  core 0 ran %llu instructions, 0x83 at %llu\n", static_cast<unsigned long long>(s.vm.core(0).instructions()),
+    std::printf("  core 0 ran %llu instructions, 0x83 at %llu\n",
+                static_cast<unsigned long long>(s.vm.core(0).instructions()),
                 static_cast<unsigned long long>(s.arm_event(0x83).instruction));
 }
 
@@ -380,7 +387,8 @@ void skbl_starts_secure_kernel() {
     std::vector<std::string> said;
     cmep.diag.set_sink([&](const std::string& line) {
         const std::size_t at = line.find(" W32 e00");
-        if (at == std::string::npos || (line.compare(at + 5, 8, "e0000000") && line.compare(at + 5, 8, "e0000010") && line.compare(at + 5, 8, "e0010000")))
+        if (at == std::string::npos || (line.compare(at + 5, 8, "e0000000") && line.compare(at + 5, 8, "e0000010") &&
+                                        line.compare(at + 5, 8, "e0010000")))
             return;
         said.push_back(line.substr(0, line.find(':')) + " " + line.substr(at + 5));
     });
@@ -389,13 +397,12 @@ void skbl_starts_secure_kernel() {
     const std::vector<std::string> expected = {
         "core 0 e0010000 00000001", "core 0 e0010000 00000000",  // the Cmep is reset
         "core 0 e0000010 1f850001",                              // the image
-        "cmep e0000010 ffffffff", "core 0 e0000000 00000001",    // the kernel runs; first_loader's 1 is taken
-        "cmep e0000000 00000101", "core 0 e0000000 00000101",
-        "core 0 e0000010 401282c0", "core 0 e0000010 00000001",  // the shared buffer, in two writes
-        "cmep e0000010 ffffffff",
-        "cmep e0000000 00000102", "core 0 e0000000 00000102",    // ready
-        "core 0 e0000010 00080a01", "cmep e0000010 ffffffff", "cmep e0000000 00000001", "core 0 e0000000 00000001",
-        "core 0 e0000010 00080901", "cmep e0000010 ffffffff", "cmep e0000000 00000001", "core 0 e0000000 00000001"};
+        "cmep e0000010 ffffffff",   "core 0 e0000000 00000001",  // the kernel runs; first_loader's 1 is taken
+        "cmep e0000000 00000101",   "core 0 e0000000 00000101", "core 0 e0000010 401282c0",
+        "core 0 e0000010 00000001",  // the shared buffer, in two writes
+        "cmep e0000010 ffffffff",   "cmep e0000000 00000102",   "core 0 e0000000 00000102",  // ready
+        "core 0 e0000010 00080a01", "cmep e0000010 ffffffff",   "cmep e0000000 00000001",   "core 0 e0000000 00000001",
+        "core 0 e0000010 00080901", "cmep e0000010 ffffffff",   "cmep e0000000 00000001",   "core 0 e0000000 00000001"};
     CHECK(said.size() >= expected.size() && std::equal(expected.begin(), expected.end(), said.begin()));
     // One more request, which gets no answer; whether the kernel has taken it by the
     // time 0x89 is shown is a matter of time.
@@ -445,7 +452,8 @@ void keep_digest(const std::string& test, VitaMachine& vm) {
     out.close();
     CHECK(out.good());
 }
-void boot_for_digest(const std::string& test, RealFirmware& real, const MachineOptions& options = {}, bool whole = true) {
+void boot_for_digest(const std::string& test, RealFirmware& real, const MachineOptions& options = {},
+                     bool whole = true) {
     forget_digest(test);
     Skbl s(real, options);
     s.to_a9();
@@ -457,7 +465,8 @@ void boot_for_digest(const std::string& test, RealFirmware& real, const MachineO
 // What the loader and the kernel ask the eMMC for from now on: reading, and no command
 // that erases. A run that gets as far as the mounting of the partitions writes blocks too.
 // `also` sees every line too.
-void note_card_commands(Skbl& s, std::map<unsigned, unsigned>& commands, std::function<void(const std::string&)> also = {}) {
+void note_card_commands(Skbl& s, std::map<unsigned, unsigned>& commands,
+                        std::function<void(const std::string&)> also = {}) {
     s.vm.cmep.diag.set_sink([&commands, also](const std::string& line) {
         if (also)
             also(line);
@@ -471,7 +480,8 @@ void known_commands(const std::map<unsigned, unsigned>& commands, bool writes = 
     CHECK(commands.count(18) == 1);
     for (const auto& [index, count] : commands) {
         std::printf("  CMD%u: %u\n", index, count);
-        const std::vector<unsigned> known = {0, 1, 2, 3, 5, 6, 7, 8, 9, 13, 16, 17, 18, 23, 30, 55};  // 30 asks about write protection
+        const std::vector<unsigned> known = {0, 1,  2,  3,  5,  6,  7,  8,
+                                             9, 13, 16, 17, 18, 23, 30, 55};  // 30 asks about write protection
         CHECK(std::find(known.begin(), known.end(), index) != known.end() || (writes && (index == 24 || index == 25)));
     }
 }
@@ -516,7 +526,8 @@ void kernel_starts_silent() {
     std::map<unsigned, unsigned> commands;
     // This console prints nothing, so what the core modules do to the hardware has to
     // show that they started: the first write of each of four of them, in order.
-    const std::vector<std::string> wanted = {"W32 e3320100 00000001", "W32 e20b101c 00000000", "W32 e0400904 0000ffff", "W32 e3320000 00000087"};
+    const std::vector<std::string> wanted = {"W32 e3320100 00000001", "W32 e20b101c 00000000", "W32 e0400904 0000ffff",
+                                             "W32 e3320000 00000087"};
     std::vector<std::string> seen;
     note_card_commands(s, commands, [&](const std::string& line) {
         for (const std::string& w : wanted)
@@ -547,7 +558,8 @@ void kernel_shows_logo() {
     unsigned same = 0, frames = 0;
     s.vm.on_picture = [&] {
         Picture picture;
-        if (!s.vm.picture(picture) || std::all_of(picture.pixels.begin(), picture.pixels.end(), [](std::uint32_t p) { return !(p & 0xFFFFFF); }))
+        if (!s.vm.picture(picture) ||
+            std::all_of(picture.pixels.begin(), picture.pixels.end(), [](std::uint32_t p) { return !(p & 0xFFFFFF); }))
             return;
         frames++;
         same = picture.pixels == last ? same + 1 : 0;
@@ -560,14 +572,15 @@ void kernel_shows_logo() {
     CHECK(s.vm.motion() && s.vm.motion()->instructions() > 100'000);  // the kernel has let the sensor chip start
     Bytes shown;
     for (std::uint32_t pixel : last)
-        shown.insert(shown.end(), {static_cast<std::uint8_t>(pixel), static_cast<std::uint8_t>(pixel >> 8), static_cast<std::uint8_t>(pixel >> 16)});
+        shown.insert(shown.end(), {static_cast<std::uint8_t>(pixel), static_cast<std::uint8_t>(pixel >> 8),
+                                   static_cast<std::uint8_t>(pixel >> 16)});
     std::printf("  %u frames, %s\n", frames, hex_of(sha256(shown)).c_str());
     CHECK(hex_of(sha256(shown)) == "7d7d89c978704045f6f6d6540809ad84c18e6f203bb1854bbbdc9f53ecf90285");
 }
 
 // The first start makes the registry, and the second finds it; which is the shorter depends on
-// how fast the cores are. In both the shell must come after the logo has faded in, or the logo's last steps leave its layer
-// opaque over every application (docs/hardware/display.md).
+// how fast the cores are. In both the shell must come after the logo has faded in, or the logo's last steps leave its
+// layer opaque over every application (docs/hardware/display.md).
 void kernel_second_boot() {
     const fs_path fw = env_or_skip("VITAEMU_FW_365");
     const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
@@ -617,7 +630,8 @@ void finds_adapter(NetAdapter::Kind kind) {
     std::uint32_t port = 0, command = 0;
     for (int i = 0; i < 4000 && !(port & 4) && !s.vm.cmep.diag.stopped(); i++) {
         s.vm.run(1'000'000);
-        CHECK(s.vm.arm_bus.read(armmap::usb_host[2] + 0x54, 4, port) && s.vm.arm_bus.read(armmap::usb_host[2] + 0x10, 4, command));
+        CHECK(s.vm.arm_bus.read(armmap::usb_host[2] + 0x54, 4, port) &&
+              s.vm.arm_bus.read(armmap::usb_host[2] + 0x10, 4, command));
     }
     CHECK(!s.vm.cmep.diag.stopped() && (port & 5) == 5 && (command & 0x21) == 0x21);
     // Then the ring has a queue for a pipe with data, of a device that has been given an address.
@@ -680,7 +694,8 @@ void finds_hub(NetAdapter::Kind kind) {
     CHECK(found);
     // Its transfers: how long, and whether they take a short packet and then interrupt.
     std::vector<std::uint32_t> sizes, silent;
-    for (std::uint32_t td = word(found + 8) & ~15u; td != (word(found + 4) & ~15u) && sizes.size() < 8; td = word(td + 8) & ~15u) {
+    for (std::uint32_t td = word(found + 8) & ~15u; td != (word(found + 4) & ~15u) && sizes.size() < 8;
+         td = word(td + 8) & ~15u) {
         CHECK(word(td) & 0x40000);
         sizes.push_back(word(td + 12) - word(td + 4) + 1);
         silent.push_back((word(td) >> 21 & 7) == 7);
@@ -695,7 +710,8 @@ void finds_hub(NetAdapter::Kind kind) {
     for (int i = 0; i < 300 && !s.vm.cmep.diag.stopped(); i++)
         s.vm.run(1'000'000);
     // The pins are gone: the kernel has stopped both controllers, and nobody is at either.
-    CHECK(!s.vm.cmep.diag.stopped() && !(word(armmap::usb_host[2] + 0x254) & 3) && !(word(armmap::usb_host[2] + 0x54) & 1));
+    CHECK(!s.vm.cmep.diag.stopped() && !(word(armmap::usb_host[2] + 0x254) & 3) &&
+          !(word(armmap::usb_host[2] + 0x54) & 1));
     CHECK(!word(armmap::usb_host[2] + 0x50) && !(word(armmap::usb_host[2] + 0x204) & 0xC0));
 }
 
@@ -713,7 +729,8 @@ void skbl_repeatable() {
     Skbl s(real, options);
     CHECK(s.reaches_83());
     CHECK(s.codes_since_release() == kSkblCodes);
-    CHECK(s.vm.core(0).instructions() > s.arm_event(0x83).instruction && s.vm.core(0).instructions() < s.arm_event(0x83).instruction + 32);
+    CHECK(s.vm.core(0).instructions() > s.arm_event(0x83).instruction &&
+          s.vm.core(0).instructions() < s.arm_event(0x83).instruction + 32);
 }
 
 // No setting of the emulator's own changes the run: not how long a core that is awake
@@ -772,7 +789,8 @@ void skbl_same_run() {
     // codes are compared, not the last thing the syscon said.
     const auto progress_of = [](const std::string& digest) { return digest.substr(0, digest.find("syscon ")); };
     for (const char* test : {"skbl_repeatable", "skbl_slice_1", "skbl_slice_16", "skbl_slice_4096", "skbl_fresh"})
-        if (std::string(test) == "skbl_slice_1" ? progress_of(digest_of(test)) != progress_of(codes) : digest_of(test) != reference)
+        if (std::string(test) == "skbl_slice_1" ? progress_of(digest_of(test)) != progress_of(codes)
+                                                : digest_of(test) != reference)
             throw TestFailure(std::string(test) + " did not run as kernel_starts did: compare their files in " +
                               digest_file(test).parent_path().string());
 }
@@ -805,7 +823,8 @@ void console_sleeps_between_runs() {
             Picture picture;
             if (pictures++ % 2)
                 draw(picture);
-            CHECK(picture.pixels.empty() || (picture.width == 960 && picture.height == 544 && picture.pixels.size() == 960 * 544));
+            CHECK(picture.pixels.empty() ||
+                  (picture.width == 960 && picture.height == 544 && picture.pixels.size() == 960 * 544));
         };
         request.quit = [&] { return now >= closed_at; };
         request.sleeping = asleep;
@@ -817,7 +836,8 @@ void console_sleeps_between_runs() {
         return kept;
     };
     const auto said = [&](const std::string& what) {
-        return std::ranges::any_of(lines, [&](const std::string& line) { return line.find(what) != std::string::npos; });
+        return std::ranges::any_of(lines,
+                                   [&](const std::string& line) { return line.find(what) != std::string::npos; });
     };
     // Closed while it starts: that is all.
     CHECK(!run(kSecond) && said("still starting") && !asleep->memory.dram);
@@ -827,7 +847,8 @@ void console_sleeps_between_runs() {
     clock = asleep->cp_clock.seconds + 100;
     for (const Picoseconds closed_at : {5 * kSecond, 2 * kSecond}) {
         const std::uint32_t slept = clock - asleep->cp_clock.seconds;
-        CHECK(run(closed_at) && said("has slept for " + std::to_string(slept) + " s and wakes") && !said("progress: 0xa9") && said("sleeps until the next run"));
+        CHECK(run(closed_at) && said("has slept for " + std::to_string(slept) + " s and wakes") &&
+              !said("progress: 0xa9") && said("sleeps until the next run"));
         std::printf("  %u pictures by %llu s\n", pictures, closed_at / kSecond);
         CHECK(closed_at < 5 * kSecond || pictures > 60);
         clock += 1000;
@@ -853,7 +874,8 @@ void kit_text_real_365() {
         void attached(Cp& cp, Scheduler&) override {
             cp.to_pc = [this](ByteSpan packet) { text.packet(packet); };
             cp.pc(true);
-            machines++, there = true;
+            machines++;
+            there = true;
         }
         void detached() override { there = false; }
     };
@@ -869,7 +891,9 @@ void kit_text_real_365() {
     request.picture_wanted = [] { return false; };
     request.show = [](const Picture&) {};
     request.quit = [&] { return pc->lines.size() == 4 && pc->lines["[kernel 0]"] >= 20; };
-    request.keep_syscon = [&](const ErnieBoard::Memory& memory) { switched = memory.scratchpad[kDipSwitchOffset + kKitPortSwitch / 8] >> (kKitPortSwitch % 8) & 1; };
+    request.keep_syscon = [&](const ErnieBoard::Memory& memory) {
+        switched = memory.scratchpad[kDipSwitchOffset + kKitPortSwitch / 8] >> (kKitPortSwitch % 8) & 1;
+    };
     CHECK(run_second_loader(real.dev, real.console, real.keys, request) == 0);
     pc->text.flush();
     for (const auto& [who, count] : pc->lines)
@@ -900,25 +924,29 @@ void run_command_real_to_a9() {
         return static_cast<std::size_t>(std::find(lines.begin(), lines.end(), line) - lines.begin());
     };
     const auto starting = [](const std::vector<std::string>& lines, const std::string& prefix) {
-        return std::count_if(lines.begin(), lines.end(), [&](const std::string& line) { return line.find(prefix) == 0; });
+        return std::count_if(lines.begin(), lines.end(),
+                             [&](const std::string& line) { return line.find(prefix) == 0; });
     };
 
     std::vector<std::string> to_a9;
     CHECK(run(0xA9, to_a9) == 0 && !to_a9.empty());
     // The syscon has what the communication processor said, and development mode with it.
-    CHECK(kept.size() == kScratchpadSize && rd32(kept, kDipSwitchOffset) == 1'800'000'060 && rd32(kept, kDipSwitchOffset + 8) == 1'800'000'000);
+    CHECK(kept.size() == kScratchpadSize && rd32(kept, kDipSwitchOffset) == 1'800'000'060 &&
+          rd32(kept, kDipSwitchOffset + 8) == 1'800'000'000);
     CHECK((rd32(kept, kDipSwitchOffset + 4) & 0xFFFF) != 0 && kept[kDipSwitchOffset + 19] >> 7);
     std::size_t last = index_of(to_a9, "cmep: progress: 0x40");
-    for (const char* code : {"0x81", "0x82", "0x83", "0x84", "0x85", "0x86", "0x87", "0x88", "0x89",
-                             "0xa1", "0xa2", "0xa3", "0xa4", "0xa5", "0xa6", "0xa7", "0xa8"}) {
+    for (const char* code : {"0x81", "0x82", "0x83", "0x84", "0x85", "0x86", "0x87", "0x88", "0x89", "0xa1", "0xa2",
+                             "0xa3", "0xa4", "0xa5", "0xa6", "0xa7", "0xa8"}) {
         const std::size_t at = index_of(to_a9, std::string("arm0: progress: ") + code);
         CHECK(last < at && at < to_a9.size());
         last = at;
     }
     CHECK(starting(to_a9, "arm0: uart: ") > 6);  // SKBL's six lines, then the next loader's
     const std::size_t reset = index_of(to_a9, "arm0: cmep reset: the ARM side reset the Cmep");
-    CHECK(index_of(to_a9, "arm0: progress: 0x88") < reset && reset < index_of(to_a9, "arm0: first loader: loaded the image the ARM posted"));
-    CHECK(index_of(to_a9, "arm0: first loader: loaded the image the ARM posted") < index_of(to_a9, "arm0: progress: 0x89"));
+    CHECK(index_of(to_a9, "arm0: progress: 0x88") < reset &&
+          reset < index_of(to_a9, "arm0: first loader: loaded the image the ARM posted"));
+    CHECK(index_of(to_a9, "arm0: first loader: loaded the image the ARM posted") <
+          index_of(to_a9, "arm0: progress: 0x89"));
     CHECK(starting(to_a9, "stopped beyond what this build models") == 0);
     CHECK(to_a9.back().find("0xa9 appeared: ") == 0);
 
@@ -929,10 +957,13 @@ void run_command_real_to_a9() {
     CHECK(starting(whole, "stopped beyond what this build models") == 0);
     std::size_t next = 0;  // the modules' lines, in order
     for (const std::string& line : whole)
-        next += next < kModules.size() && line.find("arm0: uart: [" + kModules[next] + " ") == 0 && line.find(" OK") != std::string::npos;
+        next += next < kModules.size() && line.find("arm0: uart: [" + kModules[next] + " ") == 0 &&
+                line.find(" OK") != std::string::npos;
     CHECK(next == kModules.size());
-    CHECK(index_of(whole, "second_loader reported success: the ARM is released to run the kernel boot loader") < whole.size());
-    CHECK(whole.back() == "reached 0xa9, the last progress code this build is known to reach: still running at the time limit");
+    CHECK(index_of(whole, "second_loader reported success: the ARM is released to run the kernel boot loader") <
+          whole.size());
+    CHECK(whole.back() ==
+          "reached 0xa9, the last progress code this build is known to reach: still running at the time limit");
     std::printf("  report lines: %zu with --until 0xa9, %zu without\n", to_a9.size(), whole.size());
 }
 
@@ -972,7 +1003,8 @@ void kernel_refuses_memory_stick() {
     said.clear();
     s.vm.set_controls(in);
     run(1500);
-    CHECK(!said.empty() && said.size() % refusal.size() == 0 && said.size() <= 3 * refusal.size() && !s.vm.cmep.diag.stopped());
+    CHECK(!said.empty() && said.size() % refusal.size() == 0 && said.size() <= 3 * refusal.size() &&
+          !s.vm.cmep.diag.stopped());
     for (std::size_t n = 0; n < said.size(); n++)
         CHECK(said[n] == refusal[n % refusal.size()]);
 }
@@ -1014,7 +1046,9 @@ void kernel_takes_sd_card() {
         std::printf("%s\n", line.c_str());
     CHECK(!s.vm.cmep.diag.stopped());
     const std::vector<MachineEvent>& events = s.vm.cmep.events();
-    CHECK(std::count_if(events.begin(), events.end(), [](const MachineEvent& e) { return e.kind == "sd card" && e.text == "the firmware's memory card driver takes it"; }) == 1);
+    CHECK(std::count_if(events.begin(), events.end(), [](const MachineEvent& e) {
+              return e.kind == "sd card" && e.text == "the firmware's memory card driver takes it";
+          }) == 1);
     CHECK(said.size() >= 4 && said[0] == "power on" && said[1] == "command 24" && said[2] == "command 20");
     for (const char* never : {"power off", "command 48", "command 4b"})
         CHECK(std::find(said.begin(), said.end(), never) == said.end());
@@ -1031,7 +1065,8 @@ void kernel_passes_over_adapter() {
     unsigned packets = 0, others = 0;
     s.vm.cmep.diag.set_sink([&](const std::string& line) {
         if (line.find("sd adapter: packet ") != std::string::npos)
-            (line.find("packet 8004 on one line, 82 clocks: nobody is ready") != std::string::npos ? packets : others)++;
+            (line.find("packet 8004 on one line, 82 clocks: nobody is ready") != std::string::npos ? packets
+                                                                                                   : others)++;
     });
     s.vm.cmep.diag.enable(Channel::Emmc, true);
     s.vm.attach_sd_adapter(std::make_shared<MemoryBlockDevice>(65536));
@@ -1040,7 +1075,8 @@ void kernel_passes_over_adapter() {
     s.vm.set_controls(in);
     const auto reports = [&] {
         const std::vector<MachineEvent>& events = s.vm.cmep.events();
-        return std::count_if(events.begin(), events.end(), [](const MachineEvent& e) { return e.kind == "sd adapter"; });
+        return std::count_if(events.begin(), events.end(),
+                             [](const MachineEvent& e) { return e.kind == "sd adapter"; });
     };
     for (unsigned i = 0; i < 15000 && !reports() && !s.vm.cmep.diag.stopped(); i++)
         s.vm.run(1'000'000);
@@ -1120,8 +1156,8 @@ void kernel_memory_card_authenticates() {
     for (const std::string& line : said)
         std::printf("%s\n", line.c_str());
     CHECK(!s.vm.cmep.diag.stopped());
-    CHECK((said == std::vector<std::string>{"power on", "command 24", "command 48", "command 49", "command 4a", "command 20",
-                                            "command 20", "command 4b", "power off"}));
+    CHECK((said == std::vector<std::string>{"power on", "command 24", "command 48", "command 49", "command 4a",
+                                            "command 20", "command 20", "command 4b", "power off"}));
 }
 
 // The seed read through the eMMC's own os0 partition equals the one read straight from the

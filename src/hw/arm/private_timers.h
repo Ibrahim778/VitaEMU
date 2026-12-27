@@ -17,15 +17,16 @@ public:
     static constexpr unsigned kCores = 4, kTimerInterrupt = 29, kWatchdogInterrupt = 30;
 
     // `now`: the time at which the access that is being made happens. `scheduler` must outlive it.
-    PrivateTimers(Scheduler& scheduler, std::function<Picoseconds()> now) : scheduler_(scheduler), now_(std::move(now)) {}
+    PrivateTimers(Scheduler& scheduler, std::function<Picoseconds()> now)
+        : scheduler_(scheduler), now_(std::move(now)) {}
     ~PrivateTimers() override { scheduler_.cancel(event_); }
     PrivateTimers(const PrivateTimers&) = delete;
     PrivateTimers& operator=(const PrivateTimers&) = delete;
 
-    std::function<unsigned()> core;                          // who makes the access; core 0 if not set
+    std::function<unsigned()> core;                           // who makes the access; core 0 if not set
     std::function<void(unsigned core, unsigned id)> on_zero;  // a core's request went up
-    std::function<void(unsigned core)> on_reset_request;     // a watchdog was not fed
-    std::function<void()> on_alarm_set;                      // an access has made something due
+    std::function<void(unsigned core)> on_reset_request;      // a watchdog was not fed
+    std::function<void()> on_alarm_set;                       // an access has made something due
 
     const char* name() const override { return "private timers"; }
     std::uint32_t read(Addr offset, unsigned size) override;
@@ -37,8 +38,8 @@ private:
         std::uint32_t load = 0, control = 0;
         std::uint32_t counted = 0;  // what it held at `since`
         Picoseconds since = 0;
-        std::uint64_t seen = 0;     // how often it has been at 0 since then, as far as was looked at
-        bool zero = false;          // the event flag
+        std::uint64_t seen = 0;  // how often it has been at 0 since then, as far as was looked at
+        bool zero = false;       // the event flag
     };
     struct Core {
         Countdown timer, watchdog;
@@ -50,10 +51,10 @@ private:
     std::uint32_t count(const Countdown& c) const;
     std::uint64_t zeros(const Countdown& c) const;  // how often it has been at 0 since then
     static void begin(Countdown& c, std::uint32_t at, Picoseconds now);
-    void settle(Countdown& c);                      // counts from now on
-    void look(unsigned who, bool watchdog);         // whether it has come to 0
+    void settle(Countdown& c);               // counts from now on
+    void look(unsigned who, bool watchdog);  // whether it has come to 0
     void look();
-    void arrange();                                 // the next moment one will
+    void arrange();  // the next moment one will
 
     Scheduler& scheduler_;
     std::function<Picoseconds()> now_;

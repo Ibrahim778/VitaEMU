@@ -156,8 +156,8 @@ std::string line(const std::string& name, ByteSpan value) {
 }
 
 std::map<std::string, Bytes> made_keys() {
-    std::map<std::string, Bytes> keys = {{"KIRK1_KEY", made(16, 0x10)}, {"KIRK7_KEY_05", made(16, 0x20)},
-                                         {"KIRK7_KEY_C3", made(16, 0x30)}};
+    std::map<std::string, Bytes> keys = {
+        {"KIRK1_KEY", made(16, 0x10)}, {"KIRK7_KEY_05", made(16, 0x20)}, {"KIRK7_KEY_C3", made(16, 0x30)}};
     for (const char* prefix : {"KIRK_CURVE", "KIRK1_CURVE"}) {
         const std::string p = prefix;
         keys[p + "_P"] = Toy::number(Toy::p);
@@ -192,7 +192,13 @@ struct Rig {
     Kirk kirk;
 
     explicit Rig(const std::map<std::string, Bytes>& keys = made_keys(), std::uint8_t console = 1)
-        : kirk(bus, [this](bool level) { irq = level; changes++; }, store_of(keys), seed_of(console), diag) {
+        : kirk(
+              bus,
+              [this](bool level) {
+                  irq = level;
+                  changes++;
+              },
+              store_of(keys), seed_of(console), diag) {
         bus.map_ram(kRam, ram, 0, 0x10000, "ram");
     }
     void reg(Addr offset, std::uint32_t value) { kirk.write(offset, 4, value); }
@@ -223,8 +229,7 @@ struct Rig {
 // Whether `f` stops the run, and with these words in the report.
 template <typename F>
 bool stops(Rig& rig, F&& f, const std::string& words) {
-    return throws<UnmappedOffset>(f) && rig.diag.stopped() &&
-           rig.diag.report().detail.find(words) != std::string::npos;
+    return throws<UnmappedOffset>(f) && rig.diag.stopped() && rig.diag.report().detail.find(words) != std::string::npos;
 }
 
 // Commands 4 to 9: the header in front of the data.
@@ -234,7 +239,8 @@ Bytes framed(std::uint32_t mode, std::uint32_t code, const Bytes& data) {
 
 // The key that the keys of a block of this mode are wrapped with, on console 1.
 Bytes master_of(std::uint32_t mode) {
-    return mode == 3 ? kirk_own_key(seed_of(1), KirkOwnKey::Block) : made_keys()["KIRK" + std::to_string(mode) + "_KEY"];
+    return mode == 3 ? kirk_own_key(seed_of(1), KirkOwnKey::Block)
+                     : made_keys()["KIRK" + std::to_string(mode) + "_KEY"];
 }
 
 // A block of command 1, 2 or 3 around `plain`, with `gap` bytes between the header and the data.
@@ -372,11 +378,11 @@ void kirk_command1() {
         CHECK(rig.at(kDst, 100) == untouched);
         return result;
     };
-    CHECK(with(0x20) == 3);   // the header's CMAC
-    CHECK(with(0x78) == 3);   // the header
-    CHECK(with(0x30) == 4);   // the data's CMAC
-    CHECK(with(0x95) == 4);   // the gap is covered
-    CHECK(with(0xA5) == 4);   // and the data
+    CHECK(with(0x20) == 3);  // the header's CMAC
+    CHECK(with(0x78) == 3);  // the header
+    CHECK(with(0x30) == 4);  // the data's CMAC
+    CHECK(with(0x95) == 4);  // the gap is covered
+    CHECK(with(0xA5) == 4);  // and the data
     Rig rig;
     Bytes block = block_of(plain, 0, false);
     put(block, 0x60, le32(2));
@@ -509,7 +515,7 @@ void kirk_command10() {
             CHECK(run(0) == 0);
             CHECK(run(0x7C) == 3);
             CHECK(run(sign ? 0x23 : 0x20) == 3);
-            CHECK(run(0x95) == 0);              // the data is not looked at
+            CHECK(run(0x95) == 0);                // the data is not looked at
             CHECK(run(sign ? 0x4B : 0x30) == 0);  // nor its code
             Rig none;
             none.put_at(kSrc, block_of({}, 0, sign, mode));
@@ -591,7 +597,8 @@ void kirk_command18() {
 void kirk_own_keys() {
     std::vector<Bytes> seen;
     for (const std::uint8_t console : {std::uint8_t{1}, std::uint8_t{2}})
-        for (const KirkOwnKey use : {KirkOwnKey::Cipher, KirkOwnKey::Block, KirkOwnKey::PrivateKey, KirkOwnKey::Certificate}) {
+        for (const KirkOwnKey use :
+             {KirkOwnKey::Cipher, KirkOwnKey::Block, KirkOwnKey::PrivateKey, KirkOwnKey::Certificate}) {
             const Bytes key = kirk_own_key(seed_of(console), use);
             CHECK(key.size() == 16 && std::ranges::find(seen, key) == seen.end());
             CHECK(kirk_own_key(seed_of(console), use) == key);

@@ -8,6 +8,7 @@
 #include <tuple>
 #include <vector>
 
+#include "common/io.h"
 #include "crypto/crypto.h"
 #include "hw/board/audio_codec.h"
 #include "hw/board/camera_sensor.h"
@@ -17,11 +18,10 @@
 #include "hw/board/scene.h"
 #include "hw/board/sound_track.h"
 #include "hw/board/touch_panel.h"
-#include "common/io.h"
 #include "hw/register_list.h"
+#include "hw/soc/bus_errors.h"
 #include "hw/soc/camera_port.h"
 #include "hw/soc/dma_keyring.h"
-#include "hw/soc/bus_errors.h"
 #include "hw/soc/dmac.h"
 #include "hw/soc/i2c.h"
 #include "hw/soc/spi_master.h"
@@ -46,7 +46,8 @@ void i2c_talks() {
     I2c bus(0, diag);
     const auto device = std::make_shared<Talker>();
     bus.attach(0x1A, device);
-    CHECK(throws<std::logic_error>([&] { bus.attach(0x1A, device); }) && throws<std::logic_error>([&] { bus.attach(0x80, device); }));
+    CHECK(throws<std::logic_error>([&] { bus.attach(0x1A, device); }) &&
+          throws<std::logic_error>([&] { bus.attach(0x80, device); }));
     std::vector<bool> line;
     bus.on_interrupt = [&](bool level) { line.push_back(level); };
     bus.write(0x10, 4, 0x1A);
@@ -55,7 +56,8 @@ void i2c_talks() {
     bus.write(0x00, 4, 8);
     CHECK(bus.read(0x20, 4) == 2);
     bus.write(0x14, 4, 0x202);
-    CHECK(device->said == "W.7.8" && bus.read(0x28, 4) == 1 && bus.read(0x24, 4) == 2 && line == std::vector<bool>{true});
+    CHECK(device->said == "W.7.8" && bus.read(0x28, 4) == 1 && bus.read(0x24, 4) == 2 &&
+          line == std::vector<bool>{true});
     bus.write(0x28, 4, 1);
     CHECK((line == std::vector<bool>{true, false}));
     bus.write(0x14, 4, 0x213);  // after a start that is repeated
@@ -100,10 +102,12 @@ void i2c_takes_time() {
     line.push_back(false);
     for (const unsigned byte : {7u, 8u, 9u})
         bus.write(0x00, 4, byte);
-    CHECK(takes(0x202, I2c::kEdge + 3 * I2c::kByte, 1) && device->said == "W.7.8" && alarms == 1);  // the address is a byte too
+    CHECK(takes(0x202, I2c::kEdge + 3 * I2c::kByte, 1) && device->said == "W.7.8" &&
+          alarms == 1);  // the address is a byte too
     CHECK(takes(0x10A, I2c::kByte, 1) && device->said == "W.7.8.9");
     CHECK(takes(0x05, I2c::kEdge, 8));
-    CHECK(takes(0x213, 3 * I2c::kByte, 1) && device->said == "W.7.8.9R" && bus.read(0x20, 4) == 0x200);  // the start was the one before
+    CHECK(takes(0x213, 3 * I2c::kByte, 1) && device->said == "W.7.8.9R" &&
+          bus.read(0x20, 4) == 0x200);  // the start was the one before
     CHECK(takes(0x04, I2c::kEdge, 4) && device->said == "W.7.8.9R|");
     CHECK(takes(0x113, I2c::kEdge + 2 * I2c::kByte, 1) && takes(0x04, I2c::kEdge, 4));
     // Nobody: known after the address
@@ -121,7 +125,8 @@ void i2c_takes_time() {
     bus.write(0x14, 4, 0x113);
     bus.reset();
     scheduler.advance(100 * I2c::kByte);
-    CHECK(device->said == before && bus.read(0x28, 4) == 0 && bus.read(0x1C, 4) == 0 && !scheduler.events() && !diag.stopped());
+    CHECK(device->said == before && bus.read(0x28, 4) == 0 && bus.read(0x1C, 4) == 0 && !scheduler.events() &&
+          !diag.stopped());
     // One at a time
     bus.write(0x10, 4, 0x1A);
     bus.write(0x14, 4, 0x113);
@@ -210,7 +215,8 @@ void spi_takes_time() {
     CHECK(spi.read(0x2C, 4) == 0);
     spi.reset();
     scheduler.advance(kByte);
-    CHECK(device->said == "<><>" && !scheduler.events() && spi.read(0x28, 4) == 0 && spi.read(0x10, 4) == 0 && !diag.stopped());
+    CHECK(device->said == "<><>" && !scheduler.events() && spi.read(0x28, 4) == 0 && spi.read(0x10, 4) == 0 &&
+          !diag.stopped());
     // Words of 16 bits take twice as long.
     SpiMaster wide(2, 16, diag);
     wide.take_time(scheduler, [&] { return scheduler.now(); }, [] {});
@@ -338,14 +344,24 @@ void audio_codec_registers() {
 }
 
 // A WAV file: its format from the kind to the bits, and its samples.
-Bytes wav(unsigned kind, unsigned channels, std::uint32_t rate, unsigned bits, const std::vector<std::int16_t>& samples, std::uint32_t says = 0) {
-    Bytes b = hex("524946460000000057415645" "4c49535403000000414243ff" "666d742010000000");  // with a list of 3 bytes in front
+Bytes wav(unsigned kind, unsigned channels, std::uint32_t rate, unsigned bits, const std::vector<std::int16_t>& samples,
+          std::uint32_t says = 0) {
+    Bytes b =
+        hex("524946460000000057415645"
+            "4c49535403000000414243ff"
+            "666d742010000000");  // with a list of 3 bytes in front
     const auto put = [&b](std::uint32_t v, int bytes) {
         for (int n = 0; n < bytes; n++)
             b.push_back(static_cast<std::uint8_t>(v >> 8 * n));
     };
-    put(kind, 2), put(channels, 2), put(rate, 4), put(rate * channels * bits / 8, 4), put(channels * bits / 8, 2), put(bits, 2);
-    put(0x61746164, 4), put(says ? says : static_cast<std::uint32_t>(2 * samples.size()), 4);
+    put(kind, 2);
+    put(channels, 2);
+    put(rate, 4);
+    put(rate * channels * bits / 8, 4);
+    put(channels * bits / 8, 2);
+    put(bits, 2);
+    put(0x61746164, 4);
+    put(says ? says : static_cast<std::uint32_t>(2 * samples.size()), 4);
     for (const std::int16_t s : samples)
         put(static_cast<std::uint16_t>(s), 2);
     return b;
@@ -354,7 +370,8 @@ Bytes wav(unsigned kind, unsigned channels, std::uint32_t rate, unsigned bits, c
 void microphone_plays_file() {
     constexpr Picoseconds kSecond = 1'000'000'000'000;
     const Microphone one(wav(1, 1, 8000, 16, {1000, -1000, 3000}));
-    CHECK(one.at(0) == 1000 && one.at(kSecond / 16000) == 0 && one.at(kSecond / 8000) == -1000 && one.at(kSecond / 32000) == 500);
+    CHECK(one.at(0) == 1000 && one.at(kSecond / 16000) == 0 && one.at(kSecond / 8000) == -1000 &&
+          one.at(kSecond / 32000) == 500);
     CHECK(one.at(2 * kSecond / 8000) == 3000 && one.at(5 * kSecond / 16000) == 1500 && one.at(3 * kSecond / 8000) == 0);
     CHECK(one.at(1000 * kSecond) == 0 && one.at(1'000'000 * kSecond) == 0);
     // Two channels are heard as one; a file that says it is longer than it is
@@ -367,9 +384,10 @@ void microphone_plays_file() {
     const std::vector<std::int16_t> late(8001, 5);
     CHECK(Microphone(wav(1, 1, 8000, 16, late)).at(kSecond) == 5);
     const Bytes good = wav(1, 1, 8000, 16, {1});
-    for (const Bytes& bad : {wav(1, 1, 8000, 8, {1}), wav(3, 1, 8000, 16, {1}), wav(1, 0, 8000, 16, {1}), wav(1, 1, 7999, 16, {1}),
-                             wav(1, 1, 192001, 16, {1}), wav(1, 9, 8000, 16, {1}), Bytes(good.begin(), good.end() - 10), Bytes(good.begin(), good.begin() + 40),
-                             Bytes(), Bytes(64)})
+    for (const Bytes& bad :
+         {wav(1, 1, 8000, 8, {1}), wav(3, 1, 8000, 16, {1}), wav(1, 0, 8000, 16, {1}), wav(1, 1, 7999, 16, {1}),
+          wav(1, 1, 192001, 16, {1}), wav(1, 9, 8000, 16, {1}), Bytes(good.begin(), good.end() - 10),
+          Bytes(good.begin(), good.begin() + 40), Bytes(), Bytes(64)})
         CHECK(throws<std::runtime_error>([&] { Microphone{bad}; }));
 }
 
@@ -389,15 +407,28 @@ void audio_codec_records() {
     };
     // As the driver sets it up for the console's own microphone: as loud as it was.
     const auto own = [&] {
-        for (const auto& [at, value] : {std::pair{0x5Au, 0x92u}, {0x19u, 0xE8u}, {0x00u, 0x127u}, {0x20u, 0x20u}, {0x25u, 0x18u}, {0x26u, 0u}, {0x22u, 8u}})
+        for (const auto& [at, value] : {std::pair{0x5Au, 0x92u},
+                                        {0x19u, 0xE8u},
+                                        {0x00u, 0x127u},
+                                        {0x20u, 0x20u},
+                                        {0x25u, 0x18u},
+                                        {0x26u, 0u},
+                                        {0x22u, 8u}})
             set(at, value);
     };
     CHECK(get() == Pair(0, 0));
     own();
     CHECK(get() == Pair(1000, 0) && get(1) == Pair(-1000, 0) && get(2) == Pair(32767, 0));
     // Each switch on the way, open and closed again
-    for (const auto& [at, value] : {std::pair{0x19u, 0xC8u}, {0x19u, 0xE0u}, {0x25u, 0x08u}, {0x25u, 0x11u}, {0x22u, 0x01u}, {0x1Fu, 0x01u}, {0x1Fu, 0x0Au},
-                                    {0x00u, 0x1A7u}, {0x15u, 0x100u}}) {
+    for (const auto& [at, value] : {std::pair{0x19u, 0xC8u},
+                                    {0x19u, 0xE0u},
+                                    {0x25u, 0x08u},
+                                    {0x25u, 0x11u},
+                                    {0x22u, 0x01u},
+                                    {0x1Fu, 0x01u},
+                                    {0x1Fu, 0x0Au},
+                                    {0x00u, 0x1A7u},
+                                    {0x15u, 0x100u}}) {
         set(at, value);
         CHECK(get() == Pair(0, 0) && get(2) == Pair(0, 0));
         set(0x15, 0x1C0);
@@ -421,7 +452,8 @@ void audio_codec_records() {
     set(0x16, 0x1C0);
     CHECK(get() == Pair(447, 0));
     // No louder than can be; turned over; on the other side
-    set(0x00, 0x13F), set(0x20, 0x38);
+    set(0x00, 0x13F);
+    set(0x20, 0x38);
     CHECK(get(1) == Pair(-25119, 0) && get(2) == Pair(32767, 0));
     own();
     set(0x05, 0x20);
@@ -438,7 +470,10 @@ void audio_codec_records() {
     own();
     CHECK(get() == Pair(1000, 0));
     set(0x01, 0x127);  // a volume when written, the revision when read
-    codec.start(false), codec.write(0), codec.write(1), codec.start(true);
+    codec.start(false);
+    codec.write(0);
+    codec.write(1);
+    codec.start(true);
     CHECK(codec.read() == 0x10 && codec.read() == 0x00);
 }
 
@@ -452,7 +487,10 @@ void audio_codec_hears_headset() {
             codec.write(static_cast<std::uint8_t>(b));
     };
     const auto get = [&](unsigned at) {
-        codec.start(false), codec.write(static_cast<std::uint8_t>(at >> 8)), codec.write(static_cast<std::uint8_t>(at)), codec.start(true);
+        codec.start(false);
+        codec.write(static_cast<std::uint8_t>(at >> 8));
+        codec.write(static_cast<std::uint8_t>(at));
+        codec.start(true);
         const unsigned high = codec.read();
         return high << 8 | codec.read();
     };
@@ -465,10 +503,11 @@ void audio_codec_hears_headset() {
     };
     CHECK(!grounded(Jack::headphones));  // no supply, no current
     set(0x19, 0xC2);
-    CHECK(grounded(Jack::headphones) && !grounded(Jack::headset) && !grounded(Jack::empty) && grounded(Jack::headphones));
+    CHECK(grounded(Jack::headphones) && !grounded(Jack::headset) && !grounded(Jack::empty) &&
+          grounded(Jack::headphones));
     set(0x30, watch & ~0x200u);  // it does not look
     CHECK((get(0x30) & 0x80) == 0);
-    set(0x30, watch | 0x80);     // and that bit is not for writing
+    set(0x30, watch | 0x80);  // and that bit is not for writing
     codec.plug(Jack::headset);
     CHECK(get(0x30) == watch);
 
@@ -479,7 +518,13 @@ void audio_codec_hears_headset() {
         return Pair(out.at(frame)[0], out.at(frame)[1]);
     };
     const auto headset = [&] {
-        for (const auto& [at, value] : {std::pair{0x5Au, 0x92u}, {0x19u, 0xD6u}, {0x01u, 0x127u}, {0x21u, 0x20u}, {0x26u, 0x18u}, {0x25u, 0u}, {0x22u, 1u}})
+        for (const auto& [at, value] : {std::pair{0x5Au, 0x92u},
+                                        {0x19u, 0xD6u},
+                                        {0x01u, 0x127u},
+                                        {0x21u, 0x20u},
+                                        {0x26u, 0x18u},
+                                        {0x25u, 0u},
+                                        {0x22u, 1u}})
             set(at, value);
     };
     headset();
@@ -491,8 +536,16 @@ void audio_codec_hears_headset() {
     codec.plug(Jack::headset);
     CHECK(sent() == Pair(0, 1000));
     // Each switch on the way, open and closed again; the first is the microphone's supply
-    for (const auto& [at, value] : {std::pair{0x19u, 0xD4u}, {0x19u, 0xC6u}, {0x19u, 0xD2u}, {0x26u, 0x08u}, {0x26u, 0x11u}, {0x22u, 0x08u}, {0x1Fu, 0x02u},
-                                    {0x1Fu, 0x05u}, {0x01u, 0x1A7u}, {0x16u, 0x100u}}) {
+    for (const auto& [at, value] : {std::pair{0x19u, 0xD4u},
+                                    {0x19u, 0xC6u},
+                                    {0x19u, 0xD2u},
+                                    {0x26u, 0x08u},
+                                    {0x26u, 0x11u},
+                                    {0x22u, 0x08u},
+                                    {0x1Fu, 0x02u},
+                                    {0x1Fu, 0x05u},
+                                    {0x01u, 0x1A7u},
+                                    {0x16u, 0x100u}}) {
         set(at, value);
         CHECK(sent() == Pair(0, 0));
         set(0x16, 0x1C0);
@@ -513,8 +566,10 @@ void audio_codec_hears_headset() {
     CHECK(sent() == Pair(-1000, 0));
     CHECK(get(0x01) == 0x1000);  // still the revision
     // The console's own beside it, if it is let in too
-    set(0x07, 0), set(0x05, 0);
-    for (const auto& [at, value] : {std::pair{0x19u, 0xFEu}, {0x00u, 0x127u}, {0x20u, 0x20u}, {0x25u, 0x18u}, {0x22u, 9u}})
+    set(0x07, 0);
+    set(0x05, 0);
+    for (const auto& [at, value] :
+         {std::pair{0x19u, 0xFEu}, {0x00u, 0x127u}, {0x20u, 0x20u}, {0x25u, 0x18u}, {0x22u, 9u}})
         set(at, value);
     CHECK(sent() == Pair(1000, 1000));
 }
@@ -527,11 +582,13 @@ struct Dma {
     std::vector<std::pair<unsigned, bool>> line;
     Random random = Random::from_seed(hex("01"));
     Dmac dmac;
-    explicit Dma(unsigned number) : dmac(number, bus, diag, scheduler, [this] { return scheduler.now(); }, number == 5 ? &random : nullptr) {
+    explicit Dma(unsigned number)
+        : dmac(number, bus, diag, scheduler, [this] { return scheduler.now(); }, number == 5 ? &random : nullptr) {
         bus.map_ram(0x1000'0000, ram, 0, 0x10000, "ram");
         dmac.on_interrupt = [this](unsigned l, bool level) { line.emplace_back(l, level); };
     }
-    void tag(Addr at, std::uint32_t src, std::uint32_t dst, std::uint32_t length, std::uint32_t command, std::uint32_t next) {
+    void tag(Addr at, std::uint32_t src, std::uint32_t dst, std::uint32_t length, std::uint32_t command,
+             std::uint32_t next) {
         const std::uint32_t words[8] = {src, dst, length, command, 0, 0, 0, next};
         for (unsigned n = 0; n < 8; n++)
             CHECK(bus.write(at + 4 * n, 4, words[n]));
@@ -551,7 +608,8 @@ void dmac_copies_and_fills() {
     d.dmac.write(0x08, 4, 4);
     d.dmac.write(0x0C, 4, 0x1000);
     d.dmac.write(0x1C, 4, 1);
-    CHECK(d.word(0x1000'0200) == 0x3456'7800 && d.dmac.read(0x24, 4) == 0 && d.line == (std::vector<std::pair<unsigned, bool>>{{0, true}}));
+    CHECK(d.word(0x1000'0200) == 0x3456'7800 && d.dmac.read(0x24, 4) == 0 &&
+          d.line == (std::vector<std::pair<unsigned, bool>>{{0, true}}));
     d.dmac.write(0x28, 4, 1);
     CHECK(d.line.size() == 2 && !d.line[1].second);
     // No chain: the crash dump writes 0 there before it starts the channel by itself.
@@ -562,7 +620,8 @@ void dmac_copies_and_fills() {
     d.tag(0x1000'1000, 0, 0x1000'0300, 8, 0x0C, 0x1000'1021);
     d.tag(0x1000'1020, 0x1000'0304, 0x1000'0400, 4, 0x1000, 0xFFFF'FFFF);
     d.dmac.write(0x80 + 0x20, 4, 0x1000'1001);
-    CHECK(d.word(0x1000'0400) == 0xAABB'CCDD && d.dmac.read(0x80 + 0x4C, 4) == 0x1000'1021 && d.line.back() == std::make_pair(1u, true));
+    CHECK(d.word(0x1000'0400) == 0xAABB'CCDD && d.dmac.read(0x80 + 0x4C, 4) == 0x1000'1021 &&
+          d.line.back() == std::make_pair(1u, true));
     CHECK(!d.diag.stopped());
     // What is not modelled, or not memory
     d.dmac.write(0x0C, 4, 0x04);  // random numbers, which only controller 5 has
@@ -597,7 +656,8 @@ void dmac_unanswered() {
     d.dmac.write(0x34, 4, 0xAABB'CCDD);
     d.dmac.write(0x20, 4, 0x1000'1000);
     CHECK(!d.diag.stopped() && asked == (std::vector<std::pair<Addr, bool>>{{end, false}}));
-    CHECK(d.dmac.read(0x24, 4) == 0x0001'0002 && d.dmac.read(0x28, 4) == 2 && d.line == (std::vector<std::pair<unsigned, bool>>{{0, true}}));
+    CHECK(d.dmac.read(0x24, 4) == 0x0001'0002 && d.dmac.read(0x28, 4) == 2 &&
+          d.line == (std::vector<std::pair<unsigned, bool>>{{0, true}}));
     CHECK(d.dmac.read(0x40, 4) == end - 8 && d.dmac.read(0x44, 4) == 0x1000'0300 && d.dmac.read(0x48, 4) == 16);
     CHECK(d.dmac.read(0x4C, 4) == 0x1000'1000 && d.word(0x1000'0400) == 0);
     d.dmac.write(0x28, 4, 2);
@@ -610,16 +670,20 @@ void dmac_unanswered() {
     d.dmac.write(0x1C, 4, 1);
     CHECK(d.dmac.read(0x24, 4) == 1 && asked.size() == 1);
     d.scheduler.advance(Dmac::time_of(0x0C, 0, end, 4));
-    CHECK(d.dmac.read(0x24, 4) == 0x0002'0002 && asked.back() == std::make_pair(end, true) && d.dmac.read(0x28, 4) == 2 && d.line.back() == std::make_pair(0u, true));
+    CHECK(d.dmac.read(0x24, 4) == 0x0002'0002 && asked.back() == std::make_pair(end, true) &&
+          d.dmac.read(0x28, 4) == 2 && d.line.back() == std::make_pair(0u, true));
     // A tag that is not there; and a start clears what was
     d.dmac.takes_time = false;
     d.dmac.write(0x20, 4, end + 0x20);
-    CHECK(d.dmac.read(0x24, 4) == 0x0008'0002 && asked.back() == std::make_pair(end + 0x20, false) && d.dmac.read(0x4C, 4) == end + 0x20);
+    CHECK(d.dmac.read(0x24, 4) == 0x0008'0002 && asked.back() == std::make_pair(end + 0x20, false) &&
+          d.dmac.read(0x4C, 4) == end + 0x20);
     d.dmac.write(0x04, 4, 0x1000'0500);
     d.dmac.write(0x1C, 4, 1);
     CHECK(d.dmac.read(0x24, 4) == 0 && d.word(0x1000'0500) == 0xAABB'CCDD && asked.size() == 3 && !d.diag.stopped());
     // A device's registers do answer: what is missing is in this controller.
-    d.bus.map_device(0x3000'0000, 0x1000, std::make_shared<RegisterList>("registers", std::map<Addr, RegisterList::Kind>{{0, RegisterList::Kind::ReadWrite}}));
+    d.bus.map_device(0x3000'0000, 0x1000,
+                     std::make_shared<RegisterList>(
+                         "registers", std::map<Addr, RegisterList::Kind>{{0, RegisterList::Kind::ReadWrite}}));
     d.dmac.write(0x04, 4, 0x3000'0000);
     d.dmac.write(0x1C, 4, 1);
     CHECK(d.diag.stopped() && asked.size() == 3);
@@ -637,41 +701,54 @@ void bus_error_registers() {
     };
     std::uint32_t value = 0;
     // All that the firmware reads is there, and says nothing yet. What lies beside it is not here.
-    for (const Addr at : {0xE311'0D80u, 0xE311'0D90u, 0xE311'0D94u, 0xE311'0DC0u, 0xE311'0DD0u, 0xE311'0DD4u, 0xE311'0348u, 0xE311'0350u,
-                          0xE311'0D04u, 0xE311'0D78u, 0xE310'0130u, 0xE310'013Cu, 0xE300'0110u, 0xE040'081Cu, 0xE50C'0118u, 0xE600'C000u, 0xE588'83A8u, 0xE50D'10FCu,
-                          0xE580'FFE8u, 0xE581'FFF4u, 0xE20B'F00Cu, 0xE800'1108u, 0xE800'111Cu,
-                          0xEC00'0110u, 0xEE60'0194u, 0xED55'1C28u, 0xEE34'3C64u, 0xED84'8058u})
+    for (const Addr at :
+         {0xE311'0D80u, 0xE311'0D90u, 0xE311'0D94u, 0xE311'0DC0u, 0xE311'0DD0u, 0xE311'0DD4u, 0xE311'0348u,
+          0xE311'0350u, 0xE311'0D04u, 0xE311'0D78u, 0xE310'0130u, 0xE310'013Cu, 0xE300'0110u, 0xE040'081Cu,
+          0xE50C'0118u, 0xE600'C000u, 0xE588'83A8u, 0xE50D'10FCu, 0xE580'FFE8u, 0xE581'FFF4u, 0xE20B'F00Cu,
+          0xE800'1108u, 0xE800'111Cu, 0xEC00'0110u, 0xEE60'0194u, 0xED55'1C28u, 0xEE34'3C64u, 0xED84'8058u})
         CHECK(word(at) == 0);
-    for (const Addr at : {0xE311'0D84u, 0xE310'0140u, 0xE300'010Cu, 0xEC00'0118u, 0xEC04'0030u, 0xEC70'0110u, 0xE900'0000u})
+    for (const Addr at :
+         {0xE311'0D84u, 0xE310'0140u, 0xE300'010Cu, 0xEC00'0118u, 0xEC04'0030u, 0xEC70'0110u, 0xE900'0000u})
         CHECK((!errors.read(at, 4, value) && !errors.write(at, 4, 1)));
-    CHECK((!errors.read(0xE311'0D80, 1, value) && !errors.write(0xE311'0D80, 4, 1) && lines.empty() && errors.noted() == 0));
+    CHECK((!errors.read(0xE311'0D80, 1, value) && !errors.write(0xE311'0D80, 4, 1) && lines.empty() &&
+           errors.noted() == 0));
 
     // An address nobody has: at the core's agent on the main crossbar
     errors.note(BusErrors::arm(0), 0xE900'0004, false, false);
     CHECK(word(0xE311'0D94) == 1 && word(0xE311'0D80) == 0 && word(0xE311'0DD4) == 0 && word(0xEC00'0110) == 4);
-    CHECK(word(0xEC04'0028) == 0x1000'0000 && word(0xEC04'0058) == 0x0200'0002 && word(0xEC04'005C) == 1 && word(0xEC04'0060) == 0xE900'0004 && word(0xEC04'0064) == 0);
+    CHECK(word(0xEC04'0028) == 0x1000'0000 && word(0xEC04'0058) == 0x0200'0002 && word(0xEC04'005C) == 1 &&
+          word(0xEC04'0060) == 0xE900'0004 && word(0xEC04'0064) == 0);
     CHECK(lines == (std::vector<std::pair<bool, bool>>{{false, true}}));
     errors.note(BusErrors::arm(3), 0xE900'0008, true, false);  // one more: the first stays
-    CHECK(word(0xEC04'0058) == 0x8200'0002 && word(0xEC04'0060) == 0xE900'0004 && lines.size() == 1 && errors.noted() == 2);
+    CHECK(word(0xEC04'0058) == 0x8200'0002 && word(0xEC04'0060) == 0xE900'0004 && lines.size() == 1 &&
+          errors.noted() == 2);
     CHECK((errors.write(0xEC04'0028, 4, 0x1000'0000)));
-    CHECK(word(0xEC04'0028) == 0 && word(0xEC04'0058) == 0x8200'0002 && word(0xEC00'0110) == 0 && word(0xE311'0D94) == 0);
+    CHECK(word(0xEC04'0028) == 0 && word(0xEC04'0058) == 0x8200'0002 && word(0xEC00'0110) == 0 &&
+          word(0xE311'0D94) == 0);
     CHECK((errors.write(0xEC04'0058, 4, 0x8200'0002) && word(0xEC04'0058) == 0));
     CHECK((lines.size() == 2 && lines.back() == std::make_pair(false, false)));
 
     // A device that keeps such errors itself, from each side
     errors.note(BusErrors::arm(2), 0xE310'0FF0, true, false);
-    CHECK(word(0xE311'0D80) == 0x0010'0000 && word(0xE310'013C) == 0xE310'0FF0 && word(0xE310'0138) == 0x0003'0101 && word(0xE311'0D94) == 0);
+    CHECK(word(0xE311'0D80) == 0x0010'0000 && word(0xE310'013C) == 0xE310'0FF0 && word(0xE310'0138) == 0x0003'0101 &&
+          word(0xE311'0D94) == 0);
     errors.note(BusErrors::arm(1), 0xE580'0F00, false, true);
-    CHECK(word(0xE311'0DD0) == 0x8000 && word(0xE580'FFE8) == 0xE580'0F00 && word(0xE580'FFEC) == 0x0002'0201 && word(0xE311'0D90) == 0);
+    CHECK(word(0xE311'0DD0) == 0x8000 && word(0xE580'FFE8) == 0xE580'0F00 && word(0xE580'FFEC) == 0x0002'0201 &&
+          word(0xE311'0D90) == 0);
     CHECK((lines.size() == 4 && lines[2] == std::make_pair(false, true) && lines[3] == std::make_pair(true, true)));
 
     // The DMA controllers are on other buses.
-    static constexpr struct { unsigned bus; Addr agent; std::uint8_t id; } kDma[] = {
-        {6, 0xEC64'0000, 16}, {6, 0xEC64'0400, 17}, {2, 0xEC24'0000, 18}, {2, 0xEC24'0400, 19}, {12, 0xED44'0000, 20}, {12, 0xED44'0400, 21}, {5, 0xEC54'0000, 46}};
+    static constexpr struct {
+        unsigned bus;
+        Addr agent;
+        std::uint8_t id;
+    } kDma[] = {{6, 0xEC64'0000, 16},  {6, 0xEC64'0400, 17},  {2, 0xEC24'0000, 18}, {2, 0xEC24'0400, 19},
+                {12, 0xED44'0000, 20}, {12, 0xED44'0400, 21}, {5, 0xEC54'0000, 46}};
     for (unsigned n = 0; n < 7; n++) {
         errors = BusErrors();
         errors.note(BusErrors::dmac(n), 0x10, true, false);
-        CHECK(word(0xE311'0D94) == 1u << kDma[n].bus && word(kDma[n].agent + 0x58) == 0x0200'0001 && word(kDma[n].agent + 0x5C) == kDma[n].id && word(kDma[n].agent + 0x60) == 0x10);
+        CHECK(word(0xE311'0D94) == 1u << kDma[n].bus && word(kDma[n].agent + 0x58) == 0x0200'0001 &&
+              word(kDma[n].agent + 0x5C) == kDma[n].id && word(kDma[n].agent + 0x60) == 0x10);
         CHECK(word((kDma[n].agent & 0xFFF0'0000) + 0x110) == (kDma[n].agent & 0x400 ? 0x20u : 4u));
     }
 }
@@ -716,15 +793,28 @@ void dmac_takes_time() {
     const auto passes = [&](Picoseconds time) { d.scheduler.advance(time); };
     for (Addr n = 0; n < 0x400; n += 4)
         d.bus.write(0x1000'0000 + n, 4, 0x0101'0101 * (n / 4 % 251));
-    const auto time = [&](std::uint32_t command, std::uint32_t length) { return Dmac::time_of(command, 0x1000'0000, 0x1000'4000, length); };
+    const auto time = [&](std::uint32_t command, std::uint32_t length) {
+        return Dmac::time_of(command, 0x1000'0000, 0x1000'4000, length);
+    };
     CHECK(time(0x1000, 0x400) > time(0x1000, 0x200) && time(0x1000, 0x200) > 0 && time(0x0C, 0x400) > 0);
     // 4 MiB as a dev kit had them, in microseconds with the driver's own 57 (52 for a fill): main memory through the
     // caches, main memory, video memory
-    static constexpr struct { std::uint32_t command; Addr from, to; unsigned kit; } kKit[] = {
-        {0x0200'100C, 0, 0x4000'0000, 4350}, {0x100C, 0, 0x4000'0000, 1724}, {0x100C, 0, 0x2000'0000, 1748},
-        {0x0300'1000, 0x4000'0000, 0x5000'0000, 23843}, {0x0100'1000, 0x4000'0000, 0x5000'0000, 22294}, {0x0100'1000, 0x4000'0000, 0x2000'0000, 16097},
-        {0x0200'1000, 0x4000'0000, 0x5000'0000, 10927}, {0x1000, 0x4000'0000, 0x5000'0000, 4242}, {0x1000, 0x4000'0000, 0x2000'0000, 5978},
-        {0x0200'1000, 0x2000'0000, 0x5000'0000, 4372}, {0x1000, 0x2000'0000, 0x5000'0000, 6936}, {0x1000, 0x2000'0000, 0x2400'0000, 3929}};
+    static constexpr struct {
+        std::uint32_t command;
+        Addr from, to;
+        unsigned kit;
+    } kKit[] = {{0x0200'100C, 0, 0x4000'0000, 4350},
+                {0x100C, 0, 0x4000'0000, 1724},
+                {0x100C, 0, 0x2000'0000, 1748},
+                {0x0300'1000, 0x4000'0000, 0x5000'0000, 23843},
+                {0x0100'1000, 0x4000'0000, 0x5000'0000, 22294},
+                {0x0100'1000, 0x4000'0000, 0x2000'0000, 16097},
+                {0x0200'1000, 0x4000'0000, 0x5000'0000, 10927},
+                {0x1000, 0x4000'0000, 0x5000'0000, 4242},
+                {0x1000, 0x4000'0000, 0x2000'0000, 5978},
+                {0x0200'1000, 0x2000'0000, 0x5000'0000, 4372},
+                {0x1000, 0x2000'0000, 0x5000'0000, 6936},
+                {0x1000, 0x2000'0000, 0x2400'0000, 3929}};
     for (const auto& k : kKit) {
         const double here = Dmac::time_of(k.command, k.from, k.to, 4 << 20) / 1e6 + (k.command & 0x0C ? 52 : 57);
         CHECK((here > k.kit * 0.98 && here < k.kit * 1.02));
@@ -738,7 +828,8 @@ void dmac_takes_time() {
     passes(time(0x1000, 0x400) - 1);
     CHECK(d.dmac.read(0x24, 4) == 1 && d.line.empty() && d.word(0x1000'43FC) == 0 && alarms == 1);
     passes(1);
-    CHECK(d.dmac.read(0x24, 4) == 0 && d.line.size() == 1 && d.word(0x1000'43FC) == d.word(0x1000'03FC) && d.word(0x1000'43FC) != 0);
+    CHECK(d.dmac.read(0x24, 4) == 0 && d.line.size() == 1 && d.word(0x1000'43FC) == d.word(0x1000'03FC) &&
+          d.word(0x1000'43FC) != 0);
     d.dmac.write(0x28, 4, 1);
     // A chain, with a piece put behind it while it runs
     d.dmac.write(0x34, 4, 0xAABB'CCDD);
@@ -746,7 +837,8 @@ void dmac_takes_time() {
     d.tag(0x1000'1020, 0x1000'5000, 0x1000'6000, 0x100, 0x1000, 0xFFFF'FFFF);
     d.dmac.write(0x20, 4, 0x1000'1000);
     passes(time(0x0C, 0x100));
-    CHECK(d.word(0x1000'50FC) == 0xAABB'CCDD && d.word(0x1000'6000) == 0 && d.dmac.read(0x24, 4) == 1 && d.dmac.read(0x4C, 4) == 0x1000'1020 && d.line.size() == 2);
+    CHECK(d.word(0x1000'50FC) == 0xAABB'CCDD && d.word(0x1000'6000) == 0 && d.dmac.read(0x24, 4) == 1 &&
+          d.dmac.read(0x4C, 4) == 0x1000'1020 && d.line.size() == 2);
     d.tag(0x1000'1040, 0x1000'0004, 0x1000'7000, 4, 0x1000, 0xFFFF'FFFF);
     d.bus.write(0x1000'103C, 4, 0x1000'1040);
     passes(time(0x1000, 0x100));
@@ -778,7 +870,13 @@ void dmac_ciphers_and_hashes() {
     };
     const auto text = [](const char* t) { return Bytes(t, t + std::strlen(t)); };
     const auto run = [&](Dma& d, std::uint32_t command, std::uint32_t length, std::uint32_t slot = 0) {
-        for (const auto& [at, value] : {std::pair{0x00u, kIn}, {0x04u, kOut}, {0x08u, length}, {0x0Cu, command | 0x0F00'3000}, {0x10u, slot}, {0x14u, kState}, {0x1Cu, 1u}})
+        for (const auto& [at, value] : {std::pair{0x00u, kIn},
+                                        {0x04u, kOut},
+                                        {0x08u, length},
+                                        {0x0Cu, command | 0x0F00'3000},
+                                        {0x10u, slot},
+                                        {0x14u, kState},
+                                        {0x1Cu, 1u}})
             d.dmac.write(at, 4, value);
         const bool said = !d.line.empty() && d.line.back().second;
         d.dmac.write(0x28, 4, 1);
@@ -807,21 +905,27 @@ void dmac_ciphers_and_hashes() {
     put(d, kState, Bytes(16, 0));
     CHECK(run(d, 0x189, 32));
     const Bytes both = get(d, kOut, 32);
-    CHECK(both == aes_cbc_encrypt(key, Bytes(16, 0), two) && get(d, kState, 16) == Bytes(both.begin() + 16, both.end()));
+    CHECK(both == aes_cbc_encrypt(key, Bytes(16, 0), two) &&
+          get(d, kState, 16) == Bytes(both.begin() + 16, both.end()));
     put(d, kIn, both);
     put(d, kState, Bytes(16, 0));
-    CHECK(run(d, 0x18A, 16) && get(d, kOut, 16) == plain && get(d, kState, 16) == Bytes(both.begin(), both.begin() + 16));
+    CHECK(run(d, 0x18A, 16) && get(d, kOut, 16) == plain &&
+          get(d, kState, 16) == Bytes(both.begin(), both.begin() + 16));
     // Hashes; the length has a bit that says that they all go to one place.
     constexpr std::uint32_t kOnePlace = 0x1000'0000;
     put(d, kIn, text("abc"));
     CHECK(run(d, 0x03, 3 | kOnePlace) && get(d, kOut, 20) == hex("a9993e364706816aba3e25717850c26c9cd0d89d"));
-    CHECK(run(d, 0x13, 3 | kOnePlace) && get(d, kOut, 32) == hex("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
-    CHECK(run(d, 0x0B, 3 | kOnePlace) && get(d, kOut, 28) == hex("23097d223405d8228642a477bda255b32aadbce4bda0b3f7e36c9da7"));
+    CHECK(run(d, 0x13, 3 | kOnePlace) &&
+          get(d, kOut, 32) == hex("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+    CHECK(run(d, 0x0B, 3 | kOnePlace) &&
+          get(d, kOut, 28) == hex("23097d223405d8228642a477bda255b32aadbce4bda0b3f7e36c9da7"));
     external(d, Bytes(20, 0x0B));
     put(d, kIn, text("Hi There"));
-    CHECK(run(d, 0x3AB, 8 | kOnePlace) && get(d, kOut, 28) == hex("896fb1128abbdf196832107cd49df33f47b4b1169912ba4f53684b22"));
+    CHECK(run(d, 0x3AB, 8 | kOnePlace) &&
+          get(d, kOut, 28) == hex("896fb1128abbdf196832107cd49df33f47b4b1169912ba4f53684b22"));
     CHECK(run(d, 0x3A3, 8 | kOnePlace) && get(d, kOut, 20) == hex("b617318655057264e28bc0b6fb378c8ef146be00"));
-    CHECK(run(d, 0x3B3, 8 | kOnePlace) && get(d, kOut, 32) == hex("b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"));
+    CHECK(run(d, 0x3B3, 8 | kOnePlace) &&
+          get(d, kOut, 32) == hex("b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"));
     // In pieces, with what is between them in memory: the same as in one
     Bytes longer(300);
     for (std::size_t n = 0; n < longer.size(); n++)
@@ -840,9 +944,16 @@ void dmac_ciphers_and_hashes() {
         const std::size_t size = what & 0x10 ? 32 : what & 0x08 ? 28 : 20;
         CHECK(get(d, kOut, size) == Bytes(whole.begin(), whole.begin() + size));
     }
-    // What is not modelled, or makes no sense: DES with 256 bits, a hash without a name, half a block, part of a block with
-    // more to come, a slot with nothing in it, a result that goes into a slot
-    for (const auto& [command, length, slot] : {std::tuple{0x3C1u, 16u, 0u}, {0x1Bu, 16u, 0u}, {0x181u, 8u, 0u}, {0x403u, 32u, 0u}, {0x101u, 16u, 3u}, {0x101u, 16u, 40u}, {0x1000'0181u, 16u, 0u}, {0x03u, 0u, 0u}}) {
+    // What is not modelled, or makes no sense: DES with 256 bits, a hash without a name, half a block, part of a block
+    // with more to come, a slot with nothing in it, a result that goes into a slot
+    for (const auto& [command, length, slot] : {std::tuple{0x3C1u, 16u, 0u},
+                                                {0x1Bu, 16u, 0u},
+                                                {0x181u, 8u, 0u},
+                                                {0x403u, 32u, 0u},
+                                                {0x101u, 16u, 3u},
+                                                {0x101u, 16u, 40u},
+                                                {0x1000'0181u, 16u, 0u},
+                                                {0x03u, 0u, 0u}}) {
         Dma bad(5);
         bad.dmac.keys = keys;
         CHECK(!run(bad, command, length, slot) && bad.diag.stopped());
@@ -876,7 +987,13 @@ struct Crypto : Dma {
         return said && !diag.stopped();
     }
     bool run(std::uint32_t command, std::uint32_t length, std::uint32_t slot = 0) {
-        for (const auto& [at, value] : {std::pair{0x00u, kIn}, {0x04u, kOut}, {0x08u, length}, {0x0Cu, command | 0x0F00'3000}, {0x10u, slot}, {0x14u, kState}, {0x1Cu, 1u}})
+        for (const auto& [at, value] : {std::pair{0x00u, kIn},
+                                        {0x04u, kOut},
+                                        {0x08u, length},
+                                        {0x0Cu, command | 0x0F00'3000},
+                                        {0x10u, slot},
+                                        {0x14u, kState},
+                                        {0x1Cu, 1u}})
             dmac.write(at, 4, value);
         return done();
     }
@@ -888,7 +1005,10 @@ struct Crypto : Dma {
             const auto [command, length] = pieces[n];
             const bool last = n + 1 == pieces.size();
             const Addr tag = kTags + 0x20 * static_cast<Addr>(n);
-            const std::uint32_t words[8] = {kIn + at, one_target ? kOut : kOut + at, length, command | 0x0F00'0000 | (last ? 0x3000 : 0), 0, kState, 0, last ? 0xFFFF'FFFF : tag + 0x20};
+            const std::uint32_t words[8] = {kIn + at, one_target ? kOut : kOut + at,
+                                            length,   command | 0x0F00'0000 | (last ? 0x3000 : 0),
+                                            0,        kState,
+                                            0,        last ? 0xFFFF'FFFF : tag + 0x20};
             for (unsigned w = 0; w < 8; w++)
                 CHECK(bus.write(tag + 4 * w, 4, words[w]));
             at += length;
@@ -898,9 +1018,11 @@ struct Crypto : Dma {
     }
 };
 
-const Bytes kNistPlain = hex("6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e51"
-                             "30c81c46a35ce411e5fbc1191a0a52eff69f2445df4f9b17ad2b417be66c3710");
-const Bytes kNist128 = hex("2b7e151628aed2a6abf7158809cf4f3c"), kNist192 = hex("8e73b0f7da0e6452c810f32b809079e562f8ead2522c6b7b");
+const Bytes kNistPlain =
+    hex("6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e51"
+        "30c81c46a35ce411e5fbc1191a0a52eff69f2445df4f9b17ad2b417be66c3710");
+const Bytes kNist128 = hex("2b7e151628aed2a6abf7158809cf4f3c"),
+            kNist192 = hex("8e73b0f7da0e6452c810f32b809079e562f8ead2522c6b7b");
 const Bytes kNist256 = hex("603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4");
 
 Bytes reversed(Bytes bytes) {
@@ -912,9 +1034,16 @@ Bytes reversed(Bytes bytes) {
 // where the next piece goes on.
 void dmac_counter_mode() {
     const Bytes counter = hex("f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff");
-    for (const auto& [size, key, cipher] : {std::tuple{0x100u, kNist128, hex("874d6191b620e3261bef6864990db6ce9806f66b7970fdff8617187bb9fffdff5ae4df3edbd5d35e5b4f09020db03eab1e031dda2fbe03d1792170a0f3009cee")},
-                                            {0x200u, kNist192, hex("1abc932417521ca24f2b0459fe7e6e0b090339ec0aa6faefd5ccc2c6f4ce8e941e36b26bd1ebc670d1bd1d665620abf74f78a7f6d29809585a97daec58c6b050")},
-                                            {0x300u, kNist256, hex("601ec313775789a5b7a7f504bbf3d228f443e3ca4d62b59aca84e990cacaf5c52b0930daa23de94ce87017ba2d84988ddfc9c58db67aada613c2dd08457941a6")}}) {
+    for (const auto& [size, key, cipher] :
+         {std::tuple{0x100u, kNist128,
+                     hex("874d6191b620e3261bef6864990db6ce9806f66b7970fdff8617187bb9fffdff5ae4df3edbd5d35e5b4f09020db03"
+                         "eab1e031dda2fbe03d1792170a0f3009cee")},
+          {0x200u, kNist192,
+           hex("1abc932417521ca24f2b0459fe7e6e0b090339ec0aa6faefd5ccc2c6f4ce8e941e36b26bd1ebc670d1bd1d665620abf74f78a7f"
+               "6d29809585a97daec58c6b050")},
+          {0x300u, kNist256,
+           hex("601ec313775789a5b7a7f504bbf3d228f443e3ca4d62b59aca84e990cacaf5c52b0930daa23de94ce87017ba2d84988ddfc9c58"
+               "db67aada613c2dd08457941a6")}}) {
         Crypto d;
         d.external(key);
         d.put(d.kIn, kNistPlain);
@@ -926,22 +1055,35 @@ void dmac_counter_mode() {
             if (!from)
                 d.put(d.kState, reversed(counter));
             d.put(d.kIn, ByteSpan(cipher).subspan(from, length));
-            CHECK(d.run(0xA2 | size, length) && d.get(d.kOut, length) == Bytes(kNistPlain.begin() + from, kNistPlain.begin() + from + length));
+            CHECK(d.run(0xA2 | size, length) &&
+                  d.get(d.kOut, length) == Bytes(kNistPlain.begin() + from, kNistPlain.begin() + from + length));
         }
     }
     // From one half of the counter into the other, and round
-    for (const auto& [from, to] : {std::pair{"0000000000000001ffffffffffffffff", "00000000000000020000000000000001"}, {"ffffffffffffffffffffffffffffffff", "00000000000000000000000000000001"}}) {
+    for (const auto& [from, to] : {std::pair{"0000000000000001ffffffffffffffff", "00000000000000020000000000000001"},
+                                   {"ffffffffffffffffffffffffffffffff", "00000000000000000000000000000001"}}) {
         Crypto d;
         d.external(kNist128);
         d.put(d.kIn, Bytes(32));
         d.put(d.kState, reversed(hex(from)));
         Bytes blocks = hex(from);
-        const Bytes next = [&] { Bytes b = hex(to); b.back() = 0; return b; }();
+        const Bytes next = [&] {
+            Bytes b = hex(to);
+            b.back() = 0;
+            return b;
+        }();
         blocks.insert(blocks.end(), next.begin(), next.end());
-        CHECK(d.run(0x1A1, 32) && d.get(d.kOut, 32) == aes_ecb_encrypt(kNist128, blocks) && d.get(d.kState, 16) == reversed(hex(to)));
+        CHECK(d.run(0x1A1, 32) && d.get(d.kOut, 32) == aes_ecb_encrypt(kNist128, blocks) &&
+              d.get(d.kState, 16) == reversed(hex(to)));
     }
     // The value that is told of outside the firmware, no key size, part of a block
-    for (const auto& [command, length] : {std::pair{0x191u, 16u}, {0x192u, 16u}, {0x0A1u, 16u}, {0x1A1u, 20u}, {0x1B1u, 16u}, {0x1A9u, 16u}, {0x5A1u, 16u}}) {
+    for (const auto& [command, length] : {std::pair{0x191u, 16u},
+                                          {0x192u, 16u},
+                                          {0x0A1u, 16u},
+                                          {0x1A1u, 20u},
+                                          {0x1B1u, 16u},
+                                          {0x1A9u, 16u},
+                                          {0x5A1u, 16u}}) {
         Crypto bad;
         CHECK(!bad.run(command, length) && bad.diag.stopped());
     }
@@ -950,7 +1092,8 @@ void dmac_counter_mode() {
 // FIPS 81 for one key; SP 800-67, appendix B, for three; SP 800-38B, D.5, for two.
 void dmac_des() {
     const Bytes text = hex("4e6f77206973207468652074696d6520666f7220616c6c20"), iv = hex("1234567890abcdef");
-    const Bytes ecb = hex("3fa40e8a984d48156a271787ab8883f9893d51ec4b563b53"), cbc = hex("e5c7cdde872bf27c43e934008c389c0f683788499a7c05f6");
+    const Bytes ecb = hex("3fa40e8a984d48156a271787ab8883f9893d51ec4b563b53"),
+                cbc = hex("e5c7cdde872bf27c43e934008c389c0f683788499a7c05f6");
     const Bytes after = hex("aaaaaaaaaaaaaaaa");  // behind the IV, of which only 8 bytes are used
     Crypto d;
     d.external(hex("0123456789abcdef"));
@@ -958,17 +1101,21 @@ void dmac_des() {
     CHECK(d.run(0xC1, 24) && d.get(d.kOut, 24) == ecb);
     d.put(d.kState, iv);
     d.put(d.kState + 8, after);
-    CHECK(d.run(0xC9, 24) && d.get(d.kOut, 24) == cbc && d.get(d.kState, 8) == Bytes(cbc.begin() + 16, cbc.end()) && d.get(d.kState + 8, 8) == after);
+    CHECK(d.run(0xC9, 24) && d.get(d.kOut, 24) == cbc && d.get(d.kState, 8) == Bytes(cbc.begin() + 16, cbc.end()) &&
+          d.get(d.kState + 8, 8) == after);
     d.put(d.kIn, ecb);
     CHECK(d.run(0xC2, 24) && d.get(d.kOut, 24) == text);
     d.put(d.kIn, cbc);
     d.put(d.kState, iv);
-    CHECK(d.run(0xCA, 16) && d.get(d.kOut, 16) == Bytes(text.begin(), text.begin() + 16) && d.get(d.kState, 8) == Bytes(cbc.begin() + 8, cbc.begin() + 16));
+    CHECK(d.run(0xCA, 16) && d.get(d.kOut, 16) == Bytes(text.begin(), text.begin() + 16) &&
+          d.get(d.kState, 8) == Bytes(cbc.begin() + 8, cbc.begin() + 16));
     d.put(d.kIn, ByteSpan(cbc).subspan(16));
-    CHECK(d.run(0xCA, 8) && d.get(d.kOut, 8) == Bytes(text.begin() + 16, text.end()) && d.get(d.kState + 8, 8) == after);
+    CHECK(d.run(0xCA, 8) && d.get(d.kOut, 8) == Bytes(text.begin() + 16, text.end()) &&
+          d.get(d.kState + 8, 8) == after);
 
     // Out of a slot, as the kernel's users of it do
-    const Bytes three = hex("0123456789abcdef23456789abcdef01456789abcdef0123"), fox = hex("54686520717566636b2062726f776e20666f78206a756d70");
+    const Bytes three = hex("0123456789abcdef23456789abcdef01456789abcdef0123"),
+                fox = hex("54686520717566636b2062726f776e20666f78206a756d70");
     const Bytes hidden = hex("a826fd8ce53b855fcce21c8112256fe668d5c05dd9b6b900");
     d.slot(0x1D, three);
     d.put(d.kIn, fox);
@@ -987,7 +1134,8 @@ void dmac_des() {
     d.slot(0x1C, both);
     CHECK(d.run(0x242, 8, 0x1C) && d.get(d.kOut, 8) == back && back != Bytes(8));
     // A key of 256 bits, a counter, part of a block, a hash
-    for (const auto& [command, length] : {std::pair{0x3C1u, 8u}, {0xE1u, 8u}, {0xC1u, 12u}, {0xC1u, 0u}, {0x43u, 64u}, {0x4C1u, 8u}, {0xD1u, 8u}}) {
+    for (const auto& [command, length] :
+         {std::pair{0x3C1u, 8u}, {0xE1u, 8u}, {0xC1u, 12u}, {0xC1u, 0u}, {0x43u, 64u}, {0x4C1u, 8u}, {0xD1u, 8u}}) {
         Crypto bad;
         CHECK(!bad.run(command, length) && bad.diag.stopped());
     }
@@ -997,9 +1145,13 @@ void dmac_des() {
 void dmac_cmac() {
     constexpr std::uint32_t kOnePlace = 0x1000'0000;
     const Bytes beyond(16, 0xEE);
-    for (const auto& [size, key, one, some, all] : {std::tuple{0x100u, kNist128, hex("070a16b46b4d4144f79bdd9dd04a287c"), hex("dfa66747de9ae63030ca32611497c827"), hex("51f0bebf7e3b9d92fc49741779363cfe")},
-                                                     {0x200u, kNist192, hex("9e99a7bf31e710900662f65e617c5184"), hex("8a1de5be2eb31aad089a82e6ee908b0e"), hex("a1d5df0eed790f794d77589659f39a11")},
-                                                     {0x300u, kNist256, hex("28a7023f452e8f82bd4bf28d8c37c35c"), hex("aaf3d8f1de5640c232f5b169b9c911e6"), hex("e1992190549f6ed5696a2c056c315410")}}) {
+    for (const auto& [size, key, one, some, all] :
+         {std::tuple{0x100u, kNist128, hex("070a16b46b4d4144f79bdd9dd04a287c"), hex("dfa66747de9ae63030ca32611497c827"),
+                     hex("51f0bebf7e3b9d92fc49741779363cfe")},
+          {0x200u, kNist192, hex("9e99a7bf31e710900662f65e617c5184"), hex("8a1de5be2eb31aad089a82e6ee908b0e"),
+           hex("a1d5df0eed790f794d77589659f39a11")},
+          {0x300u, kNist256, hex("28a7023f452e8f82bd4bf28d8c37c35c"), hex("aaf3d8f1de5640c232f5b169b9c911e6"),
+           hex("e1992190549f6ed5696a2c056c315410")}}) {
         Crypto d;
         d.external(key);
         d.slot(0x1C, key);
@@ -1007,7 +1159,8 @@ void dmac_cmac() {
         d.put(d.kState, beyond);
         d.put(d.kOut + 16, beyond);
         for (const auto& [length, mac] : {std::pair{16u, one}, {40u, some}, {64u, all}})
-            CHECK(d.run(0xBB | size, length | kOnePlace) && d.get(d.kOut, 16) == mac && d.run(0x3B | size, length, 0x1C) && d.get(d.kOut, 16) == mac);
+            CHECK(d.run(0xBB | size, length | kOnePlace) && d.get(d.kOut, 16) == mac &&
+                  d.run(0x3B | size, length, 0x1C) && d.get(d.kOut, 16) == mac);
         CHECK(d.get(d.kState, 16) == beyond && d.get(d.kOut + 16, 16) == beyond);
         // In pieces: only the last gives a result, and 16 bytes are kept between them.
         for (const std::uint32_t length : {40u, 64u}) {
@@ -1015,14 +1168,17 @@ void dmac_cmac() {
             d.put(d.kState, beyond);
             d.put(d.kState + 16, beyond);
             d.put(d.kIn, kNistPlain);
-            CHECK(d.run(0x4BB | size, 16) && d.get(d.kState, 16) == aes_ecb_encrypt(key, ByteSpan(kNistPlain).first(16)));
+            CHECK(d.run(0x4BB | size, 16) &&
+                  d.get(d.kState, 16) == aes_ecb_encrypt(key, ByteSpan(kNistPlain).first(16)));
             d.put(d.kIn, ByteSpan(kNistPlain).subspan(16));
             CHECK(d.run(0xCBB | size, 16) && d.get(d.kOut, 16) == beyond);
             d.put(d.kIn, ByteSpan(kNistPlain).subspan(32));
-            CHECK(d.run(0x8BB | size, length - 32) && d.get(d.kOut, 16) == (length == 40 ? some : all) && d.get(d.kState + 16, 16) == beyond);
+            CHECK(d.run(0x8BB | size, length - 32) && d.get(d.kOut, 16) == (length == 40 ? some : all) &&
+                  d.get(d.kState + 16, 16) == beyond);
         }
     }
-    for (const auto& [command, length] : {std::pair{0xBBu, 16u}, {0x1BBu, 0u}, {0x5BBu, 24u}, {0xDBBu, 8u}, {0x19Bu, 16u}}) {
+    for (const auto& [command, length] :
+         {std::pair{0xBBu, 16u}, {0x1BBu, 0u}, {0x5BBu, 24u}, {0xDBBu, 8u}, {0x19Bu, 16u}}) {
         Crypto bad;
         CHECK(!bad.run(command, length) && bad.diag.stopped());
     }
@@ -1030,7 +1186,14 @@ void dmac_cmac() {
 
 // The driver makes one tag for each piece of a buffer: the result has to be that of one piece.
 void dmac_chains_ciphers() {
-    for (const auto& [command, block] : {std::pair{0x1A1u, 16u}, {0x1A2u, 16u}, {0x189u, 16u}, {0x18Au, 16u}, {0x181u, 16u}, {0xC9u, 8u}, {0xCAu, 8u}, {0x2C9u, 8u}}) {
+    for (const auto& [command, block] : {std::pair{0x1A1u, 16u},
+                                         {0x1A2u, 16u},
+                                         {0x189u, 16u},
+                                         {0x18Au, 16u},
+                                         {0x181u, 16u},
+                                         {0xC9u, 8u},
+                                         {0xCAu, 8u},
+                                         {0x2C9u, 8u}}) {
         Crypto d;
         d.external(kNist192);
         d.put(d.kIn, kNistPlain);
@@ -1043,7 +1206,8 @@ void dmac_chains_ciphers() {
         CHECK(d.chain({{command, block}, {command, 64 - 2 * block}, {command, block}}, false));
         CHECK(d.get(d.kOut, 64) == whole && d.get(d.kState, 16) == left);
     }
-    for (const auto& [command, size] : {std::pair{0x1BBu, 16u}, {0x3A3u, 20u}, {0x3B3u, 32u}, {0x03u, 20u}, {0x13u, 32u}}) {
+    for (const auto& [command, size] :
+         {std::pair{0x1BBu, 16u}, {0x3A3u, 20u}, {0x3B3u, 32u}, {0x03u, 20u}, {0x13u, 32u}}) {
         Crypto d;
         d.external(kNist256);
         Bytes text(200);
@@ -1063,7 +1227,8 @@ void dma_keyring_words() {
     Crypto d;
     d.put(d.kIn, kNistPlain);
     d.slot(4, kNist128);
-    CHECK(d.keys->key(4).size() == 16 && d.keys->key(5).empty() && d.run(0x101, 16, 4) && d.get(d.kOut, 16) == hex("3ad77bb40d7a3660a89ecaf32466ef97"));
+    CHECK(d.keys->key(4).size() == 16 && d.keys->key(5).empty() && d.run(0x101, 16, 4) &&
+          d.get(d.kOut, 16) == hex("3ad77bb40d7a3660a89ecaf32466ef97"));
     d.keys->write(4 * 0x20 + 0x14, 4, 1);  // not the word that is next
     CHECK(d.keys->key(4).size() == 16);
     d.keys->write(4 * 0x20 + 0x10, 4, 1);
@@ -1113,40 +1278,56 @@ void sound_file_is_wav() {
         file.add({1, -1});
         file.add({2, -2});
     }
-    CHECK(read_file(path.string()) == hex("524946462c00000057415645666d7420100000000100020080bb000000ee02000400100064617461080000000100ffff0200feff"));
+    CHECK(read_file(path.string()) == hex("524946462c00000057415645666d7420100000000100020080bb000000ee0200040010006461"
+                                          "7461080000000100ffff0200feff"));
     CHECK(throws<std::runtime_error>([&] { SoundFile(path / "no" / "such.wav"); }));
 }
 
 void clock_generator_registers() {
     ClockGenerator clock;
     const auto read = [&](std::uint8_t at) {
-        clock.start(false), clock.write(at), clock.start(true);
+        clock.start(false);
+        clock.write(at);
+        clock.start(true);
         return clock.read();
     };
     CHECK(read(0x80) == 0x1C);
-    clock.start(false), clock.write(0x81), clock.write(0x1B), clock.write(5);
+    clock.start(false);
+    clock.write(0x81);
+    clock.write(0x1B);
+    clock.write(5);
     CHECK(read(0x81) == 0x1B && read(0x82) == 5);
-    clock.start(false), clock.write(0x80), clock.write(0);
+    clock.start(false);
+    clock.write(0x80);
+    clock.write(0);
     CHECK(read(0x80) == 0x1C);
 }
 
 void camera_sensor_registers() {
     CameraSensor camera(true);
     const auto set = [&](std::uint16_t at, std::initializer_list<int> values) {
-        camera.start(false), camera.write(static_cast<std::uint8_t>(at >> 8)), camera.write(static_cast<std::uint8_t>(at));
+        camera.start(false);
+        camera.write(static_cast<std::uint8_t>(at >> 8));
+        camera.write(static_cast<std::uint8_t>(at));
         for (const int v : values)
             camera.write(static_cast<std::uint8_t>(v));
     };
-    set(0x300A, {}), camera.start(true);
+    set(0x300A, {});
+    camera.start(true);
     CHECK(camera.read() == 0x77 && camera.read() == 0x35);
-    set(0x3500, {1, 2, 3}), set(0x3501, {}), camera.start(true);
+    set(0x3500, {1, 2, 3});
+    set(0x3501, {});
+    camera.start(true);
     CHECK(camera.read() == 2 && camera.read() == 3 && camera.read() == 0);
-    set(0x300A, {1}), set(0x300A, {}), camera.start(true);
+    set(0x300A, {1});
+    set(0x300A, {});
+    camera.start(true);
     CHECK(camera.read() == 0x77);
     // On, at 788 clocks a line and 508 lines: 30 pictures a second. A reset ends it.
     set(0x0100, {1});
     CHECK(!camera.sends());
-    set(0x3035, {0x21, 0x44, 0x12}), set(0x380C, {0x03, 0x14, 0x01, 0xFC});
+    set(0x3035, {0x21, 0x44, 0x12});
+    set(0x380C, {0x03, 0x14, 0x01, 0xFC});
     CHECK(camera.sends() && camera.period() / 1'000'000 == 33358);
     set(0x3035, {0x41});
     CHECK(camera.period() / 1'000'000 == 66717);
@@ -1154,15 +1335,18 @@ void camera_sensor_registers() {
     CHECK(!camera.sends());
     // It sees something that moves, and not what the other one does.
     CameraSensor other(false);
-    CHECK(camera.see(0, 64, 48)->planes[0] != camera.see(30, 64, 48)->planes[0] && camera.see(0, 64, 48)->planes[0] != other.see(0, 64, 48)->planes[0]);
+    CHECK(camera.see(0, 64, 48)->planes[0] != camera.see(30, 64, 48)->planes[0] &&
+          camera.see(0, 64, 48)->planes[0] != other.see(0, 64, 48)->planes[0]);
     // White, red and black; the narrow range when Y is held to 235.
     const auto at = [&](unsigned bar) {
         const CameraPicture p = *camera.see(0, 64, 48);
         return std::array<int, 3>{p.planes[0][bar * 8], p.planes[1][bar * 4], p.planes[2][bar * 4]};
     };
-    CHECK((at(7) == std::array<int, 3>{255, 128, 128}) && (at(2) == std::array<int, 3>{76, 85, 255}) && (at(0) == std::array<int, 3>{0, 128, 128}));
+    CHECK((at(7) == std::array<int, 3>{255, 128, 128}) && (at(2) == std::array<int, 3>{76, 85, 255}) &&
+          (at(0) == std::array<int, 3>{0, 128, 128}));
     set(0x4302, {3, 0xAC});
-    CHECK((at(7) == std::array<int, 3>{235, 128, 128}) && (at(2) == std::array<int, 3>{81, 91, 240}) && (at(0) == std::array<int, 3>{16, 128, 128}));
+    CHECK((at(7) == std::array<int, 3>{235, 128, 128}) && (at(2) == std::array<int, 3>{81, 91, 240}) &&
+          (at(0) == std::array<int, 3>{16, 128, 128}));
 }
 
 void scene_directions() {
@@ -1171,11 +1355,19 @@ void scene_directions() {
         const double most = std::max({std::abs(d.x), std::abs(d.y), std::abs(d.z)});
         return Scene::Colour{128 + 100 * d.x / most, 128 + 100 * d.y / most, 128 + 100 * d.z / most};
     });
-    for (const Vec3& d : {Vec3{1, 0, 0}, {-3, 0.5, 1}, {0.2, 0.7, -0.1}, {0.1, -5, 2}, {0.25, 0.5, 1}, {1, 1, -1.0001}, {-1, 0.9999, 0.3}, {1, -1, 1}}) {
+    for (const Vec3& d : {Vec3{1, 0, 0},
+                          {-3, 0.5, 1},
+                          {0.2, 0.7, -0.1},
+                          {0.1, -5, 2},
+                          {0.25, 0.5, 1},
+                          {1, 1, -1.0001},
+                          {-1, 0.9999, 0.3},
+                          {1, -1, 1}}) {
         const double most = std::max({std::abs(d.x), std::abs(d.y), std::abs(d.z)});
         const auto seen = room.at(d);
         // Half a point of 64 where two sides meet
-        CHECK(std::abs(seen[0] / 256.0 - 128 - 100 * d.x / most) < 1.6 && std::abs(seen[1] / 256.0 - 128 - 100 * d.y / most) < 1.6 &&
+        CHECK(std::abs(seen[0] / 256.0 - 128 - 100 * d.x / most) < 1.6 &&
+              std::abs(seen[1] / 256.0 - 128 - 100 * d.y / most) < 1.6 &&
               std::abs(seen[2] / 256.0 - 128 - 100 * d.z / most) < 1.6);
     }
     // Every part of the made-up room has something to know it by: in each 15 degrees there are
@@ -1189,7 +1381,8 @@ void scene_directions() {
             for (int j = -8; j < 8; j++) {
                 const Scene::Colour c = room_colour({x + y * i / 60, y - x * i / 60, j / 60.0});
                 part.push_back(static_cast<int>(c[1]));
-                low = std::min(low, part.back()), high = std::max(high, part.back());
+                low = std::min(low, part.back());
+                high = std::max(high, part.back());
             }
         CHECK(high - low > 60);
         for (const auto& other : parts) {
@@ -1213,22 +1406,29 @@ struct Looking {
         pose.advance(2'000'000'000'000);
         held = pose.axes();
         set(0x380E, {0x01, 0xFC});
-        set(0x3800, {0, 4, 0, 0, 0x02, 0x8B, 0x01, 0xE7, 0, 32, 0, 24}), set(0x3810, {0, 4, 0, 4, 0x11, 0x11});
-        set(0x3503, {7}), light(150, 16);  // by hand: as it is drawn
-        set(0x3820, {6}), set(0x3821, {static_cast<std::uint8_t>(front ? 0 : 6)});
+        set(0x3800, {0, 4, 0, 0, 0x02, 0x8B, 0x01, 0xE7, 0, 32, 0, 24});
+        set(0x3810, {0, 4, 0, 4, 0x11, 0x11});
+        set(0x3503, {7});
+        light(150, 16);  // by hand: as it is drawn
+        set(0x3820, {6});
+        set(0x3821, {static_cast<std::uint8_t>(front ? 0 : 6)});
     }
     void set(std::uint16_t at, std::initializer_list<std::uint8_t> values) {
-        camera.start(false), camera.write(static_cast<std::uint8_t>(at >> 8)), camera.write(static_cast<std::uint8_t>(at));
+        camera.start(false);
+        camera.write(static_cast<std::uint8_t>(at >> 8));
+        camera.write(static_cast<std::uint8_t>(at));
         for (const std::uint8_t v : values)
             camera.write(v);
     }
     unsigned word(std::uint16_t at) {
-        set(at, {}), camera.start(true);
+        set(at, {});
+        camera.start(true);
         const unsigned high = camera.read();
         return high << 8 | camera.read();
     }
     void light(unsigned lines, unsigned gain) {
-        set(0x3500, {static_cast<std::uint8_t>(lines >> 12), static_cast<std::uint8_t>(lines >> 4), static_cast<std::uint8_t>(lines << 4)});
+        set(0x3500, {static_cast<std::uint8_t>(lines >> 12), static_cast<std::uint8_t>(lines >> 4),
+                     static_cast<std::uint8_t>(lines << 4)});
         set(0x350A, {static_cast<std::uint8_t>(gain >> 8), static_cast<std::uint8_t>(gain)});
     }
     // How far to the right and up in the picture the bright spot of `spot` is, from its middle.
@@ -1238,7 +1438,9 @@ struct Looking {
         for (unsigned j = 0; j < height; j++)
             for (unsigned i = 0; i < width; i++) {
                 const double v = p.planes[0][j * width + i];
-                sum += v, x += v * (i + 0.5), y += v * (j + 0.5);
+                sum += v;
+                x += v * (i + 0.5);
+                y += v * (j + 0.5);
             }
         CHECK(sum > 0);
         return {x / sum - width / 2.0, height / 2.0 - y / sum};
@@ -1248,14 +1450,17 @@ struct Looking {
 // White round `to`, black everywhere else.
 Scene::Paint spot(Vec3 to) {
     return [to](const Vec3& d) {
-        const double dot = d.x * to.x + d.y * to.y + d.z * to.z, all = (d.x * d.x + d.y * d.y + d.z * d.z) * (to.x * to.x + to.y * to.y + to.z * to.z);
+        const double dot = d.x * to.x + d.y * to.y + d.z * to.z,
+                     all = (d.x * d.x + d.y * d.y + d.z * d.z) * (to.x * to.x + to.y * to.y + to.z * to.z);
         const double v = dot > 0 && dot * dot > 0.995 * all ? 255 : 0;
         return Scene::Colour{v, v, v};
     };
 }
 
 void camera_sees_the_scene() {
-    const auto about = [](const std::array<double, 2>& at, double x, double y) { return std::abs(at[0] - x) < 0.6 && std::abs(at[1] - y) < 0.6; };
+    const auto about = [](const std::array<double, 2>& at, double x, double y) {
+        return std::abs(at[0] - x) < 0.6 && std::abs(at[1] - y) < 0.6;
+    };
     // A fifth to the east of north and a tenth up: 112 and 56 of the sensor's pixels, 20 to one here.
     Looking behind(false, spot({0.2, 1, 0.1}));
     CHECK(about(behind.spot(), 5.6, 2.8));
@@ -1264,7 +1469,8 @@ void camera_sees_the_scene() {
     CHECK(about(behind.spot(), -5.6, 2.8));
     behind.set(0x3820, {0});
     CHECK(about(behind.spot(), -5.6, -2.8));
-    behind.set(0x3820, {6}), behind.set(0x3821, {6});
+    behind.set(0x3820, {6});
+    behind.set(0x3821, {6});
     // Turned to the right it goes to the left. The room does not move with the console.
     MotionPose pose;
     pose.set({900, 0, -113, false});  // 11.3 degrees: a fifth
@@ -1276,11 +1482,13 @@ void camera_sees_the_scene() {
     twice.set(0x3810, {0, 164, 0, 124});
     CHECK(about(twice.spot(), 5.6, 2.8));
     Looking coarse(false, spot({0.2, 1, 0.1}));
-    coarse.set(0x3800, {0, 4, 0, 0, 0x02, 0x93, 0x01, 0xEF}), coarse.set(0x3814, {0x31, 0x31});
+    coarse.set(0x3800, {0, 4, 0, 0, 0x02, 0x93, 0x01, 0xEF});
+    coarse.set(0x3814, {0x31, 0x31});
     CHECK(about(coarse.spot(), 5.7, 2.6));
     // Its edges count what is left: here 320 by 240 of the sensor's pixels are.
     Looking coarser(false, spot({0.1, 1, 0.05}));
-    coarser.set(0x3800, {0, 4, 0, 0, 0x02, 0x93, 0x01, 0xEF}), coarser.set(0x3810, {0, 84, 0, 64, 0x31, 0x31});
+    coarser.set(0x3800, {0, 4, 0, 0, 0x02, 0x93, 0x01, 0xEF});
+    coarser.set(0x3810, {0, 84, 0, 64, 0x31, 0x31});
     CHECK(about(coarser.spot(), 5.9, 2.2));
     // The one in front looks to the south, and as the driver sets it, is a mirror: what is to the
     // user's right, in the east, is on the right.
@@ -1291,7 +1499,12 @@ void camera_sees_the_scene() {
     CHECK(front.camera.see(0, 32, 24)->planes[1] == Bytes(16 * 24, 128));
     // What is not modelled is not shown: another size, half a mirror, half a flip, other increments, no window.
     CHECK(!front.camera.see(0, 64, 48) && !front.camera.see(0, 32, 48));
-    for (const auto& [at, wrong, right] : {std::tuple{0x3821, 2, 6}, {0x3820, 4, 6}, {0x3814, 0x33, 0x11}, {0x3815, 0x31, 0x11}, {0x3811, 0xFF, 4}, {0x3812, 1, 0}}) {
+    for (const auto& [at, wrong, right] : {std::tuple{0x3821, 2, 6},
+                                           {0x3820, 4, 6},
+                                           {0x3814, 0x33, 0x11},
+                                           {0x3815, 0x31, 0x11},
+                                           {0x3811, 0xFF, 4},
+                                           {0x3812, 1, 0}}) {
         front.set(static_cast<std::uint16_t>(at), {static_cast<std::uint8_t>(wrong)});
         if (at == 0x3811)
             front.set(0x3810, {1});
@@ -1316,28 +1529,38 @@ void camera_exposes() {
     by_hand.light(1200, 64);
     CHECK(shown(by_hand) == 255);
     // By itself: to the middle of what it is content with, and it says how.
-    by_hand.set(0x3A0F, {0x56, 0x4E}), by_hand.set(0x3A18, {1, 0}), by_hand.set(0x3503, {0});
+    by_hand.set(0x3A0F, {0x56, 0x4E});
+    by_hand.set(0x3A18, {1, 0});
+    by_hand.set(0x3503, {0});
     CHECK(shown(by_hand) == 81 && by_hand.word(0x3501) == 4482 && by_hand.word(0x350A) == 16);
     by_hand.set(0x3A0F, {0xA4, 0x9C});
     CHECK(shown(by_hand) == 158 && by_hand.word(0x3501) == 508 * 16 && by_hand.word(0x350A) == 33);
     // Held there it stays, whatever it is told to aim at.
-    by_hand.set(0x3503, {3}), by_hand.set(0x3A0F, {0x56, 0x4E});
+    by_hand.set(0x3503, {3});
+    by_hand.set(0x3A0F, {0x56, 0x4E});
     CHECK(shown(by_hand) == 158);
     // The gain by hand, and then the exposure
-    by_hand.set(0x3503, {2}), by_hand.light(1, 64);
+    by_hand.set(0x3503, {2});
+    by_hand.light(1, 64);
     CHECK(shown(by_hand) == 81 && by_hand.word(0x3501) == 1120 && by_hand.word(0x350A) == 64);
-    by_hand.set(0x3503, {1}), by_hand.light(75, 1);
+    by_hand.set(0x3503, {1});
+    by_hand.light(75, 1);
     CHECK(shown(by_hand) == 81 && by_hand.word(0x3501) == 1200 && by_hand.word(0x350A) == 59);
     // In the dark a picture's time is not enough, and the gain goes up to its limit.
     Looking dark(false, grey(12));
-    dark.set(0x3A0F, {0x56, 0x4E}), dark.set(0x3A18, {1, 0}), dark.set(0x3503, {0});
+    dark.set(0x3A0F, {0x56, 0x4E});
+    dark.set(0x3A18, {1, 0});
+    dark.set(0x3503, {0});
     CHECK(shown(dark) == 81 && dark.word(0x3501) == 508 * 16 && dark.word(0x350A) == 220);
     dark.set(0x3A18, {0, 0x14});
     CHECK(shown(dark) == 24 && dark.word(0x350A) == 0x14);
-    dark.set(0x3503, {7}), dark.light(4096 + 704, 16);  // 32 times the light
+    dark.set(0x3503, {7});
+    dark.light(4096 + 704, 16);  // 32 times the light
     CHECK(shown(dark) == 67);
     // The narrow range
-    dark.set(0x3503, {7}), dark.light(150, 16), dark.set(0x4302, {3, 0xAC});
+    dark.set(0x3503, {7});
+    dark.light(150, 16);
+    dark.set(0x4302, {3, 0xAC});
     CHECK(shown(dark) == 26);
 }
 
@@ -1352,12 +1575,26 @@ void camera_port_fills_buffers() {
     bool on = false, level = false;
     port.period = [&]() -> std::optional<Picoseconds> { return on ? std::optional(kFrame) : std::nullopt; };
     port.see = [](std::uint64_t number, unsigned width, unsigned height) {
-        const auto plane = [&](unsigned part, std::uint8_t value) { return Bytes(std::size_t{width} * height / part, static_cast<std::uint8_t>(value + (number ? 1 : 0))); };
+        const auto plane = [&](unsigned part, std::uint8_t value) {
+            return Bytes(std::size_t{width} * height / part, static_cast<std::uint8_t>(value + (number ? 1 : 0)));
+        };
         return CameraPicture{width, height, {plane(1, 10), plane(2, 20), plane(2, 30)}};
     };
     port.on_interrupt = [&](bool l) { level = l; };
-    for (const auto& [at, value] : {std::pair{0x0Cu, 0x301101u}, {0x24u, 0xFF0000u}, {0x14u, 0u}, {0x28u, 2u}, {0x30u, 0u}, {0x34u, 4u}, {0x38u, 0u},
-                                    {0x3Cu, 2u}, {0x40u, 0u}, {0x50u, 16u}, {0x5Cu, 8u}, {0x90u, 0u}, {0xC0u, 0x100000u}, {0x18u, 1u}})
+    for (const auto& [at, value] : {std::pair{0x0Cu, 0x301101u},
+                                    {0x24u, 0xFF0000u},
+                                    {0x14u, 0u},
+                                    {0x28u, 2u},
+                                    {0x30u, 0u},
+                                    {0x34u, 4u},
+                                    {0x38u, 0u},
+                                    {0x3Cu, 2u},
+                                    {0x40u, 0u},
+                                    {0x50u, 16u},
+                                    {0x5Cu, 8u},
+                                    {0x90u, 0u},
+                                    {0xC0u, 0x100000u},
+                                    {0x18u, 1u}})
         port.write(at, 4, value);
     constexpr Addr kPlanes[3][3] = {{0x4C, 0x54, 0x58}, {0x78, 0x7C, 0x80}, {0x84, 0x88, 0x8C}};
     for (unsigned b = 0; b < 3; b++)
@@ -1396,10 +1633,12 @@ void camera_port_fills_buffers() {
     CameraPort blind(0, receiver, bus, other, scheduler);
     blind.period = port.period;
     blind.see = [](std::uint64_t, unsigned, unsigned) { return std::nullopt; };
-    for (const auto& [at, value] : {std::pair{0x0Cu, 0x301101u}, {0x24u, 0xFF0000u}, {0x28u, 2u}, {0x34u, 4u}, {0x3Cu, 2u}, {0x04u, 1u}})
+    for (const auto& [at, value] :
+         {std::pair{0x0Cu, 0x301101u}, {0x24u, 0xFF0000u}, {0x28u, 2u}, {0x34u, 4u}, {0x3Cu, 2u}, {0x04u, 1u}})
         blind.write(at, 4, value);
     scheduler.advance(kFrame);
-    CHECK(other.stopped() && other.report().detail.find("another size") != std::string::npos && blind.read(0xBC, 4) == 0);
+    CHECK(other.stopped() && other.report().detail.find("another size") != std::string::npos &&
+          blind.read(0xBC, 4) == 0);
 }
 
 // The ends of a transfer of sound: they note what goes over.
@@ -1408,7 +1647,9 @@ struct Ports : SoundPorts {
     bool there = true;
     std::vector<std::pair<std::uint64_t, std::size_t>> given, taken;  // from which frame on, how many
     SoundFrame first{};
-    std::optional<SoundRate> rate(std::optional<Addr>, std::optional<Addr>) override { return there ? std::optional(at_rate) : std::nullopt; }
+    std::optional<SoundRate> rate(std::optional<Addr>, std::optional<Addr>) override {
+        return there ? std::optional(at_rate) : std::nullopt;
+    }
     unsigned order(std::optional<Addr> from) const override { return from ? 1 : 0; }
     std::vector<SoundFrame> take(Addr, std::uint64_t at, std::size_t count) override {
         taken.emplace_back(at, count);
@@ -1437,7 +1678,8 @@ void dmac_paces_sound() {
     d.tag(0x1000'1040, 0x1000'0000, 0xE04A'0000, kPort, kAsks | 0x1000, 0xFFFF'FFFF);
     d.bus.write(0x1000'103C, 4, 0x1000'1040);
     d.scheduler.advance(kMillisecond);
-    CHECK((d.line == std::vector<std::pair<unsigned, bool>>{{1, true}}) && d.dmac.read(0x908, 4) == 1u << 5 && d.dmac.read(5 * 0x80 + 0x24, 4) == 1);
+    CHECK((d.line == std::vector<std::pair<unsigned, bool>>{{1, true}}) && d.dmac.read(0x908, 4) == 1u << 5 &&
+          d.dmac.read(5 * 0x80 + 0x24, 4) == 1);
     d.dmac.write(5 * 0x80 + 0x28, 4, 1);
     d.scheduler.advance(kMillisecond);
     CHECK(d.line.size() == 3 && d.dmac.read(5 * 0x80 + 0x24, 4) == 0 && !d.diag.stopped());
@@ -1459,7 +1701,8 @@ void dmac_paces_sound() {
     d.tag(0x1000'1000, 0xE042'0000, 0x1000'2000, 0x0500'0000 | 192, 1u << 14, 0xFFFF'FFFF);
     d.dmac.write(0x20, 4, 0x1000'1000);
     d.scheduler.advance(kMillisecond);
-    CHECK(d.word(0x1000'2000) == 0xFFFE'0102 && d.word(0x1000'20BC) == 0xFFFE'0102 && d.word(0x1000'20C0) == 7 && !d.diag.stopped());
+    CHECK(d.word(0x1000'2000) == 0xFFFE'0102 && d.word(0x1000'20BC) == 0xFFFE'0102 && d.word(0x1000'20C0) == 7 &&
+          !d.diag.stopped());
     // At another rate it takes another time: three quarters of the frames in each millisecond.
     ports->at_rate = {3, 4};
     d.tag(0x1000'1000, 0x1000'0000, 0xE04A'0000, kPort, kAsks | 0x1000, 0x1000'1020);

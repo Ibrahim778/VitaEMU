@@ -34,11 +34,24 @@ std::string hex(std::uint32_t value) {
 // Numbers that no command has.
 bool assigned(unsigned c) {
     switch (c) {
-    case 0x03: case 0x0D: case 0x11: case 0x29: case 0x34: case 0x35: case 0x39: case 0x4E: case 0x4F:
-    case 0x52: case 0x59: case 0x5A: case 0xB6: case 0xB7: case 0xD1: case 0xED: case 0xEF:
-        return false;
-    default:
-        return c <= 0xF9;
+    case 0x03:
+    case 0x0D:
+    case 0x11:
+    case 0x29:
+    case 0x34:
+    case 0x35:
+    case 0x39:
+    case 0x4E:
+    case 0x4F:
+    case 0x52:
+    case 0x59:
+    case 0x5A:
+    case 0xB6:
+    case 0xB7:
+    case 0xD1:
+    case 0xED:
+    case 0xEF: return false;
+    default: return c <= 0xF9;
     }
 }
 
@@ -102,8 +115,11 @@ std::uint32_t Ge::read(Addr offset, unsigned size) {
     // The matrices: 24-bit floats, the bones first.
     if (offset >= 0xC00 && offset < 0xE50) {
         const unsigned n = (offset - 0xC00) / 4;
-        const float f = n < 96 ? bone_[n] : n < 108 ? world_[n - 96] : n < 120 ? view_[n - 108]
-                        : n < 136 ? proj_[n - 120] : tgen_[n - 136];
+        const float f = n < 96    ? bone_[n]
+                        : n < 108 ? world_[n - 96]
+                        : n < 120 ? view_[n - 108]
+                        : n < 136 ? proj_[n - 120]
+                                  : tgen_[n - 136];
         return std::bit_cast<std::uint32_t>(f) >> 8;
     }
     switch (offset) {
@@ -175,9 +191,18 @@ void Ge::write(Addr offset, unsigned size, std::uint32_t value) {
     case 0x124: oadr1_ = value; break;
     case 0x128: oadr2_ = value; break;
     case 0x200: geometry_clock_ = value; break;
-    case 0x308: enabled_ |= value & 0xF; update_line(); break;
-    case 0x30C: enabled_ &= ~value; update_line(); break;
-    case 0x310: pending_ &= ~value; update_line(); break;
+    case 0x308:
+        enabled_ |= value & 0xF;
+        update_line();
+        break;
+    case 0x30C:
+        enabled_ &= ~value;
+        update_line();
+        break;
+    case 0x310:
+        pending_ &= ~value;
+        update_line();
+        break;
     case 0x400: edram_size_ = value; break;
     default: throw UnmappedOffset("GE", offset);
     }
@@ -230,19 +255,19 @@ void Ge::run_list() {
     }
     flush();
     const std::uint64_t clocks = (commands_ - commands) * kPerCommand + (vertices_ - vertices) * kPerVertex +
-                                 (pixels_ - pixels) / kPixelsPerClock + (texture_clock_ ? texture_clock_->clocks() - waited : 0);
+                                 (pixels_ - pixels) / kPixelsPerClock +
+                                 (texture_clock_ ? texture_clock_->clocks() - waited : 0);
     const std::uint64_t khz = std::max<std::uint64_t>(clock_hz_ ? clock_hz_() / 1000 : kClockHz / 1000, 1);
     const Picoseconds now = now_(), from = std::max(event_ ? busy_until_ : 0, now);
     busy_until_ = from + clocks * 1'000'000'000 / khz;
     scheduler_.cancel(event_);
-    event_ = scheduler_.schedule(busy_until_ > scheduler_.now() ? busy_until_ - scheduler_.now() : 0, [this] { settle(); });
+    event_ =
+        scheduler_.schedule(busy_until_ > scheduler_.now() ? busy_until_ - scheduler_.now() : 0, [this] { settle(); });
     if (on_alarm_set)
         on_alarm_set();
 }
 
-Addr Ge::address(std::uint32_t argument) const {
-    return ((regs_[cmd::base] << 8 & 0xFF000000) | argument) + oadr_;
-}
+Addr Ge::address(std::uint32_t argument) const { return ((regs_[cmd::base] << 8 & 0xFF000000) | argument) + oadr_; }
 
 void Ge::matrix(unsigned number_command, float* values, unsigned count, std::uint32_t argument) {
     const unsigned n = arg(number_command);
@@ -332,7 +357,8 @@ void Ge::read_memory(Addr addr, void* out, std::size_t size) {
         std::size_t n = std::min<std::size_t>(size, 0x1000 - (addr & 0xFFF));
         if (addr >= kVideoRam && addr < kVideoRam + 4 * kVideoRamSize) {
             if (addr >= kVideoRam + kVideoRamSize && !exact_)
-                throw GeUnknown("a read through a mirror of the video RAM at " + hex(addr) + ": its order is not known");
+                throw GeUnknown("a read through a mirror of the video RAM at " + hex(addr) +
+                                ": its order is not known");
             at = in_video(addr, n);
             const std::uint32_t offset = at - kVideoRam;
             if (pending_overlaps(offset, offset + static_cast<std::uint32_t>(n)))
@@ -356,7 +382,8 @@ void Ge::write_memory(Addr addr, const void* data, std::size_t size) {
         Addr at = addr;
         if (addr >= kVideoRam + kVideoRamSize && addr < kVideoRam + 4 * kVideoRamSize) {
             if (!exact_)
-                throw GeUnknown("a write through a mirror of the video RAM at " + hex(addr) + ": its order is not known");
+                throw GeUnknown("a write through a mirror of the video RAM at " + hex(addr) +
+                                ": its order is not known");
             at = in_video(addr, n);
         }
         std::uint8_t* to = bus_.ram(at, n);
@@ -411,7 +438,9 @@ void Ge::copy_within(Addr from, Addr to, std::size_t size) {
             Waiting& w = waiting[there / 16 & 3];
             if (!w.used || w.number != there / 16) {
                 write_out(w);
-                w.used = true, w.number = there / 16, w.written = 0;  // what it had stays
+                w.used = true;
+                w.number = there / 16;
+                w.written = 0;  // what it had stays
             }
             w.data[there % 16] = read[at / 16 - four][at % 16];
             if (at - from < size)
@@ -441,7 +470,8 @@ void Ge::transfer() {
     const unsigned width = (arg(cmd::xsize) & 0x3FF) + 1, height = (arg(cmd::xsize) >> 10 & 0x3FF) + 1;
     std::vector<std::uint8_t> row(std::size_t{width} * bytes);
     for (unsigned y = 0; y < height; y++) {
-        const Addr a = from + ((from_y + y) * from_stride + from_x) * bytes, b = to + ((to_y + y) * to_stride + to_x) * bytes;
+        const Addr a = from + ((from_y + y) * from_stride + from_x) * bytes,
+                   b = to + ((to_y + y) * to_stride + to_x) * bytes;
         const Addr source = a & 0x1FFFFFFF, target = b & 0x1FFFFFFF;
         if (exact_ && source < target + row.size() && target < source + row.size()) {
             copy_within(source, target, row.size());

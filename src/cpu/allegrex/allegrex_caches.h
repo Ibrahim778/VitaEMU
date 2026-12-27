@@ -23,7 +23,10 @@ public:
     };
     explicit AllegrexCaches(Memory memory) : memory_(std::move(memory)) {}
 
-    void reset() { code_ = {}, data_ = {}; }
+    void reset() {
+        code_ = {};
+        data_ = {};
+    }
 
     // Bit 30 of an address goes around the caches, and the hardware's registers are never in one.
     static bool holds(std::uint32_t vaddr) {

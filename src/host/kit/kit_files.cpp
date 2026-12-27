@@ -20,15 +20,32 @@ constexpr std::size_t kLongestName = 0x400, kPiece = 0x10000, kLongestRead = 0x4
 constexpr std::uint32_t kNotSupported = 0xFFFFFFFF;
 
 enum Code : std::uint32_t {
-    kOpen = 4, kClose = 6, kRead = 8, kWrite = 10, kStateOfFile = 12, kStateOfName = 14, kMakeFolder = 16, kRemoveFolder = 18,
-    kOpenFolder = 20, kCloseFolder = 22, kReadFolder = 24, kCutFile = 26, kCutName = 28, kRename = 30, kRemove = 32,
-    kCreate = 38, kSetFile = 40, kSetName = 42, kTranslate = 44,
+    kOpen = 4,
+    kClose = 6,
+    kRead = 8,
+    kWrite = 10,
+    kStateOfFile = 12,
+    kStateOfName = 14,
+    kMakeFolder = 16,
+    kRemoveFolder = 18,
+    kOpenFolder = 20,
+    kCloseFolder = 22,
+    kReadFolder = 24,
+    kCutFile = 26,
+    kCutName = 28,
+    kRename = 30,
+    kRemove = 32,
+    kCreate = 38,
+    kSetFile = 40,
+    kSetName = 42,
+    kTranslate = 44,
 };
 // What the service calls an error: Linux's number and this.
 constexpr std::uint32_t kError = 0x11000;
-constexpr std::uint32_t kNoSuchFile = kError + 2, kInputOutput = kError + 5, kBadNumber = kError + 9, kNotAllowed = kError + 13,
-                        kExists = kError + 17, kNotAFolder = kError + 20, kIsAFolder = kError + 21, kInvalid = kError + 22,
-                        kTooManyOpen = kError + 24, kNoSpace = kError + 28, kReadOnly = kError + 30, kNameTooLong = kError + 36,
+constexpr std::uint32_t kNoSuchFile = kError + 2, kInputOutput = kError + 5, kBadNumber = kError + 9,
+                        kNotAllowed = kError + 13, kExists = kError + 17, kNotAFolder = kError + 20,
+                        kIsAFolder = kError + 21, kInvalid = kError + 22, kTooManyOpen = kError + 24,
+                        kNoSpace = kError + 28, kReadOnly = kError + 30, kNameTooLong = kError + 36,
                         kNotEmpty = kError + 39, kUnsupported = kError + 0xC0;
 // The kernel's flags of an open, and which times to set.
 constexpr std::uint32_t kForWriting = 2, kAppend = 0x100, kCreateIt = 0x200, kEmptyIt = 0x400, kOnlyNew = 0x800;
@@ -78,10 +95,12 @@ bool plain(const std::string& part) {
     std::string stem = part.substr(0, part.find('.'));
     while (!stem.empty() && stem.back() == ' ')
         stem.pop_back();
-    std::transform(stem.begin(), stem.end(), stem.begin(), [](char c) { return c >= 'a' && c <= 'z' ? static_cast<char>(c - 32) : c; });
+    std::transform(stem.begin(), stem.end(), stem.begin(),
+                   [](char c) { return c >= 'a' && c <= 'z' ? static_cast<char>(c - 32) : c; });
     if (stem == "CON" || stem == "PRN" || stem == "AUX" || stem == "NUL" || stem == "CONIN$" || stem == "CONOUT$")
         return false;
-    return !(stem.size() > 3 && (stem.rfind("COM", 0) == 0 || stem.rfind("LPT", 0) == 0) && (stem.size() == 4 || stem.size() == 5));
+    return !(stem.size() > 3 && (stem.rfind("COM", 0) == 0 || stem.rfind("LPT", 0) == 0) &&
+             (stem.size() == 4 || stem.size() == 5));
 }
 
 // A name in a request: its length with the zero at its end, then the characters, up to a
@@ -92,7 +111,8 @@ bool take_name(ByteSpan p, std::size_t& at, std::string& name) {
     const std::size_t size = rd32(p, at);
     if (!size || size > kLongestName + 1 || p.size() - at - 4 < size || p[at + 3 + size] != 0)
         return false;
-    name.assign(p.begin() + static_cast<std::ptrdiff_t>(at + 4), p.begin() + static_cast<std::ptrdiff_t>(at + 3 + size));
+    name.assign(p.begin() + static_cast<std::ptrdiff_t>(at + 4),
+                p.begin() + static_cast<std::ptrdiff_t>(at + 3 + size));
     at += 4 + ((size + 3) & ~std::size_t{3});
     return name.find('\0') == std::string::npos;
 }
@@ -103,7 +123,8 @@ void append32(Bytes& out, std::uint32_t v) {
 }
 
 Bytes answer_to(ByteSpan request, ByteSpan body, std::uint32_t code) {
-    Bytes out = deci4p::packet(kFront + body.size(), deci4p::destination(request), deci4p::source(request), deci4p::protocol(request));
+    Bytes out = deci4p::packet(kFront + body.size(), deci4p::destination(request), deci4p::source(request),
+                               deci4p::protocol(request));
     wr32(out, kCode, code);
     std::copy(request.begin() + kCode + 4, request.begin() + kFront, out.begin() + kCode + 4);  // its number
     std::copy(body.begin(), body.end(), out.begin() + kFront);
@@ -175,9 +196,12 @@ std::uint32_t KitFiles::state(const fs::path& path, Bytes& out) const {
     const std::uint64_t time = to_kit(changed);
     append32(out, (folder ? kIsFolder : kIsFile) | kMayRead | (may_write_ ? kMayWrite : 0));
     append32(out, 0);  // device, and the file's number: none
-    append32(out, 0), append32(out, 0);
-    for (const std::uint64_t v : {size, time, time, time})
-        append32(out, static_cast<std::uint32_t>(v)), append32(out, static_cast<std::uint32_t>(v >> 32));
+    append32(out, 0);
+    append32(out, 0);
+    for (const std::uint64_t v : {size, time, time, time}) {
+        append32(out, static_cast<std::uint32_t>(v));
+        append32(out, static_cast<std::uint32_t>(v >> 32));
+    }
     return 0;
 }
 
@@ -276,10 +300,12 @@ std::vector<Bytes> KitFiles::read(ByteSpan request) {
     if (stream.bad())
         return {piece(kInputOutput, 1, 1, {})};
     data.resize(static_cast<std::size_t>(std::max<std::streamsize>(stream.gcount(), 0)));
-    const std::uint32_t pieces = static_cast<std::uint32_t>(std::max<std::size_t>((data.size() + kPiece - 1) / kPiece, 1));
+    const std::uint32_t pieces =
+        static_cast<std::uint32_t>(std::max<std::size_t>((data.size() + kPiece - 1) / kPiece, 1));
     std::vector<Bytes> out;
     for (std::uint32_t n = 0; n < pieces; n++)
-        out.push_back(piece(0, pieces, n + 1, ByteSpan(data).subspan(n * kPiece, std::min(kPiece, data.size() - n * kPiece))));
+        out.push_back(
+            piece(0, pieces, n + 1, ByteSpan(data).subspan(n * kPiece, std::min(kPiece, data.size() - n * kPiece))));
     return out;
 }
 
@@ -300,7 +326,8 @@ std::uint32_t KitFiles::write(ByteSpan request, bool& silent) {
             file.stream.seekp(0, std::ios::end);
         else
             file.stream.seekp(static_cast<std::streamoff>(rd64(request, 32)));
-        file.stream.write(reinterpret_cast<const char*>(request.data()) + 44, static_cast<std::streamsize>(request.size() - 44));
+        file.stream.write(reinterpret_cast<const char*>(request.data()) + 44,
+                          static_cast<std::streamsize>(request.size() - 44));
         if (!silent)
             file.stream.flush();
         if (!file.stream)
@@ -325,7 +352,11 @@ std::vector<Bytes> KitFiles::answer(ByteSpan request) {
     std::string name;
     fs::path path;
     std::error_code ec;
-    const auto have = [&](std::size_t size) { return request.size() >= size || (result = kInvalid, false); };
+    const auto have = [&](std::size_t size) {
+        if (request.size() < size)
+            result = kInvalid;
+        return request.size() >= size;
+    };
     // A name stands `front` bytes into the request.
     const auto named = [&](std::size_t front) {
         at = front;
@@ -339,7 +370,11 @@ std::vector<Bytes> KitFiles::answer(ByteSpan request) {
         result = it == files_.end() ? kBadNumber : 0;
         return result ? nullptr : &it->second;
     };
-    const auto changes = [&] { return may_write_ || (result = kReadOnly, false); };
+    const auto changes = [&] {
+        if (!may_write_)
+            result = kReadOnly;
+        return may_write_;
+    };
     const auto put_state = [&](const fs::path& of) { result = state(of, body); };
 
     switch (code) {
@@ -351,8 +386,10 @@ std::vector<Bytes> KitFiles::answer(ByteSpan request) {
         result = open(path, code == kOpen ? rd32(request, 24) : kForWriting | kCreateIt, number);
         if (result)
             break;
-        if (code == kCreate)
-            files_.erase(number), number = 0;  // it opens the file afterwards
+        if (code == kCreate) {
+            files_.erase(number);
+            number = 0;
+        }  // it opens the file afterwards
         append32(body, static_cast<std::uint32_t>(number));
         put_state(path);
         break;
@@ -387,8 +424,10 @@ std::vector<Bytes> KitFiles::answer(ByteSpan request) {
             break;
         if (fs::exists(path, ec))
             result = kExists;
-        else
-            fs::create_directory(path, ec), result = code_of(ec);
+        else {
+            fs::create_directory(path, ec);
+            result = code_of(ec);
+        }
         append32(body, 0);
         if (!result)
             put_state(path);
@@ -406,8 +445,10 @@ std::vector<Bytes> KitFiles::answer(ByteSpan request) {
             result = kNotAllowed;
         else if (code == kRemoveFolder && !fs::is_empty(path, ec) && !ec)
             result = kNotEmpty;
-        else
-            fs::remove(path, ec), result = code_of(ec);
+        else {
+            fs::remove(path, ec);
+            result = code_of(ec);
+        }
         break;
     }
     case kOpenFolder: {
@@ -461,8 +502,10 @@ std::vector<Bytes> KitFiles::answer(ByteSpan request) {
         }
         break;
     case kCutName:
-        if (named(32) && changes())
-            fs::resize_file(path, rd64(request, 24), ec), result = code_of(ec);
+        if (named(32) && changes()) {
+            fs::resize_file(path, rd64(request, 24), ec);
+            result = code_of(ec);
+        }
         break;
     case kRename: {
         if (!named(24) || !changes())
@@ -476,8 +519,10 @@ std::vector<Bytes> KitFiles::answer(ByteSpan request) {
             result = kNoSuchFile;
         else if (fs::exists(path, ec))
             result = kExists;
-        else
-            fs::rename(from, path, ec), result = code_of(ec);
+        else {
+            fs::rename(from, path, ec);
+            result = code_of(ec);
+        }
         append32(body, 0);
         if (!result)
             put_state(path);

@@ -34,16 +34,16 @@ struct AllegrexUses {
     AllegrexSet needs;  // what it works with
     AllegrexSet moves;  // what it only takes elsewhere: that may come `sooner`
     AllegrexSet gives;
-    std::uint8_t late = 1;        // when others can work with it
-    std::uint8_t sooner = 0;      // and how much earlier they can take it elsewhere
-    std::uint8_t hold = 1;        // until the next instruction begins
+    std::uint8_t late = 1;    // when others can work with it
+    std::uint8_t sooner = 0;  // and how much earlier they can take it elsewhere
+    std::uint8_t hold = 1;    // until the next instruction begins
     Unit unit = Unit::None;
-    std::uint8_t busy = 1;        // until its unit takes another; for a store, until another store
+    std::uint8_t busy = 1;         // until its unit takes another; for a store, until another store
     std::uint8_t before_load = 0;  // for a store: until a load
-    bool divides = false;         // `late` depends on the number in rs
+    bool divides = false;          // `late` depends on the number in rs
     bool with_sign = false;
-    bool computes = false;        // in the vector unit
-    bool jumps = false;           // always
+    bool computes = false;  // in the vector unit
+    bool jumps = false;     // always
     bool halts = false;
     std::uint8_t command = 0xFF;  // of `cache`
 };
@@ -96,7 +96,7 @@ private:
     const AllegrexUses& uses(std::uint32_t op);
 
     std::vector<Memory> memory_;
-    std::uint32_t filled_ = kNone;   // the last line of data that came, and when it is wholly there
+    std::uint32_t filled_ = kNone;  // the last line of data that came, and when it is wholly there
     std::uint64_t filled_at_ = 0;
     Addr row_ = kNone;
     std::uint64_t now_ = 0, number_ = 0;

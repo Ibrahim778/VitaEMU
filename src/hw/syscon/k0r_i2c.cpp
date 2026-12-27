@@ -8,7 +8,8 @@ namespace vitaemu {
 namespace {
 
 constexpr std::uint32_t kIica = 0xFFF50, kIics = 0xFFF51, kControl = 0xF0230, kWidthLow = 0xF0232, kWidthHigh = 0xF0233;
-constexpr std::uint16_t kOn = 0x80, kGoOn = 0x20, kStopInterrupt = 0x10, kNinthClock = 0x08, kAcknowledge = 0x04, kStart = 2, kStop = 1;
+constexpr std::uint16_t kOn = 0x80, kGoOn = 0x20, kStopInterrupt = 0x10, kNinthClock = 0x08, kAcknowledge = 0x04,
+                        kStart = 2, kStop = 1;
 constexpr std::uint16_t kMaster = 0x80, kSending = 0x08, kAcknowledged = 0x04, kStartSeen = 0x02;
 
 }  // namespace

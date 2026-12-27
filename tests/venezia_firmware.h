@@ -39,7 +39,11 @@ public:
         std::memcpy(&size, elf.data() + 52 + 32 + 16, 4);
         CHECK(std::size_t{offset} + size <= elf.size() && size <= image_->bytes().size());
         std::memcpy(image_->bytes().data(), elf.data() + offset, size);
-        venezia.windows = [] { return VeneziaWindows{kImage, {0x1800'0000, 0x2000'0000, 0x4000'0000, 0x4800'0000}, {0x1E00'0000, 0x2000'0000, 0x2200'0000, 0x4000'0000}}; };
+        venezia.windows = [] {
+            return VeneziaWindows{kImage,
+                                  {0x1800'0000, 0x2000'0000, 0x4000'0000, 0x4800'0000},
+                                  {0x1E00'0000, 0x2000'0000, 0x2200'0000, 0x4000'0000}};
+        };
         for (unsigned n = 0; n < Venezia::kCores; n++)
             diag.name_processor(6 + n, "venezia " + std::to_string(n));
         put(kShared, 1);
@@ -101,12 +105,14 @@ public:
         until([&] { return done(slot); });
         return result(slot);
     }
-    // Between two calls the cores go on until all of them sleep. It shows: the encoder answers when a picture is ready, and
-    // what it does after that decides how the next one is searched. The decoder of H.264 may put its next picture where the
-    // one lies that it has just handed out, so that has to be read at the answer.
+    // Between two calls the cores go on until all of them sleep. It shows: the encoder answers when a picture is ready,
+    // and what it does after that decides how the next one is searched. The decoder of H.264 may put its next picture
+    // where the one lies that it has just handed out, so that has to be read at the answer.
     void rest() {
         const std::uint64_t since = venezia.instructions();
-        while (!diag.stopped() && venezia.instructions() - since < 100'000'000 && venezia.run(4096).reason != StopReason::Sleep) {}
+        while (!diag.stopped() && venezia.instructions() - since < 100'000'000 &&
+               venezia.run(4096).reason != StopReason::Sleep) {
+        }
     }
 
     // Memory for a decoder's state, by the cores' own address for it.
@@ -127,11 +133,11 @@ public:
         const std::uint64_t since = venezia.instructions();
         while (!finished()) {
             const RunResult r = venezia.run(4096);
-            if (diag.stopped())
-                {
+            if (diag.stopped()) {
                 char pc[16];
                 std::snprintf(pc, sizeof pc, "%x", diag.report().pc);
-                throw TestFailure("stopped at " + std::string(pc) + ": " + diag.report().kind + ": " + diag.report().detail);
+                throw TestFailure("stopped at " + std::string(pc) + ": " + diag.report().kind + ": " +
+                                  diag.report().detail);
             }
             if (r.reason == StopReason::Sleep && !finished())
                 throw TestFailure("the firmware sleeps, and has not answered");

@@ -11,9 +11,6 @@
 #include <vector>
 
 #ifdef _WIN32
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
 #include <windows.h>
 #else
 #include <fcntl.h>
@@ -41,7 +38,9 @@ struct Gated {
     std::vector<std::uint16_t> closed;       // how many times, by page
     std::vector<std::uint32_t> host_closed;  // how many times any of its pages were, by page of the host
     std::size_t pages = 0;                   // of the host that are closed
-    std::size_t place(const void* p) const { return static_cast<std::size_t>(static_cast<const std::uint8_t*>(p) - outside); }
+    std::size_t place(const void* p) const {
+        return static_cast<std::size_t>(static_cast<const std::uint8_t*>(p) - outside);
+    }
     std::uint16_t& closed_at(const void* p) { return closed[place(p) / ram_gate::kPage]; }
     std::uint32_t& host_closed_at(const void* p) { return host_closed[place(p) / ram_gate::host_page()]; }
 };
@@ -83,7 +82,8 @@ LONG CALLBACK on_fault(EXCEPTION_POINTERS* info) {
     const EXCEPTION_RECORD& e = *info->ExceptionRecord;
     if (e.ExceptionCode != EXCEPTION_ACCESS_VIOLATION || e.NumberParameters < 2)
         return EXCEPTION_CONTINUE_SEARCH;
-    return wait_for(reinterpret_cast<const void*>(e.ExceptionInformation[1])) ? EXCEPTION_CONTINUE_EXECUTION : EXCEPTION_CONTINUE_SEARCH;
+    return wait_for(reinterpret_cast<const void*>(e.ExceptionInformation[1])) ? EXCEPTION_CONTINUE_EXECUTION
+                                                                              : EXCEPTION_CONTINUE_SEARCH;
 }
 
 bool allow(std::uint8_t* first, std::size_t bytes, bool open) {
@@ -94,8 +94,9 @@ bool allow(std::uint8_t* first, std::size_t bytes, bool open) {
 bool handle_faults() { return AddVectoredExceptionHandler(1, on_fault) != nullptr; }
 
 bool map_twice(std::size_t size, std::uint8_t*& outside, std::uint8_t*& inside) {
-    const HANDLE section = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE | SEC_COMMIT, static_cast<DWORD>(std::uint64_t{size} >> 32),
-                                              static_cast<DWORD>(size), nullptr);
+    const HANDLE section =
+        CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE | SEC_COMMIT,
+                           static_cast<DWORD>(std::uint64_t{size} >> 32), static_cast<DWORD>(size), nullptr);
     if (!section)
         return false;
     outside = static_cast<std::uint8_t*>(MapViewOfFile(section, FILE_MAP_ALL_ACCESS, 0, 0, size));
@@ -113,7 +114,8 @@ void unmap(const Gated& g) {
 #else
 struct sigaction before_segv, before_bus;  // macOS has the second for a page that is closed, Linux the first
 
-// Runs on the thread that touched the page, which holds none of our locks: nothing here touches a page that can be closed.
+// Runs on the thread that touched the page, which holds none of our locks: nothing here touches a page that can be
+// closed.
 void on_fault(int signal, siginfo_t* info, void*) {
     const int error = errno;
     if (!wait_for(info->si_addr))
@@ -121,10 +123,12 @@ void on_fault(int signal, siginfo_t* info, void*) {
     errno = error;
 }
 
-bool allow(std::uint8_t* first, std::size_t bytes, bool open) { return mprotect(first, bytes, open ? PROT_READ | PROT_WRITE : PROT_NONE) == 0; }
+bool allow(std::uint8_t* first, std::size_t bytes, bool open) {
+    return mprotect(first, bytes, open ? PROT_READ | PROT_WRITE : PROT_NONE) == 0;
+}
 
 bool handle_faults() {
-    struct sigaction ours {};
+    struct sigaction ours{};
     ours.sa_sigaction = on_fault;
     ours.sa_flags = SA_SIGINFO;
     sigemptyset(&ours.sa_mask);
@@ -146,7 +150,8 @@ bool map_twice(std::size_t size, std::uint8_t*& outside, std::uint8_t*& inside) 
     }
     close(file);
     if (first != MAP_FAILED && second != MAP_FAILED) {
-        outside = static_cast<std::uint8_t*>(first), inside = static_cast<std::uint8_t*>(second);
+        outside = static_cast<std::uint8_t*>(first);
+        inside = static_cast<std::uint8_t*>(second);
         return true;
     }
     for (void* one : {first, second})
@@ -256,7 +261,8 @@ Ram::Ram(std::size_t size, Kind kind) : data_(nullptr), size_(size) {
         if ((all.handled = all.handled || handle_faults()) && map_twice(size, outside, inside)) {
             data_ = outside;
             const auto count = [&](std::size_t page) { return (size + page - 1) / page; };
-            all.all.push_back({outside, inside, size, std::vector<std::uint16_t>(count(ram_gate::kPage)), std::vector<std::uint32_t>(count(ram_gate::host_page()))});
+            all.all.push_back({outside, inside, size, std::vector<std::uint16_t>(count(ram_gate::kPage)),
+                               std::vector<std::uint32_t>(count(ram_gate::host_page()))});
             gated_ = true;
         }
     } else {
@@ -276,7 +282,9 @@ Ram::~Ram() {
     if (gated_) {
         Gates& all = gates();
         std::unique_lock lock(all.mutex);
-        const auto mine = [&] { return std::find_if(all.all.begin(), all.all.end(), [&](const Gated& g) { return g.outside == data_; }); };
+        const auto mine = [&] {
+            return std::find_if(all.all.begin(), all.all.end(), [&](const Gated& g) { return g.outside == data_; });
+        };
         all.opened.wait(lock, [&] { return mine()->pages == 0; });
         unmap(*mine());
         all.all.erase(mine());

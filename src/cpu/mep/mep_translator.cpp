@@ -20,12 +20,13 @@ constexpr Reg kHomes[] = {rsi, rdi, rbp, r12, r13, r14, r8, r9, r10, r11};
 
 // ---- the translator
 
-MepTranslator::MepTranslator(const MepCpu& like) : memory_(kRoom), places_(kPlaces) {
-    write_common(like);
-}
+MepTranslator::MepTranslator(const MepCpu& like) : memory_(kRoom), places_(kPlaces) { write_common(like); }
 
 void MepTranslator::write_common(const MepCpu& like) {
-    const auto at = [&](const void* member) { return Mem{rbx, static_cast<std::int32_t>(static_cast<const char*>(member) - reinterpret_cast<const char*>(&like))}; };
+    const auto at = [&](const void* member) {
+        return Mem{rbx,
+                   static_cast<std::int32_t>(static_cast<const char*>(member) - reinterpret_cast<const char*>(&like))};
+    };
     Emitter e(memory_.begin(), memory_.end());
     // eax: an address. rdx becomes where it is in the host's memory if one of the other windows has
     // it, and the carry is set if none does.
@@ -209,7 +210,8 @@ std::uint32_t MepTranslator::perform_apart(MepCpu* cpu, const Site* site, std::u
 
 // What run() does after an instruction, if that is only to go on.
 bool MepTranslator::finish(MepCpu& c, const Site& site) {
-    if (site.tail || site.pc == (c.ctrl[mepreg::rpe] & ~1u) || c.sleeping_ || c.budget_ != c.host_.budget || c.cbus_.timer_enabled() || c.interrupted() || c.diag_.stopped())
+    if (site.tail || site.pc == (c.ctrl[mepreg::rpe] & ~1u) || c.sleeping_ || c.budget_ != c.host_.budget ||
+        c.cbus_.timer_enabled() || c.interrupted() || c.diag_.stopped())
         return false;
     c.pc_ = c.next_pc_;
     return true;
@@ -218,8 +220,13 @@ bool MepTranslator::finish(MepCpu& c, const Site& site) {
 // ---- one block
 
 MepWriter::MepWriter(MepTranslator& owner, const MepCpu& cpu, std::uint32_t name)
-    : owner_(owner), like_(cpu), name_(name), pc_(name & ~1u), e_(owner.at_, owner.memory_.end()),
-      vector_(e_, static_cast<std::int32_t>(reinterpret_cast<const char*>(&cpu.vector) - reinterpret_cast<const char*>(&cpu))) {
+    : owner_(owner),
+      like_(cpu),
+      name_(name),
+      pc_(name & ~1u),
+      e_(owner.at_, owner.memory_.end()),
+      vector_(e_, static_cast<std::int32_t>(reinterpret_cast<const char*>(&cpu.vector) -
+                                            reinterpret_cast<const char*>(&cpu))) {
     homes_.in.fill(none);
     homes_.who.fill(kNobody);
 }
@@ -228,7 +235,8 @@ bool MepWriter::ends(const Insn& i) const {
     switch (i.op) {
     case MepOp::stc: {
         const unsigned number = (i.step.op & 1u) << 4 | (i.step.op >> 4 & 15u);
-        return number == mepreg::rpe || number == mepreg::psw || number == mepreg::exc || number == mepreg::cfg || number == mepreg::dbg || i.step.vector;
+        return number == mepreg::rpe || number == mepreg::psw || number == mepreg::exc || number == mepreg::cfg ||
+               number == mepreg::dbg || i.step.vector;
     }
     default: return i.step.touches == MepTouches::Anything;
     }
@@ -239,7 +247,8 @@ bool MepWriter::gather() {
     if (!like_.at_hand(like_.code_, first, 8) || (mode() && pc_ & 7))
         return false;
     code_ = like_.code_.bytes + (first - like_.code_.base);
-    const std::uint64_t there = std::min<std::uint64_t>(like_.code_.size - (first - like_.code_.base), 8 * (kMostInsns + 2)) & ~7ull;
+    const std::uint64_t there =
+        std::min<std::uint64_t>(like_.code_.size - (first - like_.code_.base), 8 * (kMostInsns + 2)) & ~7ull;
     const auto word = [&](unsigned n) {
         std::uint64_t v;
         std::memcpy(&v, code_ + 8 * n, 8);
@@ -265,7 +274,9 @@ bool MepWriter::gather() {
             if (!MepCpu::decode(bundle, i.step, i.part))
                 break;
             const bool two_words = (i.step.op >> 14) == 3;
-            const int n = i.part.slot == Ivc2::Slot::P0 && i.part.first ? -1 : (i.step.op & 0xF00F) == 0xF007 ? -1 : row(i.step.op, two_words ? i.step.ext : std::uint16_t{0});
+            const int n = i.part.slot == Ivc2::Slot::P0 && i.part.first ? -1
+                          : (i.step.op & 0xF00F) == 0xF007              ? -1
+                                                           : row(i.step.op, two_words ? i.step.ext : std::uint16_t{0});
             i.op = n < 0 ? MepOp::syncm : static_cast<MepOp>(n);
         } else {
             const std::uint16_t op = halfword(offset), ext = halfword(offset + 2);
@@ -404,7 +415,8 @@ void MepWriter::perform(const Insn& i, std::uint32_t rest, bool tail, const void
 void MepWriter::go_on(const Insn& i, std::uint32_t rest) {
     add_to_left(rest - 1);
     e_.load(rax, at(&like_.pc_));
-    if (i.op == MepOp::reti || i.op == MepOp::ret || i.op == MepOp::jmp_rm || i.op == MepOp::jsrv || i.op == MepOp::bsrv || i.op == MepOp::stc) {
+    if (i.op == MepOp::reti || i.op == MepOp::ret || i.op == MepOp::jmp_rm || i.op == MepOp::jsrv ||
+        i.op == MepOp::bsrv || i.op == MepOp::stc) {
         e_.load(rcx, ctrl(mepreg::psw));
         e_.shift(Shift::Shr, rcx, std::countr_zero(meppsw::om));
         e_.alu(Alu::And, rcx, 1u);

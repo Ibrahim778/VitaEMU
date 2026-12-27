@@ -28,10 +28,10 @@ public:
     std::function<CountTime()> count_clock;  // in place of `clock`, asked at each start
     std::function<void(bool)> on_interrupt;
     std::function<void(Lines)> on_fetch;  // the line at which the next picture is fetched, or the next field
-    std::function<void()> on_alarm_set;  // an access has made something due
+    std::function<void()> on_alarm_set;   // an access has made something due
 
     bool running() const { return running_; }
-    bool scanning() const;               // between a fetch and the last line that shows
+    bool scanning() const;  // between a fetch and the last line that shows
 
     const char* name() const override { return name_.c_str(); }
     std::uint32_t read(Addr offset, unsigned size) override;
@@ -63,9 +63,9 @@ private:
     std::vector<std::uint32_t> program_, commands_;
     std::uint32_t status_ = 0, link_ = 0;  // interrupts of the timing; of the link
     bool running_ = false, level_ = false;
-    Picoseconds began_ = 0;                // this picture
-    std::uint32_t lines_ = 0;              // of it
-    std::uint64_t next_ = 0;               // the place the event below stands for
+    Picoseconds began_ = 0;    // this picture
+    std::uint32_t lines_ = 0;  // of it
+    std::uint64_t next_ = 0;   // the place the event below stands for
     std::uint64_t event_ = 0;
 };
 

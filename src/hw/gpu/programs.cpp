@@ -1,5 +1,5 @@
-#include "core/ram_gate.h"
 #include "hw/gpu/programs.h"
+#include "core/ram_gate.h"
 
 #include <algorithm>
 #include <cstring>
@@ -27,8 +27,10 @@ ProgramCache::Known ProgramCache::get(GpuView& memory, const CodeBases& bases, s
     const std::uint32_t start = usse_address(bases, program), base = bases[program & 15];
     // Only the distances between its parts count for what a program does, not where it is.
     const auto found = std::find_if(read_.begin(), read_.end(), [&](const Read& r) {
-        return r.secondary == secondary && r.eights == eights() && (r.code.size() == 1 || start - base == r.start - r.base) &&
-               std::all_of(r.code.begin(), r.code.end(), [&](const UsseCode& code) { return same(memory, code.at - r.start + start, code.words); });
+        return r.secondary == secondary && r.eights == eights() &&
+               (r.code.size() == 1 || start - base == r.start - r.base) &&
+               std::all_of(r.code.begin(), r.code.end(),
+                           [&](const UsseCode& code) { return same(memory, code.at - r.start + start, code.words); });
     });
     if (found != read_.end()) {
         read_.splice(read_.begin(), read_, found);
@@ -41,7 +43,8 @@ ProgramCache::Known ProgramCache::get(GpuView& memory, const CodeBases& bases, s
     return read_.emplace_front(std::move(read)).known;
 }
 
-ProgramCache::Known ProgramCache::settled(const Known& program, const UsseMachine::Uniforms& uniforms, UsseMachine& machine) {
+ProgramCache::Known ProgramCache::settled(const Known& program, const UsseMachine::Uniforms& uniforms,
+                                          UsseMachine& machine) {
     words_.assign(uniforms.begin(), uniforms.end());
     words_.push_back(static_cast<std::uint32_t>(program.number));
     words_.push_back(static_cast<std::uint32_t>(program.number >> 32));

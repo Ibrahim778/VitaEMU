@@ -20,7 +20,9 @@ namespace {
 struct Exact : Rig {
     explicit Exact(unsigned workers = 2) : Rig(workers, true) {}
     // The depth at a pixel, through the order that it is stored in for a frame buffer of 8888.
-    std::uint16_t deep(int x, int y) const { return at16(ge->mirrored(kDepth + static_cast<std::uint32_t>(y * 512 + x) * 2, true)); }
+    std::uint16_t deep(int x, int y) const {
+        return at16(ge->mirrored(kDepth + static_cast<std::uint32_t>(y * 512 + x) * 2, true));
+    }
 };
 
 // ---- sprites
@@ -42,12 +44,17 @@ void ge_exact_sprites() {
         unsigned log_w;
         bool exact;
     };
-    for (const Case& t : {Case{0, 0, 64, 64, 37, 101, 9, true}, {0, 0, 16, 272, 37, 53, 9, false}, {0, 0, 480, 16, 37, 517, 9, false},
-                          {0, 0, 64, 272, 1, 129, 10, false}, {192, 0, 240, 272, 385, 481, 10, false}, {0, 0, 64, 128, 1, 129, 8, true}}) {
+    for (const Case& t : {Case{0, 0, 64, 64, 37, 101, 9, true},
+                          {0, 0, 16, 272, 37, 53, 9, false},
+                          {0, 0, 480, 16, 37, 517, 9, false},
+                          {0, 0, 64, 272, 1, 129, 10, false},
+                          {192, 0, 240, 272, 385, 481, 10, false},
+                          {0, 0, 64, 128, 1, 129, 8, true}}) {
         const int step = (t.u1 - t.u0) / (t.x1 - t.x0);
         Exact r;
         ramp(r, t.log_w, step == 1);
-        r.textured(kSprites, {{float(t.u0), 0, kWhite, float(t.x0), float(t.y0), 0}, {float(t.u1), 1, kWhite, float(t.x1), float(t.y1), 0}});
+        r.textured(kSprites, {{float(t.u0), 0, kWhite, float(t.x0), float(t.y0), 0},
+                              {float(t.u1), 1, kWhite, float(t.x1), float(t.y1), 0}});
         r.run();
         int less = 0, other = 0;
         for (int y = t.y0; y < t.y1; y++)
@@ -60,8 +67,8 @@ void ge_exact_sprites() {
         CHECK(other == 0);
         CHECK(t.exact ? less == 0 : less > (t.x1 - t.x0) * (t.y1 - t.y0) / 2);
     }
-    // A bar of 480 by 33 with 280 by 20 texels: its row 16 is on the edge between two of them, and a sprite falls to the
-    // one, a triangle that starts at the bottom to the other.
+    // A bar of 480 by 33 with 280 by 20 texels: its row 16 is on the edge between two of them, and a sprite falls to
+    // the one, a triangle that starts at the bottom to the other.
     std::vector<std::uint32_t> rows(512 * 32);
     for (std::uint32_t i = 0; i < rows.size(); i++)
         rows[i] = 0xFF000000 | i / 512;
@@ -69,7 +76,8 @@ void ge_exact_sprites() {
         Exact r;
         r.texture(r.store(rows), 9, 5, 512);
         if (triangles)
-            r.textured(kTriangles, {{0, 20, kWhite, 0, 33, 0}, {280, 20, kWhite, 480, 33, 0}, {280, 0, kWhite, 480, 0, 0}});
+            r.textured(kTriangles,
+                       {{0, 20, kWhite, 0, 33, 0}, {280, 20, kWhite, 480, 33, 0}, {280, 0, kWhite, 480, 0, 0}});
         else
             r.textured(kSprites, {{0, 0, kWhite, 0, 0, 0}, {280, 20, kWhite, 480, 33, 0}});
         r.run();
@@ -85,7 +93,8 @@ void ge_exact_sprites() {
     };
     CHECK(edge(9 / 16.0f, 9 / 16.0f, 3, 3) == "...\n###\n###\n");
     CHECK(edge(10 / 16.0f, 8 / 16.0f, 3, 3) == ".##\n.##\n.##\n");
-    CHECK(edge(0, 0, 40 / 16.0f, 41 / 16.0f) == "##.\n##.\n###\n" || edge(0, 0, 40 / 16.0f, 41 / 16.0f) == "##.\n##.\n##.\n");
+    CHECK(edge(0, 0, 40 / 16.0f, 41 / 16.0f) == "##.\n##.\n###\n" ||
+          edge(0, 0, 40 / 16.0f, 41 / 16.0f) == "##.\n##.\n##.\n");
     // From the bottom left to the top right the first row is as the first column.
     CHECK(edge(0, 3, 3, 9 / 16.0f) == "###\n###\n###\n");
     CHECK(edge(3, 3, 0, 9 / 16.0f) == "...\n###\n###\n");
@@ -96,7 +105,9 @@ void ge_exact_sprites() {
 void ge_exact_triangles() {
     // The pixels are those of the other way of drawing: both have the middle of a pixel on a left or a top side inside.
     std::mt19937 random(3);
-    const auto place = [&](int most) { return static_cast<float>(static_cast<int>(random() % (static_cast<unsigned>(most) * 16)) - 160) / 16; };
+    const auto place = [&](int most) {
+        return static_cast<float>(static_cast<int>(random() % (static_cast<unsigned>(most) * 16)) - 160) / 16;
+    };
     for (int n = 0; n < 40; n++) {
         std::vector<Flat> v;
         for (int i = 0; i < 3; i++)
@@ -108,14 +119,16 @@ void ge_exact_triangles() {
             r->run();
         }
         CHECK(plain.vram->bytes().size() == exact.vram->bytes().size() && plain.count(kWhite) == exact.count(kWhite));
-        CHECK(std::equal(plain.vram->bytes().begin(), plain.vram->bytes().begin() + 512 * 272 * 4, exact.vram->bytes().begin()));
+        CHECK(std::equal(plain.vram->bytes().begin(), plain.vram->bytes().begin() + 512 * 272 * 4,
+                         exact.vram->bytes().begin()));
     }
     // One of more than 2730 rows: along its longest side the first of four pixels goes by the last.
     for (const bool left : {true, false}) {
         Rig plain;
         Exact exact;
         for (Rig* r : {&plain, static_cast<Rig*>(&exact)}) {
-            r->flat(kTriangles, {{kWhite, 0, -1400, 0}, {kWhite, 400, 1400, 0}, {kWhite, left ? 460.0f : -60.0f, 0, 0}});
+            r->flat(kTriangles,
+                    {{kWhite, 0, -1400, 0}, {kWhite, 400, 1400, 0}, {kWhite, left ? 460.0f : -60.0f, 0, 0}});
             r->run();
         }
         int more = 0;
@@ -140,7 +153,8 @@ void ge_exact_triangles() {
     CHECK(r.rgb(0, 0) == 0x0000FF);
     // The depth of a corner is there exactly where planes start: at the leftmost.
     Exact deep;
-    deep.cmd(c::zte, 1), deep.cmd(c::ztest, 1);
+    deep.cmd(c::zte, 1);
+    deep.cmd(c::ztest, 1);
     deep.flat(kTriangles, {{kWhite, 0.5f, 0.5f, 1000}, {kWhite, 100.5f, 0.5f, 60000}, {kWhite, 0.5f, 100.5f, 7}});
     deep.run();
     CHECK(deep.deep(0, 0) == 1000);
@@ -155,15 +169,25 @@ void ge_exact_lines() {
         int x0, y0, x1, y1, x, y;
         unsigned alpha;
     };
-    for (const Case& t : {Case{5832, 1205, 6108, 1039, 364, 75, 80}, {2470, 191, 2544, 154, 158, 9, 31}, {2470, 191, 2544, 154, 156, 10, 31},
-                          {328, 240, 198, 171, 13, 11, 73}, {7310, 112, 7502, 157, 461, 8, 22}, {5529, 766, 5559, 569, 347, 37, 37},
-                          {4038, 929, 4232, 1136, 253, 59, 71}, {2801, 1456, 2632, 1657, 172, 94, 31}, {1616, 2013, 1699, 1796, 101, 124, 127},
-                          {2279, 2535, 2310, 2229, 144, 141, 40}, {7629, 2356, 7550, 2350, 474, 147, 20}, {6299, 2652, 6609, 2836, 403, 171, 109},
+    for (const Case& t : {Case{5832, 1205, 6108, 1039, 364, 75, 80},
+                          {2470, 191, 2544, 154, 158, 9, 31},
+                          {2470, 191, 2544, 154, 156, 10, 31},
+                          {328, 240, 198, 171, 13, 11, 73},
+                          {7310, 112, 7502, 157, 461, 8, 22},
+                          {5529, 766, 5559, 569, 347, 37, 37},
+                          {4038, 929, 4232, 1136, 253, 59, 71},
+                          {2801, 1456, 2632, 1657, 172, 94, 31},
+                          {1616, 2013, 1699, 1796, 101, 124, 127},
+                          {2279, 2535, 2310, 2229, 144, 141, 40},
+                          {7629, 2356, 7550, 2350, 474, 147, 20},
+                          {6299, 2652, 6609, 2836, 403, 171, 109},
                           {4407, 3243, 4531, 3239, 275, 202, 80}}) {
         Exact r;
         r.cmd(c::aae, 1);
         // White times its alpha, over nothing.
-        r.cmd(c::abe, 1), r.cmd(c::blend, 2 | 10 << 4), r.cmd(c::fixb, 0);
+        r.cmd(c::abe, 1);
+        r.cmd(c::blend, 2 | 10 << 4);
+        r.cmd(c::fixb, 0);
         r.flat(kLines, {{kWhite, t.x0 / 16.0f, t.y0 / 16.0f, 0}, {kWhite, t.x1 / 16.0f, t.y1 / 16.0f, 0}});
         r.run();
         CHECK(r.rgb(t.x, t.y) == t.alpha * 0x010101);
@@ -185,7 +209,10 @@ void ge_exact_lines() {
     CHECK(line(2, 0, 2, 3) == "..#..\n..#..\n..#..\n");
     // Pieces one after the other draw each pixel once.
     Exact strip;
-    strip.cmd(c::abe, 1), strip.cmd(c::blend, 10 | 10 << 4), strip.cmd(c::fixa, 0xFFFFFF), strip.cmd(c::fixb, 0xFFFFFF);
+    strip.cmd(c::abe, 1);
+    strip.cmd(c::blend, 10 | 10 << 4);
+    strip.cmd(c::fixa, 0xFFFFFF);
+    strip.cmd(c::fixb, 0xFFFFFF);
     std::vector<Flat> v;
     for (int i = 0; i <= 20; i++)
         v.push_back({0xFF010101, 10 + static_cast<float>(i) * 7.3f, 20 + static_cast<float>(i) * 2.1f, 0});
@@ -207,7 +234,14 @@ void ge_exact_pixels() {
     };
     constexpr std::uint32_t ground = 0x40204060;
     const auto blend = [&](std::uint32_t color, std::uint32_t how, std::uint32_t fix = 0xFFFFFF) {
-        return over(ground, color, [=](Rig& r) { r.cmd(c::abe, 1), r.cmd(c::blend, how), r.cmd(c::fixa, fix), r.cmd(c::fixb, fix); }) & 0xFFFFFF;
+        return over(ground, color,
+                    [=](Rig& r) {
+                        r.cmd(c::abe, 1);
+                        r.cmd(c::blend, how);
+                        r.cmd(c::fixa, fix);
+                        r.cmd(c::fixb, fix);
+                    }) &
+               0xFFFFFF;
     };
     // Each of the two parts is ((2 c + 1)(2 f + 1)) >> 10.
     CHECK(blend(0x99102030, 2 | 3 << 4) == 0x162C43);
@@ -215,38 +249,65 @@ void ge_exact_pixels() {
     CHECK(blend(0x99102030, 10 | 10 << 4) == 0x306090);
     CHECK(blend(0x993264C8, 1 | 1 << 8) == 0x263231);
     CHECK(blend(0x99102030, 11 | 15 << 4) == 0x306090);  // more fixed colours
-    CHECK(blend(0x99102030, 0 | 6 << 8) == 0x102030 && blend(0x99102030, 0 | 7 << 8) == 0x102030);  // no equation, no blending
+    CHECK(blend(0x99102030, 0 | 6 << 8) == 0x102030 &&
+          blend(0x99102030, 0 | 7 << 8) == 0x102030);  // no equation, no blending
     // Alpha is tested before the fog, the colour after it. The alpha of the picture stays.
     const auto fogged = [](std::uint32_t color, const std::function<void(Rig&)>& set) {
         Exact r;
         r.camera();
-        r.cmd(c::fge, 1), r.cmd(c::fc, 0xFFC80A);
-        r.f(c::fog1, 1), r.f(c::fog2, 100.0f / 256);
+        r.cmd(c::fge, 1);
+        r.cmd(c::fc, 0xFFC80A);
+        r.f(c::fog1, 1);
+        r.f(c::fog2, 100.0f / 256);
         set(r);
         r.draw(kColor | kPosF, kSprites, std::vector<Flat>{{color, -1, 1, 0}, {color, 1, -1, 0}});
         r.run();
         return r.rgb(10, 10);
     };
     CHECK(fogged(0xFF3264C8, [](Rig&) {}) == 0xAEA155);
-    CHECK(fogged(0xFF3264C8, [](Rig& r) { r.cmd(c::cte, 1), r.cmd(c::ctest, 2), r.cmd(c::cref, 0xAEA155), r.cmd(c::cmsk, 0xFFFFFF); }) == 0xAEA155);
-    CHECK(fogged(0xFF3264C8, [](Rig& r) { r.cmd(c::cte, 1), r.cmd(c::ctest, 2), r.cmd(c::cref, 0x3264C8), r.cmd(c::cmsk, 0xFFFFFF); }) == 0);
+    CHECK(fogged(0xFF3264C8, [](Rig& r) {
+              r.cmd(c::cte, 1);
+              r.cmd(c::ctest, 2);
+              r.cmd(c::cref, 0xAEA155);
+              r.cmd(c::cmsk, 0xFFFFFF);
+          }) == 0xAEA155);
+    CHECK(fogged(0xFF3264C8, [](Rig& r) {
+              r.cmd(c::cte, 1);
+              r.cmd(c::ctest, 2);
+              r.cmd(c::cref, 0x3264C8);
+              r.cmd(c::cmsk, 0xFFFFFF);
+          }) == 0);
     // Dither goes on before the colour is held to 255, and stays when clearing.
-    const auto dithered = [](Rig& r) { r.cmd(c::dte, 1), r.cmd(c::dith1, 0x000D); };  // 3 less
+    const auto dithered = [](Rig& r) {
+        r.cmd(c::dte, 1);
+        r.cmd(c::dith1, 0x000D);
+    };  // 3 less
     CHECK(over(ground, 0xFF10FF01, dithered) == 0x400DFC00);
-    CHECK(over(ground, 0xFF10FF01, [&](Rig& r) { dithered(r), r.cmd(c::abe, 1), r.cmd(c::blend, 10 | 10 << 4), r.cmd(c::fixa, 0xFFFFFF), r.cmd(c::fixb, 0xFFFFFF); }) ==
-          0x402DFF5E);  // 0xFF + 0x40 - 3 is still past the end
-    CHECK(over(ground, 0xFF10FF01, [&](Rig& r) { dithered(r), r.cmd(c::cmode, 1 | 7 << 8); }) == 0xFF0DFC00);
+    CHECK(over(ground, 0xFF10FF01, [&](Rig& r) {
+              dithered(r);
+              r.cmd(c::abe, 1);
+              r.cmd(c::blend, 10 | 10 << 4);
+              r.cmd(c::fixa, 0xFFFFFF);
+              r.cmd(c::fixb, 0xFFFFFF);
+          }) == 0x402DFF5E);  // 0xFF + 0x40 - 3 is still past the end
+    CHECK(over(ground, 0xFF10FF01, [&](Rig& r) {
+              dithered(r);
+              r.cmd(c::cmode, 1 | 7 << 8);
+          }) == 0xFF0DFC00);
     // The stencil of 4 bits goes by 0x10, and does not go round.
     const auto stencil = [&](std::uint32_t was, unsigned op) {
         Exact r;
         r.cmd(c::fpf, 2);
         r.clear(was);
-        r.cmd(c::ste, 1), r.cmd(c::stest, 1), r.cmd(c::sop, op << 16);
+        r.cmd(c::ste, 1);
+        r.cmd(c::stest, 1);
+        r.cmd(c::sop, op << 16);
         r.rect(0, 0, 1, 1, 0);
         r.run();
         return r.at16(0) >> 12;
     };
-    CHECK(stencil(0x50000000, 4) == 6 && stencil(0xF0000000, 4) == 15 && stencil(0x50000000, 5) == 4 && stencil(0, 5) == 0);
+    CHECK(stencil(0x50000000, 4) == 6 && stencil(0xF0000000, 4) == 15 && stencil(0x50000000, 5) == 4 &&
+          stencil(0, 5) == 0);
     // The texture functions, twice as bright too: they are not halved in between.
     const auto function = [](std::uint32_t tfunc) {
         Exact r;
@@ -267,12 +328,15 @@ void ge_exact_pixels() {
 // ---- textures
 
 void ge_exact_textures() {
-    // Which level: by the exponent and three bits after it, and half a level makes the next one. Two levels, red and green.
+    // Which level: by the exponent and three bits after it, and half a level makes the next one. Two levels, red and
+    // green.
     const auto shown = [](float per_pixel, std::uint32_t filter, int bias, unsigned mode = 0, float slope = 0) {
         Exact r;
         r.texture(r.store(std::vector<std::uint32_t>(128 * 128, 0xFF0000FF)), 7, 7, 128);
         const Addr next = r.store(std::vector<std::uint32_t>(64 * 64, 0xFF00FF00));
-        r.cmd(c::tbp0 + 1, next), r.cmd(c::tbw0 + 1, (next >> 24 << 16) | 64), r.cmd(c::tsize0 + 1, 6 | 6 << 8);
+        r.cmd(c::tbp0 + 1, next);
+        r.cmd(c::tbw0 + 1, (next >> 24 << 16) | 64);
+        r.cmd(c::tsize0 + 1, 6 | 6 << 8);
         r.cmd(c::tmode, 1 << 16);
         r.cmd(c::tfilter, filter);
         r.cmd(c::tlevel, mode | static_cast<std::uint32_t>(bias & 0xFF) << 16);
@@ -308,11 +372,16 @@ void ge_exact_textures() {
         for (const bool apart : {false, true}) {
             Exact r;
             r.pointer(c::cbp, r.store(colors));
-            r.cmd(c::cbw, kRam >> 24 << 16), r.cmd(c::clut, 3 | 0xFF << 8), r.cmd(c::cload, 32);
+            r.cmd(c::cbw, kRam >> 24 << 16);
+            r.cmd(c::clut, 3 | 0xFF << 8);
+            r.cmd(c::cload, 32);
             const Addr zeros = r.store(std::vector<std::uint32_t>(16 * 16));
             r.texture(zeros, 4, 4, 32, 4);
-            r.cmd(c::tbp0 + 1, zeros), r.cmd(c::tbw0 + 1, (zeros >> 24 << 16) | 32), r.cmd(c::tsize0 + 1, 3 | 3 << 8);
-            r.cmd(c::tmode, 1 << 16 | (apart ? 1 << 8 : 0)), r.cmd(c::tfilter, 4);
+            r.cmd(c::tbp0 + 1, zeros);
+            r.cmd(c::tbw0 + 1, (zeros >> 24 << 16) | 32);
+            r.cmd(c::tsize0 + 1, 3 | 3 << 8);
+            r.cmd(c::tmode, 1 << 16 | (apart ? 1 << 8 : 0));
+            r.cmd(c::tfilter, 4);
             r.textured(kSprites, {{0, 0, kWhite, 0, 0, 0}, {32, 32, kWhite, 16, 16, 0}});
             r.run();
             CHECK(r.rgb(3, 3) == (apart ? 0x00FF00u : 0x0000FFu));
@@ -322,8 +391,18 @@ void ge_exact_textures() {
         // DXT5: colours are only moved up, and it has the mode of three colours. The indices 0 to 3 in the first row.
         const auto block = [](std::uint16_t first, std::uint16_t second) {
             Exact r;
-            std::array<std::uint8_t, 16> b{0xE4, 0, 0, 0, std::uint8_t(first), std::uint8_t(first >> 8), std::uint8_t(second), std::uint8_t(second >> 8)};
-            b[8] = 0 | 2 << 3 | (7 & 3) << 6, b[9] = 7 >> 2, b[14] = 200, b[15] = 100;  // alphas 0, 2, 7
+            std::array<std::uint8_t, 16> b{0xE4,
+                                           0,
+                                           0,
+                                           0,
+                                           std::uint8_t(first),
+                                           std::uint8_t(first >> 8),
+                                           std::uint8_t(second),
+                                           std::uint8_t(second >> 8)};
+            b[8] = 0 | 2 << 3 | (7 & 3) << 6;
+            b[9] = 7 >> 2;
+            b[14] = 200;
+            b[15] = 100;  // alphas 0, 2, 7
             r.texture(r.store(b.data(), b.size()), 2, 2, 4, 10);
             r.textured(kSprites, {{0, 0, kWhite, 0, 0, 0}, {4, 4, kWhite, 4, 4, 0}});
             r.run();
@@ -345,7 +424,8 @@ void ge_exact_textures() {
     Exact behind;
     behind.camera();
     ramp(behind, 4, false);
-    behind.cmd(c::tmap, 1), behind.cmd(c::tgenn, 0);
+    behind.cmd(c::tmap, 1);
+    behind.cmd(c::tgenn, 0);
     for (int i = 0; i < 12; i++)
         behind.f(c::tgend, i == 11 ? -1.0f : 0.0f);
     behind.draw(kColor | kPosF, kPoints, std::vector<Flat>{{kWhite, 0, 0, 0}});
@@ -359,14 +439,22 @@ const std::vector<Flat> kFront = {{kWhite, -0.5f, 0.5f, 0}, {kWhite, 0.5f, 0.5f,
 
 void ge_exact_vertices() {
     // The depth that a corner comes to: from 0 to below 65536, or held there.
-    for (const auto& [z, held, there] : {std::tuple{65535.5f, false, 65535}, {65536.0f, false, -1}, {-0.0078125f, false, -1}, {0.0f, false, 0},
-                                         {70000.0f, true, 65535}, {-9.0f, true, 0}}) {
+    for (const auto& [z, held, there] : {std::tuple{65535.5f, false, 65535},
+                                         {65536.0f, false, -1},
+                                         {-0.0078125f, false, -1},
+                                         {0.0f, false, 0},
+                                         {70000.0f, true, 65535},
+                                         {-9.0f, true, 0}}) {
         for (const unsigned type : {kTriangles, kSprites}) {
             Exact r;
             r.camera();
-            r.f(c::sz, 0), r.f(c::tz, z), r.cmd(c::cle, held);
-            r.cmd(c::zte, 1), r.cmd(c::ztest, 1);
-            r.draw(kColor | kPosF, type, type == kSprites ? std::vector<Flat>{kFront[0], {kWhite, 0.5f, -0.5f, 0}} : kFront);
+            r.f(c::sz, 0);
+            r.f(c::tz, z);
+            r.cmd(c::cle, held);
+            r.cmd(c::zte, 1);
+            r.cmd(c::ztest, 1);
+            r.draw(kColor | kPosF, type,
+                   type == kSprites ? std::vector<Flat>{kFront[0], {kWhite, 0.5f, -0.5f, 0}} : kFront);
             r.run();
             CHECK((r.rgb(180, 90) != 0) == (there >= 0));
             if (there >= 0)
@@ -377,7 +465,8 @@ void ge_exact_vertices() {
     for (const float far : {5.0f, 9.0f}) {
         Exact r;
         r.camera();
-        r.draw(kColor | kPosF, kTriangles, std::vector<Flat>{{kWhite, -1, 1, 0}, {kWhite, far, 1, 0}, {kWhite, -1, -1, 0}});
+        r.draw(kColor | kPosF, kTriangles,
+               std::vector<Flat>{{kWhite, -1, 1, 0}, {kWhite, far, 1, 0}, {kWhite, -1, -1, 0}});
         r.run();
         CHECK((r.count(kWhite) > 1000) == (far == 5));
     }
@@ -405,7 +494,8 @@ void ge_exact_vertices() {
         int off = 0;
         for (std::size_t i = 0; i < color[0].size(); i++)
             for (const int shift : {0, 8, 16})
-                off += std::abs(static_cast<int>(color[0][i] >> shift & 0xFF) - static_cast<int>(color[1][i] >> shift & 0xFF)) > 4;
+                off += std::abs(static_cast<int>(color[0][i] >> shift & 0xFF) -
+                                static_cast<int>(color[1][i] >> shift & 0xFF)) > 4;
         CHECK(off == 0);
     }
     // Flat shading takes the newest corner's colour, also in a strip.
@@ -423,43 +513,61 @@ void ge_exact_vertices() {
     const auto lit = [](const std::vector<Lit>& v, const std::function<void(Rig&)>& set) {
         Exact r;
         r.camera();
-        r.cmd(c::lte, 1), r.cmd(c::mac, 0x404040), r.cmd(c::mdc, 0x808080), r.cmd(c::msc, 0xFFFFFF);
-        for (unsigned n = 0; n < 4; n++)
-            r.f(c::lka0 + 3 * n, 1), r.f(lz(n), 1);
+        r.cmd(c::lte, 1);
+        r.cmd(c::mac, 0x404040);
+        r.cmd(c::mdc, 0x808080);
+        r.cmd(c::msc, 0xFFFFFF);
+        for (unsigned n = 0; n < 4; n++) {
+            r.f(c::lka0 + 3 * n, 1);
+            r.f(lz(n), 1);
+        }
         set(r);
         r.draw(kNormalF | kPosF, kSprites, v);
         r.run();
         return r.rgb(240, 136);
     };
-    const auto square = [](float x, float y, float z) { return std::vector<Lit>{{x, y, z, -0.5f, 0.5f, 0}, {x, y, z, 0.5f, -0.5f, 0}}; };
-    const auto front = [](Rig& r) { r.cmd(c::le0, 1), r.cmd(c::lac0 + 1, 0xFFFFFF); };
+    const auto square = [](float x, float y, float z) {
+        return std::vector<Lit>{{x, y, z, -0.5f, 0.5f, 0}, {x, y, z, 0.5f, -0.5f, 0}};
+    };
+    const auto front = [](Rig& r) {
+        r.cmd(c::le0, 1);
+        r.cmd(c::lac0 + 1, 0xFFFFFF);
+    };
     CHECK(lit(square(0, 0, 1), front) == 0x808080 && lit(square(0, 0, 7), front) == 0x808080);
     CHECK(lit(square(0, 0, 0), front) == 0x4A4A4A);  // to (1, 1, 1), 147 of 256: (257 x 295) >> 10
     // At 45 degrees 181 of 256: (257 x 363) >> 10.
-    CHECK(lit(square(0, 0, 1), [&](Rig& r) { front(r), r.f(c::lx0, 1); }) == 0x5B5B5B);
+    CHECK(lit(square(0, 0, 1), [&](Rig& r) {
+              front(r);
+              r.f(c::lx0, 1);
+          }) == 0x5B5B5B);
 }
 
 // ---- curves
 
 void ge_exact_curves() {
     // The same surface as the other way draws, but for the rounding: its whole square, and a hill of four colours.
-    const auto drawn = [](bool exact, unsigned command, unsigned across, unsigned down, unsigned kind, std::uint32_t cut) {
+    const auto drawn = [](bool exact, unsigned command, unsigned across, unsigned down, unsigned kind,
+                          std::uint32_t cut) {
         auto r = std::make_unique<Rig>(2, exact);
         r->camera();
         std::vector<Flat> v;
         for (unsigned y = 0; y < down; y++)
             for (unsigned x = 0; x < across; x++)
-                v.push_back({0xFF000000 | 60 * x | 60 * y << 8, -0.5f + static_cast<float>(x) / static_cast<float>(across - 1),
-                             0.5f - static_cast<float>(y) / static_cast<float>(down - 1), x % 3 && y % 3 ? 0.4f : 0.0f});
+                v.push_back(
+                    {0xFF000000 | 60 * x | 60 * y << 8, -0.5f + static_cast<float>(x) / static_cast<float>(across - 1),
+                     0.5f - static_cast<float>(y) / static_cast<float>(down - 1), x % 3 && y % 3 ? 0.4f : 0.0f});
         r->cmd(c::vtype, kColor | kPosF);
         r->pointer(c::vadr, r->store(v));
-        r->cmd(c::divide, cut), r->cmd(c::ppm, kind);
+        r->cmd(c::divide, cut);
+        r->cmd(c::ppm, kind);
         r->cmd(command, across | down << 8 | (command == c::spline ? 0xF << 16 : 0));
         r->run();
         return r;
     };
-    for (const auto& [command, across, down] : {std::tuple<unsigned, unsigned, unsigned>{c::bezier, 4, 4}, {c::spline, 5, 4}, {c::spline, 4, 4}}) {
-        const auto plain = drawn(false, command, across, down, 0, 6 | 8 << 8), exact = drawn(true, command, across, down, 0, 6 | 8 << 8);
+    for (const auto& [command, across, down] :
+         {std::tuple<unsigned, unsigned, unsigned>{c::bezier, 4, 4}, {c::spline, 5, 4}, {c::spline, 4, 4}}) {
+        const auto plain = drawn(false, command, across, down, 0, 6 | 8 << 8),
+                   exact = drawn(true, command, across, down, 0, 6 | 8 << 8);
         int off = 0, missing = 0;
         for (int y = 0; y < 272; y++)
             for (int x = 0; x < 480; x++) {
@@ -479,7 +587,8 @@ void ge_exact_curves() {
         for (int x = 0; x < 4; x++)
             v.push_back({kWhite, -0.5f + static_cast<float>(x) / 3, 0.5f - static_cast<float>(y) / 3, 0});
     r.pointer(c::vadr, r.store(v));
-    r.cmd(c::divide, 3 | 1 << 8), r.cmd(c::ppm, 2);
+    r.cmd(c::divide, 3 | 1 << 8);
+    r.cmd(c::ppm, 2);
     r.cmd(c::bezier, 4 | 4 << 8);
     r.run();
     std::set<int> columns;
@@ -494,16 +603,20 @@ void ge_exact_curves() {
 // ---- memory
 
 void ge_exact_copies() {
-    // A row onto itself, 4 bytes further: four blocks of 16 bytes are read at a time, and the fifth is read from what is
-    // still waiting to be written at its place, which has what was there for the first.
+    // A row onto itself, 4 bytes further: four blocks of 16 bytes are read at a time, and the fifth is read from what
+    // is still waiting to be written at its place, which has what was there for the first.
     const auto copied = [](bool exact, unsigned from, unsigned to, unsigned count) {
         Rig r(2, exact);
         std::uint8_t* const bytes = r.vram->bytes().data() + 0x40000;
         for (unsigned i = 0; i < 1024; i++)
             bytes[i] = static_cast<std::uint8_t>(i % 251);
-        r.cmd(c::xbp1, 0x40000), r.cmd(c::xbw1, kVram >> 24 << 16 | 512);
-        r.cmd(c::xbp2, 0x40000), r.cmd(c::xbw2, kVram >> 24 << 16 | 512);
-        r.cmd(c::xpos1, from), r.cmd(c::xpos2, to), r.cmd(c::xsize, count - 1);
+        r.cmd(c::xbp1, 0x40000);
+        r.cmd(c::xbw1, kVram >> 24 << 16 | 512);
+        r.cmd(c::xbp2, 0x40000);
+        r.cmd(c::xbw2, kVram >> 24 << 16 | 512);
+        r.cmd(c::xpos1, from);
+        r.cmd(c::xpos2, to);
+        r.cmd(c::xsize, count - 1);
         r.cmd(c::xstart, 1);
         r.run();
         return Bytes(bytes, bytes + 1024);
@@ -529,13 +642,19 @@ void ge_exact_depth_order() {
             if (order)
                 r.ge->edram_control()->write(0x80, 4, order >> 1);
             r.cmd(c::fpf, wide ? 3 : 0);
-            r.cmd(c::zte, 1), r.cmd(c::ztest, 1);
+            r.cmd(c::zte, 1);
+            r.cmd(c::ztest, 1);
             r.flat(kTriangles, {{kWhite, 0, 0, 0}, {kWhite, 512, 0, 51200}, {kWhite, 0, 512, 0}});
             // Copied out through its mirror, by the engine itself.
             const Addr mirror = kVram + (wide ? 0x600000 : 0x200000) + kDepth;
-            r.cmd(c::xbp1, mirror), r.cmd(c::xbw1, mirror >> 24 << 16 | 512);
-            r.cmd(c::xbp2, kData), r.cmd(c::xbw2, kData >> 24 << 16 | 512);
-            r.cmd(c::xpos1, 0), r.cmd(c::xpos2, 0), r.cmd(c::xsize, 199 | 63 << 10), r.cmd(c::xstart, 0);
+            r.cmd(c::xbp1, mirror);
+            r.cmd(c::xbw1, mirror >> 24 << 16 | 512);
+            r.cmd(c::xbp2, kData);
+            r.cmd(c::xbw2, kData >> 24 << 16 | 512);
+            r.cmd(c::xpos1, 0);
+            r.cmd(c::xpos2, 0);
+            r.cmd(c::xsize, 199 | 63 << 10);
+            r.cmd(c::xstart, 0);
             r.data = kData + 0x100000;
             r.run();
             int linear = 0, raw = 0;
@@ -553,8 +672,10 @@ void ge_exact_depth_order() {
     for (const unsigned left : {4u, 5u, 6u}) {
         Exact r;
         r.cmd(c::fbp, 512 * 4 * 16);
-        r.cmd(c::region1, left | 2 << 10), r.cmd(c::region2, 20 | 10 << 10);
-        r.rect(0, 0, 8, 272, kRed), r.rect(8, 0, 480, 272, kBlue);
+        r.cmd(c::region1, left | 2 << 10);
+        r.cmd(c::region2, 20 | 10 << 10);
+        r.rect(0, 0, 8, 272, kRed);
+        r.rect(8, 0, 480, 272, kBlue);
         r.run();
         const std::string top = r.shown(20, 26);
         const auto row = [&](int y) { return top.substr(static_cast<std::size_t>(y) * 21, 20); };
@@ -563,13 +684,16 @@ void ge_exact_depth_order() {
         if (left == 4) {
             CHECK(row(16) == "rrrrbbbbbbbbbbbbb..." && row(24) == row(16) && before(-1) == 0);
         } else if (left == 6) {
-            CHECK(row(16) == "bbbbbbbbbbbbb......." && before(-1) == 0x0000FF && before(-2) == 0x0000FF && before(-3) == 0);
+            CHECK(row(16) == "bbbbbbbbbbbbb......." && before(-1) == 0x0000FF && before(-2) == 0x0000FF &&
+                  before(-3) == 0);
         } else {
-            CHECK(row(16) == "bbbbbbbbbbbb...b...." && before(-1) == 0 && before(-2) == 0x0000FF && before(-4) == 0x0000FF);
+            CHECK(row(16) == "bbbbbbbbbbbb...b...." && before(-1) == 0 && before(-2) == 0x0000FF &&
+                  before(-4) == 0x0000FF);
         }
     }
     Exact none;
-    none.cmd(c::region1, 9), none.cmd(c::region2, 4 | 271 << 10);
+    none.cmd(c::region1, 9);
+    none.cmd(c::region2, 4 | 271 << 10);
     none.rect(0, 0, 480, 272, kWhite);
     none.run();
     CHECK(none.count(kWhite) == 0);
@@ -589,13 +713,14 @@ void ge_exact_lists() {
     const Addr start = kList;
     const auto at = [&](std::size_t index) { return start + static_cast<Addr>(index * 4); };
     const std::size_t first = r.list.size();
-    r.cmd(c::base, 0x080000);           // 0
-    r.cmd(c::call, at(first + 4));      // 1
-    r.cmd(c::finish), r.cmd(c::end);    // 2, 3
-    r.cmd(c::call, at(first + 6));      // 4
-    r.cmd(c::ret);                      // 5
-    r.cmd(c::call, at(first + 9));      // 6: nowhere to go back from
-    r.rect(0, 0, 1, 1, kRed);           // so this is drawn
+    r.cmd(c::base, 0x080000);       // 0
+    r.cmd(c::call, at(first + 4));  // 1
+    r.cmd(c::finish);
+    r.cmd(c::end);                  // 2, 3
+    r.cmd(c::call, at(first + 6));  // 4
+    r.cmd(c::ret);                  // 5
+    r.cmd(c::call, at(first + 9));  // 6: nowhere to go back from
+    r.rect(0, 0, 1, 1, kRed);       // so this is drawn
     r.cmd(c::ret);
     r.run();
     CHECK(r.rgb(0, 0) == 0x0000FF);
@@ -615,13 +740,20 @@ void ge_exact_workers() {
         r.clear(0x20304050);
         for (int n = 0; n < 60; n++) {
             r.texture(image, 6, 6, 64);
-            r.cmd(c::tme, random() % 2), r.cmd(c::tfilter, random() % 2 ? 0x101 : 0), r.cmd(c::tfunc, random() % 5);
-            r.cmd(c::abe, random() % 2), r.cmd(c::blend, random() % 10 | random() % 10 << 4 | random() % 6 << 8);
-            r.cmd(c::zte, random() % 2), r.cmd(c::ztest, 1 + random() % 7), r.cmd(c::dte, random() % 2), r.cmd(c::dith1, random() & 0xFFFF);
+            r.cmd(c::tme, random() % 2);
+            r.cmd(c::tfilter, random() % 2 ? 0x101 : 0);
+            r.cmd(c::tfunc, random() % 5);
+            r.cmd(c::abe, random() % 2);
+            r.cmd(c::blend, random() % 10 | random() % 10 << 4 | random() % 6 << 8);
+            r.cmd(c::zte, random() % 2);
+            r.cmd(c::ztest, 1 + random() % 7);
+            r.cmd(c::dte, random() % 2);
+            r.cmd(c::dith1, random() & 0xFFFF);
             r.cmd(c::shade, random() % 2);
             std::vector<Textured> v;
             for (int i = 0; i < 12; i++)
-                v.push_back({place(100), place(100), static_cast<std::uint32_t>(random()), place(520), place(300), static_cast<float>(random() % 65536)});
+                v.push_back({place(100), place(100), static_cast<std::uint32_t>(random()), place(520), place(300),
+                             static_cast<float>(random() % 65536)});
             r.textured(static_cast<unsigned>(random() % 7), v);
         }
         r.run();

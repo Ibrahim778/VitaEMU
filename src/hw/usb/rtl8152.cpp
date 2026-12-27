@@ -25,14 +25,15 @@ constexpr std::uint32_t kPatchBegins = 0xF800, kPatchOn = 0xFC24, kPatchEnds = 0
 constexpr std::uint32_t kAnyone = 0x1, kMine = 0x2, kMulticast = 0x4, kBroadcast = 0x8;
 // CR (0xE813): reset, receive, send.
 constexpr std::uint32_t kReset = 0x10000000, kReceiveOn = 0x08000000, kSendOn = 0x04000000;
-constexpr std::uint32_t kGated = 0x00080000;     // received frames are not given to the USB side
-constexpr std::uint32_t kKeepsThem = 0x80000000; // the chip has the frames for itself, to be woken by one
+constexpr std::uint32_t kGated = 0x00080000;      // received frames are not given to the USB side
+constexpr std::uint32_t kKeepsThem = 0x80000000;  // the chip has the frames for itself, to be woken by one
 // PHY access: bit 31 is 1 while a write goes on, and 0 while a read does.
 constexpr std::uint32_t kPhyFlag = 0x80000000;
-constexpr std::uint16_t kPhyReset = 0x8000, kSpeed100 = 0x2000, kAutoNegotiate = 0x1000, kPowerDown = 0x800, kRestart = 0x200,
-                        kDuplex = 0x100;
+constexpr std::uint16_t kPhyReset = 0x8000, kSpeed100 = 0x2000, kAutoNegotiate = 0x1000, kPowerDown = 0x800,
+                        kRestart = 0x200, kDuplex = 0x100;
 
-constexpr std::uint32_t kRevision = 0x4C100000, kRevisionBits = 0x7CF00000;  // in TCR: the later of the two the driver knows
+constexpr std::uint32_t kRevision = 0x4C100000,
+                        kRevisionBits = 0x7CF00000;  // in TCR: the later of the two the driver knows
 
 struct Register {
     std::uint32_t at, reset, writable;
@@ -43,33 +44,33 @@ constexpr Register kRegisters[] = {
     {kIdr0, 0, 0},
     {kIdr4, 0, 0},
     {kRcr, 0, 0x0000000F},
-    {kRms, 0x05F20000, 0xFFFF0000},   // the longest frame received, with its check sequence
-    {kPla | 0xC0A0, 0, 0xFFFFFFFF},   // three thresholds of the receive queue
+    {kRms, 0x05F20000, 0xFFFF0000},  // the longest frame received, with its check sequence
+    {kPla | 0xC0A0, 0, 0xFFFFFFFF},  // three thresholds of the receive queue
     {kPla | 0xC0A4, 0, 0xFFFFFFFF},
     {kPla | 0xC0A8, 0, 0xFFFFFFFF},
-    {kWake, 0, 0x00010000},           // wake up at a magic packet
-    {kPla | 0xC0B8, 0, 0},            // read together with its neighbour
+    {kWake, 0, 0x00010000},  // wake up at a magic packet
+    {kPla | 0xC0B8, 0, 0},   // read together with its neighbour
     {kMar0, 0, 0xFFFFFFFF},
     {kMar4, 0, 0xFFFFFFFF},
     {kPhy, 0, 0x801FFFFF},
     {kTcr, kRevision, 0xFFFFFFFF, kRevisionBits},
-    {kPla | 0xE614, 0, 0},            // read together with its neighbour
-    {kPla | 0xE618, 0, 0xFFFFFFFF},   // threshold of the send queue
+    {kPla | 0xE614, 0, 0},           // read together with its neighbour
+    {kPla | 0xE618, 0, 0xFFFFFFFF},  // threshold of the send queue
     {kCr, 0, kReset | kReceiveOn | kSendOn},
-    {kLock, 0, 0x000000C0},           // opens the configuration for writing
+    {kLock, 0, 0x000000C0},  // opens the configuration for writing
     {kConfig, 0, 0x00FF0000},
     {kOob, 0, kKeepsThem},
     {kMisc, 0, kGated},
-    {kUsb | 0xC2F8, 0, 0x000000FF},   // the low power mode of a sleep that a frame may end
-    {kUsb | 0xD404, 0, 0x80001E11},   // bit 0x100000 would switch off several frames in a transfer
-    {kUsb | 0xD408, 0, 0x00FF0000},   // threshold of what is sent
+    {kUsb | 0xC2F8, 0, 0x000000FF},  // the low power mode of a sleep that a frame may end
+    {kUsb | 0xD404, 0, 0x80001E11},  // bit 0x100000 would switch off several frames in a transfer
+    {kUsb | 0xD408, 0, 0x00FF0000},  // threshold of what is sent
     {kThresholds, 0, 0xFFFFFFFF},
-    {kUsb | 0xD428, 0, 0x0000FF00},   // low power
-    {kUsb | 0xE434, 0, 0xFFFF00FF},   // low power
+    {kUsb | 0xD428, 0, 0x0000FF00},  // low power
+    {kUsb | 0xE434, 0, 0xFFFF00FF},  // low power
 };
 
 constexpr std::size_t kControlPacket = 64, kHighBulk = 512, kFullBulk = 64;  // a bulk packet at high and at full speed
-constexpr std::size_t kQueueBytes = 16 * 1024;  // of the receive queue; ours
+constexpr std::size_t kQueueBytes = 16 * 1024;                               // of the receive queue; ours
 constexpr std::size_t kReceiveHeader = 24, kSendHeader = 8;
 constexpr std::size_t kThresholdUnit = 8;  // bytes
 constexpr std::size_t kLongestAccess = 512;
@@ -77,22 +78,17 @@ constexpr std::size_t kLongestAccess = 512;
 // As a real one's are published (docs/STANDINS.md, 274).
 const Bytes kDevice = {18, 1, 0x10, 0x02, 0, 0, 0, kControlPacket, 0xDA, 0x0B, 0x52, 0x81, 0x00, 0x20, 1, 2, 3, 2};
 const Bytes kQualifier = {10, 6, 0x10, 0x02, 0, 0, 0, kControlPacket, 2, 0};
-const Bytes kConfiguration = {9, 2, 39, 0, 1, 1, 0, 0xA0, 50,       // bus powered, may wake the host, 100 mA
-                              9, 4, 0, 0, 3, 0xFF, 0xFF, 0x00, 0,   // one interface of the vendor's class
-                              7, 5, 0x81, 2, 0x00, 0x02, 0,         // bulk IN
-                              7, 5, 0x02, 2, 0x00, 0x02, 0,         // bulk OUT
-                              7, 5, 0x83, 3, 2, 0, 8};              // interrupt IN
+const Bytes kConfiguration = {9, 2, 39,   0, 1,    1,    0,    0xA0, 50,  // bus powered, may wake the host, 100 mA
+                              9, 4, 0,    0, 3,    0xFF, 0xFF, 0x00, 0,   // one interface of the vendor's class
+                              7, 5, 0x81, 2, 0x00, 0x02, 0,               // bulk IN
+                              7, 5, 0x02, 2, 0x00, 0x02, 0,               // bulk OUT
+                              7, 5, 0x83, 3, 2,    0,    8};              // interrupt IN
 // The second one is a USB class device's (CDC Ethernet). It can be read, not chosen.
-const Bytes kClassConfiguration = {9, 2, 80, 0, 2, 2, 0, 0xA0, 50,
-                                   9, 4, 0, 0, 1, 2, 6, 0, 5,
-                                   5, 0x24, 0, 0x10, 0x01,
-                                   5, 0x24, 6, 0, 1,
-                                   13, 0x24, 15, 3, 0, 0, 0, 0, 0xEA, 0x05, 0, 0, 0,
-                                   7, 5, 0x83, 3, 16, 0, 8,
-                                   9, 4, 1, 0, 0, 10, 0, 0, 0,
-                                   9, 4, 1, 1, 2, 10, 0, 0, 4,
-                                   7, 5, 0x81, 2, 0x00, 0x02, 0,
-                                   7, 5, 0x02, 2, 0x00, 0x02, 0};
+const Bytes kClassConfiguration = {9, 2, 80, 0,    2,    2,    0,    0xA0, 50,   9, 4, 0,    0,  1,    2,    6,
+                                   0, 5, 5,  0x24, 0,    0x10, 0x01, 5,    0x24, 6, 0, 1,    13, 0x24, 15,   3,
+                                   0, 0, 0,  0,    0xEA, 0x05, 0,    0,    0,    7, 5, 0x83, 3,  16,   0,    8,
+                                   9, 4, 1,  0,    0,    10,   0,    0,    0,    9, 4, 1,    1,  2,    10,   0,
+                                   0, 4, 7,  5,    0x81, 2,    0x00, 0x02, 0,    7, 5, 0x02, 2,  0x00, 0x02, 0};
 const Bytes kCapabilities = {5, 15, 12, 0, 1, 7, 16, 2, 2, 0, 0, 0};
 
 std::string hexed(std::uint32_t value) {
@@ -163,7 +159,8 @@ struct Rtl8152::State {
     }
 
     static const Register* find(std::uint32_t at) {
-        return std::find_if(std::begin(kRegisters), std::end(kRegisters), [at](const Register& r) { return r.at == at; });
+        return std::find_if(std::begin(kRegisters), std::end(kRegisters),
+                            [at](const Register& r) { return r.at == at; });
     }
     std::uint32_t& reg(std::uint32_t at) { return chip.registers[static_cast<std::size_t>(find(at) - kRegisters)]; }
     std::uint32_t reg(std::uint32_t at) const { return const_cast<State*>(this)->reg(at); }
@@ -192,7 +189,7 @@ struct Rtl8152::State {
         }
         case 4: return chip.advertise;
         case 5: return up && negotiating ? 0x41E1 : 0;  // the other end can do everything
-        case 29: return 0;  // the driver reads it and throws it away
+        case 29: return 0;                              // the driver reads it and throws it away
         case 30: return chip.mask;
         default: stop("read of PHY register " + std::to_string(number)); return 0;
         }
@@ -246,7 +243,8 @@ struct Rtl8152::State {
             word = (word & ~bytes) | (value & bytes);
             // Its code is for the chip's own processor, which is not here (docs/STANDINS.md, 278).
             if (inside == kPatchOn && value & bytes & 0x80000000)
-                diag.event(Channel::Net, std::string("rtl8152: the patch of the ") + (at & kPla ? "network" : "USB") + " side is loaded");
+                diag.event(Channel::Net, std::string("rtl8152: the patch of the ") + (at & kPla ? "network" : "USB") +
+                                             " side is loaded");
             return;
         }
         const Register* const r = find(at);
@@ -259,16 +257,20 @@ struct Rtl8152::State {
         word = (next & ~r->fixed) | (word & r->fixed);
         if (at == kPhy) {
             const unsigned number = word >> 16 & 0x1F;
-            if (word & kPhyFlag)
-                phy_write(number, static_cast<std::uint16_t>(word)), word &= ~kPhyFlag;
-            else
+            if (word & kPhyFlag) {
+                phy_write(number, static_cast<std::uint16_t>(word));
+                word &= ~kPhyFlag;
+            } else
                 word = kPhyFlag | number << 16 | phy_read(number);
         } else if (at == kCr && word & kReset) {
             // Both ways' queues, and receiving and sending are off; it is over at once.
             word = 0;
-            chip.queue.clear(), chip.queued = 0;
-            chip.transfer.clear(), chip.busy = false;
-            chip.frames.clear(), chip.skip = 0;
+            chip.queue.clear();
+            chip.queued = 0;
+            chip.transfer.clear();
+            chip.busy = false;
+            chip.frames.clear();
+            chip.skip = 0;
         }
         give();  // the gate may be open now
     }
@@ -280,7 +282,11 @@ struct Rtl8152::State {
         if (words == 1 && last && last != first)
             return stop("one word at " + named(at) + " with byte enables " + hexed(enables));
         for (std::size_t i = 0; i < words; i++)
-            write_word(at + static_cast<std::uint32_t>(4 * i), !i ? first : i + 1 == words ? last : 0xF, rd32(data, 4 * i));
+            write_word(at + static_cast<std::uint32_t>(4 * i),
+                       !i               ? first
+                       : i + 1 == words ? last
+                                        : 0xF,
+                       rd32(data, 4 * i));
     }
 
     // ---- Received frames
@@ -321,7 +327,10 @@ struct Rtl8152::State {
             return;
         // Of the header's six words only the first is known: length, broadcast, multicast.
         Bytes block(kReceiveHeader + length);
-        wr32(block, 0, static_cast<std::uint32_t>(length) | (to_everyone(frame) ? 0x40000 : frame[0] & 1 ? 0x100000 : 0));
+        wr32(block, 0,
+             static_cast<std::uint32_t>(length) | (to_everyone(frame) ? 0x40000
+                                                   : frame[0] & 1     ? 0x100000
+                                                                      : 0));
         std::copy(frame.begin(), frame.end(), block.begin() + kReceiveHeader);
         wr32(block, kReceiveHeader + frame.size(), ~ethernet_crc(frame));
         const std::size_t room = aligned(block.size(), 8);
@@ -434,7 +443,8 @@ struct Rtl8152::State {
 
     Answer access(bool reads, unsigned at, unsigned index, unsigned length) {
         if (index & ~0x1FFu || at % 4 || !length || length % 4 || length > kLongestAccess || at + length > 0x10000)
-            return refuse("register access at " + hexed(at) + ", index " + hexed(index) + ", " + std::to_string(length) + " bytes");
+            return refuse("register access at " + hexed(at) + ", index " + hexed(index) + ", " +
+                          std::to_string(length) + " bytes");
         control.at = (index & 0x100 ? kPla : kUsb) | at;
         if (reads) {
             Bytes data(length);
@@ -451,9 +461,10 @@ struct Rtl8152::State {
     // At full speed bulk packets are smaller, and an interval counts frames: 16 ms either way.
     Bytes at_this_speed(Bytes bytes) const {
         for (std::size_t at = 0; full_speed && at < bytes.size(); at += bytes[at])
-            if (bytes[at + 1] == 5 && bytes[at + 3] == 2)
-                bytes[at + 4] = kFullBulk, bytes[at + 5] = 0;
-            else if (bytes[at + 1] == 5)
+            if (bytes[at + 1] == 5 && bytes[at + 3] == 2) {
+                bytes[at + 4] = kFullBulk;
+                bytes[at + 5] = 0;
+            } else if (bytes[at + 1] == 5)
                 bytes[at + 6] = 16;
         return bytes;
     }
@@ -468,7 +479,8 @@ struct Rtl8152::State {
         case 0x302: return reply(usb_string("USB 10/100 LAN"), length);
         case 0x303: {
             char text[13];
-            std::snprintf(text, sizeof text, "%02X%02X%02X%02X%02X%02X", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+            std::snprintf(text, sizeof text, "%02X%02X%02X%02X%02X%02X", mac[0], mac[1], mac[2], mac[3], mac[4],
+                          mac[5]);
             return reply(usb_string(text), length);
         }
         case 0x304: return reply(usb_string("Ethernet Data"), length);
@@ -501,10 +513,12 @@ struct Rtl8152::State {
             return done();
         }
         if (type >= 0x80 && type <= 0x82 && request == 0 && value == 0)
-            return reply({static_cast<std::uint8_t>(type == 0x80 && wakes ? 2 : 0), 0}, length);  // no endpoint is ever halted
+            return reply({static_cast<std::uint8_t>(type == 0x80 && wakes ? 2 : 0), 0},
+                         length);  // no endpoint is ever halted
         if (type == 0x02 && request == 1 && value == 0)
             return done();
-        return refuse("request " + hexed(type) + " " + hexed(request) + ", value " + hexed(value) + ", index " + hexed(index));
+        return refuse("request " + hexed(type) + " " + hexed(request) + ", value " + hexed(value) + ", index " +
+                      hexed(index));
     }
 
     Answer control_in(Bytes& packet) {
@@ -529,7 +543,8 @@ struct Rtl8152::State {
         if (control.stage != Control::Stage::Out)
             return Answer::Stall;
         control.data.insert(control.data.end(), packet.begin(), packet.end());
-        if (control.data.size() > control.length || (packet.size() < kControlPacket && control.data.size() < control.length))
+        if (control.data.size() > control.length ||
+            (packet.size() < kControlPacket && control.data.size() < control.length))
             return refuse("register write with " + std::to_string(control.data.size()) + " bytes of data");
         if (control.data.size() < control.length)
             return Answer::Ack;

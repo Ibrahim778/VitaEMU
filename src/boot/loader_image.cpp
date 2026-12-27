@@ -58,7 +58,8 @@ Bytes layer(ByteSpan image, ByteSpan slot8, bool encrypt, const Bytes& iv) {
     const std::size_t size = s.header.decoded_size + kAuthSize;
     Bytes out = span_bytes(image);
     const ByteSpan region = sub(image, s.auth, size);
-    const Bytes done = encrypt ? aes_cbc_encrypt(slot8.first(16), iv, region) : aes_cbc_decrypt(slot8.first(16), iv, region);
+    const Bytes done =
+        encrypt ? aes_cbc_encrypt(slot8.first(16), iv, region) : aes_cbc_decrypt(slot8.first(16), iv, region);
     std::copy(done.begin(), done.end(), out.begin() + s.auth);
     return out;
 }
@@ -165,8 +166,8 @@ LoadedLoader load_loader(ByteSpan enp_image, ByteSpan slot206, const LoaderKeys&
     // Step 4: HMAC of the header, checked against the RSA signature.
     const Bytes slot20 = aes_ecb_encrypt(keys.slot_344, keys.seed_slot20);
     if (h.signing_key_index >= keys.rsa_moduli.size() || keys.rsa_moduli[h.signing_key_index].size() != 256)
-        throw Stage0Error(Stage0Step::Signature, "the key file has no RSA key for signature revision " +
-                                                     std::to_string(h.signing_key_index));
+        throw Stage0Error(Stage0Step::Signature,
+                          "the key file has no RSA key for signature revision " + std::to_string(h.signing_key_index));
     const ByteSpan signed_part = sub(image, 0, h.image_size - 0x100);
     const ByteSpan signature = auth.subspan(kSignatureAt, 0x100);
     const Bytes& modulus = keys.rsa_moduli[h.signing_key_index];
@@ -199,10 +200,11 @@ LoadedLoader load_loader(ByteSpan enp_image, ByteSpan slot206, const LoaderKeys&
             break;
     }
     if (out.hmac_key_bytes == 0)
-        throw Stage0Error(Stage0Step::Signature,
-                          "the header signature does not match (tried HMAC keys of 32 and 16 bytes and both "
-                          "byte orders of the RSA key and signature); the image is damaged, was personalised for another "
-                          "console, or the key file's slot 0x344, seed or RSA key is wrong");
+        throw Stage0Error(
+            Stage0Step::Signature,
+            "the header signature does not match (tried HMAC keys of 32 and 16 bytes and both "
+            "byte orders of the RSA key and signature); the image is damaged, was personalised for another "
+            "console, or the key file's slot 0x344, seed or RSA key is wrong");
     out.keyring[0x20] = KeyringSlot{slot20, true};
     const ByteSpan hmac_key = ByteSpan(slot20).first(out.hmac_key_bytes);
 
@@ -224,8 +226,10 @@ LoadedLoader load_loader(ByteSpan enp_image, ByteSpan slot206, const LoaderKeys&
         }
     }
     if (!any_master)
-        throw Stage0Error(Stage0Step::LoaderKey, "the key file has no slot 0x208+revision or loader key IV for key "
-                                                 "revision " + std::to_string(h.key_index));
+        throw Stage0Error(Stage0Step::LoaderKey,
+                          "the key file has no slot 0x208+revision or loader key IV for key "
+                          "revision " +
+                              std::to_string(h.key_index));
     if (out.slot208_set < 0)
         throw Stage0Error(Stage0Step::BodyHmac,
                           "the body does not match its stored HMAC under either published set of slots "
@@ -234,17 +238,18 @@ LoadedLoader load_loader(ByteSpan enp_image, ByteSpan slot206, const LoaderKeys&
     for (unsigned i = 0; i < 5; i++) {
         if (keys.iv_aux_key[i].size() != 16)
             continue;  // left out rather than guessed
-        out.keyring[0xB + i] = KeyringSlot{
-            aes_cbc_decrypt(keys.slot_208[out.slot208_set][h.key_index], keys.iv_aux_key[i], auth.subspan(32 * (i + 1), 32)),
-            false};
+        out.keyring[0xB + i] = KeyringSlot{aes_cbc_decrypt(keys.slot_208[out.slot208_set][h.key_index],
+                                                           keys.iv_aux_key[i], auth.subspan(32 * (i + 1), 32)),
+                                           false};
     }
 
     // Step 7: decrypt. The digest check is ours; first_loader has none.
     out.body = aes_cbc_decrypt(ByteSpan(slot_a).first(16), keys.iv_body, body);
     const Bytes digest = sha256(out.body);
     if (!std::equal(digest.begin(), digest.end(), image.begin() + 0x20))
-        throw Stage0Error(Stage0Step::Body, "the decrypted body does not match the digest in the header; the body "
-                                            "IV in the key file is wrong");
+        throw Stage0Error(Stage0Step::Body,
+                          "the decrypted body does not match the digest in the header; the body "
+                          "IV in the key file is wrong");
 
     out.protect_commands = {0x1C1E0008, 0x1C1F0009, 0x1C1F0206, 0x1C1F0207, 0x1C1F0344};
     for (std::uint32_t i = 0; i < 128; i++)

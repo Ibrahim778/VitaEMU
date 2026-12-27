@@ -25,7 +25,8 @@ struct BignumRig {
     }
     static std::uint32_t word_from_end(ByteSpan be, std::size_t i) {  // i-th least significant word
         const std::size_t at = be.size() - 4 * (i + 1);
-        return (std::uint32_t{be[at]} << 24) | (std::uint32_t{be[at + 1]} << 16) | (std::uint32_t{be[at + 2]} << 8) | be[at + 3];
+        return (std::uint32_t{be[at]} << 24) | (std::uint32_t{be[at + 1]} << 16) | (std::uint32_t{be[at + 2]} << 8) |
+               be[at + 3];
     }
     void load(Addr at, ByteSpan be) {
         for (std::size_t i = 0; i < be.size() / 4; i++)
@@ -36,7 +37,9 @@ struct BignumRig {
     }
     void exponent(ByteSpan be) {  // most significant word first
         for (std::size_t i = 0; i < be.size(); i += 4)
-            unit.write(0x808, 4, (std::uint32_t{be[i]} << 24) | (std::uint32_t{be[i + 1]} << 16) | (std::uint32_t{be[i + 2]} << 8) | be[i + 3]);
+            unit.write(0x808, 4,
+                       (std::uint32_t{be[i]} << 24) | (std::uint32_t{be[i + 1]} << 16) |
+                           (std::uint32_t{be[i + 2]} << 8) | be[i + 3]);
     }
     Bytes result(unsigned words) {
         Bytes be(4 * words);
@@ -139,7 +142,8 @@ void bignum_takes_time() {
         CHECK(scheduler.until_next_event() == UINT64_MAX);
         rig.exponent(exponent);
         CHECK(rig.unit.read(0x804, 4) == 0x80000000 && alarms == 1 && rig.done == 0);
-        CHECK(throws<UnmappedOffset>([&] { (void)rig.unit.read(0x508, 4); }) && throws<UnmappedOffset>([&] { rig.unit.write(0x108, 4, 1); }));
+        CHECK(throws<UnmappedOffset>([&] { (void)rig.unit.read(0x508, 4); }) &&
+              throws<UnmappedOffset>([&] { rig.unit.write(0x108, 4, 1); }));
         const Picoseconds left = scheduler.until_next_event();
         scheduler.advance(left - 1);
         CHECK(rig.unit.read(0x804, 4) == 0x80000000 && rig.done == 0);
@@ -147,8 +151,8 @@ void bignum_takes_time() {
         CHECK(rig.unit.read(0x804, 4) == words << 16 && rig.done == 1);
         return (left - 500) / 1000;  // ns
     };
-    CHECK(takes(64, be_number(4, 65537), 110'700'000) / 1000 == 1650);          // measured: 1651 us
-    CHECK(takes(64, be_number(8, 65537), 110'700'000) / 1000 == 1650);          // zeros in front cost nothing
+    CHECK(takes(64, be_number(4, 65537), 110'700'000) / 1000 == 1650);  // measured: 1651 us
+    CHECK(takes(64, be_number(8, 65537), 110'700'000) / 1000 == 1650);  // zeros in front cost nothing
     CHECK(takes(64, be_number(4, 65537), 55'350'000) / 1000 == 3301);
     CHECK(takes(3, be_number(4, 13), 100'000'000) == 7 * (18 + 66 + 18) * 10);  // four bits, three of them set
     Bytes whole(8, 0);
@@ -165,7 +169,8 @@ void bignum_takes_time() {
     CHECK(scheduler.until_next_event() == UINT64_MAX && rig.unit.read(0x804, 4) == 0);
     // A processor that is behind the machine's clock: what is over already comes at once.
     scheduler.advance(2'000'000'000'000);
-    rig.unit.take_time(scheduler, [&] { return scheduler.now() - 1'000'000'000'000; }, [] { return std::uint64_t{1'000'000}; }, [] {});
+    rig.unit.take_time(
+        scheduler, [&] { return scheduler.now() - 1'000'000'000'000; }, [] { return std::uint64_t{1'000'000}; }, [] {});
     rig.load(0x400, be_number(12, 497));
     rig.start(3, 1);
     rig.exponent(be_number(4, 13));

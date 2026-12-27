@@ -35,7 +35,8 @@ Bytes pattern(std::size_t size, unsigned seed = 1) {
 const Bytes kDevice = {18, 1, 0, 2, 0, 0, 0, 64, 0x4C, 0x05, 0xE4, 0x04, 0, 1, 1, 2, 3, 1};
 Bytes config_descriptor() {
     Bytes d = {9, 2, 39, 0, 1, 1, 0, 0xC0, 0, 9, 4, 0, 0, 3, 6, 1, 1, 0};
-    for (const Bytes& e : {Bytes{7, 5, 0x81, 2, 0, 2, 0}, Bytes{7, 5, 0x02, 2, 0, 2, 0}, Bytes{7, 5, 0x83, 3, 28, 0, 6}})
+    for (const Bytes& e :
+         {Bytes{7, 5, 0x81, 2, 0, 2, 0}, Bytes{7, 5, 0x02, 2, 0, 2, 0}, Bytes{7, 5, 0x83, 3, 28, 0, 6}})
         d.insert(d.end(), e.begin(), e.end());
     return d;
 }
@@ -48,9 +49,9 @@ struct Rig {
     unsigned changes = 0;
 
     // The driver's state.
-    Bytes reply;          // endpoint 0: what is still to be written
+    Bytes reply;  // endpoint 0: what is still to be written
     bool replying = false;
-    Bytes received;       // endpoint 0: a data stage from the host
+    Bytes received;  // endpoint 0: a data stage from the host
     std::array<std::uint32_t, 4> packet{};
     unsigned request = 0, setups = 0, statuses = 0, frames_seen = 0, resets = 0;
     std::uint32_t mask = kMask;
@@ -69,8 +70,11 @@ struct Rig {
 
     // Before a cable: the registers as the driver sets them up once the PHY is ready.
     void start() {
-        w(0x02C, 0), w(0x030, 0);
-        w(0x010, 0xFFFFFFFE), w(0x014, 1), w(0x028, 0x380000);
+        w(0x02C, 0);
+        w(0x030, 0);
+        w(0x010, 0xFFFFFFFE);
+        w(0x014, 1);
+        w(0x028, 0x380000);
         w(0x220, mask | 0x10);
         w(size_of(0), 64);
         command(0, 0xA);
@@ -111,11 +115,15 @@ struct Rig {
         command(0, 4);
         CHECK((r(status_of(0)) & 0xE00) == 0x600);
     }
-    static bool immediate(unsigned request) { return request == 1 || request == 3 || request == 5 || request == 9 || request == 11; }
+    static bool immediate(unsigned request) {
+        return request == 1 || request == 3 || request == 5 || request == 9 || request == 11;
+    }
 
     void handle_setup() {
         const unsigned type = packet[0] & 0xFF, value = packet[1];
-        replying = false, reply.clear(), received.clear();
+        replying = false;
+        reply.clear();
+        received.clear();
         if (type == 0x80 && request == 6 && value >> 8 == 1)
             answer(kDevice);
         else if (type == 0x80 && request == 6 && value >> 8 == 2)
@@ -126,7 +134,9 @@ struct Rig {
             w(0x200, (value & 0x7F) | 0x200);
         else if (type == 0 && request == 9 && value == 1) {
             w(0x200, (r(0x200) & 0x7F) | 0x400);
-            open(1, true, 2, 512), open(2, false, 2, 512), open(3, true, 3, 28);
+            open(1, true, 2, 512);
+            open(2, false, 2, 512);
+            open(3, true, 3, 28);
             configured = true;
         } else if (type == 0x02 && request == 1) {  // clear halt
             command(packet[2] & 0xF, 3);
@@ -210,11 +220,12 @@ struct Rig {
         CHECK(!"the device never stops saying NAK");
         return Answer::Nak;
     }
-    static std::array<std::uint8_t, 8> packet_of(unsigned type, unsigned req, unsigned value, unsigned index, unsigned length) {
-        return {static_cast<std::uint8_t>(type), static_cast<std::uint8_t>(req), static_cast<std::uint8_t>(value),
-                static_cast<std::uint8_t>(value >> 8), static_cast<std::uint8_t>(index),
-                static_cast<std::uint8_t>(index >> 8), static_cast<std::uint8_t>(length),
-                static_cast<std::uint8_t>(length >> 8)};
+    static std::array<std::uint8_t, 8> packet_of(unsigned type, unsigned req, unsigned value, unsigned index,
+                                                 unsigned length) {
+        return {static_cast<std::uint8_t>(type),   static_cast<std::uint8_t>(req),
+                static_cast<std::uint8_t>(value),  static_cast<std::uint8_t>(value >> 8),
+                static_cast<std::uint8_t>(index),  static_cast<std::uint8_t>(index >> 8),
+                static_cast<std::uint8_t>(length), static_cast<std::uint8_t>(length >> 8)};
     }
     Answer send_setup(unsigned type, unsigned req, unsigned value, unsigned index, unsigned length) {
         const Answer a = udc->setup(packet_of(type, req, value, index, length));
@@ -271,7 +282,10 @@ struct Rig {
     void descriptor(unsigned slot, std::uint32_t control, Addr buffer, std::uint32_t size, std::uint32_t next) {
         const Addr at = kDescriptors + 16 * slot;
         Bytes raw(16);
-        wr32(raw, 0, control), wr32(raw, 4, buffer), wr32(raw, 8, size), wr32(raw, 12, next);
+        wr32(raw, 0, control);
+        wr32(raw, 4, buffer);
+        wr32(raw, 8, size);
+        wr32(raw, 12, next);
         CHECK(bus.write_block(at, raw));
     }
     std::uint32_t control_word(unsigned slot) {
@@ -595,7 +609,8 @@ void unplug() {
         // The driver acknowledges whatever it had read, takes the DMA back and resets
         // the unit; then the cable can go in again.
         rig.w(0x024, 0x70027);
-        rig.w(dma(1) + 0x08, 2), rig.w(dma(2) + 0x08, 2);
+        rig.w(dma(1) + 0x08, 2);
+        rig.w(dma(2) + 0x08, 2);
         rig.udc->reset();
         rig.mask = kMask;
         rig.enumerate();

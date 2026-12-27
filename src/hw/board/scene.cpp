@@ -25,7 +25,8 @@ Vec3 on_side(unsigned s, double across, double along) {
 constexpr double magnitude(double v) { return v < 0 ? -v : v; }
 }  // namespace
 
-Scene::Scene(unsigned size, const Paint& paint) : size_(size), row_(size + 2), sides_(std::size_t{6} * row_ * row_ * 3) {
+Scene::Scene(unsigned size, const Paint& paint)
+    : size_(size), row_(size + 2), sides_(std::size_t{6} * row_ * row_ * 3) {
     std::uint8_t* to = sides_.data();
     const auto place = [&](unsigned i, unsigned part) { return (i - 0.75 + part * 0.5) * 2 / size_ - 1; };
     for (unsigned s = 0; s < 6; s++)
@@ -49,9 +50,11 @@ std::array<int, 3> Scene::at(const Vec3& direction) const {
         if (magnitude(v[n]) > magnitude(v[axis]))
             axis = n;
     const double scale = size_ / (2 * magnitude(v[axis])), middle = (size_ + 1) / 2.0;
-    const int across = static_cast<int>((v[(axis + 1) % 3] * scale + middle) * 256), along = static_cast<int>((v[(axis + 2) % 3] * scale + middle) * 256);
+    const int across = static_cast<int>((v[(axis + 1) % 3] * scale + middle) * 256),
+              along = static_cast<int>((v[(axis + 2) % 3] * scale + middle) * 256);
     const int x = across % 256, y = along % 256;
-    const std::uint8_t* p = sides_.data() + ((std::size_t{2 * axis + (v[axis] < 0)} * row_ + along / 256) * row_ + across / 256) * 3;
+    const std::uint8_t* p =
+        sides_.data() + ((std::size_t{2 * axis + (v[axis] < 0)} * row_ + along / 256) * row_ + across / 256) * 3;
     const std::uint8_t* q = p + std::size_t{row_} * 3;
     std::array<int, 3> out;
     for (unsigned k = 0; k < 3; k++)
@@ -72,7 +75,8 @@ long whole(double v) {
 
 // The same number from 0 to 1 for the same three, and nothing to do with its neighbours'.
 double chance(long a, long b, unsigned which) {
-    std::uint32_t h = static_cast<std::uint32_t>(a) * 0x9E37'79B1u ^ static_cast<std::uint32_t>(b) * 0x85EB'CA77u ^ which * 0xC2B2'AE3Du;
+    std::uint32_t h = static_cast<std::uint32_t>(a) * 0x9E37'79B1u ^ static_cast<std::uint32_t>(b) * 0x85EB'CA77u ^
+                      which * 0xC2B2'AE3Du;
     h = (h ^ h >> 15) * 0x2C1B'3C6Du;
     h = (h ^ h >> 12) * 0x297A'2D39u;
     return (h ^ h >> 15) / 4294967296.0;
@@ -82,8 +86,10 @@ double chance(long a, long b, unsigned which) {
 double cloud(double x, double y, unsigned which) {
     const long i = whole(x), j = whole(y);
     double u = x - static_cast<double>(i), v = y - static_cast<double>(j);
-    u = u * u * (3 - 2 * u), v = v * v * (3 - 2 * v);
-    return (chance(i, j, which) * (1 - u) + chance(i + 1, j, which) * u) * (1 - v) + (chance(i, j + 1, which) * (1 - u) + chance(i + 1, j + 1, which) * u) * v;
+    u = u * u * (3 - 2 * u);
+    v = v * v * (3 - 2 * v);
+    return (chance(i, j, which) * (1 - u) + chance(i + 1, j, which) * u) * (1 - v) +
+           (chance(i, j + 1, which) * (1 - u) + chance(i + 1, j + 1, which) * u) * v;
 }
 
 Colour times(const Colour& c, double by) { return {c[0] * by, c[1] * by, c[2] * by}; }
@@ -94,7 +100,9 @@ Colour any_colour(long a, long b, unsigned which) {
 struct Box {
     double left, bottom, right, top;
     bool holds(double x, double y) const { return x >= left && x < right && y >= bottom && y < top; }
-    bool edge(double x, double y, double by) const { return holds(x, y) && !Box{left + by, bottom + by, right - by, top - by}.holds(x, y); }
+    bool edge(double x, double y, double by) const {
+        return holds(x, y) && !Box{left + by, bottom + by, right - by, top - by}.holds(x, y);
+    }
 };
 
 // A picture in a frame: patches of colour, and a disc on them.
@@ -151,8 +159,10 @@ Colour plaster(double x, double y, const Colour& paint, unsigned which) {
     Colour c = times(paint, light);
     // Leaves strewn on it, one in each square of 0.45, of any size and place
     const long i = whole(x / 0.45), j = whole(y / 0.45);
-    const double r = 0.02 + 0.07 * chance(i, j, which + 10), fx = x - (static_cast<double>(i) + 0.2 + 0.6 * chance(i, j, which + 11)) * 0.45,
-                 fy = y - (static_cast<double>(j) + 0.2 + 0.6 * chance(i, j, which + 12)) * 0.45, lean = 1.4 * chance(i, j, which + 13) - 0.7;
+    const double r = 0.02 + 0.07 * chance(i, j, which + 10),
+                 fx = x - (static_cast<double>(i) + 0.2 + 0.6 * chance(i, j, which + 11)) * 0.45,
+                 fy = y - (static_cast<double>(j) + 0.2 + 0.6 * chance(i, j, which + 12)) * 0.45,
+                 lean = 1.4 * chance(i, j, which + 13) - 0.7;
     if (fx * fx * 3 + (fy - lean * fx) * (fy - lean * fx) < r * r)
         c = times(any_colour(i, j, which + 14), 0.75);
     if (y < -kFloor + 0.12)
@@ -172,7 +182,8 @@ Colour north_wall(double x, double y) {
         const double roof = -0.2 + 0.55 * chance(house, 0, 90);
         if (y < roof) {
             const long floor = whole(y / 0.07);
-            const bool lit = x / 0.17 - static_cast<double>(house) > 0.3 && y / 0.07 - static_cast<double>(floor) > 0.4 && chance(whole(x / 0.057), floor, 91) > 0.4;
+            const bool lit = x / 0.17 - static_cast<double>(house) > 0.3 &&
+                             y / 0.07 - static_cast<double>(floor) > 0.4 && chance(whole(x / 0.057), floor, 91) > 0.4;
             return lit ? Colour{250, 225, 140} : times(any_colour(house, 1, 92), 0.6);
         }
         const double white = cloud(x * 3, y * 6, 93);
@@ -185,7 +196,8 @@ Colour north_wall(double x, double y) {
 
 Colour east_wall(double x, double y) {
     Colour c{};
-    if (shelf({-1.9, -kFloor, 0.1, 0.95}, x, y, 130, c) || picture({0.6, 0.0, 1.2, 0.85}, x, y, 140, c) || picture({1.45, -0.35, 2.1, 0.2}, x, y, 150, c))
+    if (shelf({-1.9, -kFloor, 0.1, 0.95}, x, y, 130, c) || picture({0.6, 0.0, 1.2, 0.85}, x, y, 140, c) ||
+        picture({1.45, -0.35, 2.1, 0.2}, x, y, 150, c))
         return c;
     return plaster(x, y, {150, 185, 170}, 20);
 }
@@ -197,13 +209,17 @@ Colour south_wall(double x, double y) {
         const double kx = x - 1.1, ky = y + 0.25;
         if (kx * kx + ky * ky < 0.0012)
             return {230, 200, 90};
-        const Box panels[] = {{0.42, -1.15, 0.72, -0.35}, {0.78, -1.15, 1.05, -0.35}, {0.42, -0.15, 0.72, 0.65}, {0.78, -0.15, 1.05, 0.65}};
+        const Box panels[] = {{0.42, -1.15, 0.72, -0.35},
+                              {0.78, -1.15, 1.05, -0.35},
+                              {0.42, -0.15, 0.72, 0.65},
+                              {0.78, -0.15, 1.05, 0.65}};
         double by = 0.8 + 0.2 * cloud(x * 30, y * 2, 161);
         for (const Box& panel : panels)
             by *= panel.edge(x, y, 0.025) ? 0.5 : panel.holds(x, y) ? 1.12 : 1;
         return times({165, 105, 60}, door.edge(x, y, 0.03) ? 0.5 : by);
     }
-    if (picture({-1.7, -0.3, -0.7, 0.55}, x, y, 170, c) || picture({-0.45, 0.05, 0.0, 0.7}, x, y, 180, c) || picture({1.5, -0.2, 2.2, 0.6}, x, y, 190, c))
+    if (picture({-1.7, -0.3, -0.7, 0.55}, x, y, 170, c) || picture({-0.45, 0.05, 0.0, 0.7}, x, y, 180, c) ||
+        picture({1.5, -0.2, 2.2, 0.6}, x, y, 190, c))
         return c;
     return plaster(x, y, {200, 160, 150}, 30);
 }
@@ -215,16 +231,21 @@ Colour west_wall(double x, double y) {
     if (r < 0.0625) {
         if (r > 0.052)
             return {40, 40, 45};
-        const bool hour = magnitude(dy) < 0.012 && dx > 0 && dx < 0.13, minute = magnitude(dx + dy * 0.5) < 0.01 && dy > 0 && dy < 0.17;
-        const bool dot = r > 0.034 && r < 0.044 && (magnitude(dx) < 0.015 || magnitude(dy) < 0.015 || magnitude(magnitude(dx) - magnitude(dy) * 0.577) < 0.013 || magnitude(magnitude(dy) - magnitude(dx) * 0.577) < 0.013);
+        const bool hour = magnitude(dy) < 0.012 && dx > 0 && dx < 0.13,
+                   minute = magnitude(dx + dy * 0.5) < 0.01 && dy > 0 && dy < 0.17;
+        const bool dot = r > 0.034 && r < 0.044 &&
+                         (magnitude(dx) < 0.015 || magnitude(dy) < 0.015 ||
+                          magnitude(magnitude(dx) - magnitude(dy) * 0.577) < 0.013 ||
+                          magnitude(magnitude(dy) - magnitude(dx) * 0.577) < 0.013);
         return hour || minute || dot ? Colour{20, 20, 20} : Colour{245, 245, 240};
     }
-    if (picture({-1.8, -0.4, -0.5, 0.6}, x, y, 200, c) || shelf({0.8, -kFloor, 2.0, 0.35}, x, y, 210, c) || picture({-0.25, -0.5, 0.55, 0.1}, x, y, 220, c))
+    if (picture({-1.8, -0.4, -0.5, 0.6}, x, y, 200, c) || shelf({0.8, -kFloor, 2.0, 0.35}, x, y, 210, c) ||
+        picture({-0.25, -0.5, 0.55, 0.1}, x, y, 220, c))
         return c;
     return plaster(x, y, {165, 170, 205}, 40);
 }
 
-Colour ground(double x, double y) {  // x east, y north
+Colour ground(double x, double y) {               // x east, y north
     if (Box{-1.6, -1.1, 1.1, 1.3}.holds(x, y)) {  // a carpet
         const long i = whole(x / 0.22), j = whole(y / 0.22);
         if (Box{-1.6, -1.1, 1.1, 1.3}.edge(x, y, 0.08))
@@ -234,7 +255,8 @@ Colour ground(double x, double y) {  // x east, y north
     const long plank = whole(y / 0.12);
     const double along = x / 0.9 + chance(plank, 0, 60);
     const long piece = whole(along);
-    const double gap = (y / 0.12 - static_cast<double>(plank) < 0.06) || along - static_cast<double>(piece) < 0.008 ? 0.45 : 1;
+    const double gap =
+        (y / 0.12 - static_cast<double>(plank) < 0.06) || along - static_cast<double>(piece) < 0.008 ? 0.45 : 1;
     return times({185, 135, 85}, gap * (0.6 + 0.35 * chance(plank, piece, 61) + 0.15 * cloud(x * 4, y * 40, 62)));
 }
 
@@ -251,7 +273,8 @@ Colour above(double x, double y) {
 
 Colour room_colour(const Vec3& d) {
     // How often the direction fits in before each pair of sides: the most is what is hit.
-    const double x = d.x > 0 ? d.x / kEast : -d.x / kWest, y = d.y > 0 ? d.y / kNorth : -d.y / kSouth, z = d.z > 0 ? d.z / kCeiling : -d.z / kFloor;
+    const double x = d.x > 0 ? d.x / kEast : -d.x / kWest, y = d.y > 0 ? d.y / kNorth : -d.y / kSouth,
+                 z = d.z > 0 ? d.z / kCeiling : -d.z / kFloor;
     if (z >= x && z >= y)
         return d.z > 0 ? above(d.x / z, d.y / z) : ground(d.x / z, d.y / z);
     if (y >= x)

@@ -20,7 +20,9 @@ constexpr std::uint32_t kPlace = 64 + 22, kPipe = 64 + 17, kCore = 64 + 45;  // 
 // Where things are while translated code runs. rbx is the task.
 constexpr Reg kLeft = r15, kOwner = r14, kPrimary = r12, kShared = r13;
 
-std::uint32_t field(std::uint32_t v, unsigned top, unsigned bottom) { return v >> bottom & ((2u << (top - bottom)) - 1); }
+std::uint32_t field(std::uint32_t v, unsigned top, unsigned bottom) {
+    return v >> bottom & ((2u << (top - bottom)) - 1);
+}
 }  // namespace
 
 // Writes one block.
@@ -28,7 +30,11 @@ class EventWriter {
 public:
     using Out = EventTranslator::Out;
     EventWriter(EventTranslator& owner, std::uint32_t name, std::uint32_t base)
-        : owner_(owner), e_(owner.at_, owner.memory_.end()), first_(name & ((1u << EventTranslator::kAtBits) - 1)), bank_(name - first_), base_(base) {}
+        : owner_(owner),
+          e_(owner.at_, owner.memory_.end()),
+          first_(name & ((1u << EventTranslator::kAtBits) - 1)),
+          bank_(name - first_),
+          base_(base) {}
 
     // nullptr: its first instruction is one for the interpreter
     const std::uint8_t* write(const std::uint8_t* code, EventTranslator::Block& block);
@@ -44,18 +50,26 @@ private:
     };
     using Maybe = std::optional<Operand>;
 
-    static Mem of_task(const void* member) { return {rbx, static_cast<std::int32_t>(static_cast<const char*>(member) - reinterpret_cast<const char*>(&model()))}; }
+    static Mem of_task(const void* member) {
+        return {rbx,
+                static_cast<std::int32_t>(static_cast<const char*>(member) - reinterpret_cast<const char*>(&model()))};
+    }
     static const Task& model() {
         static const Task task{};
         return task;
     }
-    Mem of_owner(const void* member) const { return {kOwner, static_cast<std::int32_t>(static_cast<const char*>(member) - reinterpret_cast<const char*>(&owner_))}; }
+    Mem of_owner(const void* member) const {
+        return {kOwner,
+                static_cast<std::int32_t>(static_cast<const char*>(member) - reinterpret_cast<const char*>(&owner_))};
+    }
 
     // ---- what an instruction's fields say
     std::uint32_t h(unsigned top, unsigned bottom) const { return field(high_, top, bottom); }
     std::uint32_t l(unsigned top, unsigned bottom) const { return field(low_, top, bottom); }
     bool bit(unsigned n) const { return high_ >> n & 1; }
-    bool only(std::uint32_t known, std::uint32_t known_low = ~0u) const { return !(high_ & ~known) && !(low_ & ~known_low); }
+    bool only(std::uint32_t known, std::uint32_t known_low = ~0u) const {
+        return !(high_ & ~known) && !(low_ & ~known_low);
+    }
     static Maybe bank_of(std::uint32_t bank, std::uint32_t n, int index = -1) {
         if (bank == 1)
             return {};  // an output register: there are none
@@ -118,7 +132,10 @@ private:
         }
         if (bit(19) ? bank != 0 : bank == 1)
             return false;
-        e_.store(place(bit(19) ? Operand{Operand::Shared, n} : bank == 3 ? *bank_of(n >> 5 & 3, n & 31, 0) : Operand{bank ? Operand::Primary : Operand::Temporary, n}), from);
+        e_.store(place(bit(19)     ? Operand{Operand::Shared, n}
+                       : bank == 3 ? *bank_of(n >> 5 & 3, n & 31, 0)
+                                   : Operand{bank ? Operand::Primary : Operand::Temporary, n}),
+                 from);
         return true;
     }
     bool can_put() const {
@@ -238,10 +255,12 @@ const std::uint8_t* EventWriter::write(const std::uint8_t* code, EventTranslator
     e_.alu64(Alu::Cmp, rax, of_owner(&owner_.epoch_));
     e_.jump(If::NotEqual, look);
     e_.bind(good);
-    for (const std::uint32_t here = block.address; done_ < kMostInsns && !finished_ && !changed_ && ((here + 8 * done_) ^ here) < kPage; done_++) {
+    for (const std::uint32_t here = block.address;
+         done_ < kMostInsns && !finished_ && !changed_ && ((here + 8 * done_) ^ here) < kPage; done_++) {
         std::uint64_t both;
         std::memcpy(&both, code + 8 * done_, sizeof both);
-        low_ = static_cast<std::uint32_t>(both), high_ = static_cast<std::uint32_t>(both >> 32);
+        low_ = static_cast<std::uint32_t>(both);
+        high_ = static_cast<std::uint32_t>(both >> 32);
         const Emitter before = e_;
         const std::size_t stubs = stubs_.size();
         Label& skip = label();
@@ -275,12 +294,16 @@ const std::uint8_t* EventWriter::write(const std::uint8_t* code, EventTranslator
 
 bool EventWriter::one(Label& skip) {
     switch (const std::uint32_t group = high_ >> 27) {
-    case 0x0A: case 0x0B: case 0x0C: case 0x0D: return bits(group, skip);
+    case 0x0A:
+    case 0x0B:
+    case 0x0C:
+    case 0x0D: return bits(group, skip);
     case 0x09: return test(skip);
     case 0x15: return product_of_halves(skip);
     case 0x1A: return product(skip);
     case 0x14: return both_halves(skip);
-    case 0x1D: case 0x1E: return memory(group == 0x1E, skip);
+    case 0x1D:
+    case 0x1E: return memory(group == 0x1E, skip);
     case 0x1F: return h(21, 20) == 2 ? special(skip) : control(skip);
     default: return false;
     }
@@ -308,7 +331,8 @@ bool EventWriter::bits(std::uint32_t group, Label& skip) {
         b = Operand{Operand::Number, std::rotl(l(6, 0) | l(20, 14) << 7 | h(5, 4) << 14, static_cast<int>(h(10, 6)))};
     else if (!h(10, 4) && !l(20, 14))
         b = third();
-    if (!only(0x7F4F'0FFB) || bit(18) || !a || !b || !can_put() || (group == 0x0B && bit(3)) || !unless(h(26, 24), skip))
+    if (!only(0x7F4F'0FFB) || bit(18) || !a || !b || !can_put() || (group == 0x0B && bit(3)) ||
+        !unless(h(26, 24), skip))
         return false;
     get(rax, *a);
     get(rcx, *b);
@@ -327,7 +351,8 @@ bool EventWriter::test(Label& skip) {
     const Maybe a = second(), b = third();
     const std::uint32_t unit = l(19, 18), what = l(17, 14), zero = h(9, 8), sign = h(11, 10);
     const bool whole = unit == 3 && what <= 4, halves = unit == 1 && (what == 7 || what == 10), keeps = low_ >> 20 & 1;
-    if (!only(0x4F4B'0F8F) || !a || !b || !(whole || halves) || !bit(7) || zero == 3 || sign == 3 || (keeps && !can_put()) || !unless(h(26, 24), skip))
+    if (!only(0x4F4B'0F8F) || !a || !b || !(whole || halves) || !bit(7) || zero == 3 || sign == 3 ||
+        (keeps && !can_put()) || !unless(h(26, 24), skip))
         return false;
     get(rax, *a);
     get(rcx, *b);
@@ -448,7 +473,8 @@ bool EventWriter::memory(bool stores, Label& skip) {
     const bool several = !bit(21), moves = bit(9);
     const Maybe base = first(bit(18)), more = second(), other = third();
     const unsigned size = h(5, 4), bytes = 4u >> size, times = h(15, 12) + 1;
-    if (!only(stores ? 0xF767'F23E : 0xEF6F'F2BF, stores ? 0xF01F'FFFF : ~0u) || !base || !more || !other || size == 3 || (size && several))
+    if (!only(stores ? 0xF767'F23E : 0xEF6F'F2BF, stores ? 0xF01F'FFFF : ~0u) || !base || !more || !other ||
+        size == 3 || (size && several))
         return false;
     if (moves && (bit(3) || more->kind != Operand::Number))
         return false;
@@ -459,10 +485,13 @@ bool EventWriter::memory(bool stores, Label& skip) {
     get(rsi, *base);
     unsigned step = bytes;
     if (moves) {
-        if (several)
-            e_.lea(rdi, Mem{rsi, static_cast<std::int32_t>(times * step)}), e_.alu(Alu::Add, rsi, more->n * bytes);
-        else
-            step = more->n * bytes, e_.lea(rdi, Mem{rsi, static_cast<std::int32_t>(times * step)});
+        if (several) {
+            e_.lea(rdi, Mem{rsi, static_cast<std::int32_t>(times * step)});
+            e_.alu(Alu::Add, rsi, more->n * bytes);
+        } else {
+            step = more->n * bytes;
+            e_.lea(rdi, Mem{rsi, static_cast<std::int32_t>(times * step)});
+        }
     } else {
         if (more->kind == Operand::Number) {
             e_.mov(rax, more->n * bytes);
@@ -598,10 +627,8 @@ bool EventWriter::control(Label& skip) {
             return false;
         e_.load(rax, of_task(&model().link));
         return put(rax);
-    case 5:
-        return !bit(18) && what != 7;
-    default:
-        return false;
+    case 5: return !bit(18) && what != 7;
+    default: return false;
     }
 }
 
@@ -612,8 +639,7 @@ bool EventWriter::special(Label& skip) {
     switch (h(26, 24)) {
     case 0:
     case 1:
-    case 2:
-        return true;
+    case 2: return true;
     case 3:  // a task from a PDS program
         call_step();
         changed_ = true;
@@ -640,7 +666,8 @@ bool EventWriter::special(Label& skip) {
         const bool known = bit(16) && l(29, 28) == 2, writes = bit(19);
         const Maybe by = known ? Maybe{Operand{Operand::Number, 0}} : third(), value = second();
         const std::uint32_t number = known ? l(20, 14) << 7 | l(6, 0) : l(20, 14);
-        if (!only(0xFE2B'0E01) || !by || (writes && (l(27, 21) || !value)) || (writes && known && owner_.core_.world_.timed(4 * number)) || !unless(how, skip))
+        if (!only(0xFE2B'0E01) || !by || (writes && (l(27, 21) || !value)) ||
+            (writes && known && owner_.core_.world_.timed(4 * number)) || !unless(how, skip))
             return false;
         if (writes)
             get(r9, *value);
@@ -659,8 +686,7 @@ bool EventWriter::special(Label& skip) {
         changed_ = true;
         return true;
     }
-    default:
-        return false;
+    default: return false;
     }
 }
 
@@ -686,7 +712,8 @@ std::uint32_t EventTranslator::read_register(EventTranslator* t, std::uint32_t l
     t->core_.done_ = t->until_ - left;
     return t->core_.world_.read_register(offset);
 }
-std::uint32_t EventTranslator::write_register(EventTranslator* t, std::uint32_t left, std::uint32_t offset, std::uint32_t value) {
+std::uint32_t EventTranslator::write_register(EventTranslator* t, std::uint32_t left, std::uint32_t offset,
+                                              std::uint32_t value) {
     t->core_.done_ = t->until_ - left;
     if (t->core_.world_.timed(offset))
         return 0;
@@ -706,7 +733,10 @@ EventTranslator::EventTranslator(EventCore& core) : core_(core), memory_(kRoom) 
 
 void EventTranslator::write_common() {
     Emitter e(memory_.begin(), memory_.end());
-    const auto own = [&](const void* member) { return Mem{kOwner, static_cast<std::int32_t>(static_cast<const char*>(member) - reinterpret_cast<const char*>(this))}; };
+    const auto own = [&](const void* member) {
+        return Mem{kOwner,
+                   static_cast<std::int32_t>(static_cast<const char*>(member) - reinterpret_cast<const char*>(this))};
+    };
     way_in_ = e.here();
     e.address(kOwner, this);
     e.load64(kPrimary, own(&primary_));
@@ -717,7 +747,9 @@ void EventTranslator::write_common() {
     places_.write_jump(e);
     static const EventCore::Task task{};
     e.alu(Alu::And, rax, (1u << kAtBits) - 1);
-    e.store(Mem{rbx, static_cast<std::int32_t>(reinterpret_cast<const char*>(&task.at) - reinterpret_cast<const char*>(&task))}, rax);
+    e.store(Mem{rbx, static_cast<std::int32_t>(reinterpret_cast<const char*>(&task.at) -
+                                               reinterpret_cast<const char*>(&task))},
+            rax);
     e.keep(rax, static_cast<std::uint32_t>(Out::Next));
     e.jump_to(memory_.leave());
     e.align(64);

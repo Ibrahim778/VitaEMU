@@ -22,7 +22,8 @@ PacketResult pass(SlotAdapter& adapter, const PacketOnLines& packet, Picoseconds
     const std::uint8_t lines = packet.width == 4 ? 0xF : 1;
     // A clock with these data, or with the lines let go: what is on them then.
     const auto clock = [&](std::optional<unsigned> data) {
-        const Pins pins{static_cast<std::uint8_t>(kBs | (data ? lines : 0)), static_cast<std::uint8_t>((bs ? kBs : 0) | (data ? *data & lines : 0))};
+        const Pins pins{static_cast<std::uint8_t>(kBs | (data ? lines : 0)),
+                        static_cast<std::uint8_t>((bs ? kBs : 0) | (data ? *data & lines : 0))};
         return adapter.clock(pins, start + result.clocks++ * period) & lines;
     };
     const auto idle = [&](unsigned clocks) {

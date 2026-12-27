@@ -44,7 +44,8 @@ void Udc::changed() {
 }
 
 void Udc::lines() {
-    const bool level = (status_ & ~(mask_ >> 8) & 0xFF) || (events_ & kBusEvents) || (events_ & kOtherEvents & ~events_mask_);
+    const bool level =
+        (status_ & ~(mask_ >> 8) & 0xFF) || (events_ & kBusEvents) || (events_ & kOtherEvents & ~events_mask_);
     if (level != line_) {
         line_ = level;
         if (on_interrupt)
@@ -291,7 +292,11 @@ void Udc::command(std::uint32_t value) {
     switch (code) {
     case 0x1: setup_done_ = true; break;
     case 0x2: e.toggle = false; break;
-    case 0x3: e.state = kReady, e.toggle = false, e.disabled = false; break;
+    case 0x3:
+        e.state = kReady;
+        e.toggle = false;
+        e.disabled = false;
+        break;
     case 0x4: e.state = kStalled; break;
     case 0x5: e.state = kInvalid; break;
     case 0x7: e.disabled = true; break;
@@ -368,8 +373,10 @@ void Udc::begin_bus_reset() {
     speed_ = 0;
     stage_ = Stage::Idle;
     endpoint_[0].state = kReady;
-    for (unsigned n = 1; n < kEndpoints; n++)
-        endpoint_[n].state = kInvalid, endpoint_[n].toggle = false;
+    for (unsigned n = 1; n < kEndpoints; n++) {
+        endpoint_[n].state = kInvalid;
+        endpoint_[n].toggle = false;
+    }
     clear_fifo();
     event(kBusReset);
 }
@@ -503,7 +510,8 @@ UsbLink::Answer Udc::move(unsigned n, bool to_host, Bytes* in, ByteSpan out) {
                                      (control == kInMore && next != kLast && size % d.packet_size == 0 && size)
                                : (control == kOutBulk || control == kOutOther) && next == kLast;
     if (!known) {
-        stop("unknown DMA descriptor of endpoint " + number(n) + ": control " + number(control) + ", size " + number(size));
+        stop("unknown DMA descriptor of endpoint " + number(n) + ": control " + number(control) + ", size " +
+             number(size));
         return Answer::Nak;
     }
 
@@ -517,9 +525,10 @@ UsbLink::Answer Udc::move(unsigned n, bool to_host, Bytes* in, ByteSpan out) {
             return Answer::Nak;
         }
         if (length == left) {
-            if (control == kInMore)
-                d.at = next, d.offset = 0;
-            else
+            if (control == kInMore) {
+                d.at = next;
+                d.offset = 0;
+            } else
                 done = kDone;
         } else {
             d.offset += length;
@@ -543,9 +552,9 @@ UsbLink::Answer Udc::move(unsigned n, bool to_host, Bytes* in, ByteSpan out) {
         // that had data, and the driver reports that packet to the next request.
         if (done && !length && d.offset) {
             const std::uint32_t marked = control | kEndedByEmpty;
-            const std::array<std::uint8_t, 4> word = {static_cast<std::uint8_t>(marked), static_cast<std::uint8_t>(marked >> 8),
-                                                      static_cast<std::uint8_t>(marked >> 16),
-                                                      static_cast<std::uint8_t>(marked >> 24)};
+            const std::array<std::uint8_t, 4> word = {
+                static_cast<std::uint8_t>(marked), static_cast<std::uint8_t>(marked >> 8),
+                static_cast<std::uint8_t>(marked >> 16), static_cast<std::uint8_t>(marked >> 24)};
             bus_.write_block(d.at, word);
         }
     }

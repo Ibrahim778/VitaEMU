@@ -40,7 +40,9 @@ struct BitWriter {
             n++;
         return number(0, n).number(value + 1, n + 1);
     }
-    BitWriter& se(int value) { return ue(value > 0 ? static_cast<unsigned>(2 * value - 1) : static_cast<unsigned>(-2 * value)); }
+    BitWriter& se(int value) {
+        return ue(value > 0 ? static_cast<unsigned>(2 * value - 1) : static_cast<unsigned>(-2 * value));
+    }
     BitWriter& align() {
         while (used)
             bit(0);
@@ -60,7 +62,10 @@ struct Unit {
     std::shared_ptr<Ram> ram = std::make_shared<Ram>(0x8'0000);
     unsigned interrupts = 0;
     bool line = false;
-    VideoUnit unit{bus, [this](bool level) { interrupts += level && !line, line = level; }};
+    VideoUnit unit{bus, [this](bool level) {
+                       interrupts += level && !line;
+                       line = level;
+                   }};
 
     Unit() { bus.map_ram(kRam, ram, 0, 0x8'0000, "ram"); }
     void set(unsigned r, std::uint32_t v) { unit.write(r * 4, 4, v); }
@@ -85,7 +90,8 @@ struct Unit {
         }
     }
     // A slice whose data begin at bit `offset` of the second byte, in one piece or two.
-    void slice(AvcSlice::Type type, unsigned references, unsigned column, const std::vector<std::uint8_t>& bytes, unsigned offset, std::size_t first = 0) {
+    void slice(AvcSlice::Type type, unsigned references, unsigned column, const std::vector<std::uint8_t>& bytes,
+               unsigned offset, std::size_t first = 0) {
         CHECK(bus.write_block(kStream, bytes));
         set(0x00, 1);
         set(0x03, 7);
@@ -103,7 +109,8 @@ struct Unit {
         const auto size = static_cast<std::uint32_t>(bytes.size());
         if (first) {
             put(kDescriptors, {kDescriptors + 0x20, 0, kStream, static_cast<std::uint32_t>(first)});
-            put(kDescriptors + 0x20, {0, 2, kStream + static_cast<std::uint32_t>(first), size - static_cast<std::uint32_t>(first)});
+            put(kDescriptors + 0x20,
+                {0, 2, kStream + static_cast<std::uint32_t>(first), size - static_cast<std::uint32_t>(first)});
         } else {
             put(kDescriptors, {0, 2, kStream, size});
         }
@@ -138,12 +145,12 @@ struct Unit {
 void video_intra() {
     BitWriter w;
     w.number(0x65, 8).number(5, 3);
-    w.ue(0);                               // I_NxN
-    w.code("1 0101").number(0x3FFF, 14);   // the first as predicted, the second mode 5, the rest as predicted
-    w.ue(2).ue(29).se(-2);                 // chroma mode 2; pattern 1: the first quarter; the quantiser
-    w.code("000100 1 001 100 10");         // two coefficients: -1 last, then 3; three zeros, one between
+    w.ue(0);                              // I_NxN
+    w.code("1 0101").number(0x3FFF, 14);  // the first as predicted, the second mode 5, the rest as predicted
+    w.ue(2).ue(29).se(-2);                // chroma mode 2; pattern 1: the first quarter; the quantiser
+    w.code("000100 1 001 100 10");        // two coefficients: -1 last, then 3; three zeros, one between
     w.code("011 00 111").code("011 00 111").code("11");  // two ones, twice; none, between those two
-    w.ue(25).align();                      // samples
+    w.ue(25).align();                                    // samples
     for (unsigned i = 0; i < 384; i++)
         w.number(i & 0xFF, 8);
     Unit u;
@@ -151,7 +158,8 @@ void video_intra() {
     CHECK(u.run(2) == 3 && u.get(0x0B) == 0);
     CHECK(u.info(0, {0, 0, 1, 0, 0, 0, 0, 0, -2, 0, 0, 0, 7, 0, 0, 0}));
     CHECK(u.info(1, {0, 25, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}));
-    CHECK(u.table(1)[0] == 0xFF && u.table(1)[1] == 5 && u.table(1)[2] == 0xFF && u.table(1)[15] == 0xFF && u.table(1)[16] == 0);
+    CHECK(u.table(1)[0] == 0xFF && u.table(1)[1] == 5 && u.table(1)[2] == 0xFF && u.table(1)[15] == 0xFF &&
+          u.table(1)[16] == 0);
     CHECK(u.table(2)[0] == 2 && u.table(2)[1] == 0);
     for (unsigned i = 0; i < 64; i++)
         CHECK(u.half(5, i) == (i == 4 ? 3 : i == 5 ? -1 : i / 2 == 8 || i / 2 == 16 ? 1 : 0));
@@ -170,7 +178,8 @@ void video_between() {
     Unit u;
     u.slice(AvcSlice::kP, 1 << 8, 0, bytes, 0);
     CHECK(u.run(6) == 1 && u.get(0x0B) == 2);  // two more were asked for than there are
-    CHECK(u.info(0, {1, 0, 0}) && u.info(1, {0, 1, 0}) && u.info(0, {1, 0, 0}, 1) && u.info(1, {1, 0, 0}, 1) && u.info(0, {0}, 2));
+    CHECK(u.info(0, {1, 0, 0}) && u.info(1, {0, 1, 0}) && u.info(0, {1, 0, 0}, 1) && u.info(1, {1, 0, 0}, 1) &&
+          u.info(0, {0}, 2));
     CHECK(u.table(3)[0] == 0 && u.table(3)[1] == 1);
     CHECK(u.half(4, 0) == 3 && u.half(4, 1) == -1 && u.half(4, 2) == 0 && u.half(4, 3) == 2 && u.half(4, 4) == 0);
     // In runs of its own the same, one row at a time.
@@ -206,7 +215,8 @@ void video_bits() {
     BitWriter w;
     w.ue(0).ue(7).se(5).se(-5).ue(0xFFFE).bit(1);
     StreamBits codes(w.end(), true);
-    CHECK(codes.ue() == 0 && codes.ue() == 7 && codes.se() == 5 && codes.se() == -5 && codes.ue() == 0xFFFE && codes.more());
+    CHECK(codes.ue() == 0 && codes.ue() == 7 && codes.se() == 5 && codes.se() == -5 && codes.ue() == 0xFFFE &&
+          codes.more());
 }
 
 // A slice with less in it than the skip to its data goes over.
@@ -228,7 +238,7 @@ void video_stops() {
     };
     CHECK(unreadable(1) && unreadable(4) && u.get(0x0A) == 0);
     CHECK(u.refuses(0x04, 0xF0002) && u.refuses(0x04, 0xF0101));
-    CHECK(u.refuses(0x84, 1 << 8));                               // the 8x8 transform
+    CHECK(u.refuses(0x84, 1 << 8));  // the 8x8 transform
     CHECK(u.refuses(0x58, 0) && u.refuses(0x87, 0));
     CHECK(u.refuses(0x07, 1) && u.refuses(0x07, 0x700));  // no such command, and a slice that was not set
     u.set(0x08, 0x1000);

@@ -31,7 +31,7 @@ std::span<const AllegrexClock::Memory> psp_memory_clocks();
 
 class Kermit : public PspClock {
 public:
-    static constexpr unsigned kLines = 32;           // line n is ARM interrupt 64 + n
+    static constexpr unsigned kLines = 32;  // line n is ARM interrupt 64 + n
     static constexpr std::uint64_t kCompatHz = 333'000'000;
 
     // What a run of the core was: how far it got from where it was asked to start.
@@ -50,8 +50,8 @@ public:
     // The core waits for results and memory and has its caches, the graphics engine waits for its textures, and copies
     // take as long as on a PSP: docs/hardware/psp.md, "Time".
     void take_time();
-    // The graphics engine draws and the vector unit calculates as a PSP's does, bit for bit where that is known, and the
-    // video RAM's mirrors have their order: docs/hardware/psp.md, "Exactly".
+    // The graphics engine draws and the vector unit calculates as a PSP's does, bit for bit where that is known, and
+    // the video RAM's mirrors have their order: docs/hardware/psp.md, "Exactly".
     void be_exact();
     std::uint64_t bus_hz() const;
     Allegrex& cpu() { return *cpu_; }
@@ -63,15 +63,15 @@ public:
     void set_keys(KeyStore keys, Bytes console_seed);
 
     // ---- the ARM's side
-    std::shared_ptr<Device> arm_lines() { return arm_lines_; }      // 0xE5070000
-    std::shared_ptr<Device> lcd_dma() { return lcd_dma_; }          // 0xE5071000
-    std::shared_ptr<Device> arm_sram() { return arm_sram_; }        // 0xE8100000, 4 KiB
-    std::shared_ptr<Device> arm_regbus() { return arm_regbus_; }    // 0xE8000000
-    std::shared_ptr<Device> arm_grab() { return arm_grab_; }        // 0xE8300000, the secure page
+    std::shared_ptr<Device> arm_lines() { return arm_lines_; }            // 0xE5070000
+    std::shared_ptr<Device> lcd_dma() { return lcd_dma_; }                // 0xE5071000
+    std::shared_ptr<Device> arm_sram() { return arm_sram_; }              // 0xE8100000, 4 KiB
+    std::shared_ptr<Device> arm_regbus() { return arm_regbus_; }          // 0xE8000000
+    std::shared_ptr<Device> arm_grab() { return arm_grab_; }              // 0xE8300000, the secure page
     std::shared_ptr<Device> arm_grab_ports() { return arm_grab_ports_; }  // 0xE8301000, the other
-    std::function<void(unsigned line)> on_arm_interrupt;            // a pulse
-    std::function<void()> on_picture;                               // the LCD DMA's buffer is new
-    std::function<void()> on_work;                                  // the core has been given something to do
+    std::function<void(unsigned line)> on_arm_interrupt;                  // a pulse
+    std::function<void()> on_picture;                                     // the LCD DMA's buffer is new
+    std::function<void()> on_work;                                        // the core has been given something to do
 
     // ---- power. It is held in reset to begin with.
     void set_reset(bool held);  // while held, the devices are as after power-on
@@ -79,7 +79,7 @@ public:
     void set_compat_clock(std::uint64_t hz);
     void set_regbus_reset(bool held);  // of the access words
     bool running() const { return !reset_ && !hold_ && !ports_stopped_; }
-    std::function<void()> on_let_go;   // it was not running, and is
+    std::function<void()> on_let_go;  // it was not running, and is
 
     // Lets `time` pass: the core and the events, on one clock. For a caller with no clock
     // of its own: the bench and the tests.
@@ -107,7 +107,7 @@ private:
     class GeRegisters;
 
     void change(bool& what, bool to);  // one of the three that running() is made of
-    void catch_up(Picoseconds to);  // time the core slept through
+    void catch_up(Picoseconds to);     // time the core slept through
     void work();
     void update_clock();
     void update_lines();

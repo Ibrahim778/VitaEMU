@@ -10,13 +10,15 @@ constexpr std::uint32_t kLine = 32, kPage = 0x1000;
 }
 
 std::vector<std::uint32_t> ArmPreload::lines(std::uint32_t address, std::uint32_t shape, const Page& page) {
-    const std::uint32_t length = ((shape >> 18) + 1) * 4, stride = (shape >> 10 & 0xFF) * 4, blocks = (shape >> 2 & 0xFF) + 1;
+    const std::uint32_t length = ((shape >> 18) + 1) * 4, stride = (shape >> 10 & 0xFF) * 4,
+                        blocks = (shape >> 2 & 0xFF) + 1;
     std::vector<std::uint32_t> result;
     std::uint32_t known = kNone;  // the page asked for last
     std::optional<Addr> base;
     address &= ~3u;
     for (std::uint32_t n = 0; n < blocks; n++) {
-        // Without a stride a block begins where the last one ended; with one, that many words and one more behind its start.
+        // Without a stride a block begins where the last one ended; with one, that many words and one more behind its
+        // start.
         const std::uint32_t from = address + n * (stride ? stride + 4 : length);
         for (std::uint32_t at = 0; at < (from & (kLine - 1)) + length; at += kLine) {
             const std::uint32_t line = (from & ~(kLine - 1)) + at;

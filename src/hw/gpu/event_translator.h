@@ -40,7 +40,8 @@ private:
         std::vector<std::uint64_t> words;  // what it was made from
         std::uint64_t checked = 0;         // the epoch in which that was last seen in memory
     };
-    static constexpr unsigned kAtBits = 20;  // of an instruction's number; above them in a place's name is which base it counts from
+    static constexpr unsigned kAtBits =
+        20;  // of an instruction's number; above them in a place's name is which base it counts from
 
     const std::uint8_t* code_at(std::uint32_t address);  // nullptr: nothing there
     const std::uint8_t* translate(std::uint32_t name, std::uint32_t base);
@@ -51,7 +52,8 @@ private:
     static std::uint32_t word(EventTranslator* t, std::uint32_t left, std::uint32_t at);
     static void set_word(EventTranslator* t, std::uint32_t left, std::uint32_t at, std::uint32_t value);
     static std::uint32_t read_register(EventTranslator* t, std::uint32_t left, std::uint32_t offset);
-    static std::uint32_t write_register(EventTranslator* t, std::uint32_t left, std::uint32_t offset, std::uint32_t value);  // 0: not yet
+    static std::uint32_t write_register(EventTranslator* t, std::uint32_t left, std::uint32_t offset,
+                                        std::uint32_t value);  // 0: not yet
     static void step(EventTranslator* t, std::uint32_t left, EventCore::Task* task);
 
     EventCore& core_;
@@ -59,11 +61,12 @@ private:
     Places<0> places_;
     std::deque<Block> blocks_;
     std::vector<std::uint32_t> bases_;
-    std::unordered_map<std::uint32_t, std::uint8_t*> stale_;  // blocks whose code has changed, to be sent on to what takes their place
+    std::unordered_map<std::uint32_t, std::uint8_t*>
+        stale_;  // blocks whose code has changed, to be sent on to what takes their place
     // Goes up whenever memory may have changed: then each block looks at its words again before it runs.
     std::uint64_t epoch_ = 1;
-    std::uint64_t until_ = 0;                                  // what the core's count is when none are left
-    std::uint32_t *primary_ = nullptr, *shared_ = nullptr;     // of the task at hand, as its instructions name them
+    std::uint64_t until_ = 0;                               // what the core's count is when none are left
+    std::uint32_t *primary_ = nullptr, *shared_ = nullptr;  // of the task at hand, as its instructions name them
     const std::uint8_t *go_ = nullptr, *way_in_ = nullptr, *indirect_ = nullptr;
     std::uint8_t *link_ = nullptr, *at_ = nullptr, *start_ = nullptr;
     std::uint64_t made_ = 0, ran_ = 0;

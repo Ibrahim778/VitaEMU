@@ -1,9 +1,6 @@
 #include "machine/run_command.h"
 
 #ifdef _WIN32
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
 #include <windows.h>
 #undef ERROR
 #endif
@@ -57,7 +54,9 @@ double thread_seconds() {
 #ifdef _WIN32
     FILETIME created, ended, kernel, user;
     GetThreadTimes(GetCurrentThread(), &created, &ended, &kernel, &user);
-    const auto ticks = [](const FILETIME& t) { return static_cast<double>(std::uint64_t{t.dwHighDateTime} << 32 | t.dwLowDateTime); };
+    const auto ticks = [](const FILETIME& t) {
+        return static_cast<double>(std::uint64_t{t.dwHighDateTime} << 32 | t.dwLowDateTime);
+    };
     return (ticks(kernel) + ticks(user)) * 1e-7;
 #else
     timespec t{};
@@ -84,10 +83,16 @@ public:
         const std::uint64_t motion = vm.motion() ? vm.motion()->instructions() : 0;
         char text[400];
         std::snprintf(text, sizeof text,
-                      "measure: %4llu s took %7.2f s, %7.2f s of this thread; ARM %7.1f M in %6.2f M turns, %5.2f clocks each, cores %3.0f %3.0f %3.0f %3.0f %% busy, cmep %6.1f M in %5.2f M, venezia %6.1f M in %5.2f M, vip %5.1f M, motion %5.1f M; all asleep %7.2f ms",
-                      static_cast<unsigned long long>(time / 1'000'000'000'000), std::chrono::duration<double>(host - host_).count(), busy - busy_, arm / 1e6,
-                      arm_turns / 1e6, arm ? static_cast<double>(arm_clocks) / static_cast<double>(arm) : 0.0, load[0], load[1], load[2], load[3], (work.instructions[0] - last_.instructions[0]) / 1e6, (work.turns[0] - last_.turns[0]) / 1e6,
-                      (work.instructions[5] - last_.instructions[5]) / 1e6, (work.turns[5] - last_.turns[5]) / 1e6, (work.instructions[6] - last_.instructions[6]) / 1e6, (motion - motion_) / 1e6, (work.slept - last_.slept) / 1e9);
+                      "measure: %4llu s took %7.2f s, %7.2f s of this thread; ARM %7.1f M in %6.2f M turns, %5.2f "
+                      "clocks each, cores %3.0f %3.0f %3.0f %3.0f %% busy, cmep %6.1f M in %5.2f M, venezia %6.1f M in "
+                      "%5.2f M, vip %5.1f M, motion %5.1f M; all asleep %7.2f ms",
+                      static_cast<unsigned long long>(time / 1'000'000'000'000),
+                      std::chrono::duration<double>(host - host_).count(), busy - busy_, arm / 1e6, arm_turns / 1e6,
+                      arm ? static_cast<double>(arm_clocks) / static_cast<double>(arm) : 0.0, load[0], load[1], load[2],
+                      load[3], (work.instructions[0] - last_.instructions[0]) / 1e6,
+                      (work.turns[0] - last_.turns[0]) / 1e6, (work.instructions[5] - last_.instructions[5]) / 1e6,
+                      (work.turns[5] - last_.turns[5]) / 1e6, (work.instructions[6] - last_.instructions[6]) / 1e6,
+                      (motion - motion_) / 1e6, (work.slept - last_.slept) / 1e9);
         host_ = host;
         busy_ = busy;
         last_ = work;
@@ -133,10 +138,9 @@ std::vector<std::string> names_in(const std::string& list) {
 
 std::vector<Channel> parse_trace_channels(const std::string& list) {
     static const std::map<std::string, Channel> channels{
-        {"mmio", Channel::Mmio},   {"uart", Channel::Uart},     {"mailbox", Channel::Mailbox},
-        {"emmc", Channel::Emmc},   {"syscon", Channel::Syscon}, {"event", Channel::Event},
-        {"arm", Channel::Arm},     {"irq", Channel::Irq},
-        {"cp", Channel::Cp},       {"net", Channel::Net},
+        {"mmio", Channel::Mmio},     {"uart", Channel::Uart},   {"mailbox", Channel::Mailbox}, {"emmc", Channel::Emmc},
+        {"syscon", Channel::Syscon}, {"event", Channel::Event}, {"arm", Channel::Arm},         {"irq", Channel::Irq},
+        {"cp", Channel::Cp},         {"net", Channel::Net},
     };
     std::vector<Channel> out;
     for (const std::string& name : names_in(list)) {
@@ -152,9 +156,11 @@ std::vector<Channel> parse_trace_channels(const std::string& list) {
 RunRequest::Interpreted parse_interpreted(const std::string& list) {
     RunRequest::Interpreted out;
     for (const std::string& name : names_in(list)) {
-        const bool all = name == "all", mep = name == "mep", syscon = name == "syscon", mixers = name == "mixers", motion = name == "motion", psp = name == "psp", gpu = name == "gpu";
+        const bool all = name == "all", mep = name == "mep", syscon = name == "syscon", mixers = name == "mixers",
+                   motion = name == "motion", psp = name == "psp", gpu = name == "gpu";
         if (!(all || mep || syscon || mixers || motion || psp || gpu))
-            throw std::invalid_argument("unknown processor \"" + name + "\": use mep, syscon, mixers, motion, psp, gpu or all");
+            throw std::invalid_argument("unknown processor \"" + name +
+                                        "\": use mep, syscon, mixers, motion, psp, gpu or all");
         out.mep |= all || mep;
         out.syscon |= all || syscon;
         out.mixers |= all || mixers;
@@ -173,8 +179,9 @@ std::string date_text(std::uint32_t seconds) {
     const year_month_day date{day};
     const hh_mm_ss clock{time - day};
     char text[40];
-    std::snprintf(text, sizeof text, "%04d-%02u-%02u %02d:%02d:%02d UTC", static_cast<int>(date.year()), static_cast<unsigned>(date.month()),
-                  static_cast<unsigned>(date.day()), static_cast<int>(clock.hours().count()), static_cast<int>(clock.minutes().count()),
+    std::snprintf(text, sizeof text, "%04d-%02u-%02u %02d:%02d:%02d UTC", static_cast<int>(date.year()),
+                  static_cast<unsigned>(date.month()), static_cast<unsigned>(date.day()),
+                  static_cast<int>(clock.hours().count()), static_cast<int>(clock.minutes().count()),
                   static_cast<int>(clock.seconds().count()));
     return text;
 }
@@ -212,17 +219,20 @@ SysconInputs syscon_inputs_for(const Console& console, const MachineKeys& keys) 
 
 ErnieConfig ernie_config_for(const Console& console, const KeysPage& page) {
     if (console.syscon_update().empty())
-        throw FormatError("this console has no syscon firmware: install its update again with vitaemu-fw install, "
-                          "or run with --syscon model");
+        throw FormatError(
+            "this console has no syscon firmware: install its update again with vitaemu-fw install, "
+            "or run with --syscon model");
     ErnieConfig config;
-    config.flash = syscon_flash_image(decrypt_syscon_update(console.syscon_update(), page.syscon_update_key(kSysconBoard)));
+    config.flash =
+        syscon_flash_image(decrypt_syscon_update(console.syscon_update(), page.syscon_update_key(kSysconBoard)));
     const Bytes journal = make_nvs_journal(console.nvs(), factory_own_nvs());
     std::copy(journal.begin(), journal.end(), config.flash.begin() + kNvsJournalBase);
     config.scratchpad = console.scratchpad();
     return config;
 }
 
-int run_second_loader(BlockDevice& storage, const Console& console, const MachineKeys& keys, const RunRequest& request) {
+int run_second_loader(BlockDevice& storage, const Console& console, const MachineKeys& keys,
+                      const RunRequest& request) {
     MepCpu::translated_by_default = !request.interpreted.mep;
     K0rCpu::translated_by_default = !request.interpreted.syscon;
     MixerCore::translated_by_default = !request.interpreted.mixers;
@@ -238,7 +248,8 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
     if ((!request.input.empty() || request.controls) && !request.syscon)
         throw std::invalid_argument("the syscon's model has no buttons: use its firmware");
     if (request.internet && console.imported() && !request.imported_online)
-        throw std::invalid_argument("this console has the identity of a real one: it goes on the internet only with --network-imported");
+        throw std::invalid_argument(
+            "this console has the identity of a real one: it goes on the internet only with --network-imported");
     if (request.network && !request.syscon)
         throw std::invalid_argument("the syscon's model has no connector for the network's adapter: use its firmware");
     if (request.hdmi && !request.syscon)
@@ -257,7 +268,8 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
     if (console.plays_ps_tv()) {
         if (!kit)
             kit = std::make_shared<PcController>(say);
-        say(request.kit ? "controller: the kit does as a PS TV and does not hear its own buttons; the PC on --kit-port has to press them"
+        say(request.kit ? "controller: the kit does as a PS TV and does not hear its own buttons; the PC on --kit-port "
+                          "has to press them"
                         : "controller: the kit does as a PS TV; the buttons and sticks come from a controller on a PC");
     }
     Plugs plugs(request.usb != nullptr, request.network != nullptr, request.hdmi, request.memory_stick != nullptr);
@@ -280,8 +292,9 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
 
     std::unique_ptr<NetLink> network;
     if (request.network)
-        network = request.network(say, [&diag](const std::string& line) { diag.event(Channel::Net, line); },
-                                  [&diag](const std::string& why) { diag.stop("network", why); });
+        network = request.network(
+            say, [&diag](const std::string& line) { diag.event(Channel::Net, line); },
+            [&diag](const std::string& why) { diag.stop("network", why); });
     // An address of its own for each console, always the same: one that nobody was given
     // (bit 1 of the first byte), of a single station (bit 0 clear).
     const NetAdapter::Mac mac = [&] {
@@ -304,7 +317,7 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
             if (kit)
                 kit->detached();
         }
-    } let_go{kit.get()};  // before the machine goes, however the run ends
+    } let_go{kit.get()};     // before the machine goes, however the run ends
     Picoseconds before = 0;  // from the first start to the last one, or to now while it is off
     bool is_off = false;
     const auto time = [&] { return is_off ? before : before + on->scheduler.now(); };
@@ -339,7 +352,8 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
     // The firmware sleeps 16 s after the button. It passes over it for 3 s after it woke. Before its
     // shell is ready, after 19 s, it does take it, but its drivers do not come back from such a sleep
     // (docs/hardware/board-power.md).
-    constexpr Picoseconds kGoingToSleep = 60'000'000'000'000, kStarting = 24'000'000'000'000, kWakingUp = 5'000'000'000'000;
+    constexpr Picoseconds kGoingToSleep = 60'000'000'000'000, kStarting = 24'000'000'000'000,
+                          kWakingUp = 5'000'000'000'000;
     // Just after the SoC went off, for 0.4 s, the syscon does not hear its button.
     constexpr Picoseconds kDeafAfterwards = 1'000'000'000'000;
     constexpr Picoseconds kWaking = 5'000'000'000'000, kComingToRest = 5'000'000'000'000;
@@ -376,9 +390,14 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         if (next.hdmi_cable != user.hdmi_cable)
             say(next.hdmi_cable ? "hdmi: the cable is in" : "hdmi: the cable is out");
         if (next.jack != user.jack)
-            say(next.jack == Jack::empty ? "headphones: they are out" : next.jack == Jack::headset ? "headphones: a headset is in" : "headphones: they are in");
+            say(next.jack == Jack::empty     ? "headphones: they are out"
+                : next.jack == Jack::headset ? "headphones: a headset is in"
+                                             : "headphones: they are in");
         if (next.memory_stick != user.memory_stick)
-            say(std::string(request.sd_adapter ? "sd adapter" : request.sd_card ? "sd card" : "memory stick") + (next.memory_stick ? ": it is in" : ": it is out"));
+            say(std::string(request.sd_adapter ? "sd adapter"
+                            : request.sd_card  ? "sd card"
+                                               : "memory stick") +
+                (next.memory_stick ? ": it is in" : ": it is out"));
         if (next != user)
             on->set_controls(user = next);
         if (kit)
@@ -386,9 +405,15 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
     };
     Meter meter;
     Picture shown;  // kept from one frame to the next: it is 2 MB
-    const auto picture_wanted = [&] { return request.show && !leaving && (!request.picture_wanted || request.picture_wanted()); };
-    const auto monitor_wanted = [&] { return request.hdmi && request.show_later && request.monitor_wanted && request.monitor_wanted(); };
-    static constexpr auto black = [](Picture& out) { out = {1280, 720, std::vector<std::uint32_t>(1280 * 720, 0xFF00'0000)}; };
+    const auto picture_wanted = [&] {
+        return request.show && !leaving && (!request.picture_wanted || request.picture_wanted());
+    };
+    const auto monitor_wanted = [&] {
+        return request.hdmi && request.show_later && request.monitor_wanted && request.monitor_wanted();
+    };
+    static constexpr auto black = [](Picture& out) {
+        out = {1280, 720, std::vector<std::uint32_t>(1280 * 720, 0xFF00'0000)};
+    };
     bool time_is_up = false;
     // The communication processor goes on while the console is off. It says the time when the
     // console first gets its power; a restart finds what it said then (docs/STANDINS.md).
@@ -396,7 +421,8 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
     std::uint32_t cp_ahead = 0;  // seconds from the first start to this machine's
     const std::uint32_t told_time = cp_clock.seconds + cp_clock.difference;
 
-    const auto switch_on = [&](std::unique_ptr<ErnieBoard> syscon, std::unique_ptr<MotionBoard> motion, KeptMemory kept) {
+    const auto switch_on = [&](std::unique_ptr<ErnieBoard> syscon, std::unique_ptr<MotionBoard> motion,
+                               KeptMemory kept) {
         const LoadedLoader loader = run_stage0(storage, console, keys.loader);
         if (on) {
             cp_clock = on->cp_clock();
@@ -507,13 +533,15 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
                                              (what.rfind(own, 0) == 0 ? what.substr(own.size()) : what));
             };
         if (sound_file || request.play)
-            on->on_sound = on->on_hdmi_sound = [&](Picoseconds from, ByteSpan samples) { track.add(before + from, samples); };
+            on->on_sound =
+                on->on_hdmi_sound = [&](Picoseconds from, ByteSpan samples) { track.add(before + from, samples); };
         if (request.microphone)
             on->microphone = [&](Picoseconds at) { return request.microphone->at(before + at); };
         // The files get the picture that was on its way last. Kept only near the end, if that is
         // known: before, nobody asks for it.
         if (request.picture_file || request.hdmi_file)
-            on->keep_pictures_from = std::max(request.time_limit.value_or(0), before + kLastPictures) - before - kLastPictures;
+            on->keep_pictures_from =
+                std::max(request.time_limit.value_or(0), before + kLastPictures) - before - kLastPictures;
         const auto give_up = [&] {
             say("it did not go to sleep");
             on->end_run();
@@ -575,8 +603,11 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
     bool reached_last_known = false;
     // Its syscon goes on where it was, a little later on its clock, and somebody presses its button.
     const auto wake = [&](SleepingConsole it) {
-        const auto same = [](const std::shared_ptr<Ram>& ram, std::size_t size) { return (ram ? ram->bytes().size() : 0) == size; };
-        if (!same(it.memory.dram, options.dram_bytes) || !same(it.memory.dram2, options.dram2_bytes) || !same(it.memory.video_ram, armmap::video_ram_size))
+        const auto same = [](const std::shared_ptr<Ram>& ram, std::size_t size) {
+            return (ram ? ram->bytes().size() : 0) == size;
+        };
+        if (!same(it.memory.dram, options.dram_bytes) || !same(it.memory.dram2, options.dram2_bytes) ||
+            !same(it.memory.video_ram, armmap::video_ram_size))
             throw FormatError("it has another memory");
         const std::uint32_t slept = cp_clock.seconds - std::min(cp_clock.seconds, it.cp_clock.seconds);
         ErnieConfig config = *request.syscon;
@@ -692,7 +723,8 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
     if (request.measure) {
         say(meter.second(vm, time()));
         if (const auto made = UsseTranslator::made(); made.programs)
-            say("measure: " + std::to_string(made.programs) + " shader programs translated, " + std::to_string(made.bytes / 1024) + " KB");
+            say("measure: " + std::to_string(made.programs) + " shader programs translated, " +
+                std::to_string(made.bytes / 1024) + " KB");
         say("measure: memory " + memory_hash(vm));
     }
 
@@ -725,19 +757,20 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
 
     std::string how;  // the ending, for the last line
     switch (end) {
-    case VitaMachine::End::Reached:
-        how = "the run ended there";
-        break;
+    case VitaMachine::End::Reached: how = "the run ended there"; break;
     case VitaMachine::End::Budget:
-        say("still running after " + count + " (" + where + (on_arm ? ", " + vm.where() : "") + "); raise --max-instructions to go on");
+        say("still running after " + count + " (" + where + (on_arm ? ", " + vm.where() : "") +
+            "); raise --max-instructions to go on");
         how = "still running at the instruction limit";
         break;
     case VitaMachine::End::Ended:
-        say(std::string(time_is_up ? "still running at the time limit" : "ended by the user") + " after " + count + " (" + where + (on_arm ? ", " + vm.where() : "") + ")");
+        say(std::string(time_is_up ? "still running at the time limit" : "ended by the user") + " after " + count +
+            " (" + where + (on_arm ? ", " + vm.where() : "") + ")");
         how = time_is_up ? "still running at the time limit" : "the user ended the run";
         break;
     case VitaMachine::End::PoweredOff:
-        say(diag.stopped() ? "stopped while the SoC was off: " + diag.report().kind + ": " + diag.report().detail : "the console is off, after " + count);
+        say(diag.stopped() ? "stopped while the SoC was off: " + diag.report().kind + ": " + diag.report().detail
+                           : "the console is off, after " + count);
         how = diag.stopped() ? "the run stopped" : "the console switched itself off";
         break;
     case VitaMachine::End::Asleep:
@@ -776,7 +809,8 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
             write_file(*request.hdmi_file, png_file(picture.width, picture.height, picture.pixels));
             say("the monitor's picture is in " + request.hdmi_file->string());
         } else {
-            say(std::string("the monitor is dark, no picture was written: ") + (vm.hdmi_dark() ? vm.hdmi_dark() : "nothing is sent to the transmitter"));
+            say(std::string("the monitor is dark, no picture was written: ") +
+                (vm.hdmi_dark() ? vm.hdmi_dark() : "nothing is sent to the transmitter"));
         }
     }
     if (const MotionBoard* motion = on->motion(); motion && motion->flash_written() && request.keep_motion)

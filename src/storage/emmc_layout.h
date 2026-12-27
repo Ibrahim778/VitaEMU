@@ -11,8 +11,21 @@
 namespace vitaemu {
 
 enum class PartCode : std::uint8_t {
-    Empty = 0, IdStorage = 1, Slb2 = 2, Os0 = 3, Vs0 = 4, Vd0 = 5, Tm0 = 6, Ur0 = 7, Ux0 = 8,
-    Gro0 = 9, Grw0 = 0xA, Ud0 = 0xB, Sa0 = 0xC, MediaId = 0xD, Pd0 = 0xE,
+    Empty = 0,
+    IdStorage = 1,
+    Slb2 = 2,
+    Os0 = 3,
+    Vs0 = 4,
+    Vd0 = 5,
+    Tm0 = 6,
+    Ur0 = 7,
+    Ux0 = 8,
+    Gro0 = 9,
+    Grw0 = 0xA,
+    Ud0 = 0xB,
+    Sa0 = 0xC,
+    MediaId = 0xD,
+    Pd0 = 0xE,
 };
 enum class PartType : std::uint8_t { None = 0, Fat16 = 6, ExFat = 7, Unknown = 0xB, Raw = 0xDA };
 

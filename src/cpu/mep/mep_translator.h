@@ -25,7 +25,7 @@ public:
         Go,         // between two instructions; there may be nothing left to do
         Interpret,  // the same, and as many of the next as follow each other are for the interpreter
         InterpretOne,
-        Finish,     // the instruction at pc_ is done, but for what run() does after one
+        Finish,  // the instruction at pc_ is done, but for what run() does after one
     };
     // From where the core is, at most `left` instructions. `left` becomes what is left of them.
     Then run(MepCpu& cpu, std::uint32_t& left);
@@ -47,7 +47,7 @@ private:
     struct Site {
         MepCpu::Step step;
         MepCpu::VectorPart part;
-        std::uint32_t pc = 0, rest = 0;  // how many of the block were not done before it
+        std::uint32_t pc = 0, rest = 0;      // how many of the block were not done before it
         const std::uint8_t* code = nullptr;  // the block's, in the host's memory
         std::size_t bytes = 0;
         std::uint32_t loop_end = 1;  // where a repeat block ends when it runs; 1: nowhere here

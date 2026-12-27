@@ -19,7 +19,8 @@ public:
 
     // The six words that the program at the end of a tile gives to what writes the picture.
     // width and height are of the screen. Throws GpuUnknown.
-    void set_up(GpuView& memory, const std::array<std::uint32_t, 6>& words, ColourPacking::Gamma gamma, bool dither, unsigned width, unsigned height);
+    void set_up(GpuView& memory, const std::array<std::uint32_t, 6>& words, ColourPacking::Gamma gamma, bool dither,
+                unsigned width, unsigned height);
 
     bool written() const { return written_; }
     unsigned registers() const { return packing_ ? packing_->registers() : bytes_ > 4 ? 2 : 1; }
@@ -29,12 +30,15 @@ public:
     struct Square {
         unsigned left = 0, top = 0, size = kTile;
     };
-    void store(const std::uint32_t* pixels, unsigned tile_x, unsigned tile_y) const { store(pixels, tile_x, tile_y, {}); }
+    void store(const std::uint32_t* pixels, unsigned tile_x, unsigned tile_y) const {
+        store(pixels, tile_x, tile_y, {});
+    }
     void store(const std::uint32_t* pixels, unsigned tile_x, unsigned tile_y, const Square& square) const;
 
     // Whether pixels of 32 bits that lie so, line by line, are all that is written and nothing else.
     bool lies_at(std::uint32_t at, unsigned stride, unsigned width, unsigned height) const {
-        return written_ && layout_ == kLinear && bytes_ == 4 && at_ == at && stride_ == stride && !left_ && !top_ && right_ == width && bottom_ == height;
+        return written_ && layout_ == kLinear && bytes_ == 4 && at_ == at && stride_ == stride && !left_ && !top_ &&
+               right_ == width && bottom_ == height;
     }
     // Eight pixels of such a surface as memory has them; those past its right or lower edge are the ones at the edge.
     void load_eight(unsigned x, unsigned y, std::uint32_t* to) const;
@@ -54,11 +58,11 @@ private:
     Channels channels_ = Channels::Bytes;
     Layout layout_ = kLinear;
     std::uint32_t at_ = 0;
-    unsigned bytes_ = 4, channel_ = 1, count_ = 4;  // a pixel's, a channel's, and how many of those
+    unsigned bytes_ = 4, channel_ = 1, count_ = 4;   // a pixel's, a channel's, and how many of those
     std::array<std::uint8_t, 4> order_{0, 1, 2, 3};  // the register's channel for each in memory
     std::optional<ColourPacking> packing_;
-    unsigned stride_ = 0;                            // pixels from a line, or a line of tiles, to the next
-    unsigned width_ = 0, height_ = 0;                // of the whole surface
+    unsigned stride_ = 0;                                   // pixels from a line, or a line of tiles, to the next
+    unsigned width_ = 0, height_ = 0;                       // of the whole surface
     unsigned left_ = 0, top_ = 0, right_ = 0, bottom_ = 0;  // what is written: from, and up to before
     std::vector<std::uint8_t*> pages_;
 
@@ -79,8 +83,8 @@ public:
     // after. width and height are of the picture in samples. begun and goes_on: the picture is drawn in
     // parts, there are some before this one, or some that follow; then it may be read or written if
     // control does not say so too. Throws GpuUnknown.
-    void set_up(GpuView& memory, std::uint32_t control, const std::array<std::uint32_t, 4>& at, unsigned width, unsigned height, bool begun = false,
-                bool goes_on = false);
+    void set_up(GpuView& memory, std::uint32_t control, const std::array<std::uint32_t, 4>& at, unsigned width,
+                unsigned height, bool begun = false, bool goes_on = false);
 
     bool loads() const { return load_.planes != 0; }
     bool loads_all() const { return loads() && all_; }  // not only what the parts before have left
@@ -114,7 +118,8 @@ private:
         Plane depth, stencil;
     };
 
-    void side(GpuView& memory, Side& side, unsigned planes, unsigned format, bool tiled, std::uint32_t depth, std::uint32_t stencil, unsigned height);
+    void side(GpuView& memory, Side& side, unsigned planes, unsigned format, bool tiled, std::uint32_t depth,
+              std::uint32_t stencil, unsigned height);
     std::uint8_t* sample_at(const Plane& plane, bool tiled, unsigned x, unsigned y) const;
 
     Side load_, store_;

@@ -76,7 +76,7 @@ struct RouterTcp::State {
     RouterPart part;
     Open open;
     std::map<Key, Connection> connections;
-    Key turn{};            // whose turn was the last, when one tick's segments did not do for all
+    Key turn{};           // whose turn was the last, when one tick's segments did not do for all
     unsigned budget = 0;  // segments this tick may still send
 
     void segment(const Key& key, Tcp tcp) {
@@ -112,7 +112,8 @@ struct RouterTcp::State {
     void refuse(const Key& key, const Tcp& in) {
         if (in.flags & kTcpAck)
             return reset(key, in.ack, 0, kTcpRst);
-        const std::uint32_t length = static_cast<std::uint32_t>(in.payload.size()) + !!(in.flags & kTcpSyn) + !!(in.flags & kTcpFin);
+        const std::uint32_t length =
+            static_cast<std::uint32_t>(in.payload.size()) + !!(in.flags & kTcpSyn) + !!(in.flags & kTcpFin);
         reset(key, 0, in.seq + length, kTcpRst | kTcpAck);
     }
 
@@ -276,8 +277,8 @@ struct RouterTcp::State {
         const bool idle = now - std::min(now, c.active) >= kIdle;
         // Refused or reset outside, or nothing for too long: a reset inside. What was still on the way in
         // either direction is lost.
-        if (state == State::Refused || (state == State::Lost && c.stage != Stage::Connecting) || idle
-            || (c.deadline && now >= c.deadline && c.tries >= kTries)) {
+        if (state == State::Refused || (state == State::Lost && c.stage != Stage::Connecting) || idle ||
+            (c.deadline && now >= c.deadline && c.tries >= kTries)) {
             if (!budget)
                 return true;
             budget--;
@@ -377,7 +378,8 @@ struct RouterTcp::State {
             if (!size && !fin)
                 return;
             budget--;
-            const std::uint8_t flags = static_cast<std::uint8_t>(kTcpAck | (size && last ? kTcpPsh : 0) | (fin ? kTcpFin : 0));
+            const std::uint8_t flags =
+                static_cast<std::uint8_t>(kTcpAck | (size && last ? kTcpPsh : 0) | (fin ? kTcpFin : 0));
             say(key, c, flags, c.next, ByteSpan(c.in).subspan(at, size));
             c.fin_sent |= fin;
             c.next += static_cast<std::uint32_t>(size) + fin;

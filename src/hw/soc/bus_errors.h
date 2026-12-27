@@ -11,7 +11,8 @@
 
 namespace vitaemu {
 
-// They lie in the pages of a dozen devices. So this is no device of its own: whoever has the bus asks here for what the bus did not answer.
+// They lie in the pages of a dozen devices. So this is no device of its own: whoever has the bus asks here for what the
+// bus did not answer.
 class BusErrors {
 public:
     static constexpr unsigned kInterrupt = 32;  // 33 for the secure side's

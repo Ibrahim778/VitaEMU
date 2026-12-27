@@ -7,10 +7,11 @@ namespace vitaemu {
 
 namespace {
 
-constexpr Addr kControl = 0x000, kMode = 0x004, kAcross = 0x008, kDown = 0x00C, kActive = 0x01C, kActiveSecond = 0x020, kFetch = 0x040, kPending = 0x048,
-               kPosition = 0x04C, kStatus = 0x050, kEnable = 0x054, kFieldStart = 0x05C, kActiveStart = 0x060, kSecond = 0x008, kFieldControl = 0x06C, kFieldControlSecond = 0x070,
-               kLink = 0x410, kLinkInterrupt = 0x414, kProgram = 0x500, kReset = 0x504, kProgramStart = 0x508, kLinkClear = 0x50C,
-               kCommand = 0x510, kDrop = 0x514, kCommandMode = 0x51C;
+constexpr Addr kControl = 0x000, kMode = 0x004, kAcross = 0x008, kDown = 0x00C, kActive = 0x01C, kActiveSecond = 0x020,
+               kFetch = 0x040, kPending = 0x048, kPosition = 0x04C, kStatus = 0x050, kEnable = 0x054,
+               kFieldStart = 0x05C, kActiveStart = 0x060, kSecond = 0x008, kFieldControl = 0x06C,
+               kFieldControlSecond = 0x070, kLink = 0x410, kLinkInterrupt = 0x414, kProgram = 0x500, kReset = 0x504,
+               kProgramStart = 0x508, kLinkClear = 0x50C, kCommand = 0x510, kDrop = 0x514, kCommandMode = 0x51C;
 constexpr std::uint32_t kReady = 0x100000, kNothingReceived = 0x20;
 constexpr std::uint32_t kBlanked = 1u << 24, kBlank = 0x18000001;  // the end of the program that stops the link
 constexpr std::uint32_t kLine = 0x1FFF;
@@ -21,7 +22,9 @@ struct Mark {
     Addr word, second;
     std::uint32_t status;
 };
-constexpr Mark kMarks[] = {{kFieldStart, kFieldStart + kSecond, 2}, {kActiveStart, kActiveStart + kSecond, 4}, {kFieldControl, kFieldControlSecond, 8}};
+constexpr Mark kMarks[] = {{kFieldStart, kFieldStart + kSecond, 2},
+                           {kActiveStart, kActiveStart + kSecond, 4},
+                           {kFieldControl, kFieldControlSecond, 8}};
 
 std::string hex(std::uint32_t v) {
     char text[16];
@@ -30,15 +33,20 @@ std::string hex(std::uint32_t v) {
 }
 
 bool setting(Addr o) {
-    return (o >= kMode && o <= kFetch) || o == kEnable || (o >= kFieldStart && o <= 0x078) || o == 0x40C || o == 0x418 || o == 0x438 ||
-           o == 0x43C || o == 0x444 || o == 0x448 || o == 0x450 || o == 0x454 || o == kCommandMode || o == 0x518 || o == 0x804 ||
-           (o >= 0x810 && o <= 0x83C) || (o >= 0x900 && o <= 0x90C) || (o >= 0x940 && o <= 0x94C);
+    return (o >= kMode && o <= kFetch) || o == kEnable || (o >= kFieldStart && o <= 0x078) || o == 0x40C ||
+           o == 0x418 || o == 0x438 || o == 0x43C || o == 0x444 || o == 0x448 || o == 0x450 || o == 0x454 ||
+           o == kCommandMode || o == 0x518 || o == 0x804 || (o >= 0x810 && o <= 0x83C) || (o >= 0x900 && o <= 0x90C) ||
+           (o >= 0x940 && o <= 0x94C);
 }
 
 }  // namespace
 
 Dsi::Dsi(unsigned head, Picoseconds clock, Diagnostics& diag, Scheduler& scheduler, std::function<Picoseconds()> now)
-    : name_("dsi " + std::to_string(head)), clock_{clock, 1}, diag_(diag), scheduler_(scheduler), now_(std::move(now)) {}
+    : name_("dsi " + std::to_string(head)),
+      clock_{clock, 1},
+      diag_(diag),
+      scheduler_(scheduler),
+      now_(std::move(now)) {}
 
 Dsi::~Dsi() { stop_running(); }
 
@@ -162,9 +170,13 @@ std::uint32_t Dsi::read(Addr offset, unsigned size) {
         if (!running_)
             return 0;
         const std::uint64_t whole = std::uint64_t{lines_} * at(kAcross), p = count() % whole;
-        const std::uint32_t row = static_cast<std::uint32_t>(p / at(kAcross)) + 1, column = static_cast<std::uint32_t>(p % at(kAcross)) + 1;
-        const auto within = [&](std::uint32_t active) { return row > (active >> 16 & kLine) && row < (active & kLine); };
-        const bool shows = (within(at(kActive)) || (fields() && within(at(kActiveSecond)))) && column > (at(0x14) >> 16) && column < (at(0x14) & 0xFFFF);
+        const std::uint32_t row = static_cast<std::uint32_t>(p / at(kAcross)) + 1,
+                            column = static_cast<std::uint32_t>(p % at(kAcross)) + 1;
+        const auto within = [&](std::uint32_t active) {
+            return row > (active >> 16 & kLine) && row < (active & kLine);
+        };
+        const bool shows = (within(at(kActive)) || (fields() && within(at(kActiveSecond)))) &&
+                           column > (at(0x14) >> 16) && column < (at(0x14) & 0xFFFF);
         return (shows ? 1u << 31 : 0) | row << 16 | column;
     }
     case kStatus: return status_;
@@ -191,7 +203,8 @@ void Dsi::write(Addr offset, unsigned size, std::uint32_t value) {
             stop_running();
         return;
     case kStatus: status_ &= ~value; return line();
-    case kProgram: case kCommand: {
+    case kProgram:
+    case kCommand: {
         auto& queue = offset == kProgram ? program_ : commands_;
         if (queue.size() == kLongestProgram)
             return unknown("a program that does not end");

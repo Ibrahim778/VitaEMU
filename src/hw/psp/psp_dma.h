@@ -74,7 +74,7 @@ private:
     PspDmaEngine& engine_;
     PspInterrupts& irq_;
     Diagnostics& diag_;
-    std::uint64_t busy_ = 0;  // the event that ends channel 4's transfer; 0: none
+    std::uint64_t busy_ = 0;     // the event that ends channel 4's transfer; 0: none
     std::uint32_t lcd_[5] = {};  // address, format, width, stride, control
     PspDmaBlock copy_;
     std::uint32_t config_ = 0;

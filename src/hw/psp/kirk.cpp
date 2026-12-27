@@ -46,7 +46,8 @@ Bytes kirk_own_key(ByteSpan console_seed, KirkOwnKey use) {
     case KirkOwnKey::Certificate: label = "KIRK key of this console for certificates"; break;
     }
     const std::string text(label);  // with its closing zero
-    Bytes key = hmac_sha256(console_seed, ByteSpan(reinterpret_cast<const std::uint8_t*>(text.c_str()), text.size() + 1));
+    Bytes key =
+        hmac_sha256(console_seed, ByteSpan(reinterpret_cast<const std::uint8_t*>(text.c_str()), text.size() + 1));
     key.resize(16);
     return key;
 }
@@ -197,10 +198,10 @@ std::uint32_t Kirk::run() {
 // a key of the engine's for modes 1 and 2, and with this console's for 3. The block is checked
 // by CMAC or, with the flag at 0x64, by signature.
 struct Kirk::Block {
-    Bytes data;                         // from the header's start; the header alone if no more is asked for
-    std::size_t body = 0;               // where the encrypted part starts
-    std::uint32_t size = 0;             // of what is in it, without what fills it up
-    Bytes plain;                        // all of it
+    Bytes data;              // from the header's start; the header alone if no more is asked for
+    std::size_t body = 0;    // where the encrypted part starts
+    std::uint32_t size = 0;  // of what is in it, without what fills it up
+    Bytes plain;             // all of it
 };
 
 std::uint32_t Kirk::open(std::uint32_t mode, bool header_only, Block& block) {
@@ -259,8 +260,9 @@ std::uint32_t Kirk::decrypt_block() {
 // random keys that only this console can unwrap.
 std::uint32_t Kirk::bind_block() {
     if (const Bytes header = load(source_, 0x90); rd32(header, 0x60) == 2 && (header[0x64] & 1))
-        refuse("KIRK signature", "command 2 with a signed block: its answer is signed with a private key of Sony's, "
-                                 "which this emulator does not do");
+        refuse("KIRK signature",
+               "command 2 with a signed block: its answer is signed with a private key of Sony's, "
+               "which this emulator does not do");
     Block block;
     if (const std::uint32_t error = open(2, false, block))
         return error;

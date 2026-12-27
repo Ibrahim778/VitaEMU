@@ -14,7 +14,9 @@ std::uint32_t little(const std::uint8_t* b, unsigned bytes) {
     return v;
 }
 
-unsigned wider(unsigned value, unsigned bits) { return value << (8 - bits) | value >> (2 * bits - 8); }  // 4 to 7 bits to 8
+unsigned wider(unsigned value, unsigned bits) {
+    return value << (8 - bits) | value >> (2 * bits - 8);
+}  // 4 to 7 bits to 8
 }  // namespace
 
 namespace {
@@ -25,13 +27,14 @@ int rounded(int v, int by) { return (2 * v + (v < 0 ? -by : by)) / (2 * by); }
 // three bits for every pixel.
 void ramp(const std::uint8_t* from, bool is_signed, int (&out)[16]) {
     const auto end = [&](unsigned n) {
-        return is_signed ? std::max(static_cast<int>(static_cast<std::int8_t>(from[n])), -127) : static_cast<int>(from[n]);
+        return is_signed ? std::max(static_cast<int>(static_cast<std::int8_t>(from[n])), -127)
+                         : static_cast<int>(from[n]);
     };
     const int a = end(0), b = end(1);
     int steps[8] = {a, b};
     for (int n = 1; n < 7; n++)
-        steps[n + 1] = a > b ? rounded((7 - n) * a + n * b, 7)
-                       : n < 5 ? rounded((5 - n) * a + n * b, 5)
+        steps[n + 1] = a > b    ? rounded((7 - n) * a + n * b, 7)
+                       : n < 5  ? rounded((5 - n) * a + n * b, 5)
                        : n == 5 ? (is_signed ? -127 : 0)
                                 : (is_signed ? 127 : 255);
     const std::uint64_t picks = little(from + 2, 4) | static_cast<std::uint64_t>(little(from + 6, 2)) << 32;
@@ -44,8 +47,12 @@ void ramp(const std::uint8_t* from, bool is_signed, int (&out)[16]) {
 void colours(unsigned kind, const std::uint8_t* from, std::uint32_t (&out)[16]) {
     const std::uint8_t* ends = kind == 1 ? from : from + 8;
     const std::uint32_t c0 = little(ends, 2), c1 = little(ends + 2, 2), picks = little(ends + 4, 4);
-    int c[4][3] = {{static_cast<int>(wider(c0 >> 11, 5)), static_cast<int>(wider(c0 >> 5 & 63, 6)), static_cast<int>(wider(c0 & 31, 5))},
-                   {static_cast<int>(wider(c1 >> 11, 5)), static_cast<int>(wider(c1 >> 5 & 63, 6)), static_cast<int>(wider(c1 & 31, 5))}, {}, {}};
+    int c[4][3] = {{static_cast<int>(wider(c0 >> 11, 5)), static_cast<int>(wider(c0 >> 5 & 63, 6)),
+                    static_cast<int>(wider(c0 & 31, 5))},
+                   {static_cast<int>(wider(c1 >> 11, 5)), static_cast<int>(wider(c1 >> 5 & 63, 6)),
+                    static_cast<int>(wider(c1 & 31, 5))},
+                   {},
+                   {}};
     const bool three = c0 <= c1;
     for (unsigned n = 0; n < 3; n++) {
         c[2][n] = three ? rounded(c[0][n] + c[1][n], 2) : rounded(2 * c[0][n] + c[1][n], 3);
@@ -61,8 +68,8 @@ void colours(unsigned kind, const std::uint8_t* from, std::uint32_t (&out)[16]) 
             alpha = (from[n / 2] >> (n % 2 * 4) & 15) * 17;
         else if (kind == 3)
             alpha = static_cast<unsigned>(alphas[n]);
-        out[n] = static_cast<std::uint32_t>(c[pick][0]) | static_cast<std::uint32_t>(c[pick][1]) << 8 | static_cast<std::uint32_t>(c[pick][2]) << 16 |
-                 alpha << 24;
+        out[n] = static_cast<std::uint32_t>(c[pick][0]) | static_cast<std::uint32_t>(c[pick][1]) << 8 |
+                 static_cast<std::uint32_t>(c[pick][2]) << 16 | alpha << 24;
     }
 }
 
@@ -77,7 +84,8 @@ std::array<int, 4> bound(std::uint32_t half, bool first, bool opaque, bool secon
     if (opaque)
         return {field(10, 31), field(5, 31), first ? four(field(1, 15)) : field(0, 31), 15};
     // The second kind's second colour has a 1 below its alpha, so that it reaches all the way.
-    return {four(field(8, 15)), four(field(4, 15)), first ? b3 << 2 | b3 >> 1 : four(field(0, 15)), field(12, 7) << 1 | (second_kind && !first ? 1 : 0)};
+    return {four(field(8, 15)), four(field(4, 15)), first ? b3 << 2 | b3 >> 1 : four(field(0, 15)),
+            field(12, 7) << 1 | (second_kind && !first ? 1 : 0)};
 }
 
 struct Block {
@@ -87,16 +95,17 @@ struct Block {
 };
 }  // namespace
 
-void pvrt(bool second_kind, bool two_bits, const std::vector<std::array<std::uint32_t, 2>>& stored, unsigned across, unsigned down,
-          std::vector<std::uint32_t>& out) {
-    const int bw = two_bits ? 8 : 4, bh = 4, width = static_cast<int>(across) * bw, height = static_cast<int>(down) * bh;
+void pvrt(bool second_kind, bool two_bits, const std::vector<std::array<std::uint32_t, 2>>& stored, unsigned across,
+          unsigned down, std::vector<std::uint32_t>& out) {
+    const int bw = two_bits ? 8 : 4, bh = 4, width = static_cast<int>(across) * bw,
+              height = static_cast<int>(down) * bh;
     const int less = two_bits ? 1 : 0;
     std::vector<Block> blocks(stored.size());
     for (std::size_t n = 0; n < stored.size(); n++) {
         const std::uint32_t high = stored[n][1];
         const bool opaque1 = high >> 31, opaque0 = second_kind ? opaque1 : (high >> 15 & 1) != 0;
-        blocks[n] = {stored[n][0], bound(high & 0xFFFF, true, opaque0, second_kind), bound(high >> 16, false, opaque1, second_kind), (high & 1) != 0,
-                     second_kind && (high >> 15 & 1)};
+        blocks[n] = {stored[n][0], bound(high & 0xFFFF, true, opaque0, second_kind),
+                     bound(high >> 16, false, opaque1, second_kind), (high & 1) != 0, second_kind && (high >> 15 & 1)};
     }
     const auto block_at = [&](int bx, int by) -> const Block& {  // the edges wrap around
         return blocks[static_cast<std::size_t>((by + static_cast<int>(down)) % static_cast<int>(down)) * across +
@@ -128,18 +137,21 @@ void pvrt(bool second_kind, bool two_bits, const std::vector<std::array<std::uin
             picks = (picks & ~1u) | (picks >> 1 & 1u);
             for (int y = 0, at = 0; y < bh; y++)
                 for (int x = y & 1; x < bw; x += 2, at += 2)
-                    k[static_cast<std::size_t>(top + y) * width + left + x] = static_cast<std::int8_t>(kEighths[picks >> at & 3]);
+                    k[static_cast<std::size_t>(top + y) * width + left + x] =
+                        static_cast<std::int8_t>(kEighths[picks >> at & 3]);
         }
     const auto stored_at = [&](int x, int y) {
-        return static_cast<int>(k[static_cast<std::size_t>((y + height) % height) * width + static_cast<std::size_t>((x + width) % width)]);
+        return static_cast<int>(
+            k[static_cast<std::size_t>((y + height) % height) * width + static_cast<std::size_t>((x + width) % width)]);
     };
     out.resize(static_cast<std::size_t>(width) * static_cast<std::size_t>(height));
     for (int y = 0; y < height; y++)
         for (int x = 0; x < width; x++) {
             const Block& own = block_at(x / bw, y / bh);
             // The four blocks whose middles lie around the pixel
-            const int from_x = x + width - bw / 2, from_y = y + height - bh / 2, px = from_x / bw - static_cast<int>(across),
-                      py = from_y / bh - static_cast<int>(down), s = from_x % bw, t = from_y % bh;
+            const int from_x = x + width - bw / 2, from_y = y + height - bh / 2,
+                      px = from_x / bw - static_cast<int>(across), py = from_y / bh - static_cast<int>(down),
+                      s = from_x % bw, t = from_y % bh;
             const Block& p = block_at(px, py);
             const bool constant = p.h;  // the second kind: the colours of the pixel's own block, not mixed
             const unsigned mode = (constant ? 2 : 0) + (own.m ? 1 : 0);
@@ -149,19 +161,26 @@ void pvrt(bool second_kind, bool two_bits, const std::vector<std::array<std::uin
             if (two_bits) {
                 int between = stored_at(x, y);
                 if (own.m && ((x ^ y) & 1)) {
-                    const unsigned how = pattern[static_cast<std::size_t>(y / bh) * across + static_cast<std::size_t>(x / bw)];
-                    between = how == 0   ? (stored_at(x - 1, y) + stored_at(x + 1, y) + stored_at(x, y - 1) + stored_at(x, y + 1) + 2) / 4
-                             : how == 1 ? (stored_at(x - 1, y) + stored_at(x + 1, y) + 1) / 2
-                                        : (stored_at(x, y - 1) + stored_at(x, y + 1) + 1) / 2;
+                    const unsigned how =
+                        pattern[static_cast<std::size_t>(y / bh) * across + static_cast<std::size_t>(x / bw)];
+                    between = how == 0 ? (stored_at(x - 1, y) + stored_at(x + 1, y) + stored_at(x, y - 1) +
+                                          stored_at(x, y + 1) + 2) /
+                                             4
+                              : how == 1 ? (stored_at(x - 1, y) + stored_at(x + 1, y) + 1) / 2
+                                         : (stored_at(x, y - 1) + stored_at(x, y + 1) + 1) / 2;
                 }
                 weight = between;
             } else {
                 const unsigned pick = own.picks >> (2 * ((y % bh) * bw + x % bw)) & 3;
                 if (mode == 3) {
                     // A palette of 16 places, one table of which block each place takes for each pick
-                    static constexpr char kWho[4][17] = {"PPPPPPPSPPPSPPSS", "PPPPPPPPPPSSPSSS", "PQQQRQQQRRRQRRRR", "PQQQRRQQRRQQRRRQ"};
+                    static constexpr char kWho[4][17] = {"PPPPPPPSPPPSPPSS", "PPPPPPPPPPSSPSSS", "PQQQRQQQRRRQRRRR",
+                                                         "PQQQRRQQRRQQRRRQ"};
                     const char who = kWho[pick][t * 4 + s];
-                    palette0 = palette1 = who == 'P' ? &p : who == 'Q' ? &block_at(px + 1, py) : who == 'R' ? &block_at(px, py + 1) : &block_at(px + 1, py + 1);
+                    palette0 = palette1 = who == 'P'   ? &p
+                                          : who == 'Q' ? &block_at(px + 1, py)
+                                          : who == 'R' ? &block_at(px, py + 1)
+                                                       : &block_at(px + 1, py + 1);
                     weight = pick & 1 ? 8 : 0;
                     if (s == 0 && t == 0 && (pick == 1 || pick == 2))
                         weight = pick == 1 ? 3 : 5;
@@ -191,7 +210,9 @@ void pvrt(bool second_kind, bool two_bits, const std::vector<std::array<std::uin
             std::uint32_t value = 0;
             for (unsigned c = 0; c < 4; c++) {
                 // Both are made 8 bits first: 5 of colour or 4 of alpha, and 4 or 5 of shares
-                const auto eight = [&](int sum) { return c == 3 ? (sum >> less) + (sum >> (4 + less)) : (sum >> (1 + less)) + (sum >> (6 + less)); };
+                const auto eight = [&](int sum) {
+                    return c == 3 ? (sum >> less) + (sum >> (4 + less)) : (sum >> (1 + less)) + (sum >> (6 + less));
+                };
                 int v = (eight(sum0[c]) * (8 - weight) + eight(sum1[c]) * weight) / 8;
                 if (clear_all || (clear_alpha && c == 3))
                     v = 0;

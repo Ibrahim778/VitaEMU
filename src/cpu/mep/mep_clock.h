@@ -12,7 +12,8 @@ namespace vitaemu {
 class MepCacheLines {
 public:
     static constexpr std::uint32_t kLine = 64;
-    MepCacheLines(std::uint32_t size, unsigned ways) : ways_(ways), sets_(size / kLine / ways), lines_(size / kLine, kNone) {}
+    MepCacheLines(std::uint32_t size, unsigned ways)
+        : ways_(ways), sets_(size / kLine / ways), lines_(size / kLine, kNone) {}
 
     // The line at `addr` is used. False: it was not there, and now it is.
     bool use(std::uint32_t addr) {
@@ -41,10 +42,11 @@ private:
 class MepClock {
 public:
     struct Kind {
-        std::uint32_t cache = 0;                    // the data cache's bytes, if it has one
+        std::uint32_t cache = 0;  // the data cache's bytes, if it has one
         unsigned ways = 1;
-        unsigned miss = 0;                          // the clocks a line takes to come
-        int (*reach)(std::uint32_t addr) = nullptr;  // those an address takes that the cache is not for, or one of these
+        unsigned miss = 0;  // the clocks a line takes to come
+        int (*reach)(std::uint32_t addr) =
+            nullptr;  // those an address takes that the cache is not for, or one of these
     };
     static constexpr int kCached = -1, kFar = -2;
     unsigned far_clocks = 0;  // those that kFar takes, for a core whose own clock changes

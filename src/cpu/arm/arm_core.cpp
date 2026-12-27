@@ -55,7 +55,10 @@ void must(uc_err err, const char* what) {
 int reg_id(unsigned n) {
     if (n > 15)
         throw std::logic_error("ARM register number above 15");
-    return n < 13 ? UC_ARM_REG_R0 + static_cast<int>(n) : n == 13 ? UC_ARM_REG_SP : n == 14 ? UC_ARM_REG_LR : UC_ARM_REG_PC;
+    return n < 13    ? UC_ARM_REG_R0 + static_cast<int>(n)
+           : n == 13 ? UC_ARM_REG_SP
+           : n == 14 ? UC_ARM_REG_LR
+                     : UC_ARM_REG_PC;
 }
 
 }  // namespace
@@ -76,7 +79,7 @@ struct ArmCore::Impl {
     struct Shared {
         uc_engine* uc = nullptr;
         unsigned cores = 0;
-        std::vector<Impl*> all;  // of them those that there still are
+        std::vector<Impl*> all;          // of them those that there still are
         const Impl* selected = nullptr;  // whom Unicorn's functions are about
         Impl* runs = nullptr;
         std::vector<RamRange> ram;  // sorted by base
@@ -125,7 +128,7 @@ struct ArmCore::Impl {
     enum class Asleep { No, Interrupt, Event } asleep = Asleep::No;
     bool event = false;  // signalled from outside, not yet given to Unicorn's event register
     bool line[2] = {};
-    bool fresh = false;   // set_fresh
+    bool fresh = false;  // set_fresh
     // Maintenance the guest did in the run in progress, dealt with once Unicorn has
     // returned: translated code cannot be dropped while it is running.
     struct Operation {
@@ -135,13 +138,13 @@ struct ArmCore::Impl {
     std::vector<Operation> operations;
     ArmMonitor monitor;
     ArmPreload preload;
-    std::string refused;  // what the guest asked of it that it does not do
+    std::string refused;                      // what the guest asked of it that it does not do
     std::uint64_t taken = 0, interrupts = 0;  // exceptions, and those of them that are IRQ or FIQ
-    bool to_count = false;  // the translated code is to count what it does
-    bool cold = true;       // has not run since its reset
+    bool to_count = false;                    // the translated code is to count what it does
+    bool cold = true;                         // has not run since its reset
     std::uint64_t instructions = 0;
-    std::uint64_t spent = 0;  // in parts of a clock
-    unsigned read_cost = 0;   // in clocks
+    std::uint64_t spent = 0;      // in parts of a clock
+    unsigned read_cost = 0;       // in clocks
     ArmCaches* caches = nullptr;  // that Unicorn has been told about
     uc_vita_memory_t memory{};
 
@@ -150,19 +153,20 @@ struct ArmCore::Impl {
     std::uint64_t waited_now = 0;  // for devices, in parts of a clock
     std::uint64_t begun = 0;       // instructions, but for those since Unicorn was started last
     bool waits = false;
-    std::uint64_t reported = 0;    // how many Diagnostics has been told about
-    unsigned exceptions = 0;       // exceptions taken in a row, with no instruction between them,
+    std::uint64_t reported = 0;       // how many Diagnostics has been told about
+    unsigned exceptions = 0;          // exceptions taken in a row, with no instruction between them,
     std::uint64_t exceptions_at = 0;  // ... when so many instructions had begun
-    bool ended = false;          // a device asked for the run to end (end_run)
-    bool sent_event = false;     // the guest ran sev: a stop was requested, for the host to pass it on
-    bool dead = false;           // the run cannot go on: nothing more reaches the bus
-    bool bad_fetch = false;      // the core tried to execute at fetch_pc, which is not RAM
+    bool ended = false;               // a device asked for the run to end (end_run)
+    bool sent_event = false;          // the guest ran sev: a stop was requested, for the host to pass it on
+    bool dead = false;                // the run cannot go on: nothing more reaches the bus
+    bool bad_fetch = false;           // the core tried to execute at fetch_pc, which is not RAM
     std::uint32_t fetch_pc = 0;
     // An exception from a device, held until Unicorn has returned. Optional, because to clear
     // and to look at an exception_ptr are calls into the C++ library, and every run does both.
     std::optional<std::exception_ptr> thrown;
 
-    Impl(ArmCore* owner_, unsigned index_, Bus& bus_, Diagnostics& diag_, Impl* with, std::uint32_t code_memory) : owner(owner_), index(index_), bus(bus_), diag(diag_) {
+    Impl(ArmCore* owner_, unsigned index_, Bus& bus_, Diagnostics& diag_, Impl* with, std::uint32_t code_memory)
+        : owner(owner_), index(index_), bus(bus_), diag(diag_) {
         preload.ask = [this](std::uint32_t asked, std::uint64_t at) {
             if (caches)
                 caches->preload(index, asked, at);
@@ -260,14 +264,26 @@ struct ArmCore::Impl {
         c.dmb = n[UC_VITA_COUNT_DMB];
         if (caches) {
             const ArmCaches::Counts& m = caches->counts(index);
-            c.code_misses = m.code_misses, c.data_misses = m.data_misses, c.evictions = m.evictions, c.mispredicted = m.mispredicted;
-            c.near_code_misses = m.near_code_misses, c.near_data_misses = m.near_data_misses, c.table_walks = m.table_walks;
-            c.asked_others = m.asked_others, c.others_had = m.others_had;
-            c.code_waits = m.code_waits / kParts, c.load_waits = m.load_waits / kParts, c.store_waits = m.store_waits / kParts;
+            c.code_misses = m.code_misses;
+            c.data_misses = m.data_misses;
+            c.evictions = m.evictions;
+            c.mispredicted = m.mispredicted;
+            c.near_code_misses = m.near_code_misses;
+            c.near_data_misses = m.near_data_misses;
+            c.table_walks = m.table_walks;
+            c.asked_others = m.asked_others;
+            c.others_had = m.others_had;
+            c.code_waits = m.code_waits / kParts;
+            c.load_waits = m.load_waits / kParts;
+            c.store_waits = m.store_waits / kParts;
         }
         const ArmPreload::Counts& p = preload.counts();
-        c.preload_asked = p.asked, c.preload_skipped = p.skipped, c.preload_flushed = p.flushed;
-        c.preload_done = p.done, c.preload_refused = p.refused, c.preload_programmed = p.programmed;
+        c.preload_asked = p.asked;
+        c.preload_skipped = p.skipped;
+        c.preload_flushed = p.flushed;
+        c.preload_done = p.done;
+        c.preload_refused = p.refused;
+        c.preload_programmed = p.programmed;
         return c;
     }
 
@@ -275,7 +291,8 @@ struct ArmCore::Impl {
     std::uint64_t now() const { return spent + (running ? progress().took + waited_now : 0); }
 
     // The preload engine's registers and operations, and what else it has to know.
-    static std::uint32_t on_preload(uc_vita_preload what, std::uint32_t first, std::uint32_t second, std::uint32_t asid, void* user) {
+    static std::uint32_t on_preload(uc_vita_preload what, std::uint32_t first, std::uint32_t second, std::uint32_t asid,
+                                    void* user) {
         Shared& shared = *static_cast<Shared*>(user);
         Impl& s = *const_cast<Impl*>(shared.selected);
         if (s.dead && s.running)
@@ -296,7 +313,8 @@ struct ArmCore::Impl {
                 const auto page = [&](std::uint32_t address) -> std::optional<Addr> {
                     std::uint32_t base = 0;
                     if (uc_vita_physical(shared.uc, address, &base) != UC_ERR_OK ||
-                        std::none_of(shared.ram.begin(), shared.ram.end(), [&](const RamRange& r) { return base >= r.base && base - r.base < r.size; }))
+                        std::none_of(shared.ram.begin(), shared.ram.end(),
+                                     [&](const RamRange& r) { return base >= r.base && base - r.base < r.size; }))
                         return std::nullopt;
                     return base;
                 };
@@ -342,8 +360,9 @@ struct ArmCore::Impl {
             }
         } catch (const ArmMonitor::Refused& e) {
             if (s.running) {  // told when Unicorn has returned, with the program counter on it
-                s.refused = "core " + std::to_string(s.index) + ": " + (write ? "write" : "read") + " of p15, 0, c9, c" +
-                            std::to_string(which >> 4) + ", " + std::to_string(which & 0xF) + ": " + e.what();
+                s.refused = "core " + std::to_string(s.index) + ": " + (write ? "write" : "read") +
+                            " of p15, 0, c9, c" + std::to_string(which >> 4) + ", " + std::to_string(which & 0xF) +
+                            ": " + e.what();
                 s.cut();
             }
         } catch (...) {
@@ -360,7 +379,8 @@ struct ArmCore::Impl {
         const auto gap = [&](std::uint64_t end) {
             if (end > at) {
                 gaps.push_back(Gap{shared.get(), static_cast<Addr>(at)});
-                must(uc_mmio_map(get(), at, end - at, &on_read, &gaps.back(), &on_write, &gaps.back()), "map bus range");
+                must(uc_mmio_map(get(), at, end - at, &on_read, &gaps.back(), &on_write, &gaps.back()),
+                     "map bus range");
             }
         };
         for (const RamRange& r : shared->ram) {
@@ -378,14 +398,16 @@ struct ArmCore::Impl {
     }
     void write_reg(int id, std::uint32_t value) { must(uc_reg_write(get(), id, &value), "write register"); }
 
-    std::uint32_t sysreg(unsigned cp, unsigned opc1, unsigned crn, unsigned crm, unsigned opc2, bool secure_bank) const {
+    std::uint32_t sysreg(unsigned cp, unsigned opc1, unsigned crn, unsigned crm, unsigned opc2,
+                         bool secure_bank) const {
         std::uint32_t value = 0;
         const auto arg = [](unsigned n) { return n > 15 ? -1 : static_cast<int>(n); };
-        const uc_err err = uc_vita_sysreg_read(get(), arg(cp), arg(opc1), arg(crn), arg(crm), arg(opc2), secure_bank ? 1 : 0, &value);
+        const uc_err err =
+            uc_vita_sysreg_read(get(), arg(cp), arg(opc1), arg(crn), arg(crm), arg(opc2), secure_bank ? 1 : 0, &value);
         if (err == UC_ERR_ARG)
             throw std::logic_error("ArmCore::sysreg: no register to read at p" + std::to_string(cp) + ", " +
-                                   std::to_string(opc1) + ", c" + std::to_string(crn) + ", c" + std::to_string(crm) + ", " +
-                                   std::to_string(opc2));
+                                   std::to_string(opc1) + ", c" + std::to_string(crn) + ", c" + std::to_string(crm) +
+                                   ", " + std::to_string(opc2));
         must(err, "read system register");
         return value;
     }
@@ -410,10 +432,16 @@ struct ArmCore::Impl {
     static std::uint32_t on_touch(const uc_vita_touched_t* t, void* user) {
         Impl& s = *static_cast<Impl*>(user);
         const std::uint32_t at = t->physical;
-        if (t->what < UC_VITA_TOUCH_WAY && std::none_of(s.shared->ram.begin(), s.shared->ram.end(), [&](const RamRange& r) { return at >= r.base && at - r.base < r.size; }))
+        if (t->what < UC_VITA_TOUCH_WAY && std::none_of(
+                                               s.shared->ram.begin(), s.shared->ram.end(),
+                                               [&](const RamRange& r) { return at >= r.base && at - r.base < r.size; }))
             return 0;  // a device: bus_read
         ArmCaches::Touch touch;
-        touch.address = t->address, touch.physical = at, touch.memory = t->memory, touch.space = t->space, touch.tag = t->tag;
+        touch.address = t->address;
+        touch.physical = at;
+        touch.memory = t->memory;
+        touch.space = t->space;
+        touch.tag = t->tag;
         touch.what = static_cast<ArmCaches::Access>(t->what);
         touch.size = t->size;
         const bool way = t->what == UC_VITA_TOUCH_WAY;
@@ -424,33 +452,51 @@ struct ArmCore::Impl {
             s.preload.settle(touch.at);
         return s.caches->touch(s.index, touch);
     }
-    static std::uint32_t on_branch(uc_vita_branch what, std::uint32_t from, std::uint32_t next, std::uint32_t to, void* user) {
+    static std::uint32_t on_branch(uc_vita_branch what, std::uint32_t from, std::uint32_t next, std::uint32_t to,
+                                   void* user) {
         Impl& s = *static_cast<Impl*>(user);
         return s.caches->branch(s.index, static_cast<ArmBranch>(what), from, next, to);
     }
-    std::uint64_t time(std::int64_t left) const { return spent + waited_now + budget - static_cast<std::uint64_t>(left); }
+    std::uint64_t time(std::int64_t left) const {
+        return spent + waited_now + budget - static_cast<std::uint64_t>(left);
+    }
     void have_caches() {
-        static_assert(ArmCaches::kSeen == UC_VITA_SEEN && static_cast<int>(ArmCaches::Access::Barrier) == UC_VITA_TOUCH_BARRIER &&
-                      static_cast<int>(ArmBranch::Indirect) == UC_VITA_BRANCH_INDIRECT && ArmCaches::kWalked == UC_VITA_MEMORY_WALKED);
+        static_assert(ArmCaches::kSeen == UC_VITA_SEEN &&
+                      static_cast<int>(ArmCaches::Access::Barrier) == UC_VITA_TOUCH_BARRIER &&
+                      static_cast<int>(ArmBranch::Indirect) == UC_VITA_BRANCH_INDIRECT &&
+                      ArmCaches::kWalked == UC_VITA_MEMORY_WALKED);
         caches = shared->caches;
         if (caches)
-            memory = {{caches->seen(index, ArmCaches::Access::Load), caches->seen(index, ArmCaches::Access::Store), caches->seen(index, ArmCaches::Access::Fetch)}, &on_touch, &on_branch, this};
+            memory = {{caches->seen(index, ArmCaches::Access::Load), caches->seen(index, ArmCaches::Access::Store),
+                       caches->seen(index, ArmCaches::Access::Fetch)},
+                      &on_touch,
+                      &on_branch,
+                      this};
         must(uc_vita_set_memory(get(), caches ? &memory : nullptr), "caches");
     }
 
     static std::uint32_t on_cost(const uc_vita_instruction_t* it, void* user) {
         const ArmCost cost = static_cast<const Shared*>(user)->cost_in_code;
-        const ArmCode written = it->code == UC_VITA_CODE_ARM ? ArmCode::Arm : it->code == UC_VITA_CODE_THUMB_16 ? ArmCode::Thumb16 : ArmCode::Thumb32;
+        const ArmCode written = it->code == UC_VITA_CODE_ARM        ? ArmCode::Arm
+                                : it->code == UC_VITA_CODE_THUMB_16 ? ArmCode::Thumb16
+                                                                    : ArmCode::Thumb32;
         return cost ? cost({it->instruction, written, it->address, it->privileged != 0, it->page}) : kParts;
     }
 
     static std::uint32_t on_way(const uc_vita_instruction_t* it, std::uint32_t* target, void*) {
         using K = ArmWay::Kind;
-        static_assert(static_cast<int>(K::Branch) == UC_VITA_WAY_BRANCH && static_cast<int>(K::Indirect) == UC_VITA_WAY_INDIRECT &&
-                      static_cast<int>(K::Barrier) == UC_VITA_WAY_BARRIER && static_cast<int>(K::Exception) == UC_VITA_WAY_EXCEPTION);
-        const ArmWay way = arm_way(it->instruction, it->code == UC_VITA_CODE_ARM ? ArmCode::Arm : it->code == UC_VITA_CODE_THUMB_16 ? ArmCode::Thumb16 : ArmCode::Thumb32, it->address);
+        static_assert(static_cast<int>(K::Branch) == UC_VITA_WAY_BRANCH &&
+                      static_cast<int>(K::Indirect) == UC_VITA_WAY_INDIRECT &&
+                      static_cast<int>(K::Barrier) == UC_VITA_WAY_BARRIER &&
+                      static_cast<int>(K::Exception) == UC_VITA_WAY_EXCEPTION);
+        const ArmWay way = arm_way(it->instruction,
+                                   it->code == UC_VITA_CODE_ARM        ? ArmCode::Arm
+                                   : it->code == UC_VITA_CODE_THUMB_16 ? ArmCode::Thumb16
+                                                                       : ArmCode::Thumb32,
+                                   it->address);
         *target = way.to;
-        return static_cast<std::uint32_t>(way.kind) | (way.link ? UC_VITA_WAY_LINK : 0) | (way.wide ? UC_VITA_WAY_WIDE : 0);
+        return static_cast<std::uint32_t>(way.kind) | (way.link ? UC_VITA_WAY_LINK : 0) |
+               (way.wide ? UC_VITA_WAY_WIDE : 0);
     }
 
     // Tells on_trace, with the core's number in front. It is called from inside a run,
@@ -473,7 +519,8 @@ struct ArmCore::Impl {
 
     // Unicorn calls this when the core takes an exception to the guest's vectors, and
     // when it has changed world.
-    static void on_cpu_event(uc_engine*, uc_vita_trace_kind kind, std::uint32_t a, std::uint32_t b, std::uint32_t c, void* user) {
+    static void on_cpu_event(uc_engine*, uc_vita_trace_kind kind, std::uint32_t a, std::uint32_t b, std::uint32_t c,
+                             void* user) {
         const Back back(user);
         Impl& s = back.core();
         if (kind == UC_VITA_TRACE_UNMODELLED) {
@@ -487,7 +534,8 @@ struct ArmCore::Impl {
                             "core " + std::to_string(s.index) + ": " + (b ? "read" : "write") + " of p" +
                                 std::to_string((a >> 16) & 0xF) + ", " + std::to_string((a >> 12) & 0xF) + ", c" +
                                 (a >> 20 ? std::to_string((a >> 4) & 0xF) + " (64 bits)"
-                                         : std::to_string((a >> 8) & 0xF) + ", c" + std::to_string((a >> 4) & 0xF) + ", " + std::to_string(a & 0xF)));
+                                         : std::to_string((a >> 8) & 0xF) + ", c" + std::to_string((a >> 4) & 0xF) +
+                                               ", " + std::to_string(a & 0xF)));
             } catch (...) {
                 s.thrown = std::current_exception();
             }
@@ -603,7 +651,8 @@ struct ArmCore::Impl {
                     host = r.host + (at - r.base);
             for (const RamRange& r : shared->ram)
                 if (host && host >= r.host && host < r.host + r.size)
-                    must(uc_vita_drop(get(), UC_VITA_DROP_LINE, r.base + static_cast<Addr>(host - r.host)), "drop line");
+                    must(uc_vita_drop(get(), UC_VITA_DROP_LINE, r.base + static_cast<Addr>(host - r.host)),
+                         "drop line");
         }
     }
 
@@ -677,7 +726,8 @@ struct ArmCore::Impl {
         try {
             const std::uint32_t at = before_access();
             BusFault f;
-            if (!diag.stopped() && !bus.read(addr, size, value, &f) && !(owner->on_unanswered && owner->on_unanswered(f, value)))
+            if (!diag.stopped() && !bus.read(addr, size, value, &f) &&
+                !(owner->on_unanswered && owner->on_unanswered(f, value)))
                 fault(f, at);
             if (read_cost && addr >> 24 != kPrivate)
                 wait();
@@ -696,7 +746,8 @@ struct ArmCore::Impl {
         try {
             const std::uint32_t at = before_access();
             BusFault f;
-            if (!diag.stopped() && !bus.write(addr, size, value, &f) && !(owner->on_unanswered && owner->on_unanswered(f, value)))
+            if (!diag.stopped() && !bus.write(addr, size, value, &f) &&
+                !(owner->on_unanswered && owner->on_unanswered(f, value)))
                 fault(f, at);
             if (diag.stopped())  // the fault, a device that stops the run itself, or a stuck wait
                 cut();
@@ -737,8 +788,12 @@ struct ArmCore::Impl {
     }
 
     // Whether that line ends the sleep: a wfi's whatever the core masks.
-    bool wakes(unsigned n) const { return line[n] && !(asleep == Asleep::Event && read_reg(UC_ARM_REG_CPSR) & (n ? kCpsrFiq : kCpsrIrq)); }
-    bool stays_asleep() const { return asleep != Asleep::No && !(asleep == Asleep::Event && event) && !wakes(0) && !wakes(1); }
+    bool wakes(unsigned n) const {
+        return line[n] && !(asleep == Asleep::Event && read_reg(UC_ARM_REG_CPSR) & (n ? kCpsrFiq : kCpsrIrq));
+    }
+    bool stays_asleep() const {
+        return asleep != Asleep::No && !(asleep == Asleep::Event && event) && !wakes(0) && !wakes(1);
+    }
 
     // So many clocks, and then as far as the next branch, but not more than `most`.
     RunResult run(std::uint64_t count, std::uint64_t most) {
@@ -747,7 +802,9 @@ struct ArmCore::Impl {
         if (most == 0)
             return RunResult{0, StopReason::Budget};
         // From here on in parts of a clock, and the part that has gone already is one of them.
-        const auto parts = [this](std::uint64_t clocks) { return clocks ? std::min(clocks, kLongestRun) * kParts - spent % kParts : 0; };
+        const auto parts = [this](std::uint64_t clocks) {
+            return clocks ? std::min(clocks, kLongestRun) * kParts - spent % kParts : 0;
+        };
         count = parts(count);
         most = parts(most);
         if (asleep != Asleep::No) {
@@ -757,7 +814,10 @@ struct ArmCore::Impl {
             asleep = Asleep::No;
             if (by_event)
                 event = false;  // what the wfe was waiting for
-            say([&] { return by_event ? std::string("wake: event") : "wake: " + std::string(fiq ? "FIQ" : "IRQ") + " line high"; });
+            say([&] {
+                return by_event ? std::string("wake: event")
+                                : "wake: " + std::string(fiq ? "FIQ" : "IRQ") + " line high";
+            });
         }
         if (event) {
             event = false;
@@ -821,7 +881,8 @@ struct ArmCore::Impl {
                 set_counting(true);
             // A stop that was only for something the guest invalidated, or for a device: go on.
             const bool waited_here = std::exchange(waits, false);
-            if ((maintained || waited_here) && done + waited_now < (waited_now ? count : most) && !sent_event && !ended && !dead && !halted && !thrown && err == UC_ERR_OK && !diag.stopped())
+            if ((maintained || waited_here) && done + waited_now < (waited_now ? count : most) && !sent_event &&
+                !ended && !dead && !halted && !thrown && err == UC_ERR_OK && !diag.stopped())
                 continue;
             break;
         }
@@ -883,7 +944,9 @@ void ArmCore::map_ram(Addr base, std::uint8_t* host, std::size_t size) {
 }
 
 RunResult ArmCore::run(std::uint64_t clocks) { return impl_->run(clocks, clocks); }
-RunResult ArmCore::run_to_branch(std::uint64_t count, std::uint64_t most) { return impl_->run(std::min(count, most), most); }
+RunResult ArmCore::run_to_branch(std::uint64_t count, std::uint64_t most) {
+    return impl_->run(std::min(count, most), most);
+}
 
 void ArmCore::set_irq(unsigned line, bool level) {
     if (line > 1)
@@ -910,9 +973,7 @@ std::uint64_t ArmCore::instructions() const {
     const std::uint64_t started = s.running ? s.progress().started : 0;
     return s.instructions + (started ? started - 1 : 0);
 }
-std::uint64_t ArmCore::clocks() const {
-    return impl_->now() / kParts;
-}
+std::uint64_t ArmCore::clocks() const { return impl_->now() / kParts; }
 void ArmCore::set_cost(ArmCost each, unsigned device_read) {
     impl_->shared->cost = each;
     impl_->read_cost = device_read;
@@ -946,7 +1007,8 @@ ArmWays ArmCore::ways() const {
         way.to = way.kind == K::Branch ? r.aims : r.to;
         way.space = r.space;
         const std::uint32_t next = r.from + (!(r.from & 1) || way.wide ? 4 : 2);
-        way.taken = way.kind == K::Branch ? r.to == r.aims : way.kind != K::Indirect || r.what & UC_VITA_WAY_ALWAYS || r.to != next;
+        way.taken = way.kind == K::Branch ? r.to == r.aims
+                                          : way.kind != K::Indirect || r.what & UC_VITA_WAY_ALWAYS || r.to != next;
     }
     return w;
 }
@@ -957,7 +1019,8 @@ std::uint32_t ArmCore::watch_float(std::uint32_t flags) {
 }
 unsigned ArmCore::hinted(unsigned cost, const ArmHint& hint) {
     return cost | std::min<unsigned>(hint.slack / kSlackUnit, kSlackMask) << UC_VITA_COST_HINT_SHIFT |
-           (hint.blocks ? kBlocks : 0u) << UC_VITA_COST_HINT_SHIFT | static_cast<unsigned>(hint.branch) << UC_VITA_COST_BRANCH_SHIFT;
+           (hint.blocks ? kBlocks : 0u) << UC_VITA_COST_HINT_SHIFT |
+           static_cast<unsigned>(hint.branch) << UC_VITA_COST_BRANCH_SHIFT;
 }
 void ArmCore::apply(const ArmMaintenance& maintenance) {
     const Impl* const runs = impl_->shared->runs;
@@ -978,12 +1041,11 @@ void ArmCore::end_run() {
     impl_->ended = true;
     must(uc_emu_stop(impl_->get()), "stop");
 }
-bool ArmCore::stays_asleep() const {
-    return impl_->stays_asleep();
-}
+bool ArmCore::stays_asleep() const { return impl_->stays_asleep(); }
 bool ArmCore::halted() const { return impl_->asleep != Impl::Asleep::No; }
 bool ArmCore::secure() const { return impl_->secure(); }
-std::uint32_t ArmCore::sysreg(unsigned cp, unsigned opc1, unsigned crn, unsigned crm, unsigned opc2, bool secure_bank) const {
+std::uint32_t ArmCore::sysreg(unsigned cp, unsigned opc1, unsigned crn, unsigned crm, unsigned opc2,
+                              bool secure_bank) const {
     return impl_->sysreg(cp, opc1, crn, crm, opc2, secure_bank);
 }
 unsigned ArmCore::index() const { return impl_->index; }

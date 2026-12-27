@@ -29,7 +29,8 @@ void load_swapped(std::span<std::uint8_t> to, const Asm& a) {
 struct Swapped {
     Bus bus;
     Diagnostics diag;
-    std::shared_ptr<Ram> low = std::make_shared<Ram>(0x1000), vectors = std::make_shared<Ram>(0x1000), main = std::make_shared<Ram>(0x1000);
+    std::shared_ptr<Ram> low = std::make_shared<Ram>(0x1000), vectors = std::make_shared<Ram>(0x1000),
+                         main = std::make_shared<Ram>(0x1000);
     MepCpu cpu{bus, diag};
 
     Swapped() {
@@ -53,11 +54,22 @@ void mep_swapped_lanes() {
     std::copy(std::begin(bytes), std::end(bytes), s.main->bytes().begin() + 0x100);
     Asm a(0x0080'0000);
     a.nop();
-    a.movh(r1, 0x80); a.or3(r1, r1, 0x100);  // 2, 6: the second is at 6 to 9
-    a.lw(r2, r1); a.lhu(r3, r1); a.lbu(r4, r1); a.lb(r5, r1); a.lh(r6, r1);
-    a.addi(r1, 4); a.lw(r7, r1); a.lbu(r8, r1);
-    a.addi(r1, 8); a.movi8(r9, 0x5A); a.sb(r9, r1);
-    a.addi(r1, 4); a.li(r9, 0x1122'3344); a.sw(r9, r1);
+    a.movh(r1, 0x80);
+    a.or3(r1, r1, 0x100);  // 2, 6: the second is at 6 to 9
+    a.lw(r2, r1);
+    a.lhu(r3, r1);
+    a.lbu(r4, r1);
+    a.lb(r5, r1);
+    a.lh(r6, r1);
+    a.addi(r1, 4);
+    a.lw(r7, r1);
+    a.lbu(r8, r1);
+    a.addi(r1, 8);
+    a.movi8(r9, 0x5A);
+    a.sb(r9, r1);
+    a.addi(r1, 4);
+    a.li(r9, 0x1122'3344);
+    a.sw(r9, r1);
     s.run(a, 18);
     CHECK(!s.diag.stopped());
     CHECK(s.cpu.gpr[1] == 0x0080'0110);
@@ -73,8 +85,13 @@ void mep_swapped_lanes() {
         Swapped u;
         std::copy(std::begin(bytes), std::end(bytes), u.main->bytes().begin() + 0x100);
         Asm b(0x0080'0000);
-        b.movh(r1, 0x80); b.or3(r1, r1, static_cast<std::uint16_t>(0x100 + at));
-        b.ssarb(0, r1); b.lw(r2, r1); b.addi(r1, 4); b.lw(r3, r1); b.fsft(r2, r3);
+        b.movh(r1, 0x80);
+        b.or3(r1, r1, static_cast<std::uint16_t>(0x100 + at));
+        b.ssarb(0, r1);
+        b.lw(r2, r1);
+        b.addi(r1, 4);
+        b.lw(r3, r1);
+        b.fsft(r2, r3);
         u.run(b, 7);
         std::uint32_t expected = 0;
         for (unsigned i = 0; i < 4; i++)
@@ -89,10 +106,15 @@ void mep_own_vectors() {
     ints.reti();
     load_swapped(s.vectors->bytes().subspan(0x48), ints);
     Asm a(0x0080'0000);
-    a.movi8(r1, 0x10); a.stc(r1, c_cfg);
-    a.movi8(r1, 1); a.slli(r1, 24); a.stcb(r1, 4);
-    a.movi8(r1, 0x40); a.stcb(r1, 2);
-    a.movu16(r1, 0x101); a.stc(r1, c_psw);
+    a.movi8(r1, 0x10);
+    a.stc(r1, c_cfg);
+    a.movi8(r1, 1);
+    a.slli(r1, 24);
+    a.stcb(r1, 4);
+    a.movi8(r1, 0x40);
+    a.stcb(r1, 2);
+    a.movu16(r1, 0x101);
+    a.stc(r1, c_psw);
     a.nop();
     s.cpu.set_irq(6, true);
     s.run(a, 9);
@@ -103,15 +125,23 @@ void mep_own_vectors() {
     // An exception before the core has moved its vectors.
     Swapped early;
     Asm d(0x0080'0000);
-    d.movi8(r1, 5); d.movi8(r2, 0); d.divu(r1, r2);
+    d.movi8(r1, 5);
+    d.movi8(r2, 0);
+    d.divu(r1, r2);
     early.run(d, 3);
     CHECK(early.cpu.pc() == 0x0C);
 }
 
 struct Asked : MepCpu::ControlRegisters {
     std::vector<std::pair<std::uint32_t, std::uint32_t>> written;
-    bool read(std::uint32_t reg, std::uint32_t& value) override { value = reg * 2; return reg != 0x900; }
-    bool write(std::uint32_t reg, std::uint32_t value) override { written.emplace_back(reg, value); return true; }
+    bool read(std::uint32_t reg, std::uint32_t& value) override {
+        value = reg * 2;
+        return reg != 0x900;
+    }
+    bool write(std::uint32_t reg, std::uint32_t value) override {
+        written.emplace_back(reg, value);
+        return true;
+    }
 };
 
 void mep_control_registers() {
@@ -121,7 +151,8 @@ void mep_control_registers() {
     CHECK(s.cpu.control_bus_read(1) == 2 && s.cpu.control_bus_read(3) == 6 && s.cpu.control_bus_read(0x800) == 0x1000);
     s.cpu.control_bus_write(3, 7);
     s.cpu.control_bus_write(2, 9);  // the core's own
-    CHECK(asked.written == (std::vector<std::pair<std::uint32_t, std::uint32_t>>{{3, 7}}) && s.cpu.control_bus_read(2) == 9);
+    CHECK(asked.written == (std::vector<std::pair<std::uint32_t, std::uint32_t>>{{3, 7}}) &&
+          s.cpu.control_bus_read(2) == 9);
     CHECK(!s.diag.stopped());
     s.cpu.control_bus_read(0x900);
     CHECK(s.diag.stopped());
@@ -151,15 +182,36 @@ struct Chip {
 void vip_cores() {
     Chip c;
     Asm a(0x0080'0000);
-    a.ldc(r1, c_id); a.srli(r1, 16);
-    a.mov(r8, r1); a.slli(r8, 3);
-    a.li(r2, 0x4000'0100); a.add3(r2, r2, r8); a.or3(r3, r1, 0x50); a.sw(r3, r2);
-    a.li(r4, 0x0020'0000); a.sw(r3, r4);           // the same place in the RAM of each
-    a.li(r5, 0xE310'8004); a.lw(r6, r5); a.sw(r6, r2);  // lock 0: one gets it
-    a.nop(); a.nop(); a.nop(); a.nop(); a.nop(); a.nop(); a.nop(); a.nop();
-    a.lw(r7, r4); a.addi(r2, 16); a.sw(r7, r2);
-    a.li(r2, 0xE310'6054); a.mov(r8, r1); a.slli(r8, 2); a.sub(r2, r8);
-    a.movi8(r3, 4); a.sw(r3, r2);
+    a.ldc(r1, c_id);
+    a.srli(r1, 16);
+    a.mov(r8, r1);
+    a.slli(r8, 3);
+    a.li(r2, 0x4000'0100);
+    a.add3(r2, r2, r8);
+    a.or3(r3, r1, 0x50);
+    a.sw(r3, r2);
+    a.li(r4, 0x0020'0000);
+    a.sw(r3, r4);  // the same place in the RAM of each
+    a.li(r5, 0xE310'8004);
+    a.lw(r6, r5);
+    a.sw(r6, r2);  // lock 0: one gets it
+    a.nop();
+    a.nop();
+    a.nop();
+    a.nop();
+    a.nop();
+    a.nop();
+    a.nop();
+    a.nop();
+    a.lw(r7, r4);
+    a.addi(r2, 16);
+    a.sw(r7, r2);
+    a.li(r2, 0xE310'6054);
+    a.mov(r8, r1);
+    a.slli(r8, 2);
+    a.sub(r2, r8);
+    a.movi8(r3, 4);
+    a.sw(r3, r2);
     a.halt();
     c.load(a);
     CHECK(c.vip.held() && c.vip.stays_asleep());
@@ -192,24 +244,41 @@ void vip_mailbox_taken(bool by_level) {
     jump.jmp24(0x0080'0100);
     const Bytes j = jump.bytes();
     Asm a(0x0080'0000);
-    a.movi8(r1, 0x10); a.stc(r1, c_cfg);
-    a.li(r1, 0x0020'0034); a.movu16(r2, j[0] | j[1] << 8); a.sh(r2, r1);
-    a.addi(r1, 2); a.movu16(r2, j[2] | j[3] << 8); a.sh(r2, r1);
-    a.movi8(r1, 0x30); a.stcb(r1, 4);
-    a.movi8(r1, by_level ? ~2 : ~0); a.stcb(r1, 3);
-    a.movi8(r1, 2); a.stcb(r1, 2);
-    a.movu16(r1, 0x101); a.stc(r1, c_psw);
-    a.label("again"); a.halt(); a.bra("again");
+    a.movi8(r1, 0x10);
+    a.stc(r1, c_cfg);
+    a.li(r1, 0x0020'0034);
+    a.movu16(r2, j[0] | j[1] << 8);
+    a.sh(r2, r1);
+    a.addi(r1, 2);
+    a.movu16(r2, j[2] | j[3] << 8);
+    a.sh(r2, r1);
+    a.movi8(r1, 0x30);
+    a.stcb(r1, 4);
+    a.movi8(r1, by_level ? ~2 : ~0);
+    a.stcb(r1, 3);
+    a.movi8(r1, 2);
+    a.stcb(r1, 2);
+    a.movu16(r1, 0x101);
+    a.stc(r1, c_psw);
+    a.label("again");
+    a.halt();
+    a.bra("again");
     a.org(0x0080'0100);
-    a.li(r1, 0xE310'6150); a.lw(r2, r1);
+    a.li(r1, 0xE310'6150);
+    a.lw(r2, r1);
     if (by_level) {  // one at a time: the line stays while there are more
-        a.neg(r3, r2); a.and_(r2, r3);
+        a.neg(r3, r2);
+        a.and_(r2, r3);
     }
     a.sw(r2, r1);  // what is written back is gone
     if (!by_level) {
-        a.movi8(r3, -3); a.stcb(r3, 1);
+        a.movi8(r3, -3);
+        a.stcb(r3, 1);
     }
-    a.li(r1, 0x4000'0000); a.lw(r3, r1); a.add3(r2, r2, r3); a.sw(r2, r1);  // summed: once for each
+    a.li(r1, 0x4000'0000);
+    a.lw(r3, r1);
+    a.add3(r2, r2, r3);
+    a.sw(r2, r1);  // summed: once for each
     a.reti();
     c.load(a);
     c.vip.hold(false);
@@ -233,7 +302,8 @@ void vip_mailbox() {
 struct Control {
     Bus bus;
     Diagnostics diag;
-    std::shared_ptr<Ram> bank0 = std::make_shared<Ram>(0x4000), bank1 = std::make_shared<Ram>(0x1'0000), memory = std::make_shared<Ram>(0x80'0000);
+    std::shared_ptr<Ram> bank0 = std::make_shared<Ram>(0x4000), bank1 = std::make_shared<Ram>(0x1'0000),
+                         memory = std::make_shared<Ram>(0x80'0000);
     std::vector<unsigned> raised;
     std::uint64_t now = 0;
     std::unique_ptr<VipControl> regs;
@@ -242,22 +312,37 @@ struct Control {
         bus.map_ram(0x0020'0000, bank0, 0, 0x4000, "bank 0");
         bus.map_ram(0x0060'0000, bank1, 0, core ? 0x1'0000 : 0x1A00, "bank 1");
         bus.map_ram(kMemory, memory, 0, 0x80'0000, "memory");
-        regs = std::make_unique<VipControl>(core, bus, *bank0, *bank1, std::array<Addr, 2>{kMemory + 0x10'0000, kMemory});
-        regs->on_interrupt = [this](unsigned n, bool level) { if (level) raised.push_back(n); };
+        regs =
+            std::make_unique<VipControl>(core, bus, *bank0, *bank1, std::array<Addr, 2>{kMemory + 0x10'0000, kMemory});
+        regs->on_interrupt = [this](unsigned n, bool level) {
+            if (level)
+                raised.push_back(n);
+        };
         regs->clock = [this] { return now; };
         for (std::size_t i = 0; i < 0x80'0000; i++)
             memory->bytes()[i] = static_cast<std::uint8_t>(i * 7 + (i >> 8));
     }
-    std::uint32_t get(std::uint32_t reg) { std::uint32_t v = 0; CHECK(regs->read(reg, v)); return v; }
+    std::uint32_t get(std::uint32_t reg) {
+        std::uint32_t v = 0;
+        CHECK(regs->read(reg, v));
+        return v;
+    }
     void put(std::uint32_t reg, std::uint32_t v) { CHECK(regs->write(reg, v)); }
-    void dma(std::uint32_t flags, std::uint32_t external, std::uint32_t local, std::uint32_t p0 = 0, std::uint32_t p1 = 0) {
-        put(0x1002, flags); put(0x1003, external); put(0x1004, local); put(0x1005, p0); put(0x1006, p1);
+    void dma(std::uint32_t flags, std::uint32_t external, std::uint32_t local, std::uint32_t p0 = 0,
+             std::uint32_t p1 = 0) {
+        put(0x1002, flags);
+        put(0x1003, external);
+        put(0x1004, local);
+        put(0x1005, p0);
+        put(0x1006, p1);
     }
     void word0(std::size_t at, std::uint32_t v) {  // as a core writes one into bank 0
         for (unsigned i = 0; i < 4; i++)
             bank0->bytes()[(at ^ 4) + i] = static_cast<std::uint8_t>(v >> 8 * i);
     }
-    static bool same(std::span<const std::uint8_t> a, std::span<const std::uint8_t> b) { return std::equal(a.begin(), a.end(), b.begin(), b.end()); }
+    static bool same(std::span<const std::uint8_t> a, std::span<const std::uint8_t> b) {
+        return std::equal(a.begin(), a.end(), b.begin(), b.end());
+    }
 };
 
 // Two requests, the second given while the first is the engine's: an interrupt for each.
@@ -297,15 +382,21 @@ void vip_dma_columns() {
     Control c;
     c.put(0x1001, 1);
     const std::uint32_t at = 3u << 19 | 5u << 3;  // column 3, row 5 of space 0
-    c.word0(0x80, at); c.word0(0x84, 0x6000u << 16 | 2);
-    c.word0(0x88, at + 0x2000'0000); c.word0(0x8C, 0x6100u << 16 | 1);
+    c.word0(0x80, at);
+    c.word0(0x84, 0x6000u << 16 | 2);
+    c.word0(0x88, at + 0x2000'0000);
+    c.word0(0x8C, 0x6100u << 16 | 1);
     c.dma(0x31203 | 0x800, 0, 0x80u << 16 | 16, 16, 0x2'0000);
     c.put(0x1000, 1);
     const auto m = c.memory->bytes();
-    const auto cell = [&](std::size_t base, unsigned column, unsigned row) { return m.subspan(base + row * 0x2000 + column * 8, 8); };
+    const auto cell = [&](std::size_t base, unsigned column, unsigned row) {
+        return m.subspan(base + row * 0x2000 + column * 8, 8);
+    };
     const auto b = c.bank1->bytes();
-    CHECK(Control::same(b.subspan(0x6000, 8), cell(0x10'0000, 3, 5)) && Control::same(b.subspan(0x6008, 8), cell(0x10'0000, 3, 6)));
-    CHECK(Control::same(b.subspan(0x6010, 8), cell(0x10'0000, 5, 5)) && Control::same(b.subspan(0x6018, 8), cell(0x10'0000, 5, 6)));
+    CHECK(Control::same(b.subspan(0x6000, 8), cell(0x10'0000, 3, 5)) &&
+          Control::same(b.subspan(0x6008, 8), cell(0x10'0000, 3, 6)));
+    CHECK(Control::same(b.subspan(0x6010, 8), cell(0x10'0000, 5, 5)) &&
+          Control::same(b.subspan(0x6018, 8), cell(0x10'0000, 5, 6)));
     CHECK(Control::same(b.subspan(0x6100, 8), cell(0, 3, 5)));
     c.word0(0x80, at + (1u << 19));
     c.dma(0x31102 | 0x800, 0, 0x80u << 16 | 8, 16, 0x2'0000);
@@ -317,8 +408,10 @@ void vip_dma_columns() {
 void vip_dma_fill() {
     Control c;
     c.put(0x1001, 1);
-    c.word0(0x20, 0x8080'8080); c.word0(0x24, 0x0102'0304);
-    c.word0(0x80, 0x0020'0020); c.word0(0x84, 0x3B40u << 16 | 3);
+    c.word0(0x20, 0x8080'8080);
+    c.word0(0x24, 0x0102'0304);
+    c.word0(0x80, 0x0020'0020);
+    c.word0(0x84, 0x3B40u << 16 | 3);
     std::fill(c.bank1->bytes().begin(), c.bank1->bytes().end(), std::uint8_t{0xEE});
     c.dma(0xA04, 0, 0x80u << 16 | 8, 8);
     c.put(0x1000, 1);
@@ -327,12 +420,14 @@ void vip_dma_fill() {
     for (std::size_t i = 0; i < 24; i++)
         CHECK(b[0x3B40 + i] == c.bank0->bytes()[0x20 + i % 8]);
     // A word of the work memory, from bank 0.
-    c.word0(0x80, 2u << 19 | 9u << 3); c.word0(0x84, 0x20u << 16 | 1);
+    c.word0(0x80, 2u << 19 | 9u << 3);
+    c.word0(0x84, 0x20u << 16 | 1);
     c.dma(0x31A00, 0, 0x80u << 16 | 8, 8);
     c.put(0x1000, 1);
     CHECK(Control::same(c.memory->bytes().subspan(0x10'0000 + 9 * 0x2000 + 16, 8), c.bank0->bytes().subspan(0x20, 8)));
     // Bank 0 to bank 1 without a pattern.
-    c.word0(0x80, 0x0020'0020); c.word0(0x84, 0x200u << 16 | 8);
+    c.word0(0x80, 0x0020'0020);
+    c.word0(0x84, 0x200u << 16 | 8);
     c.dma(0x804, 0, 0x80u << 16 | 8);
     c.put(0x1000, 1);
     CHECK(Control::same(b.subspan(0x200, 8), c.bank0->bytes().subspan(0x20, 8)));
@@ -345,7 +440,8 @@ void vip_turned_view() {
     c.put(0x1001, 1);
     for (unsigned i = 0; i < 16; i++)
         c.bank1->bytes()[0x1608 + i] = static_cast<std::uint8_t>(0x40 + i);
-    c.word0(0x80, 0x0060'1A08); c.word0(0x84, 0x2100u << 16 | 16);
+    c.word0(0x80, 0x0060'1A08);
+    c.word0(0x84, 0x2100u << 16 | 16);
     c.dma(0x805, 0, 0x80u << 16 | 8);
     c.put(0x1000, 1);
     for (unsigned i = 0; i < 16; i++)
@@ -353,8 +449,10 @@ void vip_turned_view() {
     // The second firmware has the engine write there, from memory. Beside it nothing turns, nor in bank 0.
     for (unsigned i = 0; i < 16; i++)
         c.memory->bytes()[0x40 + i] = static_cast<std::uint8_t>(0x80 + i);
-    c.word0(0x80, kMemory + 0x40); c.word0(0x84, 0x1A00u << 16 | 16);
-    c.word0(0x88, kMemory + 0x40); c.word0(0x8C, 0x1E00u << 16 | 16);
+    c.word0(0x80, kMemory + 0x40);
+    c.word0(0x84, 0x1A00u << 16 | 16);
+    c.word0(0x88, kMemory + 0x40);
+    c.word0(0x8C, 0x1E00u << 16 | 16);
     c.dma(0x803, 0, 0x80u << 16 | 16);
     c.put(0x1000, 1);
     c.dma(1, kMemory + 0x40, 0x1A00u << 16 | 16);
@@ -373,7 +471,10 @@ void vip_turned_view() {
 void vip_timer_and_kept() {
     Control c;
     CHECK(c.get(0x4030) == 0);
-    c.put(0x4000, 0); c.put(0x4003, 0); c.put(0x4000, 1); c.put(0x4004, 0xFFFF'FFFF);
+    c.put(0x4000, 0);
+    c.put(0x4003, 0);
+    c.put(0x4000, 1);
+    c.put(0x4004, 0xFFFF'FFFF);
     c.now = 100;
     CHECK(c.get(0x4004) == 0xFFFF'FFFF);
     c.put(0x4002, 1);
@@ -412,18 +513,24 @@ void vip_motion_time() {
         if (timed)
             units.clock = [&c] { return c.now; };
         const auto put = [&](std::uint32_t reg, std::uint32_t v) { CHECK(units.write(reg, v)); };
-        const auto busy = [&] { std::uint32_t v = 9; CHECK(units.read(0x7301, v) && v < 2); return v != 0; };
+        const auto busy = [&] {
+            std::uint32_t v = 9;
+            CHECK(units.read(0x7301, v) && v < 2);
+            return v != 0;
+        };
         c.now = 1000;
         put(0x7301, 2);
         CHECK(!busy());  // nothing was decoded
         const auto byte = [&](std::uint32_t at, std::uint8_t v) { c.bank1->bytes()[at ^ 7] = v; };
-        put(0x7010, 1u << 23 | 1u << 15);     // two macroblocks beside each other
-        put(0x7011, 0);                       // P, from the first
+        put(0x7010, 1u << 23 | 1u << 15);  // two macroblocks beside each other
+        put(0x7011, 0);                    // P, from the first
         put(0x7014, 26);
         put(0x7411, 1);
         put(0x7551 + 1, 0x3F'FFE8 + 0x8000);  // the picture; the other is at 0
-        put(0x7611, 0); put(0x7614, 0); put(0x7601, 2);
-        byte(0, 0b1'011'1000);                // the unit's mark, both skipped, the end
+        put(0x7611, 0);
+        put(0x7614, 0);
+        put(0x7601, 2);
+        byte(0, 0b1'011'1000);  // the unit's mark, both skipped, the end
         put(0x7018, 8);
         put(0x7001, 2);
         put(0x7019, 1);
@@ -444,7 +551,10 @@ void vip_motion_time() {
 void vip_interrupt_levels() {
     Control c;
     std::vector<bool> line;
-    c.regs->on_interrupt = [&](unsigned n, bool level) { CHECK(n == 1); line.push_back(level); };
+    c.regs->on_interrupt = [&](unsigned n, bool level) {
+        CHECK(n == 1);
+        line.push_back(level);
+    };
     c.put(3, ~2u);
     c.regs->set_line(1, true);
     CHECK(c.get(1) == 2);
@@ -469,7 +579,8 @@ void vip_interrupt_levels() {
 void vip_timer_interrupt() {
     Control c;
     CHECK(!c.regs->write(0x4005, 1));  // the timer stands
-    c.put(0x4000, 1); c.put(0x4002, 1);
+    c.put(0x4000, 1);
+    c.put(0x4002, 1);
     c.now = 1000;
     c.put(0x4007, 0x2000);
     CHECK(!c.regs->due());
@@ -491,19 +602,31 @@ void vip_timer_interrupt() {
 void vip_rests() {
     Chip c;
     Asm a(0x0080'0000);
-    a.ldc(r1, c_id); a.srli(r1, 16);
+    a.ldc(r1, c_id);
+    a.srli(r1, 16);
     a.bnei(r1, 0, "other");
-    a.li(r3, 0x3'0000); a.stcb(r3, 4);
-    a.movi8(r3, 0x10); a.stcb(r3, 2);
-    a.movi8(r3, 1); a.stcb(r3, 0x4000); a.stcb(r3, 0x4002);
-    a.li(r2, 5000); a.stcb(r2, 0x4007); a.stcb(r3, 0x4005);
+    a.li(r3, 0x3'0000);
+    a.stcb(r3, 4);
+    a.movi8(r3, 0x10);
+    a.stcb(r3, 2);
+    a.movi8(r3, 1);
+    a.stcb(r3, 0x4000);
+    a.stcb(r3, 0x4002);
+    a.li(r2, 5000);
+    a.stcb(r2, 0x4007);
+    a.stcb(r3, 0x4005);
     a.halt();
-    a.li(r4, 0x0000'5000); a.lw(r5, r4);
-    a.li(r2, 0x4000'0100); a.sw(r5, r2);
-    a.movi8(r3, 0); a.stcb(r3, 1);
+    a.li(r4, 0x0000'5000);
+    a.lw(r5, r4);
+    a.li(r2, 0x4000'0100);
+    a.sw(r5, r2);
+    a.movi8(r3, 0);
+    a.stcb(r3, 1);
     a.halt();
     a.label("other");
-    a.li(r2, 0x2000'0100); a.movi8(r3, 0x66); a.sw(r3, r2);
+    a.li(r2, 0x2000'0100);
+    a.movi8(r3, 0x66);
+    a.sw(r3, r2);
     a.halt();
     c.load(a);
     c.memory->bytes()[kImageAt - kMemory + 0x5004] = 0x5A;
@@ -523,15 +646,27 @@ void vip_rests() {
 // The timer counts clocks, of which an instruction takes 28/16.
 void vip_timer_clocks() {
     Asm a(0x0080'0000);
-    a.ldc(r1, c_id); a.srli(r1, 16); a.bnez(r1, "rest");
-    a.li(r1, 0xFFFF'FFFF); a.stcb(r1, 0x4004);
-    a.movi8(r1, 1); a.stcb(r1, 0x4000); a.stcb(r1, 0x4002);
+    a.ldc(r1, c_id);
+    a.srli(r1, 16);
+    a.bnez(r1, "rest");
+    a.li(r1, 0xFFFF'FFFF);
+    a.stcb(r1, 0x4004);
+    a.movi8(r1, 1);
+    a.stcb(r1, 0x4000);
+    a.stcb(r1, 0x4002);
     a.li(r10, 0x4000'0100);
     a.ldcb(r2, 0x4004);
-    a.li(r6, 1000); a.label("wait"); a.addi(r6, -1); a.nop(); a.nop(); a.bnei(r6, 0, "wait");
+    a.li(r6, 1000);
+    a.label("wait");
+    a.addi(r6, -1);
+    a.nop();
+    a.nop();
+    a.bnei(r6, 0, "wait");
     a.ldcb(r3, 0x4004);
-    a.sub(r2, r3); a.sw(r2, r10);
-    a.label("rest"); a.halt();
+    a.sub(r2, r3);
+    a.sw(r2, r10);
+    a.label("rest");
+    a.halt();
     for (const std::uint64_t length : {64, 50'000}) {
         Chip c;
         c.load(a);
@@ -549,15 +684,28 @@ void vip_timer_clocks() {
 void vip_takes_time() {
     const auto clocks = [](std::uint32_t from, std::uint64_t length, bool timed) {
         Asm a(0x0080'0000);
-        a.ldc(r1, c_id); a.srli(r1, 16); a.bnez(r1, "rest");
-        a.li(r1, 0xFFFF'FFFF); a.stcb(r1, 0x4004);
-        a.movi8(r1, 1); a.stcb(r1, 0x4000); a.stcb(r1, 0x4002);
-        a.li(r10, 0x4000'0100); a.li(r4, from);
+        a.ldc(r1, c_id);
+        a.srli(r1, 16);
+        a.bnez(r1, "rest");
+        a.li(r1, 0xFFFF'FFFF);
+        a.stcb(r1, 0x4004);
+        a.movi8(r1, 1);
+        a.stcb(r1, 0x4000);
+        a.stcb(r1, 0x4002);
+        a.li(r10, 0x4000'0100);
+        a.li(r4, from);
         a.ldcb(r2, 0x4004);
-        a.li(r6, 1000); a.label("wait"); a.addi(r6, -1); a.lw(r5, r4); a.nop(); a.bnei(r6, 0, "wait");
+        a.li(r6, 1000);
+        a.label("wait");
+        a.addi(r6, -1);
+        a.lw(r5, r4);
+        a.nop();
+        a.bnei(r6, 0, "wait");
         a.ldcb(r3, 0x4004);
-        a.sub(r2, r3); a.sw(r2, r10);
-        a.label("rest"); a.halt();
+        a.sub(r2, r3);
+        a.sw(r2, r10);
+        a.label("rest");
+        a.halt();
         Chip c;
         c.load(a);
         if (timed)
@@ -571,7 +719,8 @@ void vip_takes_time() {
         return c.word(0x4000'0104);
     };
     for (const std::uint64_t length : {64, 50'000}) {
-        const std::uint32_t bank = clocks(0x0020'0000, length, true), image = clocks(0x0080'2000, length, true), memory = clocks(0x4000'2000, length, true);
+        const std::uint32_t bank = clocks(0x0020'0000, length, true), image = clocks(0x0080'2000, length, true),
+                            memory = clocks(0x4000'2000, length, true);
         CHECK(bank >= 5000 && bank < 5010);
         CHECK(image - bank == 72'000 && memory == image);
         CHECK(clocks(0x0080'2000, length, false) < 7020);
@@ -583,40 +732,85 @@ void vip_takes_time() {
 void vip_long_turns() {
     Asm a(0x0080'0000);
     a.jmp24(0x0080'0100);
-    a.org(0x0080'0030 + 4 * 1); a.jmp24(0x0080'0280);
-    a.org(0x0080'0030 + 4 * 4); a.jmp24(0x0080'0300);
+    a.org(0x0080'0030 + 4 * 1);
+    a.jmp24(0x0080'0280);
+    a.org(0x0080'0030 + 4 * 4);
+    a.jmp24(0x0080'0300);
     a.org(0x0080'0100);
-    a.ldc(r7, c_id); a.srli(r7, 16);
-    a.li(r10, 0x4000'1000); a.mov(r1, r7); a.slli(r1, 12); a.add3(r10, r10, r1);  // where it writes
-    a.mov(r8, r7); a.slli(r8, 2); a.neg(r8, r8);  // its words of the mailbox
-    a.li(r1, 0x3'0030); a.stcb(r1, 4);
-    a.movi8(r1, ~2); a.stcb(r1, 3);
-    a.movi8(r1, 0x12); a.stcb(r1, 2);
-    a.movi8(r1, 1); a.stcb(r1, 0x4000); a.stcb(r1, 0x4002);
-    a.movi16(r1, 1000); a.mul(r1, r7); a.ldc(r1, c_lo); a.add3i(r1, r1, 301); a.stcb(r1, 0x4007);  // core 1 rests longer
-    a.movi8(r1, 1); a.stcb(r1, 0x4005);
-    a.movi8(r6, 90); a.bnei(r7, 1, "set"); a.movi8(r6, 20);  // so many times
+    a.ldc(r7, c_id);
+    a.srli(r7, 16);
+    a.li(r10, 0x4000'1000);
+    a.mov(r1, r7);
+    a.slli(r1, 12);
+    a.add3(r10, r10, r1);  // where it writes
+    a.mov(r8, r7);
+    a.slli(r8, 2);
+    a.neg(r8, r8);  // its words of the mailbox
+    a.li(r1, 0x3'0030);
+    a.stcb(r1, 4);
+    a.movi8(r1, ~2);
+    a.stcb(r1, 3);
+    a.movi8(r1, 0x12);
+    a.stcb(r1, 2);
+    a.movi8(r1, 1);
+    a.stcb(r1, 0x4000);
+    a.stcb(r1, 0x4002);
+    a.movi16(r1, 1000);
+    a.mul(r1, r7);
+    a.ldc(r1, c_lo);
+    a.add3i(r1, r1, 301);
+    a.stcb(r1, 0x4007);  // core 1 rests longer
+    a.movi8(r1, 1);
+    a.stcb(r1, 0x4005);
+    a.movi8(r6, 90);
+    a.bnei(r7, 1, "set");
+    a.movi8(r6, 20);  // so many times
     a.label("set");
-    a.movu16(r1, 0x101); a.stc(r1, c_psw);
+    a.movu16(r1, 0x101);
+    a.stc(r1, c_psw);
     a.bnez(r7, "wait");
     a.movi8(r5, 100);
     a.label("round");
-    a.mov(r1, r5); a.slli(r1, 3); a.sub(r1, r5); a.and3(r1, r1, 0xFF);
-    a.label("work"); a.addi(r1, -1); a.bgei(r1, 0, "work");
-    a.and3(r2, r5, 15); a.bnez(r2, "quiet");
-    a.li(r2, 0xE310'6054); a.add3(r2, r2, r8); a.movi8(r1, 1); a.sw(r1, r2);
-    a.label("quiet"); a.addi(r5, -1); a.bnez(r5, "round");
-    a.label("wait"); a.halt(); a.bra("wait");
+    a.mov(r1, r5);
+    a.slli(r1, 3);
+    a.sub(r1, r5);
+    a.and3(r1, r1, 0xFF);
+    a.label("work");
+    a.addi(r1, -1);
+    a.bgei(r1, 0, "work");
+    a.and3(r2, r5, 15);
+    a.bnez(r2, "quiet");
+    a.li(r2, 0xE310'6054);
+    a.add3(r2, r2, r8);
+    a.movi8(r1, 1);
+    a.sw(r1, r2);
+    a.label("quiet");
+    a.addi(r5, -1);
+    a.bnez(r5, "round");
+    a.label("wait");
+    a.halt();
+    a.bra("wait");
     a.org(0x0080'0280);  // the ARM rings
-    a.li(r9, 0xE310'6154); a.add3(r9, r9, r8); a.lw(r11, r9); a.sw(r11, r9);
-    a.ldcb(r9, 0x4004); a.sw(r9, r10); a.addi(r10, 4);
+    a.li(r9, 0xE310'6154);
+    a.add3(r9, r9, r8);
+    a.lw(r11, r9);
+    a.sw(r11, r9);
+    a.ldcb(r9, 0x4004);
+    a.sw(r9, r10);
+    a.addi(r10, 4);
     a.reti();
     a.org(0x0080'0300);  // the timer
-    a.movi8(r9, 0); a.stcb(r9, 1);
-    a.ldcb(r9, 0x4004); a.sw(r9, r10); a.addi(r10, 4);
-    a.addi(r6, -1); a.beqz(r6, "enough");
-    a.movi8(r9, 1); a.stcb(r9, 0x4005);
-    a.label("enough"); a.reti();
+    a.movi8(r9, 0);
+    a.stcb(r9, 1);
+    a.ldcb(r9, 0x4004);
+    a.sw(r9, r10);
+    a.addi(r10, 4);
+    a.addi(r6, -1);
+    a.beqz(r6, "enough");
+    a.movi8(r9, 1);
+    a.stcb(r9, 0x4005);
+    a.label("enough");
+    a.reti();
 
     struct Seen {
         Bytes memory;
@@ -635,7 +829,8 @@ void vip_long_turns() {
         c.vip.hold(false);
         while (!c.vip.stays_asleep() && seen.runs < 100'000) {
             const RunResult r = c.vip.run(length);
-            CHECK(r.cycles && r.cycles <= length && r.reason != StopReason::Fault && (r.reason == StopReason::Sleep || r.cycles % 64 == 0));
+            CHECK(r.cycles && r.cycles <= length && r.reason != StopReason::Fault &&
+                  (r.reason == StopReason::Sleep || r.cycles % 64 == 0));
             seen.runs++;
             if (c.vip.read(0x50, 4)) {
                 c.vip.write(0xD0, 4, 1);

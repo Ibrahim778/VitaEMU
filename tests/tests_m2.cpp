@@ -1,8 +1,8 @@
 // Milestone 2 tests: crypto additions, key page, storage, console, loader checks, install, stage 0.
 #include <algorithm>
 #include <cctype>
-#include <cstdio>
 #include <chrono>
+#include <cstdio>
 #include <fstream>
 #include <memory>
 #include <thread>
@@ -21,8 +21,8 @@
 #include "crypto/crypto.h"
 #include "firmware/installer.h"
 #include "firmware/keys_page.h"
-#include "firmware/slb2.h"
 #include "firmware/sce.h"
+#include "firmware/slb2.h"
 #include "firmware/slsk.h"
 #include "storage/block_device.h"
 #include "storage/emmc_layout.h"
@@ -157,7 +157,8 @@ std::string synthetic_keys_page(const std::string& omit = "") {
         for (int slot = 0x208; slot <= 0x20D; slot++) {
             char name[64];
             std::snprintf(name, sizeof name, "Static Keyslot 0x%03X (Type %d)", slot, set + 2);
-            section(name, pre(hex_text(ramp(32, static_cast<std::uint8_t>(slot + set * 0x40)), true)) + "* credits\n\n");
+            section(name,
+                    pre(hex_text(ramp(32, static_cast<std::uint8_t>(slot + set * 0x40)), true)) + "* credits\n\n");
         }
     {
         std::string rom;
@@ -174,7 +175,8 @@ std::string synthetic_keys_page(const std::string& omit = "") {
     section("Keyseed 0 (Proto)", pre(hex_text(ramp(32, 0x80), false)), 3);
     section("Keyseed 1 (Proto)", pre(hex_text(ramp(32, 0x81), false)), 3);
     section("Keyseed 2 (Proto)", pre(hex_text(ramp(32, 0x82), false)), 3);
-    section("Personalization removal IV for SLSK (Proto) (Perconsole) (Slot 8)", pre(hex_text(ramp(16, 0x88), false)), 3);
+    section("Personalization removal IV for SLSK (Proto) (Perconsole) (Slot 8)", pre(hex_text(ramp(16, 0x88), false)),
+            3);
     section("Personalization removal IV for SLSK (Proto) (Perconsole) (Slot 9) (JigKick)",
             pre(hex_text(ramp(16, 0x89), false)), 3);
     section("SLSK Header HMAC/CBC KEY/IV",
@@ -185,7 +187,8 @@ std::string synthetic_keys_page(const std::string& omit = "") {
     {
         std::string ivs, aux;
         for (int i = 0; i < 6; i++)
-            ivs += hex_text(ramp(16, static_cast<std::uint8_t>(0xA0 + i)), false) + " Index " + std::to_string(i) + "\n";
+            ivs +=
+                hex_text(ramp(16, static_cast<std::uint8_t>(0xA0 + i)), false) + " Index " + std::to_string(i) + "\n";
         for (int i = 0; i < 5; i++)
             aux += hex_text(ramp(16, static_cast<std::uint8_t>(0xB0 + i)), false) + " \n";
         section("SLSK KEY IVs", pre(ivs), 3);
@@ -310,8 +313,8 @@ void keys_page_errors() {
     };
     // Not wikitext: empty, and a rendered page with no headings.
     CHECK(message([] { KeysPage::parse(""); }).find("psdevwiki.com/vita/edit/Keys") != std::string::npos);
-    CHECK(message([] { KeysPage::parse("Keys\nStatic Keyslot 0x208\n00112233445566778899\n"); })
-              .find("wikitext") != std::string::npos);
+    CHECK(message([] { KeysPage::parse("Keys\nStatic Keyslot 0x208\n00112233445566778899\n"); }).find("wikitext") !=
+          std::string::npos);
     // One section missing: only that item fails, and the message names it without any key bytes.
     const KeysPage page = KeysPage::parse(synthetic_keys_page("SLSK IV (Confirmed)"));
     CHECK(page.seed_slot8().size() == 32);
@@ -341,8 +344,9 @@ void keys_page_errors() {
     cut.erase(digits + update_heading.size(), 2);
     const std::string short_key = message([&] { KeysPage::parse(cut).syscon_update_key(0x00416000); });
     CHECK(!short_key.empty() && !has_hex_run(short_key));
-    CHECK(message([] { KeysPage::load(fs::temp_directory_path() / "vitaemu-no-such-keys-page.txt"); })
-              .find("cannot read") != std::string::npos);
+    CHECK(message([] {
+              KeysPage::load(fs::temp_directory_path() / "vitaemu-no-such-keys-page.txt");
+          }).find("cannot read") != std::string::npos);
 }
 
 // The user's saved page: sizes only, never values.
@@ -420,7 +424,7 @@ void blockdev_file() {
     write_file(dir / "odd.bin", Bytes(513, 0));
     CHECK(throws<FormatError>([&] { FileBlockDevice::open(dir / "odd.bin", false); }));
     CHECK(throws<std::runtime_error>([&] { FileBlockDevice::open(dir / "missing.bin", false); }));
-    {   // One writes at a time, and others may read meanwhile.
+    {  // One writes at a time, and others may read meanwhile.
         const auto writer = FileBlockDevice::open(dir / "image.bin", true);
         CHECK(FileBlockDevice::open(dir / "image.bin", false)->sector_count() == 64);
 #ifdef _WIN32
@@ -457,7 +461,8 @@ void crash_report_names_the_place() {
     const auto has = [&](const char* what) { return report.find(what) != std::string::npos; };
     CHECK(has("exception c0000005") && has("reading 0000000000001238"));
     // The function that failed, then who called it
-    const std::size_t first = report.find("reads_from_nowhere (tests_m2.cpp:"), second = report.find("report_of_a_fault (tests_m2.cpp:");
+    const std::size_t first = report.find("reads_from_nowhere (tests_m2.cpp:"),
+                      second = report.find("report_of_a_fault (tests_m2.cpp:");
     CHECK(first != std::string::npos && second != std::string::npos && first < second);
     CHECK(report.find("crash_report_names_the_place", second) != std::string::npos);
     CHECK(has("  rax ") && has("r15 ") && has("the memory there: free") && has("the code there: "));
@@ -586,13 +591,13 @@ void mbr_rejects() {
         bad[at] = value;
         return throws<FormatError>([&] { MasterBlock::parse(bad); });
     };
-    CHECK(rejected(0, 'X'));        // magic
-    CHECK(rejected(0x20, 2));       // version
-    CHECK(rejected(0x1FF, 0));      // signature
-    CHECK(rejected(0x58, 0x0F));    // unknown code
-    CHECK(rejected(0x59, 0x55));    // unknown type
-    CHECK(rejected(0x57, 0x7F));    // size past the end of the device
-    CHECK(rejected(0x54 + 1, 0x40)); // idstorage now overlaps the first SLB2
+    CHECK(rejected(0, 'X'));          // magic
+    CHECK(rejected(0x20, 2));         // version
+    CHECK(rejected(0x1FF, 0));        // signature
+    CHECK(rejected(0x58, 0x0F));      // unknown code
+    CHECK(rejected(0x59, 0x55));      // unknown type
+    CHECK(rejected(0x57, 0x7F));      // size past the end of the device
+    CHECK(rejected(0x54 + 1, 0x40));  // idstorage now overlaps the first SLB2
     CHECK(throws<FormatError>([&] { MasterBlock::parse(ByteSpan(good).first(0x100)); }));
     // An unused entry with a junk code is still refused, as sceutils refuses it.
     CHECK(rejected(0x50 + 10 * 0x11 + 8, 0x33));
@@ -1098,8 +1103,8 @@ void loader_checks_fail() {
     };
     CHECK(step(enp, slot206, k) == 0);
     CHECK(step(damaged(0x2C0 + 0x100), slot206, k) == static_cast<int>(Stage0Step::BodyHmac));
-    CHECK(step(damaged(0x50), slot206, k) == static_cast<int>(Stage0Step::Signature));       // key policy block
-    CHECK(step(damaged(0x18), slot206, k) == static_cast<int>(Stage0Step::Signature));       // header word
+    CHECK(step(damaged(0x50), slot206, k) == static_cast<int>(Stage0Step::Signature));             // key policy block
+    CHECK(step(damaged(0x18), slot206, k) == static_cast<int>(Stage0Step::Signature));             // header word
     CHECK(step(damaged(0xE0 + 0xE0 + 5), slot206, k) == static_cast<int>(Stage0Step::Signature));  // signature
     // The stored body HMAC lies inside the signed part of the header.
     CHECK(step(damaged(0xE0 + 0xC0), slot206, k) == static_cast<int>(Stage0Step::Signature));
@@ -1225,7 +1230,7 @@ Bytes fat_image(std::uint32_t sectors, std::size_t size, std::uint8_t fill) {
 struct SyntheticFirmware {
     Bytes second_loader, secure_kernel;  // the loaders' code
     Bytes os0, vs0;
-    Bytes slb2;                          // as the update ships it
+    Bytes slb2;  // as the update ships it
     PupImages pup;
 };
 
@@ -1236,7 +1241,8 @@ SyntheticFirmware synthetic_firmware(std::uint32_t version = 0x03650000, std::ui
     SyntheticFirmware fw;
     fw.second_loader = second_loader ? *second_loader : loader_body(0x1200, static_cast<std::uint8_t>(0x10 + tag));
     fw.secure_kernel = loader_body(0x900, static_cast<std::uint8_t>(0x20 + tag));
-    const Bytes sl = build_signed_loader(fw.second_loader, k), sk = build_signed_loader(fw.secure_kernel, k, {1, 2, 1, 0});
+    const Bytes sl = build_signed_loader(fw.second_loader, k),
+                sk = build_signed_loader(fw.secure_kernel, k, {1, 2, 1, 0});
     fw.slb2 = build_slb2({{"second_loader.enp", Bytes(sl.size(), 0xEE)},  // someone else's layer: must be replaced
                           {"second_loader.enc", sl},
                           {"secure_kernel.enp", Bytes(sk.size(), 0xEE)},
@@ -1278,7 +1284,8 @@ void slb2_replace_test() {
     slb2_rename(image, "a.enp", "a.enp_");
     slb2_rename(image, "b.bin", "b");
     CHECK(slb2_read(image, "a.enp_") == Bytes(600, 9) && slb2_read(image, "b") == Bytes(100, 2));
-    CHECK(image[0x60] == 'b' && std::all_of(image.begin() + 0x61, image.begin() + 0x80, [](std::uint8_t b) { return b == 0; }));
+    CHECK(image[0x60] == 'b' &&
+          std::all_of(image.begin() + 0x61, image.begin() + 0x80, [](std::uint8_t b) { return b == 0; }));
     CHECK(image.size() == original.size());
     CHECK(throws<FormatError>([&] { slb2_rename(image, "a.enp", "c"); }));
     CHECK(throws<FormatError>([&] { slb2_rename(image, "b", ""); }));
@@ -1299,9 +1306,9 @@ void unpack_memory_matches_disk() {
     const Bytes pup = tu_pup({
         {0x301, tu_spkg(Bytes(3000, 0xB2), 0x0A, 2, 2)},  // vs0 part 2, stored first
         {0x302, tu_spkg(Bytes(2000, 0xB1), 0x0A, 1, 2)},
-        {0x303, tu_spkg(Bytes(500, 0xA0), 0x01, 1, 1)},   // os0
-        {0x304, tu_spkg(Bytes(400, 0xC0), 0x16, 1, 2)},   // vs0_tarpatch
-        {0x305, tu_spkg(Bytes(64, 0xD0), 0x0B, 1, 1)},    // cp firmware
+        {0x303, tu_spkg(Bytes(500, 0xA0), 0x01, 1, 1)},  // os0
+        {0x304, tu_spkg(Bytes(400, 0xC0), 0x16, 1, 2)},  // vs0_tarpatch
+        {0x305, tu_spkg(Bytes(64, 0xD0), 0x0B, 1, 1)},   // cp firmware
         {0x306, tu_spkg(slb2, 0x09, 1, 1)},
     });
     write_file(dir / "test.pup", pup);
@@ -1529,8 +1536,8 @@ void volume_files() {
     dev.write_bytes(sector(2), bitmap);
 
     const std::uint32_t when = exfat_time(2026, 12, 23, 14, 5, 58);
-    CHECK((when >> 25) + 1980 == 2026 && (when >> 21 & 15) == 12 && (when >> 16 & 31) == 23 && (when >> 11 & 31) == 14 &&
-          (when >> 5 & 63) == 5 && (when & 31) == 29);
+    CHECK((when >> 25) + 1980 == 2026 && (when >> 21 & 15) == 12 && (when >> 16 & 31) == 23 &&
+          (when >> 11 & 31) == 14 && (when >> 5 & 63) == 5 && (when & 31) == 29);
     const Bytes a = pattern(3 * kEach + 5, 1), b = pattern(kEach, 2);
     ExFatVolume volume(dev, kFirst);
     const std::uint64_t before = volume.free_bytes();
@@ -1541,7 +1548,8 @@ void volume_files() {
 
     const Bytes root = chain(rd32(boot, 0x60));
     const Bytes directory = entry(root, "video");
-    CHECK(!directory.empty() && rd16(directory, 4) == 0x10 && rd32(directory, 8) == when && entry(root, "VIDEO").empty());
+    CHECK(!directory.empty() && rd16(directory, 4) == 0x10 && rd32(directory, 8) == when &&
+          entry(root, "VIDEO").empty());
     const Bytes files = content(directory);
     CHECK(rd16(entry(files, "b.mp4"), 4) == 0x20 && content(entry(files, "b.mp4")) == b);
     CHECK(content(entry(files, "A holiday by the sea, 2.mp4")) == a);
@@ -1552,7 +1560,8 @@ void volume_files() {
     const std::uint64_t left = volume.free_bytes();
     CHECK(throws<std::runtime_error>([&] { volume.add_file("video/B.MP4", b, when); }));
     CHECK(throws<std::runtime_error>([&] { volume.add_file("video/b.mp4/c", b, when); }));
-    CHECK(throws<std::runtime_error>([&] { volume.add_file("new/large", Bytes(static_cast<std::size_t>(left) + 1), when); }));
+    CHECK(throws<std::runtime_error>(
+        [&] { volume.add_file("new/large", Bytes(static_cast<std::size_t>(left) + 1), when); }));
     for (const char* name : {"", "a//b", "/a", "a/", "a/../b", "what?", "\xC3\xA9"})
         CHECK(throws<std::invalid_argument>([&] { volume.add_file(name, b, when); }));
     CHECK(volume.free_bytes() == left);
@@ -1604,8 +1613,11 @@ void install_synthetic() {
 
     CHECK(partition_bytes(dev, *mb.find(PartCode::IdStorage, false), kIdStorageSize) == console.idstorage().bytes());
     CHECK(partition_bytes(dev, os, fw.os0.size()) == fw.os0 && partition_bytes(dev, os2, fw.os0.size()) == fw.os0);
-    CHECK(partition_bytes(dev, os, std::size_t{os.size} * 512) ==
-          [&] { Bytes padded = fw.os0; padded.resize(std::size_t{os.size} * 512, 0); return padded; }());
+    CHECK(partition_bytes(dev, os, std::size_t{os.size} * 512) == [&] {
+        Bytes padded = fw.os0;
+        padded.resize(std::size_t{os.size} * 512, 0);
+        return padded;
+    }());
     CHECK(partition_bytes(dev, *mb.find(PartCode::Vs0, false), fw.vs0.size()) == fw.vs0);
     CHECK(partition_bytes(dev, *mb.find(PartCode::Sa0, false), 4096) == Bytes(4096, 0));  // not in this update
 
@@ -1638,7 +1650,8 @@ void install_synthetic() {
     const SyntheticFirmware next = synthetic_firmware(0x03700000, 5);
     adopt_firmware(console, next.pup, smi, fake_console_seeds(), fake_loader_keys());
     write_firmware(next.pup, console, k, dev);
-    CHECK(open_smi_leaf(*console.idstorage().leaf(0x80), console.slot(0x213), smi, console.smi_key().pub).min_fw == 0x03700000);
+    CHECK(open_smi_leaf(*console.idstorage().leaf(0x80), console.slot(0x213), smi, console.smi_key().pub).min_fw ==
+          0x03700000);
     const MasterBlock mb2 = MasterBlock::parse(dev.read_bytes(0, 512));
     CHECK(run_stage0(dev, console, k).body == next.second_loader);
     CHECK(partition_bytes(dev, *mb2.find(PartCode::IdStorage, false), kIdStorageSize) == console.idstorage().bytes());
@@ -1785,19 +1798,25 @@ void stage0_synthetic() {
         MemoryBlockDevice former(base->sector_count());
         const InstallResult then = write_firmware(fw.pup, console, k, former, BootBanks::Former);
         const MasterBlock words = MasterBlock::parse(former.read_bytes(0, 512));
-        CHECK(words.current_bl_lba == mb.current_bl_lba && words.bank0_lba == mb.bank1_lba && words.bank1_lba == mb.bank0_lba);
+        CHECK(words.current_bl_lba == mb.current_bl_lba && words.bank0_lba == mb.bank1_lba &&
+              words.bank1_lba == mb.bank0_lba);
         CHECK(run_stage0(former, console, k).body == fw.second_loader);
         CHECK(base_fingerprint(then, console) != mark);
         auto under = std::make_shared<MemoryBlockDevice>(base->sector_count());
         write_firmware(fw.pup, console, k, *under, BootBanks::Former);
-        OverlayBlockDevice(under, dir / "former.vemu-overlay", base_fingerprint(then, console)).write(5, 1, Bytes(512, 0x5A));
+        OverlayBlockDevice(under, dir / "former.vemu-overlay", base_fingerprint(then, console))
+            .write(5, 1, Bytes(512, 0x5A));
 
-        CHECK(open_overlay(fw.pup, console, k, dir / "run.vemu-overlay")->read_bytes(0, 512) == base->read_bytes(0, 512));
+        CHECK(open_overlay(fw.pup, console, k, dir / "run.vemu-overlay")->read_bytes(0, 512) ==
+              base->read_bytes(0, 512));
         const auto old = open_overlay(fw.pup, console, k, dir / "former.vemu-overlay");
-        CHECK(old->read_bytes(0, 512) == former.read_bytes(0, 512) && old->read_bytes(5 * 512, 512) == Bytes(512, 0x5A));
+        CHECK(old->read_bytes(0, 512) == former.read_bytes(0, 512) &&
+              old->read_bytes(5 * 512, 512) == Bytes(512, 0x5A));
         CHECK(run_stage0(*old, console, k).body == fw.second_loader);
-        CHECK(throws<FormatError>([&] { open_overlay(synthetic_firmware(0x03650000, 5).pup, console, k, dir / "run.vemu-overlay"); }));
-        CHECK(throws<std::runtime_error>([&] { open_overlay(synthetic_firmware(0x03700000).pup, console, k, dir / "run.vemu-overlay"); }));
+        CHECK(throws<FormatError>(
+            [&] { open_overlay(synthetic_firmware(0x03650000, 5).pup, console, k, dir / "run.vemu-overlay"); }));
+        CHECK(throws<std::runtime_error>(
+            [&] { open_overlay(synthetic_firmware(0x03700000).pup, console, k, dir / "run.vemu-overlay"); }));
         CHECK(throws<std::runtime_error>([&] { open_overlay(fw.pup, console, k, dir / "none.vemu-overlay"); }));
         CHECK(!fs::exists(dir / "none.vemu-overlay"));
     }

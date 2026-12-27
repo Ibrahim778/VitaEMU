@@ -8,7 +8,9 @@ namespace vitaemu {
 
 namespace {
 constexpr unsigned kFifo = 64;  // assumed: as much as the I2C controllers have
-bool is_config(Addr o) { return o == 0x04 || o == 0x10 || o == 0x20 || o == 0x30 || o == 0x40 || o == 0x50 || o == 0x60; }
+bool is_config(Addr o) {
+    return o == 0x04 || o == 0x10 || o == 0x20 || o == 0x30 || o == 0x40 || o == 0x50 || o == 0x60;
+}
 }  // namespace
 
 Uart::Uart(unsigned port, EventSink events) : port_(port), events_(std::move(events)) {}

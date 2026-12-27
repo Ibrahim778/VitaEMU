@@ -15,8 +15,8 @@ namespace vitaemu {
 
 class ArmPreload {
 public:
-    static constexpr unsigned kPlaces = 16;       // for channels that wait
-    static constexpr std::uint32_t kNone = ~0u;   // a line that has no address
+    static constexpr unsigned kPlaces = 16;      // for channels that wait
+    static constexpr std::uint32_t kNone = ~0u;  // a line that has no address
     // What the core's event counters can count of it.
     struct Counts {
         std::uint64_t asked = 0, skipped = 0, flushed = 0, done = 0, refused = 0, programmed = 0;
@@ -25,7 +25,8 @@ public:
     using Page = std::function<std::optional<Addr>(std::uint32_t address)>;
 
     // The lines (physical address / 32) of a channel in their order. `shape` is the second register of the operation:
-    // the length of a block less 1 from bit 18, the stride from bit 10, the number of blocks less 1 from bit 2, in words.
+    // the length of a block less 1 from bit 18, the stride from bit 10, the number of blocks less 1 from bit 2, in
+    // words.
     static std::vector<std::uint32_t> lines(std::uint32_t address, std::uint32_t shape, const Page& page);
 
     // Times are in any unit, as long as it is the same everywhere.

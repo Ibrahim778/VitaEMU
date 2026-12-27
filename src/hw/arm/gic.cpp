@@ -7,10 +7,10 @@
 namespace vitaemu {
 
 namespace {
-constexpr Addr ICCICR = 0x00, ICCPMR = 0x04, ICCBPR = 0x08, ICCIAR = 0x0C, ICCEOIR = 0x10, ICCRPR = 0x14, ICCHPIR = 0x18,
-               ICCABPR = 0x1C;
-constexpr Addr ICDDCR = 0x000, ICDICTR = 0x004, ICDISR = 0x080, ICDISER = 0x100, ICDICER = 0x180, ICDISPR = 0x200, ICDICPR = 0x280,
-               ICDIPR = 0x400, ICDIPTR = 0x800, ICDICFR = 0xC00, ICDSGIR = 0xF00;
+constexpr Addr ICCICR = 0x00, ICCPMR = 0x04, ICCBPR = 0x08, ICCIAR = 0x0C, ICCEOIR = 0x10, ICCRPR = 0x14,
+               ICCHPIR = 0x18, ICCABPR = 0x1C;
+constexpr Addr ICDDCR = 0x000, ICDICTR = 0x004, ICDISR = 0x080, ICDISER = 0x100, ICDICER = 0x180, ICDISPR = 0x200,
+               ICDICPR = 0x280, ICDIPR = 0x400, ICDIPTR = 0x800, ICDICFR = 0xC00, ICDSGIR = 0xF00;
 
 // ICCICR in the secure view.
 constexpr std::uint32_t kEnableSecure = 1, kEnableNonsecure = 2, kAckControl = 4, kFiqEnable = 8, kOnePoint = 0x10;
@@ -19,9 +19,9 @@ constexpr std::uint32_t kEnableSecure = 1, kEnableNonsecure = 2, kAckControl = 4
 constexpr std::uint32_t kType = 0xFC67;
 constexpr std::uint32_t kPrivate = 0xF800FFFF;  // which of interrupts 0 to 31 exist
 constexpr std::uint32_t kAlwaysEnabled = 0x0000FFFF;
-constexpr std::uint32_t kPriorityBits = 0xF8;   // five bits
+constexpr std::uint32_t kPriorityBits = 0xF8;  // five bits
 constexpr std::uint32_t kLeastPoint = 2, kLeastPointNonsecure = 3;
-constexpr std::uint32_t kIdle = 0xFF;           // the running priority with nothing running
+constexpr std::uint32_t kIdle = 0xFF;  // the running priority with nothing running
 
 // A priority as the non-secure world has it: its range is the lower half of the real
 // one, and it does not see anything in the upper.
@@ -153,7 +153,10 @@ void Gic::update() {
         for (unsigned n = 0; n < 2; n++)
             if (c.line[n] != level[n]) {
                 c.line[n] = level[n];
-                say([&] { return "core " + std::to_string(core) + (n ? ": FIQ" : ": IRQ") + (level[n] ? " line high" : " line low"); });
+                say([&] {
+                    return "core " + std::to_string(core) + (n ? ": FIQ" : ": IRQ") +
+                           (level[n] ? " line high" : " line low");
+                });
                 if (on_line)
                     on_line(core, n ? ArmLine::Fiq : ArmLine::Irq, level[n]);
             }
@@ -187,12 +190,16 @@ void Gic::end(unsigned core, bool secure, std::uint32_t value) {
         return;  // the architecture has the write ignored
     if (c.running.empty()) {
         // A core that slept in a handler does this when it wakes: the controller was reset.
-        say([&] { return "core " + std::to_string(core) + ": ends " + name_of(id, source) + ", which is not running: nothing happens"; });
+        say([&] {
+            return "core " + std::to_string(core) + ": ends " + name_of(id, source) +
+                   ", which is not running: nothing happens";
+        });
         return;
     }
     // Out of order the architecture does not say what happens.
     if (c.running.back().id != id || c.running.back().source != source) {
-        diag_.stop("bad end of interrupt", "core " + std::to_string(core) + " ends " + name_of(id, source) + ", but the last one it took is " +
+        diag_.stop("bad end of interrupt", "core " + std::to_string(core) + " ends " + name_of(id, source) +
+                                               ", but the last one it took is " +
                                                name_of(c.running.back().id, c.running.back().source));
         return;
     }
@@ -205,8 +212,8 @@ void Gic::end(unsigned core, bool secure, std::uint32_t value) {
 void Gic::send(unsigned core, bool secure, std::uint32_t value) {
     const unsigned id = value & 0xF, filter = (value >> 24) & 3;
     if (filter == 3) {
-        diag_.stop("unknown interrupt request", "core " + std::to_string(core) + " sends interrupt " + std::to_string(id) +
-                                                    " with target filter 3, which is reserved");
+        diag_.stop("unknown interrupt request", "core " + std::to_string(core) + " sends interrupt " +
+                                                    std::to_string(id) + " with target filter 3, which is reserved");
         return;
     }
     const std::uint32_t self = 1u << core;
@@ -234,8 +241,7 @@ std::uint32_t Gic::cpu_read(Addr offset, unsigned size) {
     switch (offset) {
     case ICCICR: return secure ? c.control : (c.control & kEnableNonsecure) >> 1;
     case ICCPMR: return secure ? c.mask : (c.mask & 0x80) ? to_nonsecure(c.mask) : 0;
-    case ICCBPR:
-        return secure ? c.point : (c.control & kOnePoint) ? std::min(c.point + 1, 7u) : c.point_ns;
+    case ICCBPR: return secure ? c.point : (c.control & kOnePoint) ? std::min(c.point + 1, 7u) : c.point_ns;
     case ICCIAR: return acknowledge(core, secure);
     case ICCRPR: {
         const std::uint32_t running = c.running.empty() ? kIdle : c.running.back().priority;
@@ -253,9 +259,7 @@ void Gic::cpu_write(Addr offset, unsigned size, std::uint32_t value) {
     if (size != 4)
         throw UnmappedOffset("interrupt interface", offset);
     switch (offset) {
-    case ICCICR:
-        c.control = secure ? value & 0x1F : (c.control & ~kEnableNonsecure) | (value & 1) << 1;
-        break;
+    case ICCICR: c.control = secure ? value & 0x1F : (c.control & ~kEnableNonsecure) | (value & 1) << 1; break;
     case ICCPMR:
         if (secure)
             c.mask = value & kPriorityBits;
@@ -293,7 +297,8 @@ std::uint32_t Gic::dist_read(Addr offset, unsigned size) {
                 continue;
             const std::uint32_t p = priority(core, id);
             const std::uint32_t value = !within(ICDIPR, kInterrupts) ? (id < 32 ? 1u << core : target_[id])
-                                                                     : secure ? p : to_nonsecure(p);
+                                        : secure                     ? p
+                                                                     : to_nonsecure(p);
             out |= value << (8 * n);
         }
         return out;

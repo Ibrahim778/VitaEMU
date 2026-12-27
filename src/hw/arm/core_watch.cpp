@@ -30,7 +30,8 @@ std::uint32_t described(const ArmWay& way) {
     case 13: exception = 0x2; break;  // smc
     default: break;
     }
-    return type | exception << 4 | (way.link ? kLink : 0) | (way.wide ? kWide : 0) | (way.taken ? kTaken : 0) | (way.to & 1 ? kThumb : 0) | kValid;
+    return type | exception << 4 | (way.link ? kLink : 0) | (way.wide ? kWide : 0) | (way.taken ? kTaken : 0) |
+           (way.to & 1 ? kThumb : 0) | kValid;
 }
 }  // namespace
 

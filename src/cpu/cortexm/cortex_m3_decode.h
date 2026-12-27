@@ -11,30 +11,64 @@ enum class Op : std::uint8_t {
     None,     // not decoded yet
     Unknown,  // not an instruction we run
     // Data processing: rd = rn op (imm, or rm shifted by type and amount).
-    And, Bic, Orr, Orn, Eor, Add, Adc, Sbc, Sub, Rsb, Mov, Mvn,
-    Tst, Teq, Cmp, Cmn,
+    And,
+    Bic,
+    Orr,
+    Orn,
+    Eor,
+    Add,
+    Adc,
+    Sbc,
+    Sub,
+    Rsb,
+    Mov,
+    Mvn,
+    Tst,
+    Teq,
+    Cmp,
+    Cmn,
     ShiftReg,  // rd = rn shifted by rm
     Adr,       // rd = the word-aligned PC plus or minus imm
-    Movt, Bfi,  // BFC is BFI with rn 15; lsb in amount, msb in imm
-    Mul, Mla, Mls, Sdiv, Udiv,
-    Sxtb, Sxth, Uxtb, Uxth,  // of rm rotated by amount
-    Load, Store,             // rd; type is the width in bytes; offset imm, or rm shifted left by amount
-    Ldrd, Strd,              // rd and ra
-    Ldm, Stm,                // imm is the register list; kAdd: increment after, else decrement before
-    B, Bcond, Bl, Blx, Bx, Cbz, Cbnz,  // imm: signed offset from the PC (the address + 4)
-    It,                                // imm: the new ITSTATE
-    Cps,                               // imm: the new PRIMASK
-    Bkpt, Nop, Wfi, Wfe,
+    Movt,
+    Bfi,  // BFC is BFI with rn 15; lsb in amount, msb in imm
+    Mul,
+    Mla,
+    Mls,
+    Sdiv,
+    Udiv,
+    Sxtb,
+    Sxth,
+    Uxtb,
+    Uxth,  // of rm rotated by amount
+    Load,
+    Store,  // rd; type is the width in bytes; offset imm, or rm shifted left by amount
+    Ldrd,
+    Strd,  // rd and ra
+    Ldm,
+    Stm,  // imm is the register list; kAdd: increment after, else decrement before
+    B,
+    Bcond,
+    Bl,
+    Blx,
+    Bx,
+    Cbz,
+    Cbnz,  // imm: signed offset from the PC (the address + 4)
+    It,    // imm: the new ITSTATE
+    Cps,   // imm: the new PRIMASK
+    Bkpt,
+    Nop,
+    Wfi,
+    Wfe,
 };
 
 enum : std::uint8_t {
-    kImm = 1,          // the second operand or the offset is imm
-    kIndex = 2,        // the offset is applied before the access
-    kAdd = 4,          // and upwards
-    kWback = 8,        // the base takes the offset address
-    kSign = 16,        // a load extends the sign
-    kNotInIt = 32,     // unpredictable inside an IT block
-    kCarrySet = 64,    // a modified immediate that leaves this in the carry
+    kImm = 1,        // the second operand or the offset is imm
+    kIndex = 2,      // the offset is applied before the access
+    kAdd = 4,        // and upwards
+    kWback = 8,      // the base takes the offset address
+    kSign = 16,      // a load extends the sign
+    kNotInIt = 32,   // unpredictable inside an IT block
+    kCarrySet = 64,  // a modified immediate that leaves this in the carry
     kCarryClear = 128,
 };
 

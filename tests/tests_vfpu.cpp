@@ -28,15 +28,14 @@ constexpr std::uint32_t vadd = 0x60000000, vsub = 0x60800000, vsbn = 0x61000000,
                         vcmp = 0x6C000000, vmin = 0x6D000000, vmax = 0x6D800000, vscmp = 0x6E800000, vsge = 0x6F000000,
                         vslt = 0x6F800000, vmov = 0xD0000000, vabs = 0xD0010000, vneg = 0xD0020000, vidt = 0xD0030000,
                         vsat0 = 0xD0040000, vsat1 = 0xD0050000, vzero = 0xD0060000, vone = 0xD0070000,
-                        vrcp = 0xD0100000, vrsq = 0xD0110000, vsin = 0xD0120000, vcos = 0xD0130000,
-                        vexp2 = 0xD0140000, vlog2 = 0xD0150000, vsqrt = 0xD0160000, vasin = 0xD0170000,
-                        vnrcp = 0xD0180000, vnsin = 0xD01A0000, vrexp2 = 0xD01C0000, vrnds = 0xD0200000,
-                        vrndi = 0xD0210000, vrndf1 = 0xD0220000, vrndf2 = 0xD0230000, vf2h = 0xD0320000,
-                        vh2f = 0xD0330000, vsbz = 0xD0360000, vlgb = 0xD0370000, vuc2i = 0xD0380000,
-                        vc2i = 0xD0390000, vus2i = 0xD03A0000, vs2i = 0xD03B0000, vi2uc = 0xD03C0000,
-                        vi2c = 0xD03D0000, vi2us = 0xD03E0000, vi2s = 0xD03F0000, vsrt1 = 0xD0400000,
-                        vsrt2 = 0xD0410000, vbfy1 = 0xD0420000, vbfy2 = 0xD0430000, vocp = 0xD0440000,
-                        vsocp = 0xD0450000, vfad = 0xD0460000, vavg = 0xD0470000, vsrt3 = 0xD0480000,
+                        vrcp = 0xD0100000, vrsq = 0xD0110000, vsin = 0xD0120000, vcos = 0xD0130000, vexp2 = 0xD0140000,
+                        vlog2 = 0xD0150000, vsqrt = 0xD0160000, vasin = 0xD0170000, vnrcp = 0xD0180000,
+                        vnsin = 0xD01A0000, vrexp2 = 0xD01C0000, vrnds = 0xD0200000, vrndi = 0xD0210000,
+                        vrndf1 = 0xD0220000, vrndf2 = 0xD0230000, vf2h = 0xD0320000, vh2f = 0xD0330000,
+                        vsbz = 0xD0360000, vlgb = 0xD0370000, vuc2i = 0xD0380000, vc2i = 0xD0390000, vus2i = 0xD03A0000,
+                        vs2i = 0xD03B0000, vi2uc = 0xD03C0000, vi2c = 0xD03D0000, vi2us = 0xD03E0000, vi2s = 0xD03F0000,
+                        vsrt1 = 0xD0400000, vsrt2 = 0xD0410000, vbfy1 = 0xD0420000, vbfy2 = 0xD0430000,
+                        vocp = 0xD0440000, vsocp = 0xD0450000, vfad = 0xD0460000, vavg = 0xD0470000, vsrt3 = 0xD0480000,
                         vsrt4 = 0xD0490000, vsgn = 0xD04A0000, vmfvc = 0xD0500000, vmtvc = 0xD0510000,
                         vt4444 = 0xD0590000, vt5551 = 0xD05A0000, vt5650 = 0xD05B0000, vcst = 0xD0600000,
                         vf2in = 0xD2000000, vf2iz = 0xD2200000, vf2iu = 0xD2400000, vf2id = 0xD2600000,
@@ -126,7 +125,8 @@ void vfpu_register_names() {
                 rig.cpu.vfpu.v[i] = 1000 + i;
             program(rig, [&](Asm& a) { a.v2(vmov, size, Asm::C(7, 0), name); });
             for (int i = 0; i < size; i++)
-                if (rig.cpu.vfpu.v[Asm::S(7, 0, i)] != static_cast<std::uint32_t>(1000 + expected_single(name, size, i)))
+                if (rig.cpu.vfpu.v[Asm::S(7, 0, i)] !=
+                    static_cast<std::uint32_t>(1000 + expected_single(name, size, i)))
                     throw TestFailure("vector " + std::to_string(name) + " of " + std::to_string(size));
             // The same name as the target.
             Rig to;
@@ -402,8 +402,9 @@ void vfpu_compare_and_move() {
     const float values[] = {-1, 0, 2, std::numeric_limits<float>::infinity(), std::bit_cast<float>(0x7FC00000u)};
     for (float x : values)
         for (float y : values) {
-            const bool expected[16] = {false,  x == y, x < y,  x <= y, true,  x != y, x >= y, x > y,
-                                       x == 0, std::isnan(x), std::isinf(x), !std::isfinite(x),
+            const bool expected[16] = {false,  x == y,         x < y,          x <= y,
+                                       true,   x != y,         x >= y,         x > y,
+                                       x == 0, std::isnan(x),  std::isinf(x),  !std::isfinite(x),
                                        x != 0, !std::isnan(x), !std::isinf(x), std::isfinite(x)};
             for (int cond = 0; cond < 16; cond++) {
                 Rig r;
@@ -496,8 +497,8 @@ void vfpu_matrices() {
         // A rotation about z: column 0 is (c, s, 0, 0), column 1 is (-s, c, 0, 0).
         const auto rotation = [&a](int m, int angle) {
             a.v1(vmidt, 4, Asm::M(m));
-            a.v2(vrot | (0 | 1 << 2) << 16, 4, Asm::C(m, 0), angle);             // cos at 0, sin at 1
-            a.v2(vrot | (1 | 0 << 2 | 16) << 16, 4, Asm::C(m, 1), angle);        // cos at 1, -sin at 0
+            a.v2(vrot | (0 | 1 << 2) << 16, 4, Asm::C(m, 0), angle);       // cos at 0, sin at 1
+            a.v2(vrot | (1 | 0 << 2 | 16) << 16, 4, Asm::C(m, 1), angle);  // cos at 1, -sin at 0
         };
         rotation(1, Asm::S(0, 0, 0));
         rotation(2, Asm::S(0, 0, 1));
@@ -533,8 +534,8 @@ void vfpu_matrices() {
     for (int col = 0; col < 4; col++)
         other.column(1, col, float(col), 1, 2, 3);
     other.set(Asm::S(0, 0, 0), 2);
-    other.column(0, 1, 1, 2, 3, 4);    // a quaternion
-    other.column(0, 2, 0, 0, 0, 1);    // and the one that changes nothing
+    other.column(0, 1, 1, 2, 3, 4);  // a quaternion
+    other.column(0, 2, 0, 0, 0, 1);  // and the one that changes nothing
     other.column(3, 2, 5, 5, 5);
     program(other, [](Asm& a) {
         a.v3(vmscl, 4, Asm::M(2), Asm::M(1), Asm::S(0, 0, 0));
@@ -579,8 +580,9 @@ void vfpu_functions() {
             a.v1(vcst | which[i] << 16, 1, Asm::S(i / 4, i % 4, 0));
         a.v1(vcst | 9 << 16, 4, Asm::C(3, 0));
     });
-    const double expected[] = {3.4028234663852886e38, std::sqrt(2.0), std::sqrt(0.5), 2 / kPi, kPi,
-                               std::exp(1.0), std::log2(std::exp(1.0)), 2 * kPi, std::log10(2.0), std::sqrt(3.0) / 2};
+    const double expected[] = {
+        3.4028234663852886e38, std::sqrt(2.0),           std::sqrt(0.5), 2 / kPi,         kPi,
+        std::exp(1.0),         std::log2(std::exp(1.0)), 2 * kPi,        std::log10(2.0), std::sqrt(3.0) / 2};
     for (int i = 0; i < 10; i++)
         CHECK(constants.f(Asm::S(i / 4, i % 4, 0)) == static_cast<float>(expected[i]));
     CHECK(constants.column_is(3, 0, {float(kPi), float(kPi), float(kPi), float(kPi)}));
@@ -668,7 +670,8 @@ void vfpu_exact_instructions() {
     }
     for (int i = 4; i < 128; i++)
         if (plain.cpu.vfpu.v[i] != other.cpu.vfpu.v[i])
-            throw TestFailure("register " + std::to_string(i) + ": " + std::to_string(plain.f(i)) + ", not " + std::to_string(other.f(i)));
+            throw TestFailure("register " + std::to_string(i) + ": " + std::to_string(plain.f(i)) + ", not " +
+                              std::to_string(other.f(i)));
 
     Exact r;
     // A sum of products keeps two bits more, a product alone is rounded; a NaN is another one, denormals are nothing.
@@ -697,7 +700,8 @@ void vfpu_exact_instructions() {
     CHECK(r.is(1, 1, {kNan, 0, 0, kInfinity | kMinus}));
     CHECK(r.is(1, 2, {kInfinity, 0, 0x01000000, 0xC0000000}));
     const std::uint32_t third = vfpu_exact::reciprocal(0x3FC00000);
-    CHECK(third == 0x3F2AAAA8 && r.is(2, 0, {third | kMinus, third | kMinus, vfpu_exact::power(0xBFC00000), vfpu_exact::sine(0xBFC00000)}));
+    CHECK(third == 0x3F2AAAA8 &&
+          r.is(2, 0, {third | kMinus, third | kMinus, vfpu_exact::power(0xBFC00000), vfpu_exact::sine(0xBFC00000)}));
     CHECK(r.at(2, 1, 0) == (third | kMinus));
     CHECK(r.is(3, 0, {vfpu_exact::cosine(0x3FC00000), vfpu_exact::sine(0x3FC00000)}));
     CHECK(r.is(3, 1, {vfpu_exact::cosine(0x3FC00000), vfpu_exact::sine(0xBFC00000)}));
@@ -744,10 +748,22 @@ void vfpu_control_and_stops() {
     const std::uint32_t named[] = {vsbn, vsbz, vlgb, vwbn};
     for (std::uint32_t op : named)
         CHECK(stops([op](Asm& a) { a.v3(op, 1, 0, 0, 0); }));
-    CHECK(stops([](Asm& a) { a.vpfxs(0); a.v1(vmzero, 4, Asm::M(0)); }));
-    CHECK(stops([](Asm& a) { a.vpfxd(1); a.v3(vmmul, 4, Asm::M(0), Asm::M(1), Asm::M(2)); }));
-    CHECK(stops([](Asm& a) { a.vpfxs(swizzle(3, 0, 0, 0)); a.v2(vmov, 2, 0, 0); }));  // outside the vector
-    CHECK(stops([](Asm& a) { a.vpfxd(1); a.v2(vf2iz, 1, 0, 0); }));
+    CHECK(stops([](Asm& a) {
+        a.vpfxs(0);
+        a.v1(vmzero, 4, Asm::M(0));
+    }));
+    CHECK(stops([](Asm& a) {
+        a.vpfxd(1);
+        a.v3(vmmul, 4, Asm::M(0), Asm::M(1), Asm::M(2));
+    }));
+    CHECK(stops([](Asm& a) {
+        a.vpfxs(swizzle(3, 0, 0, 0));
+        a.v2(vmov, 2, 0, 0);
+    }));  // outside the vector
+    CHECK(stops([](Asm& a) {
+        a.vpfxd(1);
+        a.v2(vf2iz, 1, 0, 0);
+    }));
     CHECK(stops([](Asm& a) { a.v1(vcst | 25 << 16, 1, 0); }));
     CHECK(stops([](Asm& a) { a.v3(vtfm2, 4, 0, 0, 0); }));  // no such size
     CHECK(stops([](Asm& a) { a.v3(vcrsp, 2, 0, 0, 0); }));

@@ -15,16 +15,16 @@ struct Object {
 };
 // The objects the syscon looks for, one of each. docs/STANDINS.md, 101.
 constexpr Object kObjects[] = {
-    {6, 6},     // commands
-    {7, 4},     // power
-    {9, 36},    // the touch screen
-    {18, 2},    // communication
-    {20, 12},   // grip
-    {22, 17},   // noise
-    {25, 15},   // self test
-    {28, 7},    // CTE
-    {34, 0x90}, // the report
-    {38, 64},   // what the maker left
+    {6, 6},      // commands
+    {7, 4},      // power
+    {9, 36},     // the touch screen
+    {18, 2},     // communication
+    {20, 12},    // grip
+    {22, 17},    // noise
+    {25, 15},    // self test
+    {28, 7},     // CTE
+    {34, 0x90},  // the report
+    {38, 64},    // what the maker left
     {51, 16},
 };
 constexpr std::uint32_t kReport = 0x0E, kTested = 0x62;  // in object 34
@@ -51,7 +51,8 @@ void TouchPanel::set_up() {
     std::size_t at = kInfo;
     for (const Object& o : kObjects) {
         const std::uint32_t start = where(o.type);
-        for (const std::uint32_t v : {std::uint32_t{o.type}, start & 0xFF, start >> 8, std::uint32_t{o.size} - 1, 0u, 0u})
+        for (const std::uint32_t v :
+             {std::uint32_t{o.type}, start & 0xFF, start >> 8, std::uint32_t{o.size} - 1, 0u, 0u})
             memory_[at++] = static_cast<std::uint8_t>(v);
     }
     for (unsigned id = 0; id < kTouches; id++)

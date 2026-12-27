@@ -16,7 +16,9 @@ constexpr std::uint16_t kIsDirectory = 0x10, kArchive = 0x20;
 
 char upper(char c) { return c >= 'a' && c <= 'z' ? static_cast<char>(c - 32) : c; }
 
-std::uint16_t rotate_and_add(std::uint16_t sum, std::uint8_t byte) { return static_cast<std::uint16_t>(std::rotr(sum, 1) + byte); }
+std::uint16_t rotate_and_add(std::uint16_t sum, std::uint8_t byte) {
+    return static_cast<std::uint16_t>(std::rotr(sum, 1) + byte);
+}
 
 void check_name(std::string_view name) {
     const bool plain = std::all_of(name.begin(), name.end(), [](char c) {
@@ -34,8 +36,8 @@ std::uint32_t exfat_time(unsigned year, unsigned month, unsigned day, unsigned h
 
 ExFatVolume::ExFatVolume(BlockDevice& dev, std::uint32_t first) : dev_(dev), first_(first) {
     const Bytes boot = dev.read_bytes(first_ * kSectorSize, kSectorSize, "the exFAT volume");
-    if (std::string_view(reinterpret_cast<const char*>(boot.data()) + 3, 8) != "EXFAT   " || rd16(boot, 0x1FE) != 0xAA55 || boot[0x6C] != 9 ||
-        boot[0x6D] > 16)
+    if (std::string_view(reinterpret_cast<const char*>(boot.data()) + 3, 8) != "EXFAT   " ||
+        rd16(boot, 0x1FE) != 0xAA55 || boot[0x6C] != 9 || boot[0x6D] > 16)
         throw FormatError("there is no exFAT volume here");
     fat_ = rd32(boot, 0x50);
     heap_ = rd32(boot, 0x58);
@@ -70,7 +72,8 @@ Bytes ExFatVolume::read_chain(std::uint32_t cluster, std::uint32_t in_a_row, std
 
 std::ptrdiff_t ExFatVolume::find(ByteSpan directory, std::string_view name) {
     for (std::size_t at = 0; at < directory.size() && directory[at] != 0; at += kEntry) {
-        if (directory[at] != kFile || at + (directory[at + 1] + 1u) * kEntry > directory.size() || directory[at + kEntry + 3] != name.size())
+        if (directory[at] != kFile || at + (directory[at + 1] + 1u) * kEntry > directory.size() ||
+            directory[at + kEntry + 3] != name.size())
             continue;
         const std::size_t names = (name.size() + kCharacters - 1) / kCharacters;
         bool same = directory[at + 1] > names;
@@ -194,7 +197,9 @@ void ExFatVolume::add_file(std::string_view path, ByteSpan data, std::uint32_t w
         Bytes entries = read_chain(in.cluster, in.clusters);
         std::ptrdiff_t at = find(entries, names[i]);
         if (at >= 0 && (last || !(rd16(entries, static_cast<std::size_t>(at) + 4) & kIsDirectory)))
-            throw std::runtime_error("the memory card already has a " + std::string(path.substr(0, static_cast<std::size_t>(names[i].data() - path.data()) + names[i].size())));
+            throw std::runtime_error(
+                "the memory card already has a " +
+                std::string(path.substr(0, static_cast<std::size_t>(names[i].data() - path.data()) + names[i].size())));
         if (last)
             return add(in, names[i], false, data, when);
         if (at < 0) {
@@ -204,7 +209,9 @@ void ExFatVolume::add_file(std::string_view path, ByteSpan data, std::uint32_t w
         }
         const std::size_t stream = static_cast<std::size_t>(at) + kEntry;
         const std::uint64_t each = std::uint64_t{per_cluster_} * kSectorSize;
-        in = {rd32(entries, stream + 0x14), entries[stream + 1] & 2 ? static_cast<std::uint32_t>((rd64(entries, stream + 0x18) + each - 1) / each) : 0};
+        in = {
+            rd32(entries, stream + 0x14),
+            entries[stream + 1] & 2 ? static_cast<std::uint32_t>((rd64(entries, stream + 0x18) + each - 1) / each) : 0};
     }
 }
 

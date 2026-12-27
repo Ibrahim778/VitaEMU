@@ -6,8 +6,10 @@ namespace vitaemu {
 namespace {
 
 constexpr std::uint32_t kEnable = 1, kStart = 0x100, kStop = 0x200, kAck = 0x400, kSoftwareReset = 0x8000;
-constexpr std::uint32_t kErrorInterrupt = 0x100, kEventInterrupt = 0x200, kBufferInterrupt = 0x400, kDma = 0x800, kLast = 0x1000;
-constexpr std::uint32_t kSb = 1, kAddr = 2, kBtf = 4, kStopF = 0x10, kRxne = 0x40, kTxe = 0x80, kAf = 0x400, kErrors = 0xDF00;
+constexpr std::uint32_t kErrorInterrupt = 0x100, kEventInterrupt = 0x200, kBufferInterrupt = 0x400, kDma = 0x800,
+                        kLast = 0x1000;
+constexpr std::uint32_t kSb = 1, kAddr = 2, kBtf = 4, kStopF = 0x10, kRxne = 0x40, kTxe = 0x80, kAf = 0x400,
+                        kErrors = 0xDF00;
 constexpr std::uint32_t kMaster = 1, kBusy = 2, kTransmit = 4;
 constexpr Addr kDataRegister = 0x40005410;
 

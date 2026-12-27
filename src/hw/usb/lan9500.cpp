@@ -10,39 +10,42 @@ namespace vitaemu {
 namespace {
 
 // Registers, behind vendor requests.
-constexpr unsigned kIdRev = 0x00, kIntSts = 0x08, kRxCfg = 0x0C, kTxCfg = 0x10, kHwCfg = 0x14, kPmCtrl = 0x20, kLedGpio = 0x24,
-                   kGpio = 0x28, kAfc = 0x2C, kE2pCmd = 0x30, kE2pData = 0x34, kBurstCap = 0x38, kIntEpCtl = 0x68, kBulkInDelay = 0x6C,
-                   kMacCr = 0x100, kAddrH = 0x104, kAddrL = 0x108, kHashH = 0x10C, kHashL = 0x110, kMiiAddr = 0x114, kMiiData = 0x118,
-                   kFlow = 0x11C, kVlan1 = 0x120, kCoeCr = 0x130;
+constexpr unsigned kIdRev = 0x00, kIntSts = 0x08, kRxCfg = 0x0C, kTxCfg = 0x10, kHwCfg = 0x14, kPmCtrl = 0x20,
+                   kLedGpio = 0x24, kGpio = 0x28, kAfc = 0x2C, kE2pCmd = 0x30, kE2pData = 0x34, kBurstCap = 0x38,
+                   kIntEpCtl = 0x68, kBulkInDelay = 0x6C, kMacCr = 0x100, kAddrH = 0x104, kAddrL = 0x108,
+                   kHashH = 0x10C, kHashL = 0x110, kMiiAddr = 0x114, kMiiData = 0x118, kFlow = 0x11C, kVlan1 = 0x120,
+                   kCoeCr = 0x130;
 // HW_CFG
 constexpr std::uint32_t kSoftReset = 0x1, kBurstCapOn = 0x2, kExternalPhy = 0x4, kLiteReset = 0x8, kManyFrames = 0x20,
                         kDataOffset = 0x600, kEmptyNak = 0x1000, kHwCfgBits = 0x17FF;
 // INT_STS
-constexpr std::uint32_t kDroppedFrame = 1u << 11, kPhyInterrupt = 1u << 15, kRxStopped = 1u << 16, kTxStopped = 1u << 17;
+constexpr std::uint32_t kDroppedFrame = 1u << 11, kPhyInterrupt = 1u << 15, kRxStopped = 1u << 16,
+                        kTxStopped = 1u << 17;
 // MAC_CR
-constexpr std::uint32_t kReceiveOn = 0x4, kSendOn = 0x8, kNoBroadcast = 0x800, kHashPerfect = 0x2000, kHashOnly = 0x8000,
-                        kPromiscuous = 0x40000, kAllMulticast = 0x80000, kFullDuplex = 0x100000, kNoOwn = 0x800000,
-                        kReceiveAll = 0x80000000;
-constexpr std::uint32_t kMacCrBits = kReceiveOn | kSendOn | kNoBroadcast | kHashPerfect | kHashOnly | kPromiscuous | kAllMulticast |
-                                     kFullDuplex | kNoOwn | kReceiveAll;
+constexpr std::uint32_t kReceiveOn = 0x4, kSendOn = 0x8, kNoBroadcast = 0x800, kHashPerfect = 0x2000,
+                        kHashOnly = 0x8000, kPromiscuous = 0x40000, kAllMulticast = 0x80000, kFullDuplex = 0x100000,
+                        kNoOwn = 0x800000, kReceiveAll = 0x80000000;
+constexpr std::uint32_t kMacCrBits = kReceiveOn | kSendOn | kNoBroadcast | kHashPerfect | kHashOnly | kPromiscuous |
+                                     kAllMulticast | kFullDuplex | kNoOwn | kReceiveAll;
 // COE_CR: checksums of received and of sent frames; bit 1 picks a receive mode we have not got.
 constexpr std::uint32_t kCheckReceived = 0x1, kCheckSent = 0x10000;
 // PHY basic control, and the sources of the PHY's interrupt.
-constexpr std::uint16_t kPhyReset = 0x8000, kSpeed100 = 0x2000, kAutoNegotiate = 0x1000, kPowerDown = 0x800, kRestart = 0x200,
-                        kDuplex = 0x100;
+constexpr std::uint16_t kPhyReset = 0x8000, kSpeed100 = 0x2000, kAutoNegotiate = 0x1000, kPowerDown = 0x800,
+                        kRestart = 0x200, kDuplex = 0x100;
 constexpr std::uint16_t kEnergyOn = 0x80, kNegotiated = 0x40, kLinkDown = 0x10;
 
 constexpr std::size_t kControlPacket = 64, kHighBulk = 512, kFullBulk = 64;  // a bulk packet at high and at full speed
-constexpr std::size_t kQueueBytes = 20 * 1024;  // of the receive queue; ours
+constexpr std::size_t kQueueBytes = 20 * 1024;                               // of the receive queue; ours
 
 // Strings, release number and power are ours to assume: no real adapter's have been read.
-const Bytes kDevice = {18, 1, 0x00, 0x02, 0xFF, 0x00, 0xFF, kControlPacket, 0x24, 0x04, 0x00, 0x95, 0x00, 0x02, 1, 2, 0, 1};
+const Bytes kDevice = {18,   1,    0x00, 0x02, 0xFF, 0x00, 0xFF, kControlPacket, 0x24, 0x04, 0x00,
+                       0x95, 0x00, 0x02, 1,    2,    0,    1};
 const Bytes kQualifier = {10, 6, 0x00, 0x02, 0xFF, 0x00, 0xFF, kControlPacket, 1, 0};
-const Bytes kConfiguration = {9, 2, 39, 0, 1, 1, 0, 0x80, 125,      // bus powered, 250 mA
-                              9, 4, 0, 0, 3, 0xFF, 0x00, 0xFF, 0,  // one interface of the vendor's class
-                              7, 5, 0x81, 2, 0x00, 0x02, 0,        // bulk IN
-                              7, 5, 0x02, 2, 0x00, 0x02, 0,        // bulk OUT
-                              7, 5, 0x83, 3, 16, 0, 4};            // interrupt IN
+const Bytes kConfiguration = {9, 2, 39,   0, 1,    1,    0,    0x80, 125,  // bus powered, 250 mA
+                              9, 4, 0,    0, 3,    0xFF, 0x00, 0xFF, 0,    // one interface of the vendor's class
+                              7, 5, 0x81, 2, 0x00, 0x02, 0,                // bulk IN
+                              7, 5, 0x02, 2, 0x00, 0x02, 0,                // bulk OUT
+                              7, 5, 0x83, 3, 16,   0,    4};               // interrupt IN
 
 std::string hexed(std::uint32_t value) {
     char text[12];
@@ -67,9 +70,9 @@ std::size_t aligned(std::size_t size) { return (size + 3) & ~std::size_t{3}; }
 struct Lan9500::State {
     // Everything a reset of the chip clears.
     struct Chip {
-        std::uint32_t int_sts = 0, hw_cfg = 0, led_gpio = 0, gpio = 0, afc = 0, e2p_cmd = 0x200, burst_cap = 0, int_ep_ctl = 0,
-                      bulk_in_delay = 0, mac_cr = 0, addr_h = 0, addr_l = 0, hash_h = 0, hash_l = 0, mii_addr = 0, flow = 0,
-                      vlan1 = 0, coe_cr = 0;
+        std::uint32_t int_sts = 0, hw_cfg = 0, led_gpio = 0, gpio = 0, afc = 0, e2p_cmd = 0x200, burst_cap = 0,
+                      int_ep_ctl = 0, bulk_in_delay = 0, mac_cr = 0, addr_h = 0, addr_l = 0, hash_h = 0, hash_l = 0,
+                      mii_addr = 0, flow = 0, vlan1 = 0, coe_cr = 0;
         std::uint8_t e2p_data = 0;
         std::uint16_t mii_data = 0;
         bool sending_on = false;  // TX_CFG
@@ -97,7 +100,7 @@ struct Lan9500::State {
     std::array<std::uint8_t, 512> eeprom;
     bool powered = false, cable = false, was_reset = false;
     bool waiting_in = false, waiting_interrupt = false;  // said Nak
-    bool full_speed = false;  // since the last bus reset
+    bool full_speed = false;                             // since the last bus reset
     unsigned configuration = 0;
     std::uint64_t dropped = 0;
     Chip chip;
@@ -181,7 +184,8 @@ struct Lan9500::State {
             if (!up)
                 return 0;
             if (!negotiating)
-                return static_cast<std::uint16_t>((phy.control & kSpeed100 ? 2 : 1) << 2 | (phy.control & kDuplex ? 0x10 : 0));
+                return static_cast<std::uint16_t>((phy.control & kSpeed100 ? 2 : 1) << 2 |
+                                                  (phy.control & kDuplex ? 0x10 : 0));
             const unsigned both = phy.advertise;
             const unsigned speed = both & 0x100 ? 6 : both & 0x80 ? 2 : both & 0x40 ? 5 : both & 0x20 ? 1 : 0;
             return static_cast<std::uint16_t>(0x1000 | speed << 2);
@@ -286,10 +290,14 @@ struct Lan9500::State {
             break;
         case kTxCfg:
             allow(0x7, "TX_CFG");
-            if (value & 1)
-                chip.commands.clear(), chip.skip = 0;
-            if (value & 2)
-                chip.sending_on = false, raise(kTxStopped);
+            if (value & 1) {
+                chip.commands.clear();
+                chip.skip = 0;
+            }
+            if (value & 2) {
+                chip.sending_on = false;
+                raise(kTxStopped);
+            }
             if (value & 4)
                 chip.sending_on = true;
             break;
@@ -399,8 +407,10 @@ struct Lan9500::State {
     Bytes configuration_descriptor() const {
         Bytes out = kConfiguration;
         if (full_speed) {
-            for (const std::size_t endpoint : {18, 25})
-                out[endpoint + 4] = kFullBulk, out[endpoint + 5] = 0;
+            for (const std::size_t endpoint : {18, 25}) {
+                out[endpoint + 4] = kFullBulk;
+                out[endpoint + 5] = 0;
+            }
             out[38] = 1;
         }
         return out;
@@ -577,7 +587,8 @@ struct Lan9500::State {
         } else if (type == 0x02 && request == 1 && value == 0) {
             return done();
         }
-        return refuse("request " + hexed(type) + " " + hexed(request) + ", value " + hexed(value) + ", index " + hexed(index));
+        return refuse("request " + hexed(type) + " " + hexed(request) + ", value " + hexed(value) + ", index " +
+                      hexed(index));
     }
 };
 

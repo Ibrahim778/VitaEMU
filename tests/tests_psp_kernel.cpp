@@ -35,13 +35,16 @@ Bytes segment(const std::filesystem::path& path, unsigned n) {
 
 PspBoot::Files files() {
     const auto fs = std::filesystem::path(env_or_skip("VITAEMU_FW_365")) / "fs_dec";
-    const auto sm = fs / "os0/sm/compat_sm.elf", pcbc = fs / "os0/kd/pcbc.elf", pcff = fs / "vs0/app/NPXS10028/pcff.elf";
+    const auto sm = fs / "os0/sm/compat_sm.elf", pcbc = fs / "os0/kd/pcbc.elf",
+               pcff = fs / "vs0/app/NPXS10028/pcff.elf";
     for (const auto& p : {sm, pcbc, pcff})
         if (!std::filesystem::exists(p))
             throw TestSkip("no " + p.string());
     const Bytes module = segment(sm, 0);
     constexpr std::size_t kRom = 0x11F0, kChallenge = 0x21F0, kAnswer = 0x11B0;  // of 3.65
-    const auto part = [&](std::size_t at, std::size_t size) { return Bytes(module.begin() + at, module.begin() + at + size); };
+    const auto part = [&](std::size_t at, std::size_t size) {
+        return Bytes(module.begin() + at, module.begin() + at + size);
+    };
     PspBoot::Files f;
     f.boot_rom = part(kRom, 0x1000);
     f.challenge = part(kChallenge, 64);
@@ -140,7 +143,8 @@ std::uint32_t exported(PspBoot& boot, std::uint32_t number) {
         for (std::uint32_t head = kKernel; head < kKernel + kSize; head += 4) {
             const std::uint32_t table = word(head + 12), counts = word(head + 8);
             const std::uint32_t variables = counts >> 8 & 0xFF, functions = counts >> 16;
-            if ((counts & 0xFF) < 4 || (counts & 0xFF) > 6 || functions > 1000 || table > at || at >= table + 4 * functions || (table & 3))
+            if ((counts & 0xFF) < 4 || (counts & 0xFF) > 6 || functions > 1000 || table > at ||
+                at >= table + 4 * functions || (table & 3))
                 continue;
             const std::uint32_t address = word(at + 4 * (functions + variables));
             if (address > kKernel && address < kKernel + kSize)
@@ -177,11 +181,13 @@ void psp_kernel_clocks() {
         return cpu.gpr[2];
     };
     // scePowerSetClockFrequency, and the core's and the bus's clock as the kernel has them.
-    const std::uint32_t set = exported(boot, 0x737486F2), core = exported(boot, 0xFDB5BFE9), bus = exported(boot, 0xBD681969);
+    const std::uint32_t set = exported(boot, 0x737486F2), core = exported(boot, 0xFDB5BFE9),
+                        bus = exported(boot, 0xBD681969);
     CHECK(call(core, {}) == 333 && call(bus, {}) == 166);
     const struct {
         std::uint32_t pll, core, bus, setting;
-    } wanted[] = {{222, 222, 111, 3}, {333, 333, 166, 5}, {266, 266, 133, 4}, {333, 222, 111, 5}, {190, 190, 95, 2}, {333, 333, 166, 5}};
+    } wanted[] = {{222, 222, 111, 3}, {333, 333, 166, 5}, {266, 266, 133, 4},
+                  {333, 222, 111, 5}, {190, 190, 95, 2},  {333, 333, 166, 5}};
     for (const auto& w : wanted) {
         CHECK(call(set, {w.pll, w.core, w.bus}) == 0);
         std::uint32_t pll = 0;

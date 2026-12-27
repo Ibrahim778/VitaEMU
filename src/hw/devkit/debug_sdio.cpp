@@ -22,7 +22,11 @@ constexpr std::uint32_t kByDma = 0x1, kInline = 0x2;  // of a descriptor's flags
 }  // namespace
 
 DebugSdio::DebugSdio(unsigned function, unsigned channels, Diagnostics& diag)
-    : name_("debug sdio " + std::to_string(function)), has_fifo_(function == 1), channels_(channels), diag_(diag), memory_(kSize) {
+    : name_("debug sdio " + std::to_string(function)),
+      has_fifo_(function == 1),
+      channels_(channels),
+      diag_(diag),
+      memory_(kSize) {
     if (channels > channel_.size())
         throw std::out_of_range("DebugSdio: more channels than 4");
 }
@@ -35,7 +39,9 @@ void DebugSdio::reset() {
     std::fill(memory_.begin(), memory_.end(), std::uint8_t{0});
 }
 
-void DebugSdio::stop(unsigned n, const std::string& why) { diag_.stop("debug sdio", name_ + " channel " + std::to_string(n) + ": " + why); }
+void DebugSdio::stop(unsigned n, const std::string& why) {
+    diag_.stop("debug sdio", name_ + " channel " + std::to_string(n) + ": " + why);
+}
 
 void DebugSdio::set_status(unsigned n, std::uint32_t status) {
     Channel& c = channel_[n];
@@ -52,7 +58,8 @@ bool DebugSdio::storage(Addr offset, unsigned size) const {
     if ((size != 1 && size != 2 && size != 4) || offset % size)
         return false;
     return (offset >= kValid && offset < kValid + 4) || (offset >= kInformation && offset < kToKit) ||
-           (offset >= kToKit && offset < kToKit + kWindow * channels_) || (offset >= kFromKit && offset < kFromKit + kWindow * channels_);
+           (offset >= kToKit && offset < kToKit + kWindow * channels_) ||
+           (offset >= kFromKit && offset < kFromKit + kWindow * channels_);
 }
 
 std::uint32_t DebugSdio::read(Addr offset, unsigned size) {
@@ -131,8 +138,7 @@ void DebugSdio::mail(unsigned n, std::uint32_t bit) {
         c.queue.pop_front();
         c.out = Out::Nothing;
         return start_next(n);
-    default:
-        return stop(n, "a mail that is not one of the four");
+    default: return stop(n, "a mail that is not one of the four");
     }
 }
 

@@ -9,7 +9,9 @@
 namespace vitaemu {
 
 namespace {
-std::uint32_t little(const std::uint8_t* b) { return b[0] | b[1] << 8 | b[2] << 16 | static_cast<std::uint32_t>(b[3]) << 24; }
+std::uint32_t little(const std::uint8_t* b) {
+    return b[0] | b[1] << 8 | b[2] << 16 | static_cast<std::uint32_t>(b[3]) << 24;
+}
 }  // namespace
 
 Addr GpuMemory::entry(Addr at) const {
@@ -45,7 +47,8 @@ void GpuMemory::pieces(std::uint32_t at, std::size_t size, const char* what, Pie
         const std::optional<Addr> where = physical(here);
         if (!where || !piece(*where, done, length)) {
             char text[80];
-            std::snprintf(text, sizeof text, "it %s 0x%08x, which %s", what, static_cast<unsigned>(here), where ? "is no memory" : "has no page");
+            std::snprintf(text, sizeof text, "it %s 0x%08x, which %s", what, static_cast<unsigned>(here),
+                          where ? "is no memory" : "has no page");
             throw GpuFault(text);
         }
         done += length;
@@ -71,8 +74,8 @@ std::uint32_t GpuMemory::word(std::uint32_t at) const {
 }
 
 void GpuMemory::set_word(std::uint32_t at, std::uint32_t value) {
-    const std::uint8_t bytes[4] = {static_cast<std::uint8_t>(value), static_cast<std::uint8_t>(value >> 8), static_cast<std::uint8_t>(value >> 16),
-                                   static_cast<std::uint8_t>(value >> 24)};
+    const std::uint8_t bytes[4] = {static_cast<std::uint8_t>(value), static_cast<std::uint8_t>(value >> 8),
+                                   static_cast<std::uint8_t>(value >> 16), static_cast<std::uint8_t>(value >> 24)};
     write(at, bytes, 4);
 }
 
@@ -86,7 +89,8 @@ std::uint8_t* GpuView::page(std::uint32_t at) {
         page = where ? bus_.ram(*where, kPage) : nullptr;
         if (!page) {
             char text[80];
-            std::snprintf(text, sizeof text, "it needs 0x%08x, which %s", static_cast<unsigned>(at), where ? "is no memory" : "has no page");
+            std::snprintf(text, sizeof text, "it needs 0x%08x, which %s", static_cast<unsigned>(at),
+                          where ? "is no memory" : "has no page");
             throw GpuFault(text);
         }
     }

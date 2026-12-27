@@ -12,7 +12,8 @@ namespace {
 constexpr unsigned kReset = 0x00, kCommand = 0x01, kStatus = 0x02, kPicture = 0x10, kSlice = 0x11, kHeader = 0x12,
                    kWidth = 0x13, kBits = 0x14, kValue = 0x15, kPending = 0x16, kWrite = 0x17, kSliceHeader = 0x400;
 // The command's word: an operation, the output buffer, the bins', the bytes in the output's.
-constexpr unsigned kContinue = 0, kNalHeader = 3, kSliceInit = 5, kCode = 6, kSliceHeaderOp = 10, kFlush = 11, kAlign = 15;
+constexpr unsigned kContinue = 0, kNalHeader = 3, kSliceInit = 5, kCode = 6, kSliceHeaderOp = 10, kFlush = 11,
+                   kAlign = 15;
 constexpr std::uint32_t kCommandBits = 0x01FF'030F;
 // Work, in the status.
 constexpr std::uint32_t kTookBins = 1, kFull = 2;
@@ -180,8 +181,8 @@ void CabacUnit::slice_header() {
     const unsigned type = first >> 12 & 0xF, idr = first >> 3 & 1, log2 = header_word_ >> 23 & 0xF;
     const bool p = type == 5;
     if ((first & 0xE000'0FF7) != 0x4 || (type != 5 && type != 7) || (header_[1] & 0xFFFF) || (header_[2] & 0xFFFF) ||
-        header_[3] || header_[4] || header_[5] || header_[6] || (last & 0xC018'07FF) || (last >> 28 & 3) != (p ? 0u : 3u) ||
-        (header_word_ & ~(0xFu << 23)) != kHeaderWord)
+        header_[3] || header_[4] || header_[5] || header_[6] || (last & 0xC018'07FF) ||
+        (last >> 28 & 3) != (p ? 0u : 3u) || (header_word_ & ~(0xFu << 23)) != kHeaderWord)
         refuse(kAt);
     ue(first >> 16 & 0x1FFF);
     ue(type);
@@ -496,7 +497,9 @@ void CabacUnit::macroblock() {
         }
         // coded_block_flag's context: a neighbouring block with coefficients, and where
         // there is no macroblock, being intra.
-        const auto flag = [&](const Seen& s, unsigned bit) { return s.there ? s.coded >> bit & 1 : std::uint32_t{intra}; };
+        const auto flag = [&](const Seen& s, unsigned bit) {
+            return s.there ? s.coded >> bit & 1 : std::uint32_t{intra};
+        };
         const auto block = [&](unsigned category, unsigned count, std::uint32_t left, std::uint32_t up, unsigned bit) {
             static constexpr unsigned kFlag[5] = {85, 89, 93, 97, 101};
             if (decision(kFlag[category] + left + 2 * up)) {
@@ -510,8 +513,7 @@ void CabacUnit::macroblock() {
             if (!(cbp_luma >> (i / 4) & 1))
                 continue;
             const unsigned x = column_of(i), y = row_of(i);
-            block(intra16 ? 1 : 2, intra16 ? 15 : 16,
-                  x ? coded >> number_of(x - 1, y) & 1 : flag(a, number_of(3, y)),
+            block(intra16 ? 1 : 2, intra16 ? 15 : 16, x ? coded >> number_of(x - 1, y) & 1 : flag(a, number_of(3, y)),
                   y ? coded >> number_of(x, y - 1) & 1 : flag(b, number_of(x, 3)), i);
         }
         for (unsigned c = 0; cbp_chroma && c < 2; c++)

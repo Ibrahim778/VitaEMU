@@ -19,7 +19,13 @@ std::string number(std::uint32_t process) {
 }  // namespace
 
 KitRun::KitRun(KitFiles files, std::string program, std::vector<std::string> arguments, Line line, Line note)
-    : files_there_(kFiles), loader_there_(kLoader), files_(std::move(files)), program_(std::move(program)), arguments_(std::move(arguments)), note_(std::move(note)), text_(std::move(line)) {}
+    : files_there_(kFiles),
+      loader_there_(kLoader),
+      files_(std::move(files)),
+      program_(std::move(program)),
+      arguments_(std::move(arguments)),
+      note_(std::move(note)),
+      text_(std::move(line)) {}
 
 Bytes KitRun::start() const { return start_program(program_, arguments_, program_.substr(0, program_.rfind('/') + 1)); }
 
@@ -66,7 +72,8 @@ std::vector<Bytes> KitRun::packet(ByteSpan p) {
         if (!process_ || news->process != *process_)
             break;
         text_.flush();
-        note_(news->kind == Kind::Killed ? std::string("killed") : "ended with " + std::to_string(static_cast<std::int32_t>(news->value)));
+        note_(news->kind == Kind::Killed ? std::string("killed")
+                                         : "ended with " + std::to_string(static_cast<std::int32_t>(news->value)));
         result_ = news->kind == Kind::Killed ? 1 : static_cast<int>(news->value);
         break;
     }

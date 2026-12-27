@@ -19,7 +19,7 @@ constexpr std::uint32_t kFir = 0x3351;  // the FPU's implementation register
 // $fcr31
 constexpr std::uint32_t kRounding = 3, kCondition = 1u << 23, kFlushToZero = 1u << 24, kCauses = 0x3Fu << 12,
                         kUnimplemented = 1u << 17, kUntrapped = 3u << 7,  // inexact and underflow enables
-                        kFcrBits = 0x0183FFFF;
+    kFcrBits = 0x0183FFFF;
 constexpr std::uint32_t kInvalid = 1u << 16, kDivideByZero = 1u << 15, kOverflow = 1u << 14;  // causes
 
 unsigned rs(std::uint32_t op) { return op >> 21 & 31; }
@@ -52,8 +52,14 @@ struct AllegrexOps {
     OP(srav) { RD = static_cast<std::uint32_t>(s32(RT) >> (RS & 31)); }
     OP(rotrv) { RD = std::rotr(RT, RS & 31); }
 
-    OP(movz) { if (RT == 0) RD = RS; }
-    OP(movn) { if (RT != 0) RD = RS; }
+    OP(movz) {
+        if (RT == 0)
+            RD = RS;
+    }
+    OP(movn) {
+        if (RT != 0)
+            RD = RS;
+    }
     OP(mfhi) { RD = c.hi; }
     OP(mthi) { c.hi = RS; }
     OP(mflo) { RD = c.lo; }
@@ -462,10 +468,18 @@ struct AllegrexOps {
             causes = kOverflow;
         result(c, op, r, std::isnan(a) || std::isnan(b), causes);
     }
-    OP(add_s) { binary(c, op, [](float a, float b) { return a + b; }); }
-    OP(sub_s) { binary(c, op, [](float a, float b) { return a - b; }); }
-    OP(mul_s) { binary(c, op, [](float a, float b) { return a * b; }); }
-    OP(div_s) { binary(c, op, [](float a, float b) { return a / b; }, true); }
+    OP(add_s) {
+        binary(c, op, [](float a, float b) { return a + b; });
+    }
+    OP(sub_s) {
+        binary(c, op, [](float a, float b) { return a - b; });
+    }
+    OP(mul_s) {
+        binary(c, op, [](float a, float b) { return a * b; });
+    }
+    OP(div_s) {
+        binary(c, op, [](float a, float b) { return a / b; }, true);
+    }
     OP(sqrt_s) {
         if (!fpu(c))
             return;

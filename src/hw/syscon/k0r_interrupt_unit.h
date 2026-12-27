@@ -16,8 +16,8 @@ public:
     // instruction (K0rCpu::hold_interrupts).
     K0rInterruptUnit(K0rRegisters& registers, std::function<void()> hold);
 
-    void request(std::uint16_t vector);          // std::logic_error for a vector it does not have
-    void pin_edge(unsigned intp, bool rising);   // requests it if EGP or EGN asks for this edge
+    void request(std::uint16_t vector);         // std::logic_error for a vector it does not have
+    void pin_edge(unsigned intp, bool rising);  // requests it if EGP or EGN asks for this edge
 
     bool pending() const override;
     std::optional<K0rInterrupt> highest() const override;

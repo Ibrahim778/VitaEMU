@@ -15,7 +15,8 @@
 
 // Writes the picture, red in the low byte, as a new PNG file into the folder VitaEMU of `pictures`, and gives its
 // name: the time, with thousandths, so that no other has it. Throws if that cannot be done.
-inline std::filesystem::path keep_screenshot(const std::filesystem::path& pictures, unsigned width, unsigned height, std::span<const std::uint32_t> pixels) {
+inline std::filesystem::path keep_screenshot(const std::filesystem::path& pictures, unsigned width, unsigned height,
+                                             std::span<const std::uint32_t> pixels) {
     if (pixels.empty())
         throw std::runtime_error("there is no picture yet");
     const vitaemu::Bytes png = vitaemu::png_file(width, height, pixels);

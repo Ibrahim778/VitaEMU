@@ -60,8 +60,8 @@ void unit(Bytes8& out, std::uint8_t header, Bits b) {
 }
 
 struct Film {
-    Bytes8 key, repeat;     // two pictures
-    Bytes8 luma, cb, cr;    // both of them
+    Bytes8 key, repeat;   // two pictures
+    Bytes8 luma, cb, cr;  // both of them
     explicit Film(Coding coding) : luma(kWidth * kHeight * 256), cb(kWidth * kHeight * 64), cr(kWidth * kHeight * 64) {
         std::mt19937 random(12);
         const bool interlaced = coding != Coding::Frames;
@@ -69,17 +69,17 @@ struct Film {
         Bits delimiter, sps, pps;
         delimiter.u(3, 0);
         unit(key, 0x09, delimiter);
-        sps.u(24, 77 << 16 | 30);     // Main, level 3
-        sps.all({0, 0, 2, 2});        // the order of output is that of decoding; two references
+        sps.u(24, 77 << 16 | 30);  // Main, level 3
+        sps.all({0, 0, 2, 2});     // the order of output is that of decoding; two references
         sps.u(1, 0);
         sps.all({kWidth - 1, (interlaced ? kHeight / 2 : kHeight) - 1});
         sps.u(1, !interlaced);
         if (interlaced)
             sps.u(1, coding == Coding::Pairs);
-        sps.u(3, 0b100);              // no cropping, no VUI
+        sps.u(3, 0b100);  // no cropping, no VUI
         unit(key, 0x67, sps);
         pps.all({0, 0});
-        pps.u(2, 0);                  // variable length codes
+        pps.u(2, 0);  // variable length codes
         pps.all({0, 0, 0});
         pps.u(3, 0);
         pps.all({0, 0, 0});
@@ -113,7 +113,7 @@ struct Film {
                     y = pair / kWidth * 32 + mb % 2 * (fields ? 1 : 16);
                     step = fields ? 2 : 1;
                 }
-                slice.ue(25);         // the samples as they are
+                slice.ue(25);  // the samples as they are
                 while (slice.used % 8)
                     slice.u(1, 0);
                 const auto plane = [&](Bytes8& to, unsigned side) {
@@ -178,7 +178,11 @@ struct Console {
     }
     char* byte(Addr at) { return reinterpret_cast<char*>(memory->bytes().data() + (at - kMemory)); }
     // The words of the cores are the other way round in each eight bytes, and the bytes in all eight.
-    std::uint32_t get(Addr at) { std::uint32_t v; std::memcpy(&v, byte(at ^ 4), 4); return v; }
+    std::uint32_t get(Addr at) {
+        std::uint32_t v;
+        std::memcpy(&v, byte(at ^ 4), 4);
+        return v;
+    }
     void put(Addr at, std::uint32_t v) { std::memcpy(byte(at ^ 4), &v, 4); }
     static Addr block(unsigned core) { return kImage + 0x1400 + 0x100 * core; }
     static Addr ring(unsigned n) { return kRings + 48 * n; }
@@ -199,8 +203,10 @@ struct Console {
         put(at, 0x7a90 + core);
         put(at + 4, kContexts + 0x8'0000 * core);
         at += 8;
-        for (auto w : words)
-            put(at, w), at += 4;
+        for (auto w : words) {
+            put(at, w);
+            at += 4;
+        }
         vip.write(0x150 + 4 * core, 4, 0x8000'0000);
     }
     std::uint32_t answer(unsigned core) {
@@ -222,12 +228,12 @@ struct Console {
         }
     }
     void open() {
-        open_ring(0, kInput, kInputSize, 1);                      // packets, from the ARM
-        open_ring(1, kStream, 0x10'0000, 0);                      // the stream in them
-        open_ring(2, kRings + 0x1000, 0x4000, 0);                 // and its units
-        open_ring(3, kStream + 0x10'0000, 0x10'0000, 0);          // what is parsed
+        open_ring(0, kInput, kInputSize, 1);              // packets, from the ARM
+        open_ring(1, kStream, 0x10'0000, 0);              // the stream in them
+        open_ring(2, kRings + 0x1000, 0x4000, 0);         // and its units
+        open_ring(3, kStream + 0x10'0000, 0x10'0000, 0);  // what is parsed
         open_ring(4, kRings + 0x5000, 0x6000, 0);
-        open_ring(5, kRings + 0xb000, 0x1000, 2);                 // pictures, for the ARM
+        open_ring(5, kRings + 0xb000, 0x1000, 2);  // pictures, for the ARM
         give(0, {2, 1, 0xe310'8000});
         give(1, {2, 0, 0xe310'9000});
         CHECK(answer(0) == 0 && answer(1) == 0);
@@ -283,9 +289,11 @@ void second_firmware(Coding coding, unsigned rows = kHeight * 16, bool timed = f
         for (unsigned y = 0; y < rows; y++)
             for (unsigned x = 0; x < kWidth * 16; x++) {
                 const unsigned column = x / 16 * 4 + (x & 8) / 4;
-                CHECK(c.sample(picture, column + y % 2, y / 4 * 3 + y % 4 / 2 * 2, x % 8) == film.luma[y * kWidth * 16 + x]);
+                CHECK(c.sample(picture, column + y % 2, y / 4 * 3 + y % 4 / 2 * 2, x % 8) ==
+                      film.luma[y * kWidth * 16 + x]);
                 if (y < rows / 2)
-                    CHECK(c.sample(picture, column + y % 2, y / 2 * 3 + 1, x % 8) == (x % 2 ? film.cr : film.cb)[y * kWidth * 8 + x / 2]);
+                    CHECK(c.sample(picture, column + y % 2, y / 2 * 3 + 1, x % 8) ==
+                          (x % 2 ? film.cr : film.cb)[y * kWidth * 8 + x / 2]);
             }
     }
 }

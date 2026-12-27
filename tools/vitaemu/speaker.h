@@ -8,7 +8,7 @@
 
 class Speaker {
 public:
-    Speaker();   // with no speaker in the computer, it is silent
+    Speaker();  // with no speaker in the computer, it is silent
     ~Speaker();
     void play(const std::vector<std::int16_t>& samples);  // the track, silence included
 

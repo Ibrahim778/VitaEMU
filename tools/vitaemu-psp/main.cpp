@@ -1,11 +1,8 @@
 // vitaemu-psp: runs a program of ours on the emulated PSP hardware, on a bench. No kernel and no
 // Sony file has any part in it.
 #ifdef _MSC_VER
-#define WIN32_LEAN_AND_MEAN
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
 #include <windows.h>
+
 #include <crtdbg.h>
 #endif
 #include <cerrno>
@@ -52,7 +49,8 @@ void usage(std::FILE* to) {
                  kSecondsWithoutWindow);
 }
 
-int run(const std::string& program, bool with_window, unsigned seconds, const std::string& picture_file, bool times, bool exact) {
+int run(const std::string& program, bool with_window, unsigned seconds, const std::string& picture_file, bool times,
+        bool exact) {
     const auto bench = std::make_unique<PspBench>();
     if (times)
         bench->kermit().take_time();

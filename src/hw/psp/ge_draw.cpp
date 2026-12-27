@@ -26,17 +26,17 @@ constexpr std::uint64_t kWorthSharing = 8192;
 Rect reach(const Primitive& p) {
     const Screen* v = p.v;
     switch (p.kind) {
-    case Primitive::Kind::point:
-        return {v[0].x >> 4, v[0].y >> 4, (v[0].x >> 4) + 1, (v[0].y >> 4) + 1};
+    case Primitive::Kind::point: return {v[0].x >> 4, v[0].y >> 4, (v[0].x >> 4) + 1, (v[0].y >> 4) + 1};
     case Primitive::Kind::line:
-        return {std::min(v[0].x, v[1].x) >> 4, std::min(v[0].y, v[1].y) >> 4,
-                (std::max(v[0].x, v[1].x) >> 4) + 1, (std::max(v[0].y, v[1].y) >> 4) + 1};
+        return {std::min(v[0].x, v[1].x) >> 4, std::min(v[0].y, v[1].y) >> 4, (std::max(v[0].x, v[1].x) >> 4) + 1,
+                (std::max(v[0].y, v[1].y) >> 4) + 1};
     case Primitive::Kind::sprite:
         return {(std::min(v[0].x, v[1].x) + 7) >> 4, (std::min(v[0].y, v[1].y) + 7) >> 4,
                 ((std::max(v[0].x, v[1].x) - 9) >> 4) + 1, ((std::max(v[0].y, v[1].y) - 9) >> 4) + 1};
     default:
         return {(std::min({v[0].x, v[1].x, v[2].x}) + 7) >> 4, (std::min({v[0].y, v[1].y, v[2].y}) + 7) >> 4,
-                ((std::max({v[0].x, v[1].x, v[2].x}) - 8) >> 4) + 1, ((std::max({v[0].y, v[1].y, v[2].y}) - 8) >> 4) + 1};
+                ((std::max({v[0].x, v[1].x, v[2].x}) - 8) >> 4) + 1,
+                ((std::max({v[0].y, v[1].y, v[2].y}) - 8) >> 4) + 1};
     }
 }
 
@@ -65,8 +65,10 @@ std::uint32_t from_level(const State& s, unsigned level, float u, float v, bool 
     const int x = fu >> 4, y = fv >> 4;
     if (s.clock)
         tell(s, level, x, y, true);
-    const std::uint32_t top = mix(texel(image, x, y, s.clamp_u, s.clamp_v), texel(image, x + 1, y, s.clamp_u, s.clamp_v), fu & 15);
-    const std::uint32_t under = mix(texel(image, x, y + 1, s.clamp_u, s.clamp_v), texel(image, x + 1, y + 1, s.clamp_u, s.clamp_v), fu & 15);
+    const std::uint32_t top =
+        mix(texel(image, x, y, s.clamp_u, s.clamp_v), texel(image, x + 1, y, s.clamp_u, s.clamp_v), fu & 15);
+    const std::uint32_t under =
+        mix(texel(image, x, y + 1, s.clamp_u, s.clamp_v), texel(image, x + 1, y + 1, s.clamp_u, s.clamp_v), fu & 15);
     return mix(top, under, fv & 15);
 }
 
@@ -191,7 +193,8 @@ void pixel(const State& s, std::uint8_t* video, int x, int y, const Fragment& f)
             c[i] = (c[i] * part + static_cast<int>(s.fog_color >> (8 * i) & 0xFF) * (255 - part)) / 255;
     }
     const auto packed = [&] {
-        return static_cast<std::uint32_t>(c[0]) | static_cast<std::uint32_t>(c[1]) << 8 | static_cast<std::uint32_t>(c[2]) << 16;
+        return static_cast<std::uint32_t>(c[0]) | static_cast<std::uint32_t>(c[1]) << 8 |
+               static_cast<std::uint32_t>(c[2]) << 16;
     };
     if (s.color_test && !compare(s.color_func, packed() & s.color_mask, s.color_ref & s.color_mask))
         return;
@@ -202,7 +205,9 @@ void pixel(const State& s, std::uint8_t* video, int x, int y, const Fragment& f)
     const std::uint32_t old = widen_pixel(read_raw(at, s.format), s.format);
     std::uint8_t* const depth = video + s.zb + (static_cast<std::size_t>(y) * s.zb_width + x) * 2;
     unsigned stencil = old >> 24;
-    const auto store = [&](std::uint32_t color) { write_raw(at, s.format, pack_pixel((color & ~s.keep) | (old & s.keep), s.format)); };
+    const auto store = [&](std::uint32_t color) {
+        write_raw(at, s.format, pack_pixel((color & ~s.keep) | (old & s.keep), s.format));
+    };
     // A test that fails may still change the stencil.
     const auto reject = [&](unsigned op) {
         if (op)
@@ -286,9 +291,12 @@ std::uint64_t draw_triangle(const State& s, std::uint8_t* video, const Primitive
     if (levels)
         for (int i = 0; i < 3; i++) {
             const float lx = static_cast<float>(-dy[i] * 16) * scale, ly = static_cast<float>(dx[i] * 16) * scale;
-            s_x += lx * v[i].u * v[i].iw, s_y += ly * v[i].u * v[i].iw;
-            t_x += lx * v[i].v * v[i].iw, t_y += ly * v[i].v * v[i].iw;
-            q_x += lx * v[i].q * v[i].iw, q_y += ly * v[i].q * v[i].iw;
+            s_x += lx * v[i].u * v[i].iw;
+            s_y += ly * v[i].u * v[i].iw;
+            t_x += lx * v[i].v * v[i].iw;
+            t_y += ly * v[i].v * v[i].iw;
+            q_x += lx * v[i].q * v[i].iw;
+            q_y += ly * v[i].q * v[i].iw;
         }
 
     std::uint64_t covered = 0;
@@ -322,7 +330,8 @@ std::uint64_t draw_triangle(const State& s, std::uint8_t* video, const Primitive
                     f.v = (w0 * v[0].v + w1 * v[1].v + w2 * v[2].v) * one;
                     if (levels) {
                         const float rho = std::max({std::fabs(s_x - f.u * q_x), std::fabs(t_x - f.v * q_x),
-                                                    std::fabs(s_y - f.u * q_y), std::fabs(t_y - f.v * q_y)}) * std::fabs(one);
+                                                    std::fabs(s_y - f.u * q_y), std::fabs(t_y - f.v * q_y)}) *
+                                          std::fabs(one);
                         f.lod = level_of(s, rho, 1 / (w0 + w1 + w2));
                     }
                 }
@@ -340,8 +349,13 @@ std::uint64_t draw_triangle(const State& s, std::uint8_t* video, const Primitive
 void flat(Fragment& f, const Screen& v) {
     f.z = v.z;
     f.fog = v.fog;
-    f.color[0] = v.r, f.color[1] = v.g, f.color[2] = v.b, f.color[3] = v.a;
-    f.second[0] = v.sr, f.second[1] = v.sg, f.second[2] = v.sb;
+    f.color[0] = v.r;
+    f.color[1] = v.g;
+    f.color[2] = v.b;
+    f.color[3] = v.a;
+    f.second[0] = v.sr;
+    f.second[1] = v.sg;
+    f.second[2] = v.sb;
 }
 
 std::uint64_t draw_sprite(const State& s, std::uint8_t* video, const Primitive& p, const Rect& area) {
@@ -381,15 +395,21 @@ std::uint64_t draw_line(const State& s, std::uint8_t* video, const Primitive& p,
     Fragment f;
     for (int n = first; n <= last; n++) {
         const float t = static_cast<float>(n * 16 + 8 - start) / static_cast<float>(major);
-        const int other = static_cast<int>(std::floor((static_cast<float>(flat_one ? a.y : a.x) + t * static_cast<float>(flat_one ? dy : dx)) / 16));
+        const int other = static_cast<int>(
+            std::floor((static_cast<float>(flat_one ? a.y : a.x) + t * static_cast<float>(flat_one ? dy : dx)) / 16));
         const int x = flat_one ? n : other, y = flat_one ? other : n;
         if (x < area.left || x >= area.right || y < area.top || y >= area.bottom)
             continue;
         const auto at = [&](float from, float to) { return from + (to - from) * t; };
         f.z = at(a.z, b.z);
         f.fog = at(a.fog, b.fog);
-        f.color[0] = at(a.r, b.r), f.color[1] = at(a.g, b.g), f.color[2] = at(a.b, b.b), f.color[3] = at(a.a, b.a);
-        f.second[0] = at(a.sr, b.sr), f.second[1] = at(a.sg, b.sg), f.second[2] = at(a.sb, b.sb);
+        f.color[0] = at(a.r, b.r);
+        f.color[1] = at(a.g, b.g);
+        f.color[2] = at(a.b, b.b);
+        f.color[3] = at(a.a, b.a);
+        f.second[0] = at(a.sr, b.sr);
+        f.second[1] = at(a.sg, b.sg);
+        f.second[2] = at(a.sb, b.sb);
         const float q = at(a.q, b.q);
         f.u = at(a.u, b.u) / q;
         f.v = at(a.v, b.v) / q;
@@ -410,7 +430,8 @@ std::uint64_t draw(const State& s, std::uint8_t* video, const Primitive& p, cons
         Fragment f;
         flat(f, p.v[0]);
         const float q = p.v[0].q != 0 ? p.v[0].q : 1;
-        f.u = p.v[0].u / q, f.v = p.v[0].v / q;
+        f.u = p.v[0].u / q;
+        f.v = p.v[0].v / q;
         pixel(s, video, area.left, area.top, f);
         return 1;
     }
@@ -440,10 +461,14 @@ std::uint32_t Ge::depth_order() const {
     return order;
 }
 
-std::uint32_t Ge::mirrored(std::uint32_t offset, bool wide) const { return ge_exact::depth_place(offset, depth_order(), wide); }
+std::uint32_t Ge::mirrored(std::uint32_t offset, bool wide) const {
+    return ge_exact::depth_place(offset, depth_order(), wide);
+}
 
-std::pair<std::uint32_t, std::uint32_t> Ge::extent(const State& s, bool depth, std::uint64_t right, std::uint64_t bottom) const {
-    const std::uint64_t at = depth ? s.zb : s.fb, width = depth ? s.zb_width : s.fb_width, size = depth ? 2 : bytes_of(s.format);
+std::pair<std::uint32_t, std::uint32_t> Ge::extent(const State& s, bool depth, std::uint64_t right,
+                                                   std::uint64_t bottom) const {
+    const std::uint64_t at = depth ? s.zb : s.fb, width = depth ? s.zb_width : s.fb_width,
+                        size = depth ? 2 : bytes_of(s.format);
     std::uint64_t from = at, to = at + ((bottom - 1) * width + right) * size;
     if (s.exact) {
         const auto shifted = [](const State& one) { return one.shift_x != 0; };
@@ -604,12 +629,16 @@ void Ge::add(const Primitive& p) {
         return;
     const auto inside = [&](std::uint32_t at, unsigned width, unsigned size) {
         std::int64_t left = r.left - s.shift_x, right = r.right - s.shift_x;
-        if (s.reversed)
-            left &= ~std::int64_t{3}, right = ((right - 1) | 3) + 1;
+        if (s.reversed) {
+            left &= ~std::int64_t{3};
+            right = ((right - 1) | 3) + 1;
+        }
         const std::int64_t top = r.top - s.shift_y, last = r.bottom - 1 - s.shift_y;
-        return at + (top * width + left) * size >= 0 && at + (last * width + right) * size <= std::int64_t{kVideoRamSize};
+        return at + (top * width + left) * size >= 0 &&
+               at + (last * width + right) * size <= std::int64_t{kVideoRamSize};
     };
-    if (!inside(s.fb, s.fb_width, bytes_of(s.format)) || ((s.depth_test || s.depth_write) && !inside(s.zb, s.zb_width, 2)))
+    if (!inside(s.fb, s.fb_width, bytes_of(s.format)) ||
+        ((s.depth_test || s.depth_write) && !inside(s.zb, s.zb_width, 2)))
         throw GeUnknown("drawing past the end of the video RAM");
     dirty_right_ = std::max(dirty_right_, static_cast<std::uint32_t>(r.right));
     dirty_bottom_ = std::max(dirty_bottom_, static_cast<std::uint32_t>(r.bottom));
@@ -652,8 +681,8 @@ void Ge::flush() {
     }
     // Where two pixels of the picture are the same memory, tiles cannot go side by side. Nor can they where the
     // order of what is read from the textures counts.
-    const bool shared = texture_clock_ || shifted || (zb_end && zb < fb_end && fb < zb_end) || dirty_right_ > first.fb_width ||
-                        (zb_end && dirty_right_ > first.zb_width);
+    const bool shared = texture_clock_ || shifted || (zb_end && zb < fb_end && fb < zb_end) ||
+                        dirty_right_ > first.fb_width || (zb_end && dirty_right_ > first.zb_width);
 
     std::uint64_t covered = 0;
     if (shared) {
@@ -662,7 +691,8 @@ void Ge::flush() {
             covered += draw(s, video, p, reach(s, p));
         }
     } else {
-        const unsigned across = (dirty_right_ + kTileWide - 1) / kTileWide, down = (dirty_bottom_ + kTileHigh - 1) / kTileHigh;
+        const unsigned across = (dirty_right_ + kTileWide - 1) / kTileWide,
+                       down = (dirty_bottom_ + kTileHigh - 1) / kTileHigh;
         std::vector<std::vector<std::uint32_t>> bins(std::size_t{across} * down);
         std::uint64_t work = 0;
         for (std::uint32_t n = 0; n < batch_.size(); n++) {

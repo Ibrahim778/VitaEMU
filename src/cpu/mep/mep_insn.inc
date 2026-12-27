@@ -1,3 +1,4 @@
+// clang-format off: a table
 // The MeP instruction table: MEP_INSN(name, first halfword, second halfword, body).
 //
 // The bit patterns and most bodies are ported from mepulator's src/insn.in

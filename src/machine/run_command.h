@@ -14,16 +14,16 @@
 #include "console/console.h"
 #include "core/diagnostics.h"
 #include "firmware/keys_page.h"
+#include "host/usb/mtp_link.h"
 #include "hw/board/card_auth.h"
 #include "hw/board/microphone.h"
 #include "hw/display/iftu.h"
 #include "hw/display/picture.h"
 #include "hw/syscon/ernie_board.h"
-#include "host/usb/mtp_link.h"
-#include "machine/input_script.h"
-#include "machine/sleeping_console.h"
 #include "hw/usb/net_adapter.h"
 #include "hw/usb/net_link.h"
+#include "machine/input_script.h"
+#include "machine/sleeping_console.h"
 #include "machine/stage0.h"
 #include "storage/block_device.h"
 
@@ -32,8 +32,8 @@ namespace vitaemu {
 struct RunRequest {
     std::uint64_t max_instructions = 2'000'000'000;
     std::optional<Picoseconds> time_limit;  // on the machine's clock
-    std::vector<Channel> trace;       // channels to print as they happen
-    bool swap_smi_modulus = true;     // STANDINS 6
+    std::vector<Channel> trace;             // channels to print as they happen
+    bool swap_smi_modulus = true;           // STANDINS 6
     MachineOptions machine;
     // End the run when this progress code is shown; the exit status then says only
     // whether it was.
@@ -86,7 +86,8 @@ struct RunRequest {
     // The program on the PC at the other end of the USB cable, which `Controls::usb_cable`
     // plugs in; it speaks through `out`. A new one for each start of the console. Without
     // it, std::invalid_argument for an `input` that plugs the cable in.
-    // The PC's clock agrees with `machine.cp_clock`: the number is its time as this scheduler begins, in seconds since 1970.
+    // The PC's clock agrees with `machine.cp_clock`: the number is its time as this scheduler begins, in seconds since
+    // 1970.
     std::function<std::unique_ptr<MtpProgram>(Scheduler&, UsbLog, std::int64_t)> usb;
     // The network that the adapter in the connector leads to; one for the whole run. It speaks
     // through the first, tells the second of each frame, and ends the run through the third with

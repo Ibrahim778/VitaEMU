@@ -17,11 +17,12 @@ namespace vitaemu {
 struct UsseTranslation {
     struct Piece {
         std::uint32_t first, end;       // its instructions
-        const std::uint8_t* code[2]{};  // for all lanes, and for those that take part; none: it is one instruction, to be done as before
+        const std::uint8_t* code[2]{};  // for all lanes, and for those that take part; none: it is one instruction, to
+                                        // be done as before
     };
-    std::vector<Piece> pieces;               // all instructions, in order
-    std::vector<std::uint32_t> piece_of;     // by the number of its first instruction
-    bool whole = false;                      // the program is one piece of code, for which no register has to be 0
+    std::vector<Piece> pieces;            // all instructions, in order
+    std::vector<std::uint32_t> piece_of;  // by the number of its first instruction
+    bool whole = false;                   // the program is one piece of code, for which no register has to be 0
     std::shared_ptr<const CodeMemory> memory;
 };
 

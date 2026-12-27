@@ -63,7 +63,8 @@ private:
     x64::Mem vctrl(unsigned n) const { return at(like_.vector.control + n); }
     template <class T>
     x64::Mem at(const T* member) const {
-        return {x64::rbx, static_cast<std::int32_t>(reinterpret_cast<const char*>(member) - reinterpret_cast<const char*>(&like_))};
+        return {x64::rbx, static_cast<std::int32_t>(reinterpret_cast<const char*>(member) -
+                                                    reinterpret_cast<const char*>(&like_))};
     }
 
     // ---- ways out
@@ -134,19 +135,19 @@ private:
     std::uint32_t loop_end_ = 1;          // $rpe, if the block it ends ends in here
     std::uint32_t length_ = 0;            // bytes of instructions
     bool has_tail_ = false;
-    std::uint32_t access_ = 1;            // of this block's instructions: the last that reached plain memory
+    std::uint32_t access_ = 1;  // of this block's instructions: the last that reached plain memory
     bool in_tail_ = false;
     Label body_;
     std::deque<std::function<void()>> stubs_;  // some add others
     std::deque<Label> labels_;                 // theirs
 
     struct Homes {
-        std::array<x64::Reg, 16> in;         // by the core's register, or none
+        std::array<x64::Reg, 16> in;  // by the core's register, or none
         std::uint16_t dirty = 0;
-        std::array<std::uint8_t, 16> who;    // by the PC's
+        std::array<std::uint8_t, 16> who;  // by the PC's
         std::array<std::uint32_t, 16> used{};
         std::uint32_t clock = 0;
-        std::uint16_t locked = 0;            // by the PC's: needed by this instruction
+        std::uint16_t locked = 0;  // by the PC's: needed by this instruction
     } homes_;
 };
 

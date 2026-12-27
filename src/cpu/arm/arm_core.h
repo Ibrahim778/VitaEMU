@@ -37,21 +37,28 @@ struct ArmInstruction {
 };
 
 // What an instruction takes whenever the core comes to it, also when its condition fails, in parts of a
-// clock (ArmCore::kParts), 1 to 4095, or ArmCore::hinted of that. Asked when the code is translated. It may go by the code around
-// the instruction and by nothing else; when only that changes, the answer may stay as it was.
+// clock (ArmCore::kParts), 1 to 4095, or ArmCore::hinted of that. Asked when the code is translated. It may go by the
+// code around the instruction and by nothing else; when only that changes, the answer may stay as it was.
 using ArmCost = unsigned (*)(const ArmInstruction& at);
 
 // A place where the program did not just go on to the next instruction, or could have: what a core remembers
 // of it (ArmCore::set_watch). Bit 0 of an address is 1 for Thumb code.
 struct ArmWay {
-    enum class Kind : std::uint8_t { None, Branch, Indirect, Barrier, Exception } kind = Kind::None;  // Branch: to an address in the instruction
-    bool link = false;   // it leaves a return address
-    bool wide = false;   // a Thumb instruction in two halves
-    bool taken = false;  // its condition held
-    std::uint8_t exception = 0;  // 1 undefined instruction, 2 svc, 3 prefetch abort, 4 data abort, 5 IRQ, 6 FIQ, 7 bkpt, 13 smc
-    std::uint32_t from = 0;      // the instruction; of an exception: where the program was to go on
-    std::uint32_t to = 0;        // where it went on; of a Branch that was not taken: where it leads
-    std::uint32_t space = 0;     // CONTEXTIDR
+    enum class Kind : std::uint8_t {
+        None,
+        Branch,
+        Indirect,
+        Barrier,
+        Exception
+    } kind = Kind::None;  // Branch: to an address in the instruction
+    bool link = false;    // it leaves a return address
+    bool wide = false;    // a Thumb instruction in two halves
+    bool taken = false;   // its condition held
+    std::uint8_t exception =
+        0;  // 1 undefined instruction, 2 svc, 3 prefetch abort, 4 data abort, 5 IRQ, 6 FIQ, 7 bkpt, 13 smc
+    std::uint32_t from = 0;   // the instruction; of an exception: where the program was to go on
+    std::uint32_t to = 0;     // where it went on; of a Branch that was not taken: where it leads
+    std::uint32_t space = 0;  // CONTEXTIDR
     bool operator==(const ArmWay&) const = default;
 };
 struct ArmWays {
@@ -123,7 +130,7 @@ public:
     // is asleep at one.
     bool signal_event();
     bool awaits_event() const;  // asleep at a wfe
-    void reset() override;                             // secure SVC, ARM state, pc 0
+    void reset() override;      // secure SVC, ARM state, pc 0
     std::uint32_t pc() const override;
     std::uint32_t reg(unsigned n) const;  // r0-r15, as the current mode sees them
     // Writing r15 sets where the core runs next; bit 0 chooses Thumb state, as bx does.
@@ -180,8 +187,8 @@ public:
     void end_run();
 
     bool stays_asleep() const;  // it is asleep, and `run` would find nothing that ends that
-    bool halted() const;  // asleep at a wfi or a wfe, until a run finds what wakes it: see run
-    bool secure() const;  // in the secure world: SCR.NS clear, or Monitor mode
+    bool halted() const;        // asleep at a wfi or a wfe, until a run finds what wakes it: see run
+    bool secure() const;        // in the secure world: SCR.NS clear, or Monitor mode
     // A system register by its coprocessor coordinates (mrc pCP, OPC1, rt, cCRN, cCRM,
     // OPC2). `secure_bank` picks the world's copy of a banked register; for one that is
     // not banked both give the same. std::logic_error for coordinates the model has no

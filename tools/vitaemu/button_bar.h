@@ -22,9 +22,10 @@ inline constexpr std::array<Item, 5> kItems = {{{What::Console, vitaemu::button:
                                                 {What::Side, 0, "Touch: front", 116},
                                                 {What::Picture, 0, "Screenshot", 116}}};
 inline constexpr const char* kBack = "Touch: back";
-inline constexpr int kHeight = 44, kButton = 26, kBetween = 8, kApart = 24;  // the last one before the two that are no console's
+inline constexpr int kHeight = 44, kButton = 26, kBetween = 8,
+                     kApart = 24;                            // the last one before the two that are no console's
 inline constexpr int kLeastWidth = 560, kLeastHeight = 317;  // of the picture
-inline constexpr int kLeastPress = 100;  // milliseconds: long enough for the console to see it
+inline constexpr int kLeastPress = 100;                      // milliseconds: long enough for the console to see it
 
 struct Box {
     int left, top, right, bottom;
@@ -33,7 +34,9 @@ struct Box {
 // Where one of them is in a row that is so wide and begins so far down; `dpi`: 96 for the sizes above.
 inline Box place(unsigned item, int width, int top, int dpi) {
     const auto scaled = [&](int v) { return v * dpi / 96; };
-    const auto gap = [](unsigned before) { return before == 0 ? 0 : kItems[before].what == What::Side ? kApart : kBetween; };
+    const auto gap = [](unsigned before) {
+        return before == 0 ? 0 : kItems[before].what == What::Side ? kApart : kBetween;
+    };
     int all = 0, left = 0;
     for (unsigned n = 0; n < kItems.size(); n++) {
         all += gap(n);

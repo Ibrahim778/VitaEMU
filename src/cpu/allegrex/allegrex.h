@@ -1,7 +1,7 @@
 // The PSP's Allegrex core (a MIPS with its own extensions): an interpreter that keeps what it
-// has decoded, and a translator into the PC's own code (allegrex_translator.h) that uses what is kept. It sees one Bus of physical addresses; the segments of a MIPS address are its
-// own business (the top three bits come off). Little of the Allegrex is documented: what is
-// here from general knowledge is listed in the design, section 7.
+// has decoded, and a translator into the PC's own code (allegrex_translator.h) that uses what is kept. It sees one Bus
+// of physical addresses; the segments of a MIPS address are its own business (the top three bits come off). Little of
+// the Allegrex is documented: what is here from general knowledge is listed in the design, section 7.
 #pragma once
 
 #include <array>
@@ -40,8 +40,8 @@ inline constexpr unsigned badvaddr = 8, count = 9, compare = 11, status = 12, ca
                           errorepc = 30;
 }
 namespace c0status {
-inline constexpr std::uint32_t ie = 1u << 0, exl = 1u << 1, erl = 1u << 2, ksu = 3u << 3, user = 2u << 3,
-                               im = 0xFF00, cu0 = 1u << 28, cu1 = 1u << 29, cu2 = 1u << 30;
+inline constexpr std::uint32_t ie = 1u << 0, exl = 1u << 1, erl = 1u << 2, ksu = 3u << 3, user = 2u << 3, im = 0xFF00,
+                               cu0 = 1u << 28, cu1 = 1u << 29, cu2 = 1u << 30;
 }
 namespace c0cause {
 inline constexpr std::uint32_t code = 0x1Fu << 2, software = 0x300, ip = 0xFF00, timer = 1u << 15, ce = 3u << 28,
@@ -50,8 +50,7 @@ inline constexpr std::uint32_t code = 0x1Fu << 2, software = 0x300, ip = 0xFF00,
 // Exception codes.
 namespace excode {
 inline constexpr unsigned interrupt = 0, address_load = 4, address_store = 5, syscall = 8, breakpoint = 9,
-                          reserved = 10,
-                          unusable = 11, overflow = 12, trap = 13, fpu = 15;
+                          reserved = 10, unusable = 11, overflow = 12, trap = 13, fpu = 15;
 }
 
 class Allegrex : public Cpu {
@@ -66,9 +65,9 @@ public:
 
     std::uint32_t gpr[32] = {};
     std::uint32_t hi = 0, lo = 0;
-    std::uint32_t fpr[32] = {};  // the FPU's registers, as bits
-    std::uint32_t fcr31 = 0;     // its control and status register
-    std::uint32_t cop0[32] = {};  // raw; read_cop0 and write_cop0 are what mfc0 and mtc0 do
+    std::uint32_t fpr[32] = {};    // the FPU's registers, as bits
+    std::uint32_t fcr31 = 0;       // its control and status register
+    std::uint32_t cop0[32] = {};   // raw; read_cop0 and write_cop0 are what mfc0 and mtc0 do
     std::uint32_t ctrl0[32] = {};  // cfc0 and ctc0: plain words the kernel keeps things in
     VfpuState vfpu;
 
@@ -126,7 +125,7 @@ private:
     const Slot* fetch(std::uint32_t at);
     bool fetch_cached(std::uint32_t at, std::uint32_t& op);
     void step();
-    unsigned clocks_of(std::uint32_t op);  // of the instruction that has just run
+    unsigned clocks_of(std::uint32_t op);                 // of the instruction that has just run
     bool service(std::uint64_t end, StopReason& reason);  // false: the run ends
     void take_exception(unsigned code, std::uint32_t at, bool in_delay_slot, unsigned unit);
     void raise(unsigned code, unsigned unit = 0) { take_exception(code, cur_, delay_, unit); }
@@ -144,8 +143,14 @@ private:
     bool store(std::uint32_t vaddr, unsigned size, std::uint32_t value);
     void fault(const BusFault& f);
     void cache_op(unsigned kind, std::uint32_t vaddr);
-    void branch(std::uint32_t target) { next_pc_ = target; branch_ = true; }
-    void skip_delay_slot() { pc_ = next_pc_; next_pc_ += 4; }  // a "likely" branch not taken
+    void branch(std::uint32_t target) {
+        next_pc_ = target;
+        branch_ = true;
+    }
+    void skip_delay_slot() {
+        pc_ = next_pc_;
+        next_pc_ += 4;
+    }  // a "likely" branch not taken
 
     Bus& bus_;
     Diagnostics& diag_;
@@ -171,18 +176,18 @@ private:
 
     bool keep_ = true;
     std::unordered_map<std::uint32_t, std::unique_ptr<Page>> pages_;  // by physical page
-    Page* page_ = nullptr;       // of the last fetch
-    std::uint32_t page_at_ = 1;  // its virtual address; 1: none
+    Page* page_ = nullptr;                                            // of the last fetch
+    std::uint32_t page_at_ = 1;                                       // its virtual address; 1: none
 
     bool exact_vectors_ = false;
     bool translate_ = translated_by_default;
     std::unique_ptr<AllegrexTranslator> translator_;
     std::unique_ptr<AllegrexClock> clock_;
-    std::unique_ptr<AllegrexCaches> caches_;  // with the clock
+    std::unique_ptr<AllegrexCaches> caches_;            // with the clock
     const AllegrexCaches::Bytes* code_line_ = nullptr;  // of the last fetch, and its address; nullptr: look again
     std::uint32_t code_line_at_ = 0;
-    BusFault line_fault_;  // of the line that memory did not take or give
-    std::uint64_t owed_ = 0;  // time that went over the end of a run, and is taken from the next
+    BusFault line_fault_;              // of the line that memory did not take or give
+    std::uint64_t owed_ = 0;           // time that went over the end of a run, and is taken from the next
     std::uint64_t by_hand_until_ = 0;  // the time up to which translated code has too few cycles left
 };
 

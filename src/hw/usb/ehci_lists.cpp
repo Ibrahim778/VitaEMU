@@ -46,7 +46,8 @@ std::array<std::uint32_t, N> EhciLists::words(Addr at) const {
 
 void EhciLists::store(Addr at, std::uint32_t value) {
     const std::array<std::uint8_t, 4> raw{static_cast<std::uint8_t>(value), static_cast<std::uint8_t>(value >> 8),
-                                          static_cast<std::uint8_t>(value >> 16), static_cast<std::uint8_t>(value >> 24)};
+                                          static_cast<std::uint8_t>(value >> 16),
+                                          static_cast<std::uint8_t>(value >> 24)};
     if (!memory_.write_block(at, raw))
         fault("a list leads outside memory", at);
 }
@@ -162,8 +163,10 @@ void EhciLists::buffer(std::array<std::uint32_t, 12>& head, std::uint8_t* data, 
         data += part;
         size -= part;
         offset += part;
-        if (offset == kPage)
-            offset = 0, page++;
+        if (offset == kPage) {
+            offset = 0;
+            page++;
+        }
     }
     head[kToken] = (head[kToken] & ~0x7000u) | page << 12;
     head[kBuffer] = (head[kBuffer] & ~(kPage - 1)) | offset;
@@ -199,8 +202,10 @@ void EhciLists::transact(std::array<std::uint32_t, 12>& head, bool periodic, Usb
         head[kToken] |= kTransactionError;
         if (const std::uint32_t errors = token >> 10 & 3) {
             head[kToken] -= 1u << 10;
-            if (errors == 1)
-                head[kToken] = (head[kToken] & ~kActive) | kHalted, finished = true;
+            if (errors == 1) {
+                head[kToken] = (head[kToken] & ~kActive) | kHalted;
+                finished = true;
+            }
         }
     } else {
         Bytes data;
@@ -235,9 +240,10 @@ void EhciLists::transact(std::array<std::uint32_t, 12>& head, bool periodic, Usb
             return;
         pass.left -= cost(answer == UsbLink::Answer::Ack ? data.size() : 0);
         pass.moved = true;
-        if (answer == UsbLink::Answer::Stall)
-            head[kToken] = (head[kToken] & ~kActive) | kHalted, finished = true;
-        else if (finished)
+        if (answer == UsbLink::Answer::Stall) {
+            head[kToken] = (head[kToken] & ~kActive) | kHalted;
+            finished = true;
+        } else if (finished)
             head[kToken] &= ~kActive;
     }
     if (!finished)

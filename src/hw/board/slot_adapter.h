@@ -39,8 +39,8 @@ public:
 
 private:
     struct Diode {
-        unsigned pulled = 0;           // a line of the slot
-        bool by_card = false;          // `by` is a contact of the card
+        unsigned pulled = 0;   // a line of the slot
+        bool by_card = false;  // `by` is a contact of the card
         unsigned by = 0;
     };
     struct Levels {
@@ -48,7 +48,7 @@ private:
     };
     Levels resolve(Pins slot) const;
 
-    std::array<std::uint8_t, kLines> contacts_{};  // of the card, on each line of the slot
+    std::array<std::uint8_t, kLines> contacts_{};   // of the card, on each line of the slot
     std::array<std::uint8_t, 1 << kLines> card_{};  // what the card's wires bring it from those lines
     std::uint8_t up_ = 0, open_ = 0x1F;             // lines that something pulls up; contacts without a wire
     std::vector<Diode> diodes_;

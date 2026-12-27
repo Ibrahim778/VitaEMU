@@ -1,5 +1,6 @@
 // The connector at the console's bottom, which takes one plug: the USB cable to a PC or the
-// network's adapter. And the sockets of their own: HDMI and the memory card slot. What the user's keys and an input script may do with it.
+// network's adapter. And the sockets of their own: HDMI and the memory card slot. What the user's keys and an input
+// script may do with it.
 #pragma once
 
 #include <string>
@@ -14,7 +15,8 @@ class Plugs {
 public:
     // Which of them there is: a PC at the end of the cable (--usb), a network (--network); and in
     // sockets of their own a monitor (--hdmi) and a card (--sd-card, --sd-adapter, --memory-stick).
-    Plugs(bool pc, bool network, bool monitor = false, bool stick = false) : pc_(pc), network_(network), monitor_(monitor), stick_(stick) {}
+    Plugs(bool pc, bool network, bool monitor = false, bool stick = false)
+        : pc_(pc), network_(network), monitor_(monitor), stick_(stick) {}
 
     // The adapter is in as the console is switched on, unless there is a PC too.
     bool network_at_first() const { return network_ && !pc_; }

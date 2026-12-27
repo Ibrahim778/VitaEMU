@@ -19,7 +19,7 @@ public:
     static constexpr std::uint32_t kNowhere = 0xFFFFFFFF, kNever = 0xFFFFFFFF;
     struct Place {
         std::uint32_t name = kNowhere;
-        std::uint32_t seen = 0;              // how often it was reached; kNever: not to be translated
+        std::uint32_t seen = 0;  // how often it was reached; kNever: not to be translated
         const std::uint8_t* code = nullptr;
     };
 
@@ -28,8 +28,10 @@ public:
         if (place.name != name) {
             const auto it = codes_.find(name);
             place = {name, 0, nullptr};
-            if (it != codes_.end())
-                place.code = it->second, place.seen = it->second ? 0 : kNever;
+            if (it != codes_.end()) {
+                place.code = it->second;
+                place.seen = it->second ? 0 : kNever;
+            }
         }
         return place;
     }

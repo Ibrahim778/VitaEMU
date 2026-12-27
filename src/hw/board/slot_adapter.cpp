@@ -16,20 +16,25 @@ constexpr const char* kCard[] = {"DAT0", "DAT1", "DAT2", "DAT3", "CMD"};
 
 std::optional<unsigned> among(const char* const (&names)[5], const std::string& name) {
     const auto at = std::find(std::begin(names), std::end(names), name);
-    return at == std::end(names) ? std::nullopt : std::optional<unsigned>(static_cast<unsigned>(at - std::begin(names)));
+    return at == std::end(names) ? std::nullopt
+                                 : std::optional<unsigned>(static_cast<unsigned>(at - std::begin(names)));
 }
 
 }  // namespace
 
-SlotAdapter::SlotAdapter(std::shared_ptr<BlockDevice> storage, Diagnostics& diag, std::string_view wiring) : card(std::move(storage), diag) {
-    const auto wrong = [](const std::string& word, const char* why) { throw std::invalid_argument("the adapter's wiring, at \"" + word + "\": " + why); };
+SlotAdapter::SlotAdapter(std::shared_ptr<BlockDevice> storage, Diagnostics& diag, std::string_view wiring)
+    : card(std::move(storage), diag) {
+    const auto wrong = [](const std::string& word, const char* why) {
+        throw std::invalid_argument("the adapter's wiring, at \"" + word + "\": " + why);
+    };
     for (std::size_t at = 0; at < wiring.size();) {
         const std::size_t from = wiring.find_first_not_of(" ,", at);
         if (from == std::string_view::npos)
             break;
         at = std::min(wiring.find_first_of(" ,", from), wiring.size());
         std::string word(wiring.substr(from, at - from));
-        std::transform(word.begin(), word.end(), word.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+        std::transform(word.begin(), word.end(), word.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
         const std::size_t middle = word.find_first_of("=~");
         if (middle == std::string::npos)
             wrong(word, "a wire is CMD=DATA1, a diode DATA0~CMD");
@@ -54,7 +59,8 @@ SlotAdapter::SlotAdapter(std::shared_ptr<BlockDevice> storage, Diagnostics& diag
         } else {
             const auto pulled = among(kSlot, first), by = among(kCard, second);
             if (!pulled || (!by && !line))
-                wrong(word, "a diode goes from a line of the slot to a contact of the card or another line of the slot");
+                wrong(word,
+                      "a diode goes from a line of the slot to a contact of the card or another line of the slot");
             diodes_.push_back({*pulled, by.has_value(), by ? *by : *line});
             up_ |= static_cast<std::uint8_t>(1 << *pulled);
         }
@@ -97,8 +103,9 @@ std::string SlotAdapter::report() {
     if (told_.clocks == was.clocks)
         return {};
     const auto n = [](std::uint64_t now, std::uint64_t before) { return std::to_string(now - before); };
-    return "in " + n(told_.clocks, was.clocks) + " clocks the card saw " + n(told_.commands, was.commands) + " commands and " + n(told_.spoilt, was.spoilt) +
-           " spoilt ones, and answered " + n(told_.answers, was.answers) + "; sectors: " + n(told_.sectors_read, was.sectors_read) + " read, " +
+    return "in " + n(told_.clocks, was.clocks) + " clocks the card saw " + n(told_.commands, was.commands) +
+           " commands and " + n(told_.spoilt, was.spoilt) + " spoilt ones, and answered " +
+           n(told_.answers, was.answers) + "; sectors: " + n(told_.sectors_read, was.sectors_read) + " read, " +
            n(told_.sectors_written, was.sectors_written) + " written";
 }
 

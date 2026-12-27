@@ -17,8 +17,8 @@ using namespace vitaemu;
 namespace {
 
 // Offsets, by the names of the GIC architecture's first version.
-constexpr Addr ICCICR = 0x00, ICCPMR = 0x04, ICCBPR = 0x08, ICCIAR = 0x0C, ICCEOIR = 0x10, ICCRPR = 0x14, ICCHPIR = 0x18,
-               ICCABPR = 0x1C;
+constexpr Addr ICCICR = 0x00, ICCPMR = 0x04, ICCBPR = 0x08, ICCIAR = 0x0C, ICCEOIR = 0x10, ICCRPR = 0x14,
+               ICCHPIR = 0x18, ICCABPR = 0x1C;
 constexpr Addr ICDDCR = 0x000, ICDICTR = 0x004, ICDISR = 0x080, ICDISER = 0x100, ICDICER = 0x180, ICDISPR = 0x200,
                ICDIPR = 0x400, ICDIPTR = 0x800, ICDSGIR = 0xF00;
 
@@ -81,7 +81,8 @@ void gic_registers() {
     // always are, and everything is secure.
     CHECK(g.c(ICCICR) == 0 && g.c(ICCPMR) == 0 && g.c(ICCBPR) == 2 && g.c(ICCABPR) == 3);
     CHECK(g.c(ICCRPR) == 0xFF && g.c(ICCHPIR) == 1023 && g.c(ICCIAR) == 1023);
-    CHECK(g.d(ICDDCR) == 0 && g.d(ICDICTR) == 0xFC67 && g.d(ICDISR) == 0 && g.d(ICDISER) == 0xFFFF && g.d(ICDISER + 4) == 0);
+    CHECK(g.d(ICDDCR) == 0 && g.d(ICDICTR) == 0xFC67 && g.d(ICDISR) == 0 && g.d(ICDISER) == 0xFFFF &&
+          g.d(ICDISER + 4) == 0);
     // Set and clear.
     g.d(ICDISER + 8, 0x80000001);
     g.d(ICDISER + 8, 0x00000010);
@@ -167,10 +168,12 @@ void gic_views() {
     g.b(ICDIPR + 135, 0xF8);
     g.d(ICDIPTR + 132, 0x0F0F0F0F);
     g.on(0, true);
-    CHECK(g.d(ICDISR + 16) == 0 && g.d(ICDISER + 16) == 0x80 && g.b(ICDIPR + 135) == 0x40 && g.d(ICDIPTR + 132) == 0x01000000);
+    CHECK(g.d(ICDISR + 16) == 0 && g.d(ICDISER + 16) == 0x80 && g.b(ICDIPR + 135) == 0x40 &&
+          g.d(ICDIPTR + 132) == 0x01000000);
     // Its own: a priority is the lower half of the range, shifted.
     g.on(0, false);
-    CHECK(g.d(ICDISER + 4) == 0x300 && g.b(ICDIPR + 40) == 0x80 && g.b(ICDIPR + 41) == 0x40 && g.d(ICDIPTR + 40) == 0x0103);
+    CHECK(g.d(ICDISER + 4) == 0x300 && g.b(ICDIPR + 40) == 0x80 && g.b(ICDIPR + 41) == 0x40 &&
+          g.d(ICDIPTR + 40) == 0x0103);
     g.b(ICDIPR + 40, 0x55);
     CHECK(g.b(ICDIPR + 40) == 0x50);
     g.d(ICDICER + 4, 0x200);
@@ -482,7 +485,7 @@ void gic_special_ids() {
     g.on(0, true).d(ICDICER + 16, 0x80);
     g.give(40, 0xA0, 1);
     g.gic.set_line(40, true);
-    CHECK(g.irq[0] && g.c(ICCHPIR) == 1022 && g.c(ICCIAR) == 1022 && g.irq[0]);   // not taken either
+    CHECK(g.irq[0] && g.c(ICCHPIR) == 1022 && g.c(ICCIAR) == 1022 && g.irq[0]);  // not taken either
     g.c(ICCICR, 0xF);  // the secure world may take non-secure ones
     CHECK(g.c(ICCHPIR) == 40 && g.c(ICCIAR) == 40 && !g.irq[0]);
     g.gic.set_line(40, false);
@@ -550,7 +553,8 @@ void core_watch_registers() {
     // Without a core it is storage, and there was no branch.
     watch.write(0, 4, 0x87);
     watch.write(0x100, 4, 1);
-    CHECK(watch.read(0x100, 4) == 1 && watch.read(0x004, 4) == 0 && watch.read(0x20C, 4) == 0 && watch.read(0x3FC, 4) == 0 && !line);
+    CHECK(watch.read(0x100, 4) == 1 && watch.read(0x004, 4) == 0 && watch.read(0x20C, 4) == 0 &&
+          watch.read(0x3FC, 4) == 0 && !line);
     for (Addr at : {0x000u, 0x008u, 0x104u, 0x1FCu, 0x400u})
         CHECK(throws<UnmappedOffset>([&] { watch.read(at, 4); }));
     CHECK(throws<UnmappedOffset>([&] { watch.read(0x200, 2); }));
@@ -558,7 +562,10 @@ void core_watch_registers() {
 
     std::uint32_t asked = ~0u, set = 0;
     ArmWays w;
-    watch.watch_float = [&](std::uint32_t flags) { asked = flags; return set & flags; };
+    watch.watch_float = [&](std::uint32_t flags) {
+        asked = flags;
+        return set & flags;
+    };
     watch.watch_ways = [&](bool on) { w.on = on; };
     watch.ways = [&] { return w; };
     // The first exceptions stay in the status until it is cleared; and are back if the core still has them.
@@ -582,7 +589,10 @@ void core_watch_registers() {
     w.last = 5;
     watch.write(0x100, 4, 1);
     CHECK(w.on && watch.read(0x100, 4) == 0x501);
-    const auto four = [&](unsigned n) { return std::vector<std::uint32_t>{watch.read(0x200 + 16 * n, 4), watch.read(0x204 + 16 * n, 4), watch.read(0x208 + 16 * n, 4), watch.read(0x20C + 16 * n, 4)}; };
+    const auto four = [&](unsigned n) {
+        return std::vector<std::uint32_t>{watch.read(0x200 + 16 * n, 4), watch.read(0x204 + 16 * n, 4),
+                                          watch.read(0x208 + 16 * n, 4), watch.read(0x20C + 16 * n, 4)};
+    };
     using Four = std::vector<std::uint32_t>;
     w.all[0] = {K::Branch, true, true, true, 0, 0x1001, 0x2001, 7};
     w.all[1] = {K::Branch, false, false, false, 0, 0x1000, 0x2000, 7};
@@ -592,7 +602,8 @@ void core_watch_registers() {
     CHECK(four(0) == (Four{7, 0x1000, 0x2000, 0x8000'1700}) && four(1) == (Four{7, 0x1000, 0x2000, 0x8000'0000}));
     CHECK(four(2) == (Four{7, 0x1000, 0x2000, 0x8000'1501}) && four(3) == (Four{7, 0x1000, 0x1004, 0x8000'0403}));
     CHECK(four(4) == (Four{0, 0, 0, 0}) && four(31) == (Four{7, 0x1000, 0x10, 0x8000'04C2}));
-    for (const auto& [number, shown] : {std::pair{1u, 9u}, {2u, 0xAu}, {3u, 0xBu}, {5u, 0xEu}, {6u, 0xFu}, {7u, 0xBu}, {13u, 2u}}) {
+    for (const auto& [number, shown] :
+         {std::pair{1u, 9u}, {2u, 0xAu}, {3u, 0xBu}, {5u, 0xEu}, {6u, 0xFu}, {7u, 0xBu}, {13u, 2u}}) {
         w.all[31].exception = static_cast<std::uint8_t>(number);
         CHECK((four(31)[3] >> 4 & 0xF) == shown);
     }

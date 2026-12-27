@@ -97,8 +97,8 @@ struct RouterUdp::State {
         Bytes data;
         for (int i = 0; names && i < kPerTick && names->receive(from, port, data); i++) {
             const auto it = data.size() >= 12 ? questions.find(be16(data, 0)) : questions.end();
-            if (it == questions.end() || from != it->second.server || port != kDnsPort || !(data[2] & 0x80) || be16(data, 4) != 1 ||
-                data.size() - 12 < it->second.question.size() ||
+            if (it == questions.end() || from != it->second.server || port != kDnsPort || !(data[2] & 0x80) ||
+                be16(data, 4) != 1 || data.size() - 12 < it->second.question.size() ||
                 !std::equal(it->second.question.begin(), it->second.question.end(), data.begin() + 12)) {
                 part.drop("an answer about a name that no question fits");
                 continue;
@@ -178,7 +178,8 @@ void RouterUdp::question(std::uint32_t from, const Udp& datagram, const Dns& dns
             s.names.reset();
         return s.part.drop("a question for a name that could not be sent");
     }
-    s.questions[id] = {server, from, datagram.from, dns.id, Bytes(message.begin() + 12, message.begin() + end), s.part.now()};
+    s.questions[id] = {server,      from, datagram.from, dns.id, Bytes(message.begin() + 12, message.begin() + end),
+                       s.part.now()};
 }
 
 void RouterUdp::tick() {

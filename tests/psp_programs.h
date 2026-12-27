@@ -32,17 +32,37 @@ constexpr std::uint32_t kPicture0 = 0, kPicture1 = 0x88000, kDepth = 0x110000;
 // A plain ELF32 executable of one segment.
 inline Bytes elf_file(const Bytes& segment, std::uint32_t address, std::uint32_t entry, std::uint32_t memory_size = 0) {
     Bytes out(52 + 32, 0);
-    const auto put16 = [&](std::size_t at, std::uint32_t v) { out[at] = v & 0xFF, out[at + 1] = v >> 8 & 0xFF; };
-    const auto put32 = [&](std::size_t at, std::uint32_t v) { put16(at, v & 0xFFFF), put16(at + 2, v >> 16); };
-    out[0] = 0x7F, out[1] = 'E', out[2] = 'L', out[3] = 'F';
-    out[4] = 1, out[5] = 1, out[6] = 1;
-    put16(16, 2), put16(18, 8), put32(20, 1);
-    put32(24, entry), put32(28, 52);
-    put16(40, 52), put16(42, 32), put16(44, 1);
-    put32(52, 1), put32(56, 84), put32(60, address), put32(64, address);
+    const auto put16 = [&](std::size_t at, std::uint32_t v) {
+        out[at] = v & 0xFF;
+        out[at + 1] = v >> 8 & 0xFF;
+    };
+    const auto put32 = [&](std::size_t at, std::uint32_t v) {
+        put16(at, v & 0xFFFF);
+        put16(at + 2, v >> 16);
+    };
+    out[0] = 0x7F;
+    out[1] = 'E';
+    out[2] = 'L';
+    out[3] = 'F';
+    out[4] = 1;
+    out[5] = 1;
+    out[6] = 1;
+    put16(16, 2);
+    put16(18, 8);
+    put32(20, 1);
+    put32(24, entry);
+    put32(28, 52);
+    put16(40, 52);
+    put16(42, 32);
+    put16(44, 1);
+    put32(52, 1);
+    put32(56, 84);
+    put32(60, address);
+    put32(64, address);
     put32(68, static_cast<std::uint32_t>(segment.size()));
     put32(72, memory_size ? memory_size : static_cast<std::uint32_t>(segment.size()));
-    put32(76, 7), put32(80, 16);
+    put32(76, 7);
+    put32(80, 16);
     out.insert(out.end(), segment.begin(), segment.end());
     return out;
 }
@@ -171,7 +191,9 @@ struct CubeList {
 
 inline CubeList cube_list(std::uint32_t vertices, std::uint32_t texture, std::uint32_t clear) {
     CubeList l;
-    const auto cmd = [&](unsigned command, std::uint32_t arg = 0) { l.words.push_back(command << 24 | (arg & 0xFFFFFF)); };
+    const auto cmd = [&](unsigned command, std::uint32_t arg = 0) {
+        l.words.push_back(command << 24 | (arg & 0xFFFFFF));
+    };
     const auto f = [&](unsigned command, float v) { cmd(command, bits(v) >> 8); };
     const auto matrix = [&](unsigned number, unsigned data, std::initializer_list<float> values) {
         cmd(number, 0);
@@ -205,8 +227,12 @@ inline CubeList cube_list(std::uint32_t vertices, std::uint32_t texture, std::ui
     cmd(gc::cle, 1);
     cmd(gc::offsetx, (2048 - 240) * 16);
     cmd(gc::offsety, (2048 - 136) * 16);
-    f(gc::sx, 240), f(gc::sy, -136), f(gc::sz, -32767);
-    f(gc::tx, 2048), f(gc::ty, 2048), f(gc::tz, 32767);
+    f(gc::sx, 240);
+    f(gc::sy, -136);
+    f(gc::sz, -32767);
+    f(gc::tx, 2048);
+    f(gc::ty, 2048);
+    f(gc::tz, 32767);
     cmd(gc::worldn, 0);
     l.world = l.words.size();
     for (int i = 0; i < 12; i++)
@@ -223,11 +249,14 @@ inline CubeList cube_list(std::uint32_t vertices, std::uint32_t texture, std::ui
     cmd(gc::tsize0, 6 | 6 << 8);
     cmd(gc::tpf, 3);
     cmd(gc::tmode, 0);
-    cmd(gc::tfunc, 0 | 1 << 8);      // modulate, with the alpha
-    cmd(gc::tfilter, 1 | 1 << 8);    // linear
-    cmd(gc::twrap, 1 | 1 << 8);      // clamp
+    cmd(gc::tfunc, 0 | 1 << 8);    // modulate, with the alpha
+    cmd(gc::tfilter, 1 | 1 << 8);  // linear
+    cmd(gc::twrap, 1 | 1 << 8);    // clamp
     cmd(gc::tmap, 0);
-    f(gc::su, 1), f(gc::sv, 1), f(gc::tu, 0), f(gc::tv, 0);
+    f(gc::su, 1);
+    f(gc::sv, 1);
+    f(gc::tu, 0);
+    f(gc::tv, 0);
     cmd(gc::vtype, 3u | 7u << 2 | 3u << 7);
     cmd(gc::vadr, vertices);
     cmd(gc::prim, 3u << 16 | kCubeVertices);
@@ -265,8 +294,8 @@ inline Bytes cube(bool by_vector_unit) {
     }
     a.label("blanks");
     a.word(0);
-    const CubeList list = cube_list(a.address_of(by_vector_unit ? "placed" : "cube") & kPhys, a.address_of("texture") & kPhys,
-                                    a.address_of("clear") & kPhys);
+    const CubeList list = cube_list(a.address_of(by_vector_unit ? "placed" : "cube") & kPhys,
+                                    a.address_of("texture") & kPhys, a.address_of("clear") & kPhys);
     a.label("list");
     for (const std::uint32_t w : list.words)
         a.word(w);

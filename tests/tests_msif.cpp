@@ -6,16 +6,16 @@
 #include <string>
 #include <vector>
 
-#include "hw/board/card_auth.h"
-#include "firmware/card_seed.h"
-#include "firmware/sce.h"
-#include "firmware/keys.h"
-#include "common/io.h"
 #include <filesystem>
+#include "common/io.h"
+#include "firmware/card_seed.h"
+#include "firmware/keys.h"
+#include "firmware/sce.h"
+#include "hw/board/card_auth.h"
 #include "hw/board/memory_stick.h"
-#include "machine/card_check.h"
 #include "hw/soc/msif.h"
 #include "hw/soc/pervasive.h"
+#include "machine/card_check.h"
 #include "machine/input_script.h"
 #include "machine/plugs.h"
 #include "machine/vita_machine.h"
@@ -157,7 +157,9 @@ struct Rig {
         w(0x94, 4, next_piece);
         w(0x98, 4, control);
     }
-    bool stopped_for(const std::string& word) const { return diag.stopped() && diag.report().detail.find(word) != std::string::npos; }
+    bool stopped_for(const std::string& word) const {
+        return diag.stopped() && diag.report().detail.find(word) != std::string::npos;
+    }
 };
 
 // Asks for sectors and takes them as long as the stick has some.
@@ -287,7 +289,8 @@ void msif_registers() {
     rig.w(0x3C, 2, kHostReset);
     CHECK(rig.r(0x3C, 2) == 0x20A5 && rig.r(0x38, 2) == 0);
     // The words the driver writes down after an error
-    for (const Addr o : {0x04, 0x08, 0x10, 0x14, 0x18, 0x1C, 0x2C, 0x30, 0x38, 0x40, 0x44, 0x80, 0x84, 0x88, 0x8C, 0x90, 0x94, 0x98, 0x9C, 0xA0})
+    for (const Addr o : {0x04, 0x08, 0x10, 0x14, 0x18, 0x1C, 0x2C, 0x30, 0x38, 0x40,
+                         0x44, 0x80, 0x84, 0x88, 0x8C, 0x90, 0x94, 0x98, 0x9C, 0xA0})
         CHECK(rig.r(o, 4) == 0);
     rig.w(0x0C, 4, 0x1234'5678);
     rig.w(0x10, 2, 0x4321);
@@ -302,19 +305,40 @@ void msif_registers() {
     CHECK(rig.r(0x04, 2) == 4 && rig.r(0xA0, 4) == 0x10A0 && rig.r(0x02, 2) == 0xAB);
     // Its reset ends by itself and takes the interface's settings along; DMA is not in it.
     rig.w(0x04, 2, 1);
-    CHECK(rig.r(0x04, 2) == 0 && rig.r(0xA0, 4) == 0 && rig.r(0x00, 4) == 0 && rig.r(0x0C, 4) == 0 && rig.r(0x90, 4) == 0x1090);
+    CHECK(rig.r(0x04, 2) == 0 && rig.r(0xA0, 4) == 0 && rig.r(0x00, 4) == 0 && rig.r(0x0C, 4) == 0 &&
+          rig.r(0x90, 4) == 0x1090);
     rig.host->reset();
     CHECK(rig.r(0x90, 4) == 0 && !rig.diag.stopped());
-    for (const auto& [o, size] : {std::pair<Addr, unsigned>{0x06, 2}, {0x14, 2}, {0x20, 2}, {0x24, 1}, {0x28, 2}, {0x34, 4}, {0x38, 1}, {0x48, 4}, {0x80, 2}, {0xA4, 4}, {0x100, 4}})
+    for (const auto& [o, size] : {std::pair<Addr, unsigned>{0x06, 2},
+                                  {0x14, 2},
+                                  {0x20, 2},
+                                  {0x24, 1},
+                                  {0x28, 2},
+                                  {0x34, 4},
+                                  {0x38, 1},
+                                  {0x48, 4},
+                                  {0x80, 2},
+                                  {0xA4, 4},
+                                  {0x100, 4}})
         CHECK(throws<UnmappedOffset>([&, o = o, size = size] { rig.host->read(o, size); }));
-    for (const auto& [o, size] : {std::pair<Addr, unsigned>{0x00, 4}, {0x08, 2}, {0x16, 2}, {0x20, 4}, {0x24, 2}, {0x28, 4}, {0x34, 4}, {0x40, 4}, {0xA4, 4}})
+    for (const auto& [o, size] : {std::pair<Addr, unsigned>{0x00, 4},
+                                  {0x08, 2},
+                                  {0x16, 2},
+                                  {0x20, 4},
+                                  {0x24, 2},
+                                  {0x28, 4},
+                                  {0x34, 4},
+                                  {0x40, 4},
+                                  {0xA4, 4}})
         CHECK(throws<UnmappedOffset>([&, o = o, size = size] { rig.host->write(o, size, 0); }));
     for (const auto& [o, value] : {std::pair<Addr, unsigned>{0x00, 2}, {0x00, 0x100}, {0x02, 0x100}, {0x04, 2}}) {
         Rig other(false);
         other.w(o, 2, value);
         CHECK(other.stopped_for("unknown bits"));
     }
-    constexpr unsigned kClocks[][2] = {{0, 12'000'000}, {1, 24'000'000}, {2, 48'000'000}, {3, 12'000'000}, {0x10000, 18'500'000}, {0x10001, 37'000'000}, {0x10002, 55'500'000}, {0x10003, 12'000'000}, {0x10011, 37'000'000}};
+    constexpr unsigned kClocks[][2] = {{0, 12'000'000},       {1, 24'000'000},       {2, 48'000'000},
+                                       {3, 12'000'000},       {0x10000, 18'500'000}, {0x10001, 37'000'000},
+                                       {0x10002, 55'500'000}, {0x10003, 12'000'000}, {0x10011, 37'000'000}};
     for (const auto& [select, hz] : kClocks)
         CHECK(Msif::clock_of(select) == hz);
 }
@@ -368,7 +392,8 @@ void msif_packets() {
     rig.w(0x30, 2, 0x7001);
     rig.w(0x3C, 2, kHostReset);
     CHECK(rig.scheduler.until_next_event() == UINT64_MAX);
-    CHECK(throws<UnmappedOffset>([&] { rig.host->read(0x34, 4); }) && throws<UnmappedOffset>([&] { rig.host->write(0x34, 4, 0); }));
+    CHECK(throws<UnmappedOffset>([&] { rig.host->read(0x34, 4); }) &&
+          throws<UnmappedOffset>([&] { rig.host->write(0x34, 4, 0); }));
     // An empty slot
     rig.host->plug(nullptr);
     rig.w(0x30, 2, 0x7001);
@@ -410,7 +435,8 @@ void msif_programs() {
     CHECK(rig.r(0x28, 4) == 0 && rig.result({0x4600, 0x0100, 0x62A9, 0x0000}) == 0x5040 && rig.r(0x28, 4) == 1);
     // The stick's interrupt register, in the upper byte
     CHECK(rig.result({0x24A1, 0x7001, 0x8AB4, 0x8000, 0x7FFF, 0xA082, 0x0001, 0x0002}) == 0x5042);
-    CHECK(rig.result({0x24A1, 0x7001, 0x89B4, 0x8000, 0x0000, 0x8900, 0x8000, 0x0000, 0xA082, 0x0001, 0x0002}) == 0x5042);
+    CHECK(rig.result({0x24A1, 0x7001, 0x89B4, 0x8000, 0x0000, 0x8900, 0x8000, 0x0000, 0xA082, 0x0001, 0x0002}) ==
+          0x5042);
     // A command with its data in the program: STOP. Its call is the program's, not the status's.
     CHECK(rig.result({0x3421, 0x9807, 0x2500, 0x0000, 0x0000, 0x0000, 0x0308, 0x0000}) == 0x5040);
     CHECK(rig.r(0x38, 2) == 0 && rig.stick.interrupt() == 0x80);
@@ -442,7 +468,8 @@ void msif_programs() {
         bad.start();
         return bad.stopped_for(why);
     };
-    for (const int code : {0x0010, 0x0100, 0x0300, 0x0309, 0x24A2, 0x27A8, 0x2722, 0x3420, 0x4401, 0x4600, 0x8461, 0x89B5, 0xA002, 0xA380, 0xE000})
+    for (const int code : {0x0010, 0x0100, 0x0300, 0x0309, 0x24A2, 0x27A8, 0x2722, 0x3420, 0x4401, 0x4600, 0x8461,
+                           0x89B5, 0xA002, 0xA380, 0xE000})
         CHECK(stops({static_cast<std::uint16_t>(code), 0, 0}, "is not known"));
     CHECK(stops({0x4700, 0x0010}, "is not known") && stops({0x24A1, 0x7002}, "is not known"));
     CHECK(stops({0x27A4, 0x2A00}, "is not known") && stops({0x27A2, 0xDA00}, "is not known"));  // the wrong way
@@ -509,7 +536,8 @@ void msif_reads_sectors() {
     rig.start();
     CHECK(rig.finish() == 0x5040 && memory(one, 2) == (Bytes{0xA5, 0xC3}));
     // How long a sector more takes, by the card's clock: a console's figures, within 2 %
-    constexpr double kMeasured[][2] = {{12e6, 5.7}, {18.5e6, 8.6}, {24e6, 11.1}, {37e6, 16.6}, {48e6, 18.8}, {55.5e6, 18.8}};
+    constexpr double kMeasured[][2] = {{12e6, 5.7},  {18.5e6, 8.6}, {24e6, 11.1},
+                                       {37e6, 16.6}, {48e6, 18.8},  {55.5e6, 18.8}};
     for (const auto& [hz, megabytes] : kMeasured) {
         rig.hz = static_cast<unsigned>(hz);
         rig.channel(one, 0, 0x8007'0000);
@@ -546,7 +574,8 @@ void msif_reads_sectors() {
         return bad.stopped_for(why);
     };
     CHECK(stops(kRam, 0, 0, "is not set") && stops(kRam, 0, 0x8000'0010, "longer"));
-    CHECK(stops(0x1000'0000, 0, 0x8000'0080, "leaves the memory") && stops(kRam, 0x1000'0000, 0xC000'0010, "descriptor"));
+    CHECK(stops(0x1000'0000, 0, 0x8000'0080, "leaves the memory") &&
+          stops(kRam, 0x1000'0000, 0xC000'0010, "descriptor"));
     Rig full;
     full.long_command(0x20, 1, 0);
     full.w(0x24, 1, 0);
@@ -623,7 +652,8 @@ void msif_writes_sectors() {
         const Bytes one_sector = pattern(p);
         all.insert(all.end(), one_sector.begin(), one_sector.end());
     }
-    CHECK(rig.bus.write_block(one, ByteSpan(all).first(0x100)) && rig.bus.write_block(two, ByteSpan(all).subspan(0x100)));
+    CHECK(rig.bus.write_block(one, ByteSpan(all).first(0x100)) &&
+          rig.bus.write_block(two, ByteSpan(all).subspan(0x100)));
     Addr at = list;
     for (const std::uint32_t v : {two, Addr{0}, 0x8000'0140u}) {
         CHECK(rig.bus.write(at, 4, v));
@@ -631,8 +661,8 @@ void msif_writes_sectors() {
     }
     rig.channel(one, list, 0xC000'0000 | 0x40);
     CHECK(run(3, 10) == 0x4040 && rig.r(0x10, 2) == 0);
-    CHECK(sector(9) == Bytes(512) && sector(10) == pattern(200) && sector(11) == pattern(201) && sector(12) == pattern(202) &&
-          sector(13) == Bytes(512));
+    CHECK(sector(9) == Bytes(512) && sector(10) == pattern(200) && sector(11) == pattern(201) &&
+          sector(12) == pattern(202) && sector(13) == Bytes(512));
     // What was written is read again.
     rig.channel(kRam + 0x8000, 0, 0x8000'0080);
     rig.program(kReader);
@@ -658,7 +688,8 @@ void msif_writes_sectors() {
         return bad.stopped_for(why) && first == pattern(0);
     };
     CHECK(stops(kRam, 0, 0, "is not set") && stops(kRam, 0, 0x8000'0010, "longer"));
-    CHECK(stops(0x1000'0000, 0, 0x8000'0080, "leaves the memory") && stops(kRam, 0x1000'0000, 0xC000'0010, "descriptor"));
+    CHECK(stops(0x1000'0000, 0, 0x8000'0080, "leaves the memory") &&
+          stops(kRam, 0x1000'0000, 0xC000'0010, "descriptor"));
 }
 
 // The two programs with which the 3.65 driver writes, from the firmware itself. The console does not
@@ -666,12 +697,14 @@ void msif_writes_sectors() {
 void msif_driver_writes() {
     const fs_path fw = env_or_skip("VITAEMU_FW_365");
     const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
-    const auto segments = sce_decrypt(read_file(fw / "fs" / "os0" / "kd" / "msif.skprx"), KeyStore::load_sceutils_dir(key_dir));
+    const auto segments =
+        sce_decrypt(read_file(fw / "fs" / "os0" / "kd" / "msif.skprx"), KeyStore::load_sceutils_dir(key_dir));
     // They begin like nothing else: a jump, the way out, the long command, and the wait of a write.
     const Bytes begin = {0x82, 0xA2, 0x01, 0x03, 0x21, 0x27, 0x07, 0x98, 0x0B, 0x03};
     std::vector<std::vector<std::uint16_t>> programs;
     for (const SceSegment& s : segments)
-        for (auto at = s.data.begin(); (at = std::search(at, s.data.end(), begin.begin(), begin.end())) != s.data.end(); ++at) {
+        for (auto at = s.data.begin(); (at = std::search(at, s.data.end(), begin.begin(), begin.end())) != s.data.end();
+             ++at) {
             CHECK(s.data.end() - at >= 112);  // 56 words: the longer one's
             std::vector<std::uint16_t> words;
             for (int i = 0; i < 112; i += 2)
@@ -753,7 +786,9 @@ void memory_stick_in_the_machine() {
         CHECK(m.arm_bus.read(at, size, v));
         return v;
     };
-    const auto pending = [&](unsigned id) { return r(armmap::gic_distributor + 0x200 + id / 32 * 4, 4) >> id % 32 & 1; };
+    const auto pending = [&](unsigned id) {
+        return r(armmap::gic_distributor + 0x200 + id / 32 * 4, 4) >> id % 32 & 1;
+    };
     constexpr Addr kCard = 0xE3110F40, kEvents = 0xE3110F44;
     CHECK(throws<std::logic_error>([&] { m.set_memory_stick(true); }));
     m.set_memory_stick(false);
@@ -783,7 +818,8 @@ void memory_stick_in_the_machine() {
     CHECK(r(kCard, 4) == 0 && r(kEvents, 4) == 1 && pending(60));
     for (const bool gate : {true, false}) {  // held in reset, or with its gate closed
         VitaMachine other;
-        CHECK(other.arm_bus.write(gate ? 0xE31010B0 : 0xE31020B0, 4, gate) && (!gate || other.arm_bus.write(0xE31020B0, 4, 1)));
+        CHECK(other.arm_bus.write(gate ? 0xE31010B0 : 0xE31020B0, 4, gate) &&
+              (!gate || other.arm_bus.write(0xE31020B0, 4, 1)));
         CHECK(other.arm_bus.write(armmap::msif + 0x30, 2, 0x7001));
         CHECK(other.cmep.diag.stopped() && other.cmep.diag.report().detail.find("no clock") != std::string::npos);
     }
@@ -807,7 +843,9 @@ void sd_card_in_the_slot() {
     CHECK(command({0x24, 0, 1, 0, 0, 0, 0}) == MemoryStick::kData);
     Bytes a(512);
     CHECK(card.give(tpc::read_long_data, a));
-    const auto big = [&](std::size_t at) { return std::uint64_t{a[at]} << 24 | a[at + 1] << 16 | a[at + 2] << 8 | a[at + 3]; };
+    const auto big = [&](std::size_t at) {
+        return std::uint64_t{a[at]} << 24 | a[at + 1] << 16 | a[at + 2] << 8 | a[at + 3];
+    };
     const std::size_t info = big(0x10);
     CHECK(a[0x18] == 0x13 && a[info] == 3 && big(info + 6) * big(info + 32) == 2048);
     CHECK(std::string(a.begin() + info + 64, a.begin() + info + 80) == std::string("VitaEMU SD card\0", 16));
@@ -836,7 +874,9 @@ void sd_card_in_the_slot() {
 
 // The driver's function that asks a card for its proof, by the numbers of the commands it sends.
 void card_check_found() {
-    const auto put = [](Bytes& m, std::size_t at, std::initializer_list<std::uint8_t> b) { std::copy(b.begin(), b.end(), m.begin() + at); };
+    const auto put = [](Bytes& m, std::size_t at, std::initializer_list<std::uint8_t> b) {
+        std::copy(b.begin(), b.end(), m.begin() + at);
+    };
     const auto function = [&](Bytes& m, std::size_t at) {
         put(m, at, {0x2D, 0xE9, 0xF0, 0x4F});
         put(m, at + 0x64, {0x48, 0x21, 0x20, 0x22});
@@ -874,8 +914,10 @@ void memory_stick_script() {
     Controls start;
     start.memory_stick = true;
     const auto steps = parse_input_script("100 memory stick out\n200 memory stick in\n300 lift\n", start);
-    CHECK(steps.size() == 3 && !steps[0].controls.memory_stick && steps[1].controls.memory_stick && steps[2].controls.memory_stick);
-    for (const char* wrong : {"100 memory stick", "100 memory stick up", "100 memory card in", "100 memory in", "100 memory stick in now"})
+    CHECK(steps.size() == 3 && !steps[0].controls.memory_stick && steps[1].controls.memory_stick &&
+          steps[2].controls.memory_stick);
+    for (const char* wrong :
+         {"100 memory stick", "100 memory stick up", "100 memory card in", "100 memory in", "100 memory stick in now"})
         CHECK(throws<std::invalid_argument>([&] { parse_input_script(wrong); }));
     CHECK(!throws<std::invalid_argument>([&] { Plugs(true, true, true, true).check(steps); }));
     CHECK(throws<std::invalid_argument>([&] { Plugs(true, true, true).check(steps); }));
@@ -895,12 +937,18 @@ void card_media_key_derivation() {
 void card_media_mac_reference() {
     const Bytes key = hex("5e18d1fef61d087ec0a33ed734a7918fc911a312ec749caf");
     // message 1 (40 bytes): mediaId(16) params(7) capacity(1) cardChallenge(8) hostChallenge(8)
-    const Bytes message1 = hex("a0a1a2a3a4a5a6a7a8a9aaabacadaeaf" "20212223242526" "1d"
-                               "1112131415161718" "0102030405060708");
+    const Bytes message1 =
+        hex("a0a1a2a3a4a5a6a7a8a9aaabacadaeaf"
+            "20212223242526"
+            "1d"
+            "1112131415161718"
+            "0102030405060708");
     const auto mac1 = vitaemu::card_media_mac(key, message1);
     CHECK(Bytes(mac1.begin(), mac1.end()) == hex("d4aa8572ba6dd13c"));
     // message 2 (16 bytes): hostChallenge(8) cardChallenge(8)
-    const Bytes message2 = hex("0102030405060708" "1112131415161718");
+    const Bytes message2 =
+        hex("0102030405060708"
+            "1112131415161718");
     const auto mac2 = vitaemu::card_media_mac(key, message2);
     CHECK(Bytes(mac2.begin(), mac2.end()) == hex("5eae5e0e4a19703d"));
 }
@@ -923,11 +971,13 @@ void card_auth_mac_challenge() {
     auth.begin(request);
 
     const auto answer = auth.answer(hex("1112131415161718"));  // 0x49, with this card challenge
-    const Bytes want = hex("a0a1a2a3a4a5a6a7a8a9aaabacadaeaf"     // media id
-                           "20212223242526" "1d"                 // parameters, capacity exponent
-                           "1112131415161718"                    // card challenge
-                           "d4aa8572ba6dd13c"                    // MAC over card||hostChallenge
-                           "000000000000000000000000000000000000000000000000");  // service data
+    const Bytes want =
+        hex("a0a1a2a3a4a5a6a7a8a9aaabacadaeaf"  // media id
+            "20212223242526"
+            "1d"                                                  // parameters, capacity exponent
+            "1112131415161718"                                    // card challenge
+            "d4aa8572ba6dd13c"                                    // MAC over card||hostChallenge
+            "000000000000000000000000000000000000000000000000");  // service data
     CHECK(Bytes(answer.begin(), answer.end()) == want);
     auth.accept_proof(Bytes(32, 0));  // 0x4A: the host's proof, accepted
 }
@@ -1070,7 +1120,9 @@ void card_out_of_turn() {
         Diagnostics diag;
         MemoryStick card;
         Rig(std::shared_ptr<BlockDevice> f, const vitaemu::CardAuth::Identity& i)
-            : card(std::move(f), diag, vitaemu::CardAuth(Bytes(32, 1), i, Bytes(512, 0xCE))) { power(); }
+            : card(std::move(f), diag, vitaemu::CardAuth(Bytes(32, 1), i, Bytes(512, 0xCE))) {
+            power();
+        }
         void power() {
             card.set_power(false);
             card.set_power(true);
@@ -1172,10 +1224,11 @@ void card_seed_from_module() {
     for (int i = 0; i < 32; i++)
         module[vitaemu::kRmauthSeedOffset + i] = static_cast<std::uint8_t>(0x30 + i);
     const auto seed = vitaemu::rmauth_media_seed(module);
-    CHECK(Bytes(seed.begin(), seed.end()) == Bytes(module.begin() + vitaemu::kRmauthSeedOffset,
-                                                   module.begin() + vitaemu::kRmauthSeedOffset + 32));
+    CHECK(Bytes(seed.begin(), seed.end()) ==
+          Bytes(module.begin() + vitaemu::kRmauthSeedOffset, module.begin() + vitaemu::kRmauthSeedOffset + 32));
     // Another firmware's module has it who knows where: no seed is better than a wrong one.
-    for (const std::size_t size : {std::size_t{0}, vitaemu::kRmauthSeedOffset + 8, std::size_t{0xcbc}, std::size_t{0xcc4}})
+    for (const std::size_t size :
+         {std::size_t{0}, vitaemu::kRmauthSeedOffset + 8, std::size_t{0xcbc}, std::size_t{0xcc4}})
         CHECK(throws<FormatError>([&] { vitaemu::rmauth_media_seed(Bytes(size, 0)); }));
 }
 

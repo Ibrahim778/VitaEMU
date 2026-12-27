@@ -11,16 +11,16 @@
 #include <vector>
 
 #ifdef _WIN32
-#define WIN32_LEAN_AND_MEAN
 #include <winsock2.h>
+
 #include <ws2tcpip.h>
 #else
 #include <arpa/inet.h>
-#include <cerrno>
 #include <netinet/in.h>
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#include <cerrno>
 #endif
 
 #include "host/net/name_filter.h"
@@ -34,16 +34,19 @@ using namespace vitaemu;
 namespace {
 
 constexpr Picoseconds kMs = 1'000'000'000, kSecond = 1000 * kMs;
-constexpr std::uint32_t kGw = 0x0A560001, kMe = 0x0A560002, kFar = 0x5DB8D822, kOther = 0x08080404, kServer = 0xC0A80101;
+constexpr std::uint32_t kGw = 0x0A560001, kMe = 0x0A560002, kFar = 0x5DB8D822, kOther = 0x08080404,
+                        kServer = 0xC0A80101;
 constexpr std::uint32_t kHere = 0x7F000001;
 
 void test_name_filter() {
-    for (const char* name : {"playstation.net", "a0.ww.np.dl.playstation.net", "PlayStation.NET", "AUTH.API.SONYENTERTAINMENTNETWORK.COM",
-                             "www.playstation.com", "x.playstation.org", "playstation.net.", "fus01.psp2.update.playstation.net",
-                             "account.sonyentertainmentnetwork.com", "us.scea.com", "ps3.scee.net"})
+    for (const char* name :
+         {"playstation.net", "a0.ww.np.dl.playstation.net", "PlayStation.NET", "AUTH.API.SONYENTERTAINMENTNETWORK.COM",
+          "www.playstation.com", "x.playstation.org", "playstation.net.", "fus01.psp2.update.playstation.net",
+          "account.sonyentertainmentnetwork.com", "us.scea.com", "ps3.scee.net"})
         CHECK(net::name_refused(name));
-    for (const char* name : {"notplaystation.net", "playstation.net.example", "playstation", "net", "", ".", "example.com",
-                             "playstation-net.com", "playstationxnet", "laystation.net", "sony.com", "scea.com.example", "playstation.net.."})
+    for (const char* name : {"notplaystation.net", "playstation.net.example", "playstation", "net", "", ".",
+                             "example.com", "playstation-net.com", "playstationxnet", "laystation.net", "sony.com",
+                             "scea.com.example", "playstation.net.."})
         CHECK(!net::name_refused(name));
     std::mt19937 random(5);
     for (int i = 0; i < 20000; i++) {
@@ -88,7 +91,9 @@ struct FakeOutside : Outside {
         bool receive(std::uint32_t& from, std::uint16_t& port, Bytes& data) override {
             if (s->coming.empty())
                 return false;
-            from = s->coming.front().address, port = s->coming.front().port, data = s->coming.front().data;
+            from = s->coming.front().address;
+            port = s->coming.front().port;
+            data = s->coming.front().data;
             s->coming.pop_front();
             return true;
         }
@@ -128,14 +133,18 @@ struct Rig {
                        world};
 
     std::size_t dropped(const std::string& part) const {
-        return std::count_if(drops.begin(), drops.end(), [&](const std::string& s) { return s.find(part) != std::string::npos; });
+        return std::count_if(drops.begin(), drops.end(),
+                             [&](const std::string& s) { return s.find(part) != std::string::npos; });
     }
 
     // A datagram of the console's to the outside, as the router hands it on.
-    void send(std::uint16_t from_port, std::uint32_t to, std::uint16_t to_port, const Bytes& data, std::uint32_t from = kMe) {
+    void send(std::uint16_t from_port, std::uint32_t to, std::uint16_t to_port, const Bytes& data,
+              std::uint32_t from = kMe) {
         const Bytes segment = net::make_udp({from_port, to_port, data}, from, to);
         net::Ipv4 ip;
-        ip.protocol = net::kUdp, ip.from = from, ip.to = to;
+        ip.protocol = net::kUdp;
+        ip.from = from;
+        ip.to = to;
         const Bytes packet = net::make_ipv4(ip, segment);
         net::Ipv4 read;
         CHECK(net::read_ipv4(packet, read));
@@ -198,7 +207,8 @@ void test_forward() {
     rig.send(4000, kFar, 9, {1, 2, 3});
     CHECK(rig.udp.busy() && rig.world.sockets.size() == 1);
     const auto first = rig.world.sockets[0];
-    CHECK(first->sent.size() == 1 && first->sent[0].address == kFar && first->sent[0].port == 9 && first->sent[0].data == (Bytes{1, 2, 3}));
+    CHECK(first->sent.size() == 1 && first->sent[0].address == kFar && first->sent[0].port == 9 &&
+          first->sent[0].data == (Bytes{1, 2, 3}));
     // The same console port: the same socket. Another port or address of the console: another.
     rig.send(4000, kOther, 10, {4});
     CHECK(rig.world.sockets.size() == 1 && first->sent.size() == 2);
@@ -207,7 +217,7 @@ void test_forward() {
     CHECK(rig.world.sockets.size() == 3);
     // Answers come back as from whom they came, to the port that asked.
     first->coming.push_back({kFar, 9, {7, 7}});
-    first->coming.push_back({kOther, 999, {8}});  // another port of one it has sent to
+    first->coming.push_back({kOther, 999, {8}});    // another port of one it has sent to
     first->coming.push_back({0x01020304, 9, {9}});  // a stranger
     rig.world.sockets[2]->coming.push_back({kFar, 9, {}});
     CHECK(rig.got.empty());
@@ -334,7 +344,8 @@ Bytes query(unsigned id, const std::string& name) { return message(id, 0x0100, q
 std::uint16_t id_of(const Bytes& m) { return net::be16(m, 0); }
 
 Bytes with_id(Bytes m, unsigned id) {
-    m.at(0) = static_cast<std::uint8_t>(id >> 8), m.at(1) = static_cast<std::uint8_t>(id);
+    m.at(0) = static_cast<std::uint8_t>(id >> 8);
+    m.at(1) = static_cast<std::uint8_t>(id);
     return m;
 }
 
@@ -437,11 +448,11 @@ void test_names_strangers() {
     two[5] = 2;
     Bytes other_type = message(ours, 0x8180, qname("example.com"), {}, 28);
     const std::vector<Datagram> wrong = {
-        {kOther, 53, good},                                               // not the server
-        {kServer, 54, good},                                              // not its port
-        {kServer, 53, with_id(good, ours + 1)},                           // not our number
-        {kServer, 53, message(ours, 0x0100, qname("example.com"))},       // not an answer
-        {kServer, 53, message(ours, 0x8180, qname("example.org"))},       // not the question
+        {kOther, 53, good},                                          // not the server
+        {kServer, 54, good},                                         // not its port
+        {kServer, 53, with_id(good, ours + 1)},                      // not our number
+        {kServer, 53, message(ours, 0x0100, qname("example.com"))},  // not an answer
+        {kServer, 53, message(ours, 0x8180, qname("example.org"))},  // not the question
         {kServer, 53, other_type},
         {kServer, 53, two},
         {kServer, 53, Bytes(good.begin(), good.end() - 1)},
@@ -523,10 +534,13 @@ void test_random() {
                 back[2] |= 0x80;
             if (random() % 2 && !back.empty())
                 back[random() % back.size()] = static_cast<std::uint8_t>(random());
-            socket->coming.push_back({random() % 2 ? kServer : kFar + random() % 4, static_cast<std::uint16_t>(random() % 2 ? 53 : 9), back});
+            socket->coming.push_back({random() % 2 ? kServer : kFar + random() % 4,
+                                      static_cast<std::uint16_t>(random() % 2 ? 53 : 9), back});
         }
         rig.tick(random() % 100 * kMs);
-        rig.got.clear(), rig.drops.clear(), rig.log.clear();
+        rig.got.clear();
+        rig.drops.clear();
+        rig.log.clear();
         if (i % 1000 == 999) {
             rig.udp.close_all();
             rig.world.sockets.clear();
@@ -548,7 +562,9 @@ void test_through_router() {
     const net::Mac me = {2, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE};
     const auto send = [&](std::uint32_t to, std::uint16_t port, const Bytes& data) {
         net::Ipv4 ip;
-        ip.protocol = net::kUdp, ip.from = kMe, ip.to = to;
+        ip.protocol = net::kUdp;
+        ip.from = kMe;
+        ip.to = to;
         router.send(net::make_ethernet(Router::kGatewayMac, me, net::kTypeIpv4,
                                        net::make_ipv4(ip, net::make_udp({5000, port, data}, kMe, to))));
     };
@@ -569,7 +585,8 @@ void test_through_router() {
     // Port 67 of somebody outside is a port like any other: only the router's own is for DHCP.
     send(kFar, 67, {4});
     CHECK(router.drops().empty() && world.sockets.size() == 1 && world.sockets[0]->sent.size() == 2);
-    CHECK(world.sockets[0]->sent[1].address == kFar && world.sockets[0]->sent[1].port == 67 && world.sockets[0]->sent[1].data == Bytes{4});
+    CHECK(world.sockets[0]->sent[1].address == kFar && world.sockets[0]->sent[1].port == 67 &&
+          world.sockets[0]->sent[1].data == Bytes{4});
     send(kGw, 53, query(9, "example.com"));
     CHECK(world.sockets.size() == 2);
     Bytes reply = world.sockets[1]->sent.at(0).data;
@@ -596,21 +613,51 @@ void test_outside_refusal() {
     const auto never = [&](std::uint32_t address, const char* why) { is(address, why, why); };
     const auto home = [&](std::uint32_t address) { is(address, "the home network", ""); };
     const auto may = [&](std::uint32_t address) { is(address, "", ""); };
-    never(0x7F000001, "this PC"), never(0x7F000000, "this PC"), never(0x7FFFFFFF, "this PC");
+    never(0x7F000001, "this PC");
+    never(0x7F000000, "this PC");
+    never(0x7FFFFFFF, "this PC");
     for (const std::uint32_t mine : own)
         never(mine, "this PC");
-    never(0x00000000, "an address nothing is at"), never(0x00FFFFFF, "an address nothing is at");
-    never(0xA9FE0000, "a link-local address"), never(0xA9FEFFFF, "a link-local address");
-    never(0xE0000000, "multicast"), never(0xEFFFFFFF, "multicast");
-    never(0xF0000000, "a reserved or broadcast address"), never(0xFFFFFFFF, "a reserved or broadcast address");
-    never(0x0A560000, "the emulated network"), never(0x0A560001, "the emulated network"), never(0x0A5600FF, "the emulated network");
-    home(0x0A000000), home(0x0AFFFFFF), home(0x0A560100), home(0x0A55FFFF);
-    home(0xAC100000), home(0xAC1FFFFF);
-    home(0xC0A80000), home(0xC0A8FFFF), home(0xC0A80131);
-    home(0x64400000), home(0x647FFFFF);
-    may(0x01000000), may(0x09FFFFFF), may(0x0B000000), may(0x7EFFFFFF), may(0x80000000);
-    may(0xAC0FFFFF), may(0xAC200000), may(0xC0A7FFFF), may(0xC0A90000), may(0x643FFFFF), may(0x64800000);
-    may(0xA9FDFFFF), may(0xA9FF0000), may(0xDFFFFFFF), may(kFar), may(0x08080808), may(0xC0000201), may(0xC6120001);
+    never(0x00000000, "an address nothing is at");
+    never(0x00FFFFFF, "an address nothing is at");
+    never(0xA9FE0000, "a link-local address");
+    never(0xA9FEFFFF, "a link-local address");
+    never(0xE0000000, "multicast");
+    never(0xEFFFFFFF, "multicast");
+    never(0xF0000000, "a reserved or broadcast address");
+    never(0xFFFFFFFF, "a reserved or broadcast address");
+    never(0x0A560000, "the emulated network");
+    never(0x0A560001, "the emulated network");
+    never(0x0A5600FF, "the emulated network");
+    home(0x0A000000);
+    home(0x0AFFFFFF);
+    home(0x0A560100);
+    home(0x0A55FFFF);
+    home(0xAC100000);
+    home(0xAC1FFFFF);
+    home(0xC0A80000);
+    home(0xC0A8FFFF);
+    home(0xC0A80131);
+    home(0x64400000);
+    home(0x647FFFFF);
+    may(0x01000000);
+    may(0x09FFFFFF);
+    may(0x0B000000);
+    may(0x7EFFFFFF);
+    may(0x80000000);
+    may(0xAC0FFFFF);
+    may(0xAC200000);
+    may(0xC0A7FFFF);
+    may(0xC0A90000);
+    may(0x643FFFFF);
+    may(0x64800000);
+    may(0xA9FDFFFF);
+    may(0xA9FF0000);
+    may(0xDFFFFFFF);
+    may(kFar);
+    may(0x08080808);
+    may(0xC0000201);
+    may(0xC6120001);
     CHECK(!net::may_send(kServer, 53, 0x01020304, true));
     CHECK(net::may_send(kServer, 53, kServer, true));
     CHECK(!net::may_send(kServer, 54, kServer, true));
@@ -715,7 +762,8 @@ struct Local {
         return l;
     }
     void write(const Bytes& data) const {
-        CHECK(::send(s, reinterpret_cast<const char*>(data.data()), static_cast<int>(data.size()), 0) == static_cast<int>(data.size()));
+        CHECK(::send(s, reinterpret_cast<const char*>(data.data()), static_cast<int>(data.size()), 0) ==
+              static_cast<int>(data.size()));
     }
     // -1: reset; -2: nothing came; else the number of bytes, 0 for an end in order.
     int read(Bytes& in, int ms = 10000) const {
@@ -784,7 +832,6 @@ void test_outside_streams() {
     CHECK(eventually([&] { return stream->ended(); }));
     CHECK(stream->state() == State::Open);
     CHECK(stream->receive(in, 100) == 0);
-
 }
 
 // Sends to a peer that does not read until the stream takes no more: some of it is then still on this side.

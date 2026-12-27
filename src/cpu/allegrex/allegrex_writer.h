@@ -31,7 +31,7 @@ public:
     static constexpr x64::Reg kNumbers = x64::rbp;  // constants, see Numbers
     struct alignas(16) Numbers {
         std::uint32_t ones[4], minus_ones[4], signs[4], magnitudes[4], infinities[4];
-        std::uint32_t no_nan[4];                  // all ones but this is the NaN that a result can be
+        std::uint32_t no_nan[4];                    // all ones but this is the NaN that a result can be
         std::uint32_t odd_signs[4], last_signs[4];  // of elements 1 and 3, of 2 and 3
         std::uint64_t wide_signs[2];
     };
@@ -65,7 +65,8 @@ private:
 
     // ---- operands
     x64::Mem at(const void* member) const {
-        return {x64::rbx, static_cast<std::int32_t>(static_cast<const char*>(member) - reinterpret_cast<const char*>(&cpu_))};
+        return {x64::rbx,
+                static_cast<std::int32_t>(static_cast<const char*>(member) - reinterpret_cast<const char*>(&cpu_))};
     }
     unsigned rs() const { return op_ >> 21 & 31; }
     unsigned rt() const { return op_ >> 16 & 31; }
@@ -147,13 +148,13 @@ private:
     const bool user_;
     x64::Emitter e_;
     std::vector<Step> steps_;
-    bool finished_ = false;     // the last one always goes elsewhere
-    bool open_ = false;         // it is one branch whose delay slot nobody has seen yet
-    std::uint32_t op_ = 0;      // the instruction that is being written
-    std::uint32_t kind_ = 0;    // its row's `match`
-    unsigned done_ = 0;         // instructions before it, on the way it is reached
+    bool finished_ = false;   // the last one always goes elsewhere
+    bool open_ = false;       // it is one branch whose delay slot nobody has seen yet
+    std::uint32_t op_ = 0;    // the instruction that is being written
+    std::uint32_t kind_ = 0;  // its row's `match`
+    unsigned done_ = 0;       // instructions before it, on the way it is reached
     Known known_;
-    Label* odd_ = nullptr;      // where its odd cases go
+    Label* odd_ = nullptr;  // where its odd cases go
     bool has_odd_ = false;
     const std::uint8_t* entry_ = nullptr;
     std::deque<Label> labels_;

@@ -38,7 +38,7 @@ public:
 
     std::uint64_t blocks() const { return blocks_; }
     std::uint64_t flushes() const { return flushes_; }
-    std::uint64_t ran() const { return ran_; }  // instructions in translated code
+    std::uint64_t ran() const { return ran_; }                   // instructions in translated code
     bool translated(std::uint32_t pc, std::uint8_t psw) const {  // what begins there
         return places_.translated(pc | bank(psw) << 20);
     }
@@ -61,7 +61,7 @@ private:
     Places<0> places_;
     ByteSpan flash_;
     static constexpr std::uint32_t kPage = 0x400;
-    Bytes copy_;                     // of the flash, page by page, as it was when something was made from it
+    Bytes copy_;  // of the flash, page by page, as it was when something was made from it
     std::vector<bool> page_is_used_;
     std::uint64_t blocks_ = 0, flushes_ = 0, ran_ = 0;
 };

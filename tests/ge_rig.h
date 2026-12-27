@@ -24,8 +24,8 @@ inline constexpr Addr kList = kRam + 0x10000, kData = kRam + 0x100000;
 inline constexpr std::uint32_t kDepth = 0x100000;  // in video RAM
 
 // Vertex types.
-inline constexpr std::uint32_t kThrough = 1u << 23, kPosF = 3u << 7, kPosS8 = 1u << 7, kPosS16 = 2u << 7, kColor = 7u << 2,
-                        kTexF = 3u, kNormalF = 3u << 5;
+inline constexpr std::uint32_t kThrough = 1u << 23, kPosF = 3u << 7, kPosS8 = 1u << 7, kPosS16 = 2u << 7,
+                               kColor = 7u << 2, kTexF = 3u, kNormalF = 3u << 5;
 inline constexpr unsigned kPoints = 0, kLines = 1, kLineStrip = 2, kTriangles = 3, kStrip = 4, kFan = 5, kSprites = 6;
 inline constexpr std::uint32_t kWhite = 0xFFFFFFFF, kRed = 0xFF0000FF, kGreen = 0xFF00FF00, kBlue = 0xFFFF0000;
 
@@ -87,8 +87,12 @@ struct Rig {
 
     // The screen as clip space sees it: x and y from -1 to 1, y up, the nearer the larger z.
     void camera() {
-        f(c::sx, 240), f(c::sy, -136), f(c::sz, -32767);
-        f(c::tx, 2048), f(c::ty, 2048), f(c::tz, 32767);
+        f(c::sx, 240);
+        f(c::sy, -136);
+        f(c::sz, -32767);
+        f(c::tx, 2048);
+        f(c::ty, 2048);
+        f(c::tz, 32767);
         cmd(c::offsetx, (2048 - 240) * 16);
         cmd(c::offsety, (2048 - 136) * 16);
         identity(c::worldn, c::worldd);
@@ -194,7 +198,12 @@ struct Rig {
         for (int y = 0; y < height; y++) {
             for (int x = 0; x < width; x++) {
                 const std::uint32_t v = rgb(x, y);
-                s += v == 0 ? '.' : v == 0xFFFFFF ? '#' : v == 0x0000FF ? 'r' : v == 0x00FF00 ? 'g' : v == 0xFF0000 ? 'b' : '?';
+                s += v == 0          ? '.'
+                     : v == 0xFFFFFF ? '#'
+                     : v == 0x0000FF ? 'r'
+                     : v == 0x00FF00 ? 'g'
+                     : v == 0xFF0000 ? 'b'
+                                     : '?';
             }
             s += '\n';
         }

@@ -18,14 +18,25 @@ constexpr char kDeviceId[] = "VITAEMU-BRIDGE-NOT-A-CONSOLE";
 
 // PTP/IP packet types. A packet is: length (of all of it), type, body.
 enum : std::uint32_t {
-    kInitCommand = 1, kInitCommandAck = 2, kInitEvent = 3, kInitEventAck = 4, kCommand = 6, kResponse = 7,
-    kEvent = 8, kStartData = 9, kData = 10, kCancel = 11, kEndData = 12, kPing = 13, kPong = 14,
+    kInitCommand = 1,
+    kInitCommandAck = 2,
+    kInitEvent = 3,
+    kInitEventAck = 4,
+    kCommand = 6,
+    kResponse = 7,
+    kEvent = 8,
+    kStartData = 9,
+    kData = 10,
+    kCancel = 11,
+    kEndData = 12,
+    kPing = 13,
+    kPong = 14,
 };
 
-constexpr std::size_t kChunk = 32756;         // data bytes a packet, as VitaMTP sends them
-constexpr std::size_t kOutBatch = 256 * 1024; // of data packets made ahead of the socket
-constexpr std::size_t kMaxPacket = 16 << 20;  // from QCMA; its own are far smaller
-constexpr std::size_t kPerLook = 32 << 20;    // read at most this, then let the machine run
+constexpr std::size_t kChunk = 32756;          // data bytes a packet, as VitaMTP sends them
+constexpr std::size_t kOutBatch = 256 * 1024;  // of data packets made ahead of the socket
+constexpr std::size_t kMaxPacket = 16 << 20;   // from QCMA; its own are far smaller
+constexpr std::size_t kPerLook = 32 << 20;     // read at most this, then let the machine run
 
 constexpr std::uint16_t kOpenSession = 0x1002, kCloseSession = 0x1003, kOk = 0x2001, kAlreadyOpen = 0x201E;
 
@@ -39,9 +50,9 @@ bool sends_data(std::uint16_t code) {
 
 // And these it waits for data from: it must get a data phase even when the data is empty.
 bool gets_data(std::uint16_t code) {
-    constexpr std::array<std::uint16_t, 20> ops = {0x1001, 0x1007, 0x1009, 0x101B, 0x9803, 0x9511, 0x9514, 0x951F,
-                                                   0x9524, 0x9528, 0x952B, 0x952E, 0x952F, 0x9534, 0x9536, 0x9537,
-                                                   0x953B, 0x1004, 0x1005, 0x1008};
+    constexpr std::array<std::uint16_t, 20> ops = {0x1001, 0x1007, 0x1009, 0x101B, 0x9803, 0x9511, 0x9514,
+                                                   0x951F, 0x9524, 0x9528, 0x952B, 0x952E, 0x952F, 0x9534,
+                                                   0x9536, 0x9537, 0x953B, 0x1004, 0x1005, 0x1008};
     return std::find(ops.begin(), ops.end(), code) != ops.end();
 }
 
@@ -165,16 +176,14 @@ void QcmaBridge::tick() {
     }
     switch (stage_) {
     case Stage::Off:
-    case Stage::Refused:
-        break;
+    case Stage::Refused: break;
     case Stage::Waiting:
         if (Clock::now() >= deadline_)
             connect();
         break;
     case Stage::Connecting:
         switch (control_.stream.state()) {
-        case NetStream::State::Connecting:
-            break;
+        case NetStream::State::Connecting: break;
         case NetStream::State::Closed: {
             std::string why;
             if (!told_absent_)
@@ -209,9 +218,7 @@ void QcmaBridge::tick() {
             stage_ = Stage::Calling;
         accept_calls();
         break;
-    case Stage::Calling:
-        accept_calls();
-        break;
+    case Stage::Calling: accept_calls(); break;
     case Stage::Session:
         pump();
         events_.flush();
@@ -238,8 +245,9 @@ void QcmaBridge::read_reply() {
     }
     const std::string status = reply.substr(0, end);
     if (status.rfind("HTTP/1.1 605", 0) == 0) {
-        log_("QCMA answered 605: it does not know this console and wants a PIN registration, which this bridge "
-             "does not do; unplug the cable to try again");
+        log_(
+            "QCMA answered 605: it does not know this console and wants a PIN registration, which this bridge "
+            "does not do; unplug the cable to try again");
         close_all();
         stage_ = Stage::Refused;
         return;
@@ -356,8 +364,9 @@ bool QcmaBridge::packet(Channel& channel, bool commands, std::uint32_t type, Byt
 
 bool QcmaBridge::command(ByteSpan body) {
     if (body.size() < 10 || body.size() > 30 || (body.size() - 10) % 4 != 0 || ready_) {
-        retry_later("bad packet from QCMA: a command of the wrong size or before the last was done; "
-                    "dropping the connection");
+        retry_later(
+            "bad packet from QCMA: a command of the wrong size or before the last was done; "
+            "dropping the connection");
         return false;
     }
     Command next;
@@ -442,7 +451,7 @@ void QcmaBridge::pump() {
 
 void QcmaBridge::event(const MtpMessage& message) {
     if (stage_ != Stage::Session)
-        return;  // nobody to tell
+        return;                                    // nobody to tell
     add_message(events_.out, kEvent, message, 3);  // VitaMTP reads at most three
     events_.flush();
 }

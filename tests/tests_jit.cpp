@@ -63,17 +63,23 @@ void jit_arithmetic() {
             const auto x32 = static_cast<std::uint32_t>(x), y32 = static_cast<std::uint32_t>(y);
             CHECK(two(a, b, x, y, [&](Emitter& e) { e.alu(Alu::Add, a, b); }) == static_cast<std::uint32_t>(x32 + y32));
             CHECK(two(a, b, x, y, [&](Emitter& e) { e.alu64(Alu::Sub, a, b); }) == x - y);
-            CHECK(two(a, b, x, y, [&](Emitter& e) { e.alu(Alu::Xor, a, 0x1234567); e.alu(Alu::And, a, 0x7F); }) == ((x32 ^ 0x1234567) & 0x7F));
+            CHECK(two(a, b, x, y, [&](Emitter& e) {
+                      e.alu(Alu::Xor, a, 0x1234567);
+                      e.alu(Alu::And, a, 0x7F);
+                  }) == ((x32 ^ 0x1234567) & 0x7F));
             CHECK(two(a, b, x, y, [&](Emitter& e) { e.alu64(Alu::Or, a, -8); }) == (x | ~std::uint64_t{7}));
             CHECK(two(a, b, x, y, [&](Emitter& e) { e.mov(a, b); }) == y32);
             CHECK(two(a, b, x, y, [&](Emitter& e) { e.mov64(a, b); }) == y);
             CHECK(two(a, b, x, y, [&](Emitter& e) { e.mov64(a, y); }) == y);
             CHECK(two(a, b, x, y, [&](Emitter& e) { e.mov(a, y32); }) == y32);
-            CHECK(two(a, b, x, y, [&](Emitter& e) { e.sign8(a, b); }) == static_cast<std::uint32_t>(static_cast<std::int8_t>(y)));
+            CHECK(two(a, b, x, y, [&](Emitter& e) { e.sign8(a, b); }) ==
+                  static_cast<std::uint32_t>(static_cast<std::int8_t>(y)));
             CHECK(two(a, b, x, y, [&](Emitter& e) { e.zero8(a, b); }) == (y & 0xFF));
-            CHECK(two(a, b, x, y, [&](Emitter& e) { e.sign16(a, b); }) == static_cast<std::uint32_t>(static_cast<std::int16_t>(y)));
+            CHECK(two(a, b, x, y, [&](Emitter& e) { e.sign16(a, b); }) ==
+                  static_cast<std::uint32_t>(static_cast<std::int16_t>(y)));
             CHECK(two(a, b, x, y, [&](Emitter& e) { e.zero16(a, b); }) == (y & 0xFFFF));
-            CHECK(two(a, b, x, y, [&](Emitter& e) { e.sign32(a, b); }) == static_cast<std::uint64_t>(std::int64_t{static_cast<std::int32_t>(y)}));
+            CHECK(two(a, b, x, y, [&](Emitter& e) { e.sign32(a, b); }) ==
+                  static_cast<std::uint64_t>(std::int64_t{static_cast<std::int32_t>(y)}));
             CHECK(two(a, b, x, y, [&](Emitter& e) { e.imul(a, b); }) == static_cast<std::uint32_t>(x32 * y32));
             CHECK(two(a, b, x, y, [&](Emitter& e) { e.imul64(a, b); }) == x * y);
             CHECK(two(a, b, x, y, [&](Emitter& e) { e.neg(a); }) == static_cast<std::uint32_t>(0 - x32));
@@ -81,32 +87,57 @@ void jit_arithmetic() {
             CHECK((two(a, b, x, y, [&](Emitter& e) { e.alu8(Alu::Sub, a, b); }) & 0xFF) == ((x - y) & 0xFF));
             CHECK((two(a, b, x, y, [&](Emitter& e) { e.alu8(Alu::Xor, a, 0xA5u); }) & 0xFF) == ((x ^ 0xA5) & 0xFF));
             CHECK((two(a, b, x, y, [&](Emitter& e) { e.alu16(Alu::Add, a, b); }) & 0xFFFF) == ((x + y) & 0xFFFF));
-            CHECK((two(a, b, x, y, [&](Emitter& e) { e.bit_test(b, 13); e.alu8(Alu::Adc, a, 0u); }) & 0xFF) == ((x + (y >> 13 & 1)) & 0xFF));
+            CHECK((two(a, b, x, y,
+                       [&](Emitter& e) {
+                           e.bit_test(b, 13);
+                           e.alu8(Alu::Adc, a, 0u);
+                       }) &
+                   0xFF) == ((x + (y >> 13 & 1)) & 0xFF));
             if (a == rax) {  // sign, zero, half carry, parity, carry
-                const unsigned d = (x - y) & 0xFF, f = (d & 0x80) | (d ? 0 : 0x40) | ((x ^ y ^ d) & 0x10) | (std::popcount(d) & 1 ? 0 : 4) | 2 | ((x & 0xFF) < (y & 0xFF));
-                CHECK(two(a, b, x, y, [&](Emitter& e) { e.alu8(Alu::Sub, a, b); e.flags_into_eax(); }) == f);
+                const unsigned d = (x - y) & 0xFF, f = (d & 0x80) | (d ? 0 : 0x40) | ((x ^ y ^ d) & 0x10) |
+                                                       (std::popcount(d) & 1 ? 0 : 4) | 2 | ((x & 0xFF) < (y & 0xFF));
+                CHECK(two(a, b, x, y, [&](Emitter& e) {
+                          e.alu8(Alu::Sub, a, b);
+                          e.flags_into_eax();
+                      }) == f);
             }
             CHECK(two(a, b, x, y, [&](Emitter& e) { e.invert(a); }) == static_cast<std::uint32_t>(~x32));
-            CHECK(two(a, b, x, y, [&](Emitter& e) { e.shift(Shift::Sar, a, 5); }) == static_cast<std::uint32_t>(static_cast<std::int32_t>(x32) >> 5));
+            CHECK(two(a, b, x, y, [&](Emitter& e) { e.shift(Shift::Sar, a, 5); }) ==
+                  static_cast<std::uint32_t>(static_cast<std::int32_t>(x32) >> 5));
             CHECK(two(a, b, x, y, [&](Emitter& e) { e.shift64(Shift::Shr, a, 33); }) == x >> 33);
             CHECK(two(a, b, x, y, [&](Emitter& e) { e.highest_bit(a, b); }) == (y32 ? 31u - std::countl_zero(y32) : x));
-            CHECK(two(a, b, x, y, [&](Emitter& e) { e.lea(a, Mem{a, 100, b, 2}); }) == static_cast<std::uint32_t>(x32 + 100 + 4 * y32));
+            CHECK(two(a, b, x, y, [&](Emitter& e) { e.lea(a, Mem{a, 100, b, 2}); }) ==
+                  static_cast<std::uint32_t>(x32 + 100 + 4 * y32));
             CHECK(two(a, b, x, y, [&](Emitter& e) { e.lea64(a, Mem{b, -3}); }) == y - 3);
             CHECK(two(a, b, x, y, [&](Emitter& e) { e.swap(a, b); }) == y32);
             if (a != rcx && b != rcx)
-                CHECK(two(a, b, x, y, [&](Emitter& e) { e.mov(rcx, b); e.shift_cl(Shift::Shl, a); }) == static_cast<std::uint32_t>(x32 << (y32 & 31)));
-            for (const auto& [c, holds] : {std::pair{If::Below, x32 < y32}, {If::Above, x32 > y32}, {If::Equal, x32 == y32}, {If::Less, static_cast<std::int32_t>(x32) < static_cast<std::int32_t>(y32)},
-                                           {If::NotLess, static_cast<std::int32_t>(x32) >= static_cast<std::int32_t>(y32)}}) {
-                CHECK(two(a, b, x, y, [&, c = c](Emitter& e) { e.alu(Alu::Cmp, a, b); e.set(c, a); e.zero8(a, a); }) == (holds ? 1u : 0u));
-                CHECK(two(a, b, x, y, [&, c = c](Emitter& e) { e.alu(Alu::Cmp, a, b); e.move_if(c, a, b); }) == (holds ? y32 : x32));
+                CHECK(two(a, b, x, y, [&](Emitter& e) {
+                          e.mov(rcx, b);
+                          e.shift_cl(Shift::Shl, a);
+                      }) == static_cast<std::uint32_t>(x32 << (y32 & 31)));
+            for (const auto& [c, holds] :
+                 {std::pair{If::Below, x32 < y32},
+                  {If::Above, x32 > y32},
+                  {If::Equal, x32 == y32},
+                  {If::Less, static_cast<std::int32_t>(x32) < static_cast<std::int32_t>(y32)},
+                  {If::NotLess, static_cast<std::int32_t>(x32) >= static_cast<std::int32_t>(y32)}}) {
                 CHECK(two(a, b, x, y, [&, c = c](Emitter& e) {
-                    Emitter::Label on;
-                    e.alu(Alu::Cmp, a, b);
-                    e.keep(a, 1);
-                    e.jump(c, on);
-                    e.mov(a, 0u);
-                    e.bind(on);
-                }) == (holds ? 1u : 0u));
+                          e.alu(Alu::Cmp, a, b);
+                          e.set(c, a);
+                          e.zero8(a, a);
+                      }) == (holds ? 1u : 0u));
+                CHECK(two(a, b, x, y, [&, c = c](Emitter& e) {
+                          e.alu(Alu::Cmp, a, b);
+                          e.move_if(c, a, b);
+                      }) == (holds ? y32 : x32));
+                CHECK(two(a, b, x, y, [&, c = c](Emitter& e) {
+                          Emitter::Label on;
+                          e.alu(Alu::Cmp, a, b);
+                          e.keep(a, 1);
+                          e.jump(c, on);
+                          e.mov(a, 0u);
+                          e.bind(on);
+                      }) == (holds ? 1u : 0u));
             }
         }
     h.data[0] = 1'000'000'007;
@@ -119,7 +150,8 @@ void jit_arithmetic() {
         e.divide_signed(rsi);
         e.store(Mem{rbx, 16}, rdx);
     });
-    CHECK(static_cast<std::int32_t>(r.why) == -1'000'000'007 / 1234 && static_cast<std::int32_t>(h.data[2]) == -1'000'000'007 % 1234 && r.left == 5);
+    CHECK(static_cast<std::int32_t>(r.why) == -1'000'000'007 / 1234 &&
+          static_cast<std::int32_t>(h.data[2]) == -1'000'000'007 % 1234 && r.left == 5);
 }
 
 // Loads and stores of every size through every register, with and without a distance and an index.
@@ -137,15 +169,27 @@ void jit_memory() {
                     continue;
                 h.data[0] = reinterpret_cast<std::uint64_t>(bytes + 64);
                 const auto get = [&](auto&& body) {
-                    h.run(0, [&](Emitter& e) { e.load64(base, Mem{rbx, 0}); e.mov(index, 5); body(e); e.store64(Mem{rbx, 16}, to); });
+                    h.run(0, [&](Emitter& e) {
+                        e.load64(base, Mem{rbx, 0});
+                        e.mov(index, 5);
+                        body(e);
+                        e.store64(Mem{rbx, 16}, to);
+                    });
                     return h.data[2];
                 };
-                const auto there = [&]<class T>(T, std::int32_t at) { T v; std::memcpy(&v, bytes + 64 + at, sizeof v); return v; };
+                const auto there = [&]<class T>(T, std::int32_t at) {
+                    T v;
+                    std::memcpy(&v, bytes + 64 + at, sizeof v);
+                    return v;
+                };
                 CHECK(get([&](Emitter& e) { e.load8(to, Mem{base, disp}); }) == there(std::uint8_t{}, disp));
-                CHECK(get([&](Emitter& e) { e.load8s(to, Mem{base, disp}); }) == static_cast<std::uint32_t>(there(std::int8_t{}, disp)));
+                CHECK(get([&](Emitter& e) { e.load8s(to, Mem{base, disp}); }) ==
+                      static_cast<std::uint32_t>(there(std::int8_t{}, disp)));
                 CHECK(get([&](Emitter& e) { e.load16(to, Mem{base, disp}); }) == there(std::uint16_t{}, disp));
-                CHECK(get([&](Emitter& e) { e.load16s(to, Mem{base, disp}); }) == static_cast<std::uint32_t>(there(std::int16_t{}, disp)));
-                CHECK(get([&](Emitter& e) { e.load(to, Mem{base, disp, index, 2}); }) == there(std::uint32_t{}, disp + 20));
+                CHECK(get([&](Emitter& e) { e.load16s(to, Mem{base, disp}); }) ==
+                      static_cast<std::uint32_t>(there(std::int16_t{}, disp)));
+                CHECK(get([&](Emitter& e) { e.load(to, Mem{base, disp, index, 2}); }) ==
+                      there(std::uint32_t{}, disp + 20));
                 CHECK(get([&](Emitter& e) { e.load64(to, Mem{base, disp}); }) == there(std::uint64_t{}, disp));
                 if (to == base)
                     continue;
@@ -159,13 +203,22 @@ void jit_memory() {
                         e.load64(base, Mem{rbx, 0});
                         e.mov64(to, v);
                         const Mem m{base, disp};
-                        size == 1 ? e.store8(m, to) : size == 2 ? e.store16(m, to) : size == 4 ? e.store(m, to) : e.store64(m, to);
+                        size == 1   ? e.store8(m, to)
+                        : size == 2 ? e.store16(m, to)
+                        : size == 4 ? e.store(m, to)
+                                    : e.store64(m, to);
                     });
                     CHECK(std::memcmp(bytes, wanted, sizeof bytes) == 0);
                     std::memcpy(bytes, before, sizeof bytes);
                 }
             }
-    h.run(0, [&](Emitter& e) { e.store(Mem{rbx, 24}, 0x12345678u); e.store8(Mem{rbx, 28}, 0x9A); e.alu(Alu::Add, Mem{rbx, 24}, 1u); e.mov(rdx, 0x100); e.alu(Alu::Xor, Mem{rbx, 24}, rdx); });
+    h.run(0, [&](Emitter& e) {
+        e.store(Mem{rbx, 24}, 0x12345678u);
+        e.store8(Mem{rbx, 28}, 0x9A);
+        e.alu(Alu::Add, Mem{rbx, 24}, 1u);
+        e.mov(rdx, 0x100);
+        e.alu(Alu::Xor, Mem{rbx, 24}, rdx);
+    });
     CHECK(h.data[3] == 0x9A'12345779);
 }
 
@@ -199,7 +252,9 @@ void jit_vectors() {
 
 // Translated code calls functions of the program, and an exception from one goes through it.
 struct Thrown {};
-std::uint32_t sums(std::uint32_t* p, std::uint32_t a, std::uint32_t b, std::uint32_t c) { return *p = a + 10 * b + 100 * c; }
+std::uint32_t sums(std::uint32_t* p, std::uint32_t a, std::uint32_t b, std::uint32_t c) {
+    return *p = a + 10 * b + 100 * c;
+}
 void throws_it() { throw Thrown{}; }
 void jit_calls() {
     needs_host();
@@ -215,7 +270,12 @@ void jit_calls() {
     double kept = 1.5;
     for (int n = 0; n < 3; n++) {
         kept *= 2;
-        CHECK(throws<Thrown>([&] { h.run(0, [&](Emitter& e) { e.mov(r12, 5); e.call(reinterpret_cast<const void*>(&throws_it)); }); }));
+        CHECK(throws<Thrown>([&] {
+            h.run(0, [&](Emitter& e) {
+                e.mov(r12, 5);
+                e.call(reinterpret_cast<const void*>(&throws_it));
+            });
+        }));
     }
     CHECK(kept == 12);
 }
@@ -224,7 +284,11 @@ void jit_calls() {
 void jit_room() {
     std::uint8_t few[8];
     Emitter e(few, few + sizeof few);
-    CHECK(throws<Emitter::OutOfRoom>([&] { for (int n = 0; n < 9; n++) e.byte(0x90); }) && e.here() == few + 8);
+    CHECK(throws<Emitter::OutOfRoom>([&] {
+              for (int n = 0; n < 9; n++)
+                  e.byte(0x90);
+          }) &&
+          e.here() == few + 8);
 }
 
 }  // namespace

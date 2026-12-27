@@ -20,7 +20,8 @@ constexpr std::uint32_t sra(std::uint32_t value, unsigned amount) {
 }
 constexpr std::uint32_t clz32(std::uint32_t value) { return static_cast<std::uint32_t>(std::countl_zero(value)); }
 constexpr std::uint64_t smul(std::uint32_t a, std::uint32_t b) {
-    return static_cast<std::uint64_t>(static_cast<std::int64_t>(static_cast<std::int32_t>(a)) * static_cast<std::int32_t>(b));
+    return static_cast<std::uint64_t>(static_cast<std::int64_t>(static_cast<std::int32_t>(a)) *
+                                      static_cast<std::int32_t>(b));
 }
 constexpr std::uint64_t umul(std::uint32_t a, std::uint32_t b) { return static_cast<std::uint64_t>(a) * b; }
 constexpr std::uint32_t saturate(std::int64_t value) {
@@ -71,20 +72,20 @@ constexpr std::uint32_t pattern_value(const char* p, bool mask) {
 #define DISP12 sext(ext, 12)
 #define VN c.vector.reg[(op >> 8) & 15]
 #define VFLAGS c.vector.control[Ivc2::kCc]
-#define VECTOR(first, second)                 \
-    if (!c.media_core) {                      \
+#define VECTOR(first, second)                  \
+    if (!c.media_core) {                       \
         c.reserved_instruction(first, second); \
-        return;                               \
+        return;                                \
     }
 // A vector access whose address is stepped after it.
-#define STEPPED(first, second, access)                \
-    VECTOR(first, second);                            \
-    std::uint32_t after = RM;                         \
-    if (!step_address(c, second, after)) {            \
-        c.reserved_instruction(first, second);        \
-        return;                                       \
-    }                                                 \
-    access;                                           \
+#define STEPPED(first, second, access)         \
+    VECTOR(first, second);                     \
+    std::uint32_t after = RM;                  \
+    if (!step_address(c, second, after)) {     \
+        c.reserved_instruction(first, second); \
+        return;                                \
+    }                                          \
+    access;                                    \
     RM = after
 #define CSRN (((op & 1) << 4) | ((op >> 4) & 15))
 
@@ -136,12 +137,12 @@ struct MepOps {
         c.store(addr, size, expected == current ? rn : current);
     }
 
-#define MEP_INSN(name, p0, p1, ...)                                             \
-    static void op_##name(MepCpu& c, std::uint32_t op, std::uint32_t ext) {     \
-        (void)c;                                                                \
-        (void)op;                                                               \
-        (void)ext;                                                              \
-        __VA_ARGS__                                                             \
+#define MEP_INSN(name, p0, p1, ...)                                         \
+    static void op_##name(MepCpu& c, std::uint32_t op, std::uint32_t ext) { \
+        (void)c;                                                            \
+        (void)op;                                                           \
+        (void)ext;                                                          \
+        __VA_ARGS__                                                         \
     }
 #include "cpu/mep/mep_insn.inc"
 #undef MEP_INSN
@@ -154,10 +155,13 @@ namespace {
 #include "cpu/mep/mep_insn.inc"
 #undef MEP_INSN
 
-#define MEP_ROW(name, p0, p1, touches)                                          \
-    MepInsn{pattern_value(p0, true) | pattern_value(p1, true) << 16,            \
-            pattern_value(p0, false) | pattern_value(p1, false) << 16,          \
-            static_cast<std::uint8_t>(pattern_bits(p1) ? 4 : 2), touches, #name, &MepOps::op_##name},
+#define MEP_ROW(name, p0, p1, touches)                                 \
+    MepInsn{pattern_value(p0, true) | pattern_value(p1, true) << 16,   \
+            pattern_value(p0, false) | pattern_value(p1, false) << 16, \
+            static_cast<std::uint8_t>(pattern_bits(p1) ? 4 : 2),       \
+            touches,                                                   \
+            #name,                                                     \
+            &MepOps::op_##name},
 #define MEP_INSN(name, p0, p1, ...) MEP_ROW(name, p0, p1, MepTouches::Anything)
 #define MEP_ON(name, p0, p1, ...) MEP_ROW(name, p0, p1, MepTouches::Memory)
 #define MEP_PLAIN(name, p0, p1, ...) MEP_ROW(name, p0, p1, MepTouches::Registers)

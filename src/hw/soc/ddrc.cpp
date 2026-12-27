@@ -37,14 +37,47 @@ bool Ddrc::is_storage(Addr o) {
     if (o >= 0x20 && o <= 0x94)
         return (o & 0xF) == 0 || (o & 0xF) == 4;
     switch (o) {
-    case 0x8030: case 0x8038: case 0x8040: case 0x8048: case 0x8050: case 0x8058: case 0x8060: case 0x8068:
-    case 0x8070: case 0x8088: case 0x8090: case 0x8098: case 0x80A8: case 0x80B0: case 0x80C8: case 0x80E0: case 0x80E8:
-    case 0x80F0: case 0x8140: case 0x8150: case 0x8158: case 0x8160: case 0x8168: case 0x8178: case 0x8180:
-    case 0x81A0: case 0x81A8: case 0x81B0: case 0x81B8: case 0x8200: case 0x8208: case 0x8210: case 0x8218:
-    case 0x8220: case 0x8228: case 0x8230: case 0x8238: case 0x8260: case 0x83B0: case 0x83B4:
-        return true;
-    default:
-        return false;
+    case 0x8030:
+    case 0x8038:
+    case 0x8040:
+    case 0x8048:
+    case 0x8050:
+    case 0x8058:
+    case 0x8060:
+    case 0x8068:
+    case 0x8070:
+    case 0x8088:
+    case 0x8090:
+    case 0x8098:
+    case 0x80A8:
+    case 0x80B0:
+    case 0x80C8:
+    case 0x80E0:
+    case 0x80E8:
+    case 0x80F0:
+    case 0x8140:
+    case 0x8150:
+    case 0x8158:
+    case 0x8160:
+    case 0x8168:
+    case 0x8178:
+    case 0x8180:
+    case 0x81A0:
+    case 0x81A8:
+    case 0x81B0:
+    case 0x81B8:
+    case 0x8200:
+    case 0x8208:
+    case 0x8210:
+    case 0x8218:
+    case 0x8220:
+    case 0x8228:
+    case 0x8230:
+    case 0x8238:
+    case 0x8260:
+    case 0x83B0:
+    case 0x83B4: return true;
+    default: return false;
     }
 }
 
@@ -83,7 +116,8 @@ void Ddrc::write(Addr offset, unsigned size, std::uint32_t value) {
         switch (value) {
         case 1: state_[ch] = 1; break;
         case 2: state_[ch] = 2; break;
-        case 4: case 5: state_[ch] = 4; break;  // 4: the kernel, before the console sleeps or restarts
+        case 4:
+        case 5: state_[ch] = 4; break;  // 4: the kernel, before the console sleeps or restarts
         default: throw UnmappedOffset(name(), offset);
         }
         return;

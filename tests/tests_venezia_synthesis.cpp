@@ -1,6 +1,7 @@
 // Venezia's synthesizer (NGS), which every game's sound goes through: its functions 320 to 327, and its modules one
-// after the other (ATRAC9's is in tests_venezia_sound.cpp). The library of the ARM puts racks and voices into memory that both read; here the test
-// does. What a module makes of a sound is compared with the formula it stands for, in floating point.
+// after the other (ATRAC9's is in tests_venezia_sound.cpp). The library of the ARM puts racks and voices into memory
+// that both read; here the test does. What a module makes of a sound is compared with the formula it stands for, in
+// floating point.
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -59,7 +60,8 @@ void report(const char* what, double number) {
 }
 
 // A player's parameters: buffers of the program's own memory, played one after the other.
-Words player(std::vector<std::array<std::uint32_t, 3>> buffers, double rate, unsigned channels, unsigned type, unsigned lead = 0) {
+Words player(std::vector<std::array<std::uint32_t, 3>> buffers, double rate, unsigned channels, unsigned type,
+             unsigned lead = 0) {
     Words w = {kind(kPlayer), 84};
     buffers.resize(4, {0, 0, 0xFFFF'0000});
     for (const auto& b : buffers)
@@ -117,11 +119,14 @@ void generator() {
     Synthesizer s(c);
     const double amplitude = 0.5;
     const auto play = [&](unsigned mode, unsigned hz) {
-        const Voice v = s.make({{kGenerator, {}, {0}, {kind(kGenerator), 32, mode, hz, f(amplitude), f(0.25), 0, 0}}, {kOutput, {0}, {}}});
+        const Voice v = s.make(
+            {{kGenerator, {}, {0}, {kind(kGenerator), 32, mode, hz, f(amplitude), f(0.25), 0, 0}}, {kOutput, {0}, {}}});
         return run(s, v, 4);
     };
-    const auto check = [&](const char* what, const Pair& p, double most, const std::function<double(double)>& of_period, double step) {
-        const double off = worst(p.of[0], [&](std::size_t i) { return amplitude * of_period(std::fmod(step * static_cast<double>(i), 1)); });
+    const auto check = [&](const char* what, const Pair& p, double most, const std::function<double(double)>& of_period,
+                           double step) {
+        const double off = worst(
+            p.of[0], [&](std::size_t i) { return amplitude * of_period(std::fmod(step * static_cast<double>(i), 1)); });
         report(what, off);
         CHECK(off <= most && p.of[0] == p.of[1]);
     };
@@ -147,27 +152,43 @@ void playing() {
     // As it is, from two buffers, the second one twice; then the end.
     const Noise noise(1000, 20000);
     const Source sound(c, noise.pcm.data(), noise.pcm.size() * 2);
-    const Voice v = s.make({{kPlayer, {}, {0}, player({{Source::kProgram, 2400, 0x0001'0000}, {Source::kProgram + 2400, 1600, 0xFFFF'0001}}, kRate, 2, 0)}, {kOutput, {0}, {}}});
+    const Voice v = s.make(
+        {{kPlayer,
+          {},
+          {0},
+          player({{Source::kProgram, 2400, 0x0001'0000}, {Source::kProgram + 2400, 1600, 0xFFFF'0001}}, kRate, 2, 0)},
+         {kOutput, {0}, {}}});
     sound.open(c, v);
     const Pair p = run(s, v, 3);
     for (unsigned channel = 0; channel < 2; channel++)
-        CHECK(worst(p.of[channel], [&](std::size_t i) { return i < 1000 ? noise.at(i, channel) : i < 1400 ? noise.at(i - 400, channel) : 0; }) == 0);
+        CHECK(worst(p.of[channel], [&](std::size_t i) {
+                  return i < 1000 ? noise.at(i, channel) : i < 1400 ? noise.at(i - 400, channel) : 0;
+              }) == 0);
     CHECK(c.get(v.changed) != 0 && c.get(v.changed + 64) == 0xABCD);  // the voice was reported
 
     // At other rates, a sine stays a sine.
     for (const double rate : {44100.0, 22050.0, 96000.0}) {
         std::vector<std::int16_t> sine(12000);
         for (std::size_t i = 0; i < sine.size(); i++)
-            sine[i] = static_cast<std::int16_t>(std::lround(16000 * std::sin(2 * kPi * 500 * static_cast<double>(i) / rate)));
+            sine[i] =
+                static_cast<std::int16_t>(std::lround(16000 * std::sin(2 * kPi * 500 * static_cast<double>(i) / rate)));
         const Source source(c, sine.data(), sine.size() * 2);
-        const Voice w = s.make({{kPlayer, {}, {0}, player({{Source::kProgram, source.size, 0xFFFF'0000}}, rate, 1, 0, 100)}, {kOutput, {0}, {}}});
+        const Voice w =
+            s.make({{kPlayer, {}, {0}, player({{Source::kProgram, source.size, 0xFFFF'0000}}, rate, 1, 0, 100)},
+                    {kOutput, {0}, {}}});
         source.open(c, w);
         const Wave got = run(s, w, 4).of[0];
         CHECK(got.size() == 4 * kSamples || got.size() == 2048);
         // Where it starts within a sample is the firmware's: the best of some.
         double off = 1e9;
         for (double late = 97; late < 104; late += 0.02)
-            off = std::min(off, worst(got, [&](std::size_t i) { return 16000 / 32768.0 * std::sin(2 * kPi * 500 * (static_cast<double>(i) - late) / kRate); }, 240));
+            off = std::min(off, worst(
+                                    got,
+                                    [&](std::size_t i) {
+                                        return 16000 / 32768.0 *
+                                               std::sin(2 * kPi * 500 * (static_cast<double>(i) - late) / kRate);
+                                    },
+                                    240));
         report("at another rate", off);
         CHECK(off < 160);  // a hundredth: what is between two samples is a cubic's
     }
@@ -189,7 +210,8 @@ void playing() {
                 blocks.back() |= static_cast<std::uint8_t>((four & 15) << 4);
             else
                 blocks.push_back(static_cast<std::uint8_t>(four & 15));
-            const int y = (four * 4096 >> shift) - (-(kFilters[filter][0] * last[0] + kFilters[filter][1] * last[1]) >> 6);
+            const int y =
+                (four * 4096 >> shift) - (-(kFilters[filter][0] * last[0] + kFilters[filter][1] * last[1]) >> 6);
             last[1] = last[0];
             last[0] = y;
             expected.push_back(y / 32768.0);
@@ -197,7 +219,8 @@ void playing() {
         }
     }
     const Source source(c, blocks.data(), blocks.size());
-    const Voice w = s.make({{kPlayer, {}, {0}, player({{Source::kProgram, source.size, 0xFFFF'0000}}, kRate, 1, 1)}, {kOutput, {0}, {}}});
+    const Voice w = s.make(
+        {{kPlayer, {}, {0}, player({{Source::kProgram, source.size, 0xFFFF'0000}}, kRate, 1, 1)}, {kOutput, {0}, {}}});
     source.open(c, w);
     const Wave got = run(s, w, 3).of[0];
     double off = 1e9;
@@ -221,8 +244,10 @@ void effects() {
         sound.open(c, v);
         return run(s, v, kBlocks);
     };
-    const auto check = [&](const char* what, const Pair& p, double most, const std::function<double(std::size_t, unsigned)>& should) {
-        const double off = std::max(worst(p.of[0], [&](std::size_t i) { return should(i, 0); }), worst(p.of[1], [&](std::size_t i) { return should(i, 1); }));
+    const auto check = [&](const char* what, const Pair& p, double most,
+                           const std::function<double(std::size_t, unsigned)>& should) {
+        const double off = std::max(worst(p.of[0], [&](std::size_t i) { return should(i, 0); }),
+                                    worst(p.of[1], [&](std::size_t i) { return should(i, 1); }));
         report(what, off);
         CHECK(off <= most);
     };
@@ -236,51 +261,70 @@ void effects() {
             const auto y = [&](std::size_t n) { return i >= n ? filtered.of[channel][i - n] : 0; };
             filtered.of[channel].push_back(b[0] * x(0) + b[1] * x(1) + b[2] * x(2) - a[0] * y(1) - a[1] * y(2));
         }
-    check("a filter", through({{kFilter, {0}, {1}, twice({kind(kFilter, 2), 28, f(b[0]), f(b[1]), f(b[2]), f(a[0]), f(a[1])})}}), 1.1,
-          [&](std::size_t i, unsigned channel) { return filtered.of[channel][i]; });
+    check("a filter",
+          through({{kFilter, {0}, {1}, twice({kind(kFilter, 2), 28, f(b[0]), f(b[1]), f(b[2]), f(a[0]), f(a[1])})}}),
+          1.1, [&](std::size_t i, unsigned channel) { return filtered.of[channel][i]; });
     // One that it designs: the equalizer's has to do the same, and the frequencies have to go where they should.
     const Pair one = through({{kFilter, {0}, {1}, twice({kind(kFilter), 24, 1, f(2000), f(0.7), f(0)})}});
-    Words bands = {kind(kEqualizer), 72, 0, f(0), f(0), f(0), 1, f(2000), f(0.7), f(0), 0, f(0), f(0), f(0), 0, f(0), f(0), f(0)};
+    Words bands = {
+        kind(kEqualizer), 72, 0, f(0), f(0), f(0), 1, f(2000), f(0.7), f(0), 0, f(0), f(0), f(0), 0, f(0), f(0), f(0)};
     const Pair other = through({{kEqualizer, {0}, {1}, twice(bands)}});
     CHECK(one.of[0] == other.of[0] && one.of[1] == other.of[1]);
 
     // y = a x - b x |x|, no more than the clip, nothing below the gate; then with some of what came. The firmware has a
-    // mistake here: from the second four samples of a block on, the third and the fourth of each four are bent by b times what it
-    // put out four samples before, and not by the square of what comes. A console has to sound like that too.
+    // mistake here: from the second four samples of a block on, the third and the fourth of each four are bent by b
+    // times what it put out four samples before, and not by the square of what comes. A console has to sound like that
+    // too.
     Pair bent;
     for (unsigned channel = 0; channel < 2; channel++)
         for (std::size_t i = 0; i < kAll; i++) {
-            const double x = noise.at(i, channel), square = i % kSamples >= 4 && i % 4 >= 2 ? bent.of[channel][i - 4] : x * x;
+            const double x = noise.at(i, channel),
+                         square = i % kSamples >= 4 && i % 4 >= 2 ? bent.of[channel][i - 4] : x * x;
             double y = std::clamp(2 * x + (x > 0 ? -1.5 : 1.5) * square, -0.3, 0.3);
             if (std::abs(y) <= 0.02)
                 y = 0;
             bent.of[channel].push_back(0.75 * y + 0.25 * x);
         }
-    check("distortion", through({{kDistortion, {0}, {1}, {kind(kDistortion), 32, f(2), f(1.5), f(0.3), f(0.02), f(0.75), f(0.25)}}}), 1.1,
-          [&](std::size_t i, unsigned channel) { return bent.of[channel][i]; });
+    check("distortion",
+          through({{kDistortion, {0}, {1}, {kind(kDistortion), 32, f(2), f(1.5), f(0.3), f(0.02), f(0.75), f(0.25)}}}),
+          1.1, [&](std::size_t i, unsigned channel) { return bent.of[channel][i]; });
 
-    // Up in 20 ms, down to a half in 10, and so on: a gain for every 32 samples, and a line between two. Another mistake
-    // of the firmware: the line's second eight samples have the gains of the first eight again.
-    check("an envelope", through({{kEnvelope, {0}, {1}, {kind(kEnvelope), 72, 20, f(0), 0, 10, f(1), 0, 1000, f(0.5), 0, 0, f(0), 0, 0, 3, 0, 0xFFFF'FFFE}}}), 2, [&](std::size_t i, unsigned channel) {
-        const std::size_t in = i % 32, from = i - in;
-        const double t = static_cast<double>(from + (in < 8 ? in : in - 8)) / 48;
-        return noise.at(i, channel) * (t < 20 ? t / 20 : t < 30 ? 1 - (t - 20) / 20 : 0.5);
-    });
+    // Up in 20 ms, down to a half in 10, and so on: a gain for every 32 samples, and a line between two. Another
+    // mistake of the firmware: the line's second eight samples have the gains of the first eight again.
+    check(
+        "an envelope",
+        through({{kEnvelope,
+                  {0},
+                  {1},
+                  {kind(kEnvelope), 72, 20, f(0), 0, 10, f(1), 0, 1000, f(0.5), 0, 0, f(0), 0, 0, 3, 0, 0xFFFF'FFFE}}}),
+        2, [&](std::size_t i, unsigned channel) {
+            const std::size_t in = i % 32, from = i - in;
+            const double t = static_cast<double>(from + (in < 8 ? in : in - 8)) / 48;
+            return noise.at(i, channel) * (t < 20 ? t / 20 : t < 30 ? 1 - (t - 20) / 20 : 0.5);
+        });
 
     // Two echoes.
-    Words taps = {kind(kDelay), 128, f(0.5), f(0), f(5), f(0.4), f(0), 0, f(0), f(0), f(0), f(20), f(0.25), f(0), 0, f(0), f(0), f(0)};
+    Words taps = {kind(kDelay), 128,  f(0.5), f(0),    f(5), f(0.4), f(0), 0,    f(0),
+                  f(0),         f(0), f(20),  f(0.25), f(0), 0,      f(0), f(0), f(0)};
     taps.resize(32);
     check("a delay", through({{kDelay, {0}, {1}, twice(taps)}}), 2, [&](std::size_t i, unsigned channel) {
-        return 0.5 * noise.at(i, channel) + (i >= 240 ? 0.4 * noise.at(i - 240, channel) : 0) + (i >= 960 ? 0.25 * noise.at(i - 960, channel) : 0);
+        return 0.5 * noise.at(i, channel) + (i >= 240 ? 0.4 * noise.at(i - 240, channel) : 0) +
+               (i >= 960 ? 0.25 * noise.at(i - 960, channel) : 0);
     });
 
     // Two inputs, each with its gain.
-    check("a mixer", through({{kGenerator, {}, {2}, {kind(kGenerator), 32, 2, 375, f(0.5), f(0), 0, 0}}, {kMixer, {0, 2}, {1}, {kind(kMixer), 24, f(0.5), f(0.25), 0, 0}}}), 2,
-          [&](std::size_t i, unsigned channel) { return 0.5 * noise.at(i, channel) + 0.125 * (2 * std::fmod(static_cast<double>(i) / 128, 1) - 1); });
-    check("a pause", through({{kPauser, {0}, {1}, {kind(kPauser), 16, 0, 0}}}), 0, [&](std::size_t i, unsigned channel) { return noise.at(i, channel); });
+    check("a mixer",
+          through({{kGenerator, {}, {2}, {kind(kGenerator), 32, 2, 375, f(0.5), f(0), 0, 0}},
+                   {kMixer, {0, 2}, {1}, {kind(kMixer), 24, f(0.5), f(0.25), 0, 0}}}),
+          2, [&](std::size_t i, unsigned channel) {
+              return 0.5 * noise.at(i, channel) + 0.125 * (2 * std::fmod(static_cast<double>(i) / 128, 1) - 1);
+          });
+    check("a pause", through({{kPauser, {0}, {1}, {kind(kPauser), 16, 0, 0}}}), 0,
+          [&](std::size_t i, unsigned channel) { return noise.at(i, channel); });
 
     // A limit at -20 dB, for blocks of 64 whose peaks are all above it.
-    const Pair limited = through({{kCompressor, {0}, {1}, {kind(kCompressor), 40, f(0), f(-20), f(0), f(0), f(0), 0, 1, f(0)}}});
+    const Pair limited =
+        through({{kCompressor, {0}, {1}, {kind(kCompressor), 40, f(0), f(-20), f(0), f(0), f(0), 0, 1, f(0)}}});
     for (std::size_t at = 0; at < kAll; at += 64) {
         double most = 0;
         for (std::size_t i = at; i < at + 64; i++)
@@ -294,7 +338,9 @@ void effects() {
 void pitch() {
     Console c;
     Synthesizer s(c);
-    const Voice high = s.make({{kGenerator, {}, {0}, {kind(kGenerator), 32, 0, 750, f(0.5), f(0), 0, 0}}, {kPitch, {0}, {1}, {kind(kPitch), 12, f(1200)}}, {kOutput, {1}, {}}});
+    const Voice high = s.make({{kGenerator, {}, {0}, {kind(kGenerator), 32, 0, 750, f(0.5), f(0), 0, 0}},
+                               {kPitch, {0}, {1}, {kind(kPitch), 12, f(1200)}},
+                               {kOutput, {1}, {}}});
     const Wave shifted = run(s, high, 8).of[0];
     report("1500 Hz", tone(shifted, 1500, 2048));
     report("750 Hz", tone(shifted, 750, 2048));
@@ -310,14 +356,23 @@ void room() {
         v = static_cast<std::int16_t>(static_cast<int>(random() % 40001) - 20000);
     const Source sound(c, clap.data(), clap.size() * 2);
     for (const double seconds : {0.4, 1.2}) {
-        const Voice v = s.make({{kPlayer, {}, {0}, player({{Source::kProgram, sound.size, 0x0001'0000}, {Source::kProgram + sound.size, 0x10'0000, 0xFFFF'0000}}, kRate, 2, 0)},
-                                {kReverb, {0}, {1}, {kReverb | 0x102'0000, 76, f(-500), f(0), f(seconds), f(1), f(-2000), f(0.01), f(0), f(0.02), f(100), f(100), f(5000), 0, 1, f(100), f(250), f(0), f(-10000)}},
+        const Voice v = s.make({{kPlayer,
+                                 {},
+                                 {0},
+                                 player({{Source::kProgram, sound.size, 0x0001'0000},
+                                         {Source::kProgram + sound.size, 0x10'0000, 0xFFFF'0000}},
+                                        kRate, 2, 0)},
+                                {kReverb,
+                                 {0},
+                                 {1},
+                                 {kReverb | 0x102'0000, 76, f(-500), f(0), f(seconds), f(1), f(-2000), f(0.01), f(0),
+                                  f(0.02), f(100), f(100), f(5000), 0, 1, f(100), f(250), f(0), f(-10000)}},
                                 {kOutput, {1}, {}}});
         sound.open(c, v);
         const Addr silence = c.allocate(0x10'0000);
         c.put(v.own[0] + 48 + 24, {Source::kProgram + sound.size, silence, 0x10'0000});
-        // The voice only feeds the reverb and takes from it. What makes the room is a job of its own in every block, whose
-        // function the program has to ask for.
+        // The voice only feeds the reverb and takes from it. What makes the room is a job of its own in every block,
+        // whose function the program has to ask for.
         const Addr task = c.allocate(64), room = c.call(327, {s.global, kReverb});
         CHECK(room != 0);
         c.put(task, {v.own[1], static_cast<std::uint32_t>(Synthesizer::kSettings), room, 0x8000});
@@ -329,7 +384,8 @@ void room() {
         }
         const Wave& got = both.of[0];
         // From a tenth of a second on, so many decibels in so long a time: 60 in the time it was given.
-        const double early = strength(got, 4800, 7200), late = strength(got, 16800, 19200), took = 60 / (20 * std::log10(early / late)) * 0.25;
+        const double early = strength(got, 4800, 7200), late = strength(got, 16800, 19200),
+                     took = 60 / (20 * std::log10(early / late)) * 0.25;
         report("dies away in", took);
         CHECK(early > 0.001 && took > seconds * 0.6 && took < seconds * 1.1);  // it is a little quicker than asked
     }
@@ -367,7 +423,8 @@ void patches() {
     }
     for (unsigned channel = 0; channel < 2; channel++) {
         const double off = worst(p.of[channel], [&](std::size_t i) {
-            return (channel ? 0.25 : 0.5) * 0.5 * (2 * std::fmod(static_cast<double>(i) / 128, 1) - 1) + (channel ? 0.5 : 0.125) * 0.5 * std::sin(2 * kPi * static_cast<double>(i) / 64);
+            return (channel ? 0.25 : 0.5) * 0.5 * (2 * std::fmod(static_cast<double>(i) / 128, 1) - 1) +
+                   (channel ? 0.5 : 0.125) * 0.5 * std::sin(2 * kPi * static_cast<double>(i) / 64);
         });
         report("patches", off);
         CHECK(off < 2);

@@ -18,20 +18,76 @@ namespace vitaemu {
 
 enum class EightOp : std::uint8_t {
     // No instructions of their own
-    Constant, Load, Rarely, Gather,
+    Constant,
+    Load,
+    Rarely,
+    Gather,
     // Of two values, in any order
-    Add32, And, Or, Xor, Equal32, Min32, Max32, Multiply32, MultiplyWide, Add16, Add8, Equal16, MultiplyAdd16, MinBytes, MaxBytes, AddFloats, MultiplyFloats,
+    Add32,
+    And,
+    Or,
+    Xor,
+    Equal32,
+    Min32,
+    Max32,
+    Multiply32,
+    MultiplyWide,
+    Add16,
+    Add8,
+    Equal16,
+    MultiplyAdd16,
+    MinBytes,
+    MaxBytes,
+    AddFloats,
+    MultiplyFloats,
     // Of two values
-    Sub32, Sub16, AndNot, Greater32, RightEach, LeftEach, RightSignedEach, Shuffle8, MultiplyAddBytes, Pack32, Pack32Signed, Pack16, LowBytes, HighBytes, LowHalves,
-    HighHalves, SubFloats, DivideFloats, MinFloats, MaxFloats,
+    Sub32,
+    Sub16,
+    AndNot,
+    Greater32,
+    RightEach,
+    LeftEach,
+    RightSignedEach,
+    Shuffle8,
+    MultiplyAddBytes,
+    Pack32,
+    Pack32Signed,
+    Pack16,
+    LowBytes,
+    HighBytes,
+    LowHalves,
+    HighHalves,
+    SubFloats,
+    DivideFloats,
+    MinFloats,
+    MaxFloats,
     // Of two values and a number
-    Blend32, Blend16, Insert, CompareFloats,
+    Blend32,
+    Blend16,
+    Insert,
+    CompareFloats,
     // One or the other, as the highest bit of each byte or word of the third says
-    ChooseBytes, ChooseWords,
+    ChooseBytes,
+    ChooseWords,
     // Of one value
-    Abs32, ToFloats, ToWhole, CutToWhole, Root, FromHalves, Widen16,
+    Abs32,
+    ToFloats,
+    ToWhole,
+    CutToWhole,
+    Root,
+    FromHalves,
+    Widen16,
     // Of one value and a number
-    Round, Permute64, Right32, Left32, RightSigned32, Right64, Left64, Right16, ToHalves, Extract,
+    Round,
+    Permute64,
+    Right32,
+    Left32,
+    RightSigned32,
+    Right64,
+    Left64,
+    Right16,
+    ToHalves,
+    Extract,
     kCount
 };
 
@@ -74,7 +130,9 @@ public:
         return end_slow(mask, usual, half, result, &what);
     }
 
-    const Words* constant_of(Value v) const { return nodes_[v].op == EightOp::Constant ? &constants_[nodes_[v].number] : nullptr; }
+    const Words* constant_of(Value v) const {
+        return nodes_[v].op == EightOp::Constant ? &constants_[nodes_[v].number] : nullptr;
+    }
     // Of eight lanes in memory: what is there by now, and what is to be there.
     Value there(std::uint32_t at);
     void put(std::uint32_t at, Value value);

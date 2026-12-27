@@ -26,9 +26,10 @@ Bytes device_descriptor(std::uint16_t vendor = 0x054C, std::uint16_t product = 0
 }
 
 Bytes config_descriptor(bool interrupt = true) {
-    Bytes d = {9, 2, 0, 0, 1, 1, 0, 0xC0, 1,  9, 4, 0, 0, 3, 0, 0, 0, 0,
-               7, 5, 0x81, 2, 0, 2, 0,  7, 5, 0x02, 2, 0, 2, 0,
-               7, 5, 0x83, static_cast<std::uint8_t>(interrupt ? 3 : 2), 64, 0, 4};
+    Bytes d = {9,  2, 0, 0,    1, 1, 0, 0xC0, 1,    9, 4,    0,
+               0,  3, 0, 0,    0, 0, 7, 5,    0x81, 2, 0,    2,
+               0,  7, 5, 0x02, 2, 0, 2, 0,    7,    5, 0x83, static_cast<std::uint8_t>(interrupt ? 3 : 2),
+               64, 0, 4};
     wr16(d, 2, static_cast<std::uint16_t>(d.size()));
     return d;
 }
@@ -99,7 +100,9 @@ struct Console : UsbLink {
         if (!in && scheduler)
             pulled_at = scheduler->now();
         // Nothing is left over on either side of a pulled cable.
-        in_packets.clear(), events.clear(), out_transfer.clear();
+        in_packets.clear();
+        events.clear();
+        out_transfer.clear();
         in_halted = out_halted = false;
         changed();
     }
@@ -170,8 +173,10 @@ struct Console : UsbLink {
             cleared.push_back(index);
             if (index == 0x81)
                 in_halted = false;
-            if (index == 0x02)
-                out_halted = false, out_transfer.clear();
+            if (index == 0x02) {
+                out_halted = false;
+                out_transfer.clear();
+            }
         }
         control.resize(std::min<std::size_t>(control.size(), length));
         return Answer::Ack;
@@ -225,8 +230,14 @@ struct Program : MtpProgram {
     MtpLink* link = nullptr;
     int attaches = 0, detaches = 0;
     std::vector<MtpMessage> events;
-    void attached(MtpLink& l) override { link = &l, attaches++; }
-    void detached() override { link = nullptr, detaches++; }
+    void attached(MtpLink& l) override {
+        link = &l;
+        attaches++;
+    }
+    void detached() override {
+        link = nullptr;
+        detaches++;
+    }
     void event(const MtpMessage& m) override { events.push_back(m); }
 };
 
@@ -261,7 +272,8 @@ struct World {
         CHECK(!result);  // never from inside transact
     }
     bool logged(const std::string& part) const {
-        return std::any_of(log.begin(), log.end(), [&](const std::string& l) { return l.find(part) != std::string::npos; });
+        return std::any_of(log.begin(), log.end(),
+                           [&](const std::string& l) { return l.find(part) != std::string::npos; });
     }
 };
 
@@ -499,7 +511,8 @@ void split() {
                 if (shape == 0 || shape == 2) {
                     w.console.send(container(2, 0x1009, 3, data, length));
                 } else {
-                    w.console.packet(container(2, 0x1009, 3, {}, length ? length : static_cast<std::uint32_t>(12 + size)));
+                    w.console.packet(
+                        container(2, 0x1009, 3, {}, length ? length : static_cast<std::uint32_t>(12 + size)));
                     if (size || shape == 3)
                         w.console.send(data);
                 }
@@ -577,9 +590,7 @@ void stall() {
         World w;
         w.configure();
         w.console.status_code = 0x201F;
-        w.console.on_transfer = [&](const Bytes&) {
-            w.console.packet(container(2, 0x1009, 1, pattern(500), 5000));
-        };
+        w.console.on_transfer = [&](const Bytes&) { w.console.packet(container(2, 0x1009, 1, pattern(500), 5000)); };
         w.begin(0x1009, 1);
         w.run(5 * kMs);
         w.console.in_halted = true;
@@ -679,7 +690,8 @@ void repeatable() {
         w.run(200 * kMs);
         full_use(w);
         if (run == 0) {
-            first = w.done_at, calls = w.console.calls;
+            first = w.done_at;
+            calls = w.console.calls;
         } else {
             CHECK(w.done_at == first && w.console.calls == calls);
         }

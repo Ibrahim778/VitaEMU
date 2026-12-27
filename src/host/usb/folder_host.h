@@ -99,7 +99,7 @@ private:
     UsbLog log_;
     MachineClock clock_;
     MtpLink* link_ = nullptr;
-    std::vector<Item> items_;  // item n has OHFI 256 + n
+    std::vector<Item> items_;             // item n has OHFI 256 + n
     std::map<int, std::uint32_t> loose_;  // by category: the folder that shows the files in none
     std::deque<MtpMessage> events_;
     std::uint64_t pending_ = 0;  // the scheduled step, 0 for none

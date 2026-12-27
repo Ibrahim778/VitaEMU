@@ -54,7 +54,7 @@ public:
     bool takes_time = false;
     static Picoseconds time_of(std::uint32_t command, Addr from, Addr to, std::uint32_t length);
 
-    std::shared_ptr<const DmaKeyring> keys;                       // of the controller with ciphers: number 5
+    std::shared_ptr<const DmaKeyring> keys;  // of the controller with ciphers: number 5
 
     std::function<void(unsigned line, bool level)> on_interrupt;  // 0 is the controller's first
     std::function<void()> on_alarm_set;                           // an event was scheduled
@@ -66,7 +66,7 @@ public:
     // What it wants to read or write is not memory, first of all here: the transfer ends with an error. Without
     // it the run stops there.
     std::function<void(Addr at, bool write)> on_unanswered;
-    std::shared_ptr<SoundPorts> sound;                            // of the controller that has them: number 4
+    std::shared_ptr<SoundPorts> sound;  // of the controller that has them: number 4
     // The sound transfers as far as they are by now. For whoever is about to change what a
     // sound device does; they are caught up by themselves as each tag ends.
     void catch_up_sound() { catch_up(now_(), nullptr); }
@@ -84,15 +84,15 @@ private:
     struct Channel {
         Tag tag;
         std::uint32_t coherency = 0, iv_coherency = 0, fill = 0, current = 0, interrupt = 0;
-        std::uint64_t event = 0;               // not 0: busy, with a tag that takes its time
-        Picoseconds ends = 0;                  // when that one is done
-        Tag playing;                           // that one
-        Picoseconds began = 0;                 // when the first one of its row did, each going on where another ended
+        std::uint64_t event = 0;  // not 0: busy, with a tag that takes its time
+        Picoseconds ends = 0;     // when that one is done
+        Tag playing;              // that one
+        Picoseconds began = 0;    // when the first one of its row did, each going on where another ended
         SoundRate rate;
-        std::uint64_t before = 0;              // frames of the row in front of this tag
-        std::uint32_t moved = 0;               // frames of this tag
-        std::uint32_t error = 0;               // how the last transfer failed, as the status register has it
-        Tag failed;                            // that one
+        std::uint64_t before = 0;  // frames of the row in front of this tag
+        std::uint32_t moved = 0;   // frames of this tag
+        std::uint32_t error = 0;   // how the last transfer failed, as the status register has it
+        Tag failed;                // that one
         std::array<std::uint8_t, 0x40> external_key{};
     };
     bool run(Channel& channel, const Tag& tag);
@@ -129,11 +129,11 @@ private:
     const std::function<Picoseconds()> now_;
     Random* random_;
     std::vector<Channel> channels_;
-    const Addr common_;                        // where the registers behind the channels begin
+    const Addr common_;  // where the registers behind the channels begin
     std::uint32_t settings_[2] = {};
-    std::uint32_t gates_[8] = {};              // the last four are TrustZone's
+    std::uint32_t gates_[8] = {};  // the last four are TrustZone's
     std::uint32_t levels_ = 0;
-    std::uint32_t lost_ = 0;                   // the transfer being carried out was told to on_unanswered
+    std::uint32_t lost_ = 0;  // the transfer being carried out was told to on_unanswered
 };
 
 }  // namespace vitaemu

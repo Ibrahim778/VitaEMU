@@ -37,8 +37,7 @@ bool BitReader::execute(std::uint16_t code, std::uint32_t& rn, std::uint32_t rm)
             return false;
         push(rn, static_cast<std::uint8_t>(rm));
         return true;
-    default:
-        break;
+    default: break;
     }
     const unsigned which = code & 0xF;
     if (which >= kRegisters)

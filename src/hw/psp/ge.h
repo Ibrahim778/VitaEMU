@@ -18,8 +18,8 @@
 
 #include "core/bus.h"
 #include "core/device.h"
-#include "hw/psp/ge_texture_clock.h"
 #include "core/scheduler.h"
+#include "hw/psp/ge_texture_clock.h"
 
 namespace vitaemu {
 
@@ -35,25 +35,27 @@ namespace ge {
 
 // The commands that are acted on by name; the rest only keep their value.
 namespace cmd {
-inline constexpr unsigned vadr = 0x01, iadr = 0x02, prim = 0x04, bezier = 0x05, spline = 0x06, bbox = 0x07,
-    jump = 0x08, bjump = 0x09, call = 0x0A, ret = 0x0B, end = 0x0C, signal = 0x0E, finish = 0x0F, base = 0x10,
-    vtype = 0x12, offset = 0x13, origin = 0x14, region1 = 0x15, region2 = 0x16, lte = 0x17, le0 = 0x18,
-    cle = 0x1C, bce = 0x1D, tme = 0x1E, fge = 0x1F, dte = 0x20, abe = 0x21, ate = 0x22, zte = 0x23, ste = 0x24,
-    aae = 0x25, pce = 0x26, cte = 0x27, loe = 0x28, bonen = 0x2A, boned = 0x2B, weight0 = 0x2C,
-    divide = 0x36, ppm = 0x37, pface = 0x38, worldn = 0x3A, worldd = 0x3B, viewn = 0x3C, viewd = 0x3D,
-    projn = 0x3E, projd = 0x3F, tgenn = 0x40, tgend = 0x41, sx = 0x42, sy = 0x43, sz = 0x44, tx = 0x45,
-    ty = 0x46, tz = 0x47, su = 0x48, sv = 0x49, tu = 0x4A, tv = 0x4B, offsetx = 0x4C, offsety = 0x4D,
-    shade = 0x50, nrev = 0x51, material = 0x53, mec = 0x54, mac = 0x55, mdc = 0x56, msc = 0x57, maa = 0x58,
-    mk = 0x5B, ac = 0x5C, aa = 0x5D, lmode = 0x5E, ltype0 = 0x5F, lx0 = 0x63, ldx0 = 0x6F, lka0 = 0x7B,
-    lks0 = 0x87, lko0 = 0x8B, lac0 = 0x8F, cull = 0x9B, fbp = 0x9C, fbw = 0x9D, zbp = 0x9E, zbw = 0x9F,
-    tbp0 = 0xA0, tbw0 = 0xA8, cbp = 0xB0, cbw = 0xB1, xbp1 = 0xB2, xbw1 = 0xB3, xbp2 = 0xB4, xbw2 = 0xB5,
-    tsize0 = 0xB8, tmap = 0xC0, tshade = 0xC1, tmode = 0xC2, tpf = 0xC3, cload = 0xC4, clut = 0xC5,
-    tfilter = 0xC6, twrap = 0xC7, tlevel = 0xC8, tfunc = 0xC9, tec = 0xCA, tflush = 0xCB, tsync = 0xCC,
-    fog1 = 0xCD, fog2 = 0xCE, fc = 0xCF, tslope = 0xD0, fpf = 0xD2, cmode = 0xD3, scissor1 = 0xD4,
-    scissor2 = 0xD5, minz = 0xD6, maxz = 0xD7, ctest = 0xD8, cref = 0xD9, cmsk = 0xDA, atest = 0xDB,
-    stest = 0xDC, sop = 0xDD, ztest = 0xDE, blend = 0xDF, fixa = 0xE0, fixb = 0xE1, dith1 = 0xE2, lop = 0xE6,
-    zmsk = 0xE7, pmsk1 = 0xE8, pmsk2 = 0xE9, xstart = 0xEA, xpos1 = 0xEB, xpos2 = 0xEC, xsize = 0xEE,
-    ap2 = 0xF7;
+inline constexpr unsigned vadr = 0x01, iadr = 0x02, prim = 0x04, bezier = 0x05, spline = 0x06, bbox = 0x07, jump = 0x08,
+                          bjump = 0x09, call = 0x0A, ret = 0x0B, end = 0x0C, signal = 0x0E, finish = 0x0F, base = 0x10,
+                          vtype = 0x12, offset = 0x13, origin = 0x14, region1 = 0x15, region2 = 0x16, lte = 0x17,
+                          le0 = 0x18, cle = 0x1C, bce = 0x1D, tme = 0x1E, fge = 0x1F, dte = 0x20, abe = 0x21,
+                          ate = 0x22, zte = 0x23, ste = 0x24, aae = 0x25, pce = 0x26, cte = 0x27, loe = 0x28,
+                          bonen = 0x2A, boned = 0x2B, weight0 = 0x2C, divide = 0x36, ppm = 0x37, pface = 0x38,
+                          worldn = 0x3A, worldd = 0x3B, viewn = 0x3C, viewd = 0x3D, projn = 0x3E, projd = 0x3F,
+                          tgenn = 0x40, tgend = 0x41, sx = 0x42, sy = 0x43, sz = 0x44, tx = 0x45, ty = 0x46, tz = 0x47,
+                          su = 0x48, sv = 0x49, tu = 0x4A, tv = 0x4B, offsetx = 0x4C, offsety = 0x4D, shade = 0x50,
+                          nrev = 0x51, material = 0x53, mec = 0x54, mac = 0x55, mdc = 0x56, msc = 0x57, maa = 0x58,
+                          mk = 0x5B, ac = 0x5C, aa = 0x5D, lmode = 0x5E, ltype0 = 0x5F, lx0 = 0x63, ldx0 = 0x6F,
+                          lka0 = 0x7B, lks0 = 0x87, lko0 = 0x8B, lac0 = 0x8F, cull = 0x9B, fbp = 0x9C, fbw = 0x9D,
+                          zbp = 0x9E, zbw = 0x9F, tbp0 = 0xA0, tbw0 = 0xA8, cbp = 0xB0, cbw = 0xB1, xbp1 = 0xB2,
+                          xbw1 = 0xB3, xbp2 = 0xB4, xbw2 = 0xB5, tsize0 = 0xB8, tmap = 0xC0, tshade = 0xC1,
+                          tmode = 0xC2, tpf = 0xC3, cload = 0xC4, clut = 0xC5, tfilter = 0xC6, twrap = 0xC7,
+                          tlevel = 0xC8, tfunc = 0xC9, tec = 0xCA, tflush = 0xCB, tsync = 0xCC, fog1 = 0xCD,
+                          fog2 = 0xCE, fc = 0xCF, tslope = 0xD0, fpf = 0xD2, cmode = 0xD3, scissor1 = 0xD4,
+                          scissor2 = 0xD5, minz = 0xD6, maxz = 0xD7, ctest = 0xD8, cref = 0xD9, cmsk = 0xDA,
+                          atest = 0xDB, stest = 0xDC, sop = 0xDD, ztest = 0xDE, blend = 0xDF, fixa = 0xE0, fixb = 0xE1,
+                          dith1 = 0xE2, lop = 0xE6, zmsk = 0xE7, pmsk1 = 0xE8, pmsk2 = 0xE9, xstart = 0xEA,
+                          xpos1 = 0xEB, xpos2 = 0xEC, xsize = 0xEE, ap2 = 0xF7;
 }
 
 inline constexpr Addr kVideoRam = 0x04000000;
@@ -162,8 +164,8 @@ public:
     void take_time(std::function<std::uint64_t()> clock_hz);
     // Vertices, pixels and memory as a PSP has them, bit for bit where that is known (docs/hardware/psp.md, "Exactly").
     void be_exact() { exact_ = true; }
-    // Where what is at `offset` of a mirror of the video RAM is, with be_exact. The second mirror, and the last (`wide`)
-    // undo the order of a depth buffer.
+    // Where what is at `offset` of a mirror of the video RAM is, with be_exact. The second mirror, and the last
+    // (`wide`) undo the order of a depth buffer.
     std::uint32_t mirrored(std::uint32_t offset, bool wide) const;
     std::uint64_t vertices() const { return vertices_; }
     unsigned workers() const;
@@ -209,15 +211,16 @@ private:
     void assemble(const Format& format, const std::vector<ge::Source>& source, const std::vector<std::uint32_t>& order,
                   unsigned type, bool patched);
     void triangle(const Format& format, ge::Clip a, ge::Clip b, ge::Clip c, unsigned cull);
-    void triangle(ge::Screen a, ge::Screen b, ge::Screen c, unsigned cull);  // cull: 0 none, 1 keep clockwise, 2 the other
+    void triangle(ge::Screen a, ge::Screen b, ge::Screen c,
+                  unsigned cull);  // cull: 0 none, 1 keep clockwise, 2 the other
 
     // ge_exact_vertex.cpp: the same with the engine's own numbers
     struct Exact;
     ge::Source exact_fetch(const Format& format, const std::uint8_t* bytes);
     ge::Clip exact_place(const Format& format, const ge::Source& source) const;
     bool exact_project(const ge::Clip& clip, ge::Screen& out) const;
-    void exact_assemble(const Format& format, const std::vector<ge::Source>& source, const std::vector<std::uint32_t>& order,
-                        unsigned type, bool patched);
+    void exact_assemble(const Format& format, const std::vector<ge::Source>& source,
+                        const std::vector<std::uint32_t>& order, unsigned type, bool patched);
     void exact_triangle(const ge::Clip (&v)[3], unsigned cull);
     void exact_patch(std::uint32_t arg, bool spline);
 
@@ -236,7 +239,8 @@ private:
     void flush();
     bool pending_overlaps(std::uint32_t from, std::uint32_t to) const;  // offsets in video RAM
     // The part of the video RAM that the frame or the depth buffer has there, up to that pixel.
-    std::pair<std::uint32_t, std::uint32_t> extent(const ge::State& state, bool depth, std::uint64_t right, std::uint64_t bottom) const;
+    std::pair<std::uint32_t, std::uint32_t> extent(const ge::State& state, bool depth, std::uint64_t right,
+                                                   std::uint64_t bottom) const;
     std::uint32_t depth_order() const;
     std::uint32_t target_offset(unsigned pointer, unsigned width) const;
 
@@ -252,7 +256,8 @@ private:
     std::array<float, 12> world_{}, view_{}, tgen_{};
     std::array<float, 16> proj_{};
 
-    std::uint32_t list_ = 0, stall_ = 0, vadr_ = 0, iadr_ = 0, oadr_ = 0, oadr1_ = 0, oadr2_ = 0, radr1_ = 0, radr2_ = 0;
+    std::uint32_t list_ = 0, stall_ = 0, vadr_ = 0, iadr_ = 0, oadr_ = 0, oadr1_ = 0, oadr2_ = 0, radr1_ = 0,
+                  radr2_ = 0;
     bool running_ = false, visible_ = false;
     unsigned depth_ = 0;  // of CALL
     std::uint32_t pending_ = 0, enabled_ = 0, raised_ = 0;
@@ -264,7 +269,7 @@ private:
     // what waits to be drawn
     std::vector<ge::State> states_;
     std::vector<ge::Primitive> batch_;
-    bool state_fresh_ = false;                  // states_.back() is what the registers say
+    bool state_fresh_ = false;                          // states_.back() is what the registers say
     std::uint32_t dirty_right_ = 0, dirty_bottom_ = 0;  // of the batch, in pixels
 
     std::array<std::uint8_t, 1024> clut_{};
@@ -276,10 +281,10 @@ private:
     std::function<std::uint64_t()> clock_hz_;  // with it, and only then:
     std::unique_ptr<GeTextureClock> texture_clock_;
 
-    bool exact_ = false;  // with it, and only then:
-    std::array<float, 2> carried_uv_{};      // of the last vertex that had them
+    bool exact_ = false;                 // with it, and only then:
+    std::array<float, 2> carried_uv_{};  // of the last vertex that had them
     std::array<float, 3> carried_normal_{};
-    int zero_normal_ = 1;                    // which way a normal of nothing looks
+    int zero_normal_ = 1;  // which way a normal of nothing looks
 };
 
 }  // namespace vitaemu

@@ -77,8 +77,8 @@ private:
     const std::shared_ptr<AudioCodec> codec_;
     const std::shared_ptr<RegisterList> clocks_, speaker_port_;
     bool programs_ = true;
-    std::deque<Played> played_;    // what nobody was told of yet
-    std::array<Lane, 3> lanes_;    // gone before anything that their jobs need
+    std::deque<Played> played_;  // what nobody was told of yet
+    std::array<Lane, 3> lanes_;  // gone before anything that their jobs need
 };
 
 }  // namespace vitaemu

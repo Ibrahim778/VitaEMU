@@ -437,7 +437,7 @@ void psp_timers() {
     const Addr t2 = pspmap::timers + 0x20, copy = pspmap::timers + 0x120;
     rig.pw(t2, 0x80000000);  // as the driver takes a timer
     rig.pw(t2 + 8, 1);
-    rig.pw(t2 + 12, 48);  // a tick a microsecond
+    rig.pw(t2 + 12, 48);                                 // a tick a microsecond
     rig.pw(t2, 0x80000000 | 1u << 22 | 1u << 23 | 999);  // a round of 1000, interrupting
     rig.kermit.run(kMicrosecond * 400);
     CHECK(rig.pr(t2 + 4) == 599);
@@ -455,7 +455,7 @@ void psp_timers() {
     CHECK(rig.pr(copy) >> 24 == 0);
     rig.kermit.run(kMicrosecond * 1000);
     CHECK(rig.pr(pspmap::interrupts) & 1u << 17);  // and it goes on
-    rig.pw(t2, rig.pr(copy) & ~(1u << 23));         // stopped
+    rig.pw(t2, rig.pr(copy) & ~(1u << 23));        // stopped
     const std::uint32_t left = rig.pr(t2 + 4);
     rig.pr(t2);
     rig.kermit.run(kMillisecond * 5);
@@ -576,7 +576,8 @@ void psp_mirrors() {
     CHECK(rig.pr(pspmap::edram + 0x40) == 5);  // all alike to begin with
     rig.kermit.be_exact();
     rig.pw(pspmap::ge_edram + 0x70, 0);
-    rig.pw(pspmap::ge_edram + 0x80, 0x100);  // rows of 0x200 bytes: with the low bits, bits 6 and 12 the other way round
+    rig.pw(pspmap::ge_edram + 0x80,
+           0x100);  // rows of 0x200 bytes: with the low bits, bits 6 and 12 the other way round
     rig.pw(kOdd + 0x40, 6);
     CHECK(rig.pr(pspmap::edram + 0x40) == 5 && rig.pr(pspmap::edram + 0x1000) == 6);
     CHECK(rig.pr(pspmap::edram + 2 * pspmap::edram_size + 0x1000) == 6);
@@ -690,20 +691,31 @@ void psp_dma_takes_time() {
         Addr from, to;
         double rate;
     };
-    for (const Way way : {Way{main, main + 0x10000, 126e6}, {main, video, 222e6}, {video, main, 308e6}, {video, video + 0x10000, 240e6}})
+    for (const Way way : {Way{main, main + 0x10000, 126e6},
+                          {main, video, 222e6},
+                          {video, main, 308e6},
+                          {video, video + 0x10000, 240e6}})
         for (const bool plus : {true, false}) {
-            const Addr c = plus ? pspmap::dmacplus + 0x1C0 : pspmap::dmac0 + 0x140, controller = plus ? pspmap::dmacplus : pspmap::dmac0;
+            const Addr c = plus ? pspmap::dmacplus + 0x1C0 : pspmap::dmac0 + 0x140,
+                       controller = plus ? pspmap::dmacplus : pspmap::dmac0;
             const std::uint32_t channel = plus ? 1u << 4 : 1u << 2, line = plus ? 1u << 21 : 1u << 22;
             rig.pw(way.from, rig.pr(way.from) + 77);
-            rig.pw(c, way.from), rig.pw(c + 4, way.to), rig.pw(c + 8, 0), rig.pw(c + 12, words);
+            rig.pw(c, way.from);
+            rig.pw(c + 4, way.to);
+            rig.pw(c + 8, 0);
+            rig.pw(c + 12, words);
             rig.pw(c + 16, 0xC001);
-            const auto busy = [&] { return (rig.pr(c + 16) & 1) && !(rig.pr(controller + 0x14) & channel) && !(rig.pr(pspmap::interrupts) & line); };
+            const auto busy = [&] {
+                return (rig.pr(c + 16) & 1) && !(rig.pr(controller + 0x14) & channel) &&
+                       !(rig.pr(pspmap::interrupts) & line);
+            };
             CHECK(busy() && (plus || rig.pr(controller + 0x1C) == channel));
             const double picoseconds = kBytes / way.rate * 1e12;
             rig.kermit.run(static_cast<Picoseconds>(picoseconds * 0.97));
             CHECK(busy());
             rig.kermit.run(static_cast<Picoseconds>(picoseconds * 0.06));
-            CHECK(!(rig.pr(c + 16) & 1) && (rig.pr(controller + 0x14) & channel) && (rig.pr(pspmap::interrupts) & line));
+            CHECK(!(rig.pr(c + 16) & 1) && (rig.pr(controller + 0x14) & channel) &&
+                  (rig.pr(pspmap::interrupts) & line));
             CHECK(rig.pr(way.to) == rig.pr(way.from) && (plus || rig.pr(controller + 0x1C) == 0));
             rig.pw(controller + 0x08, channel);
         }
@@ -711,11 +723,16 @@ void psp_dma_takes_time() {
     const Addr c = pspmap::dmac0 + 0x140;
     for (const bool reset : {false, true}) {
         rig.pw(pspmap::dmac0 + 0x30, 1);
-        rig.pw(c, main), rig.pw(c + 4, video), rig.pw(c + 8, 0), rig.pw(c + 12, words), rig.pw(c + 16, 0xC001);
+        rig.pw(c, main);
+        rig.pw(c + 4, video);
+        rig.pw(c + 8, 0);
+        rig.pw(c + 12, words);
+        rig.pw(c + 16, 0xC001);
         CHECK(rig.pr(c + 16) & 1);
-        if (reset)
-            rig.kermit.set_reset(false), rig.kermit.set_reset(true);
-        else
+        if (reset) {
+            rig.kermit.set_reset(false);
+            rig.kermit.set_reset(true);
+        } else
             rig.pw(c + 16, 0xC000);
         rig.kermit.run(1'000'000'000);
         CHECK(rig.pr(pspmap::dmac0 + 0x14) == 0 && !(rig.pr(c + 16) & 1));
@@ -784,8 +801,8 @@ void display_on(Rig& rig, std::uint32_t address, std::uint32_t format, std::uint
 // The values of compat.c's enter-running-state.
 void lcd_dma_start(Rig& rig, Addr buffer) {
     const std::pair<Addr, std::uint32_t> writes[] = {
-        {0x24, 0xFF0000}, {0x28, 0}, {0xC0, 0}, {0x34, 480}, {0x38, 0}, {0x3C, 272}, {0x40, 0}, {0x4C, buffer},
-        {0x78, 0},        {0x84, 0}, {0x50, 2048}, {0x94, 2}, {0x98, 1}, {0xC0, 0x1000000}, {0x04, 1}};
+        {0x24, 0xFF0000}, {0x28, 0}, {0xC0, 0},    {0x34, 480}, {0x38, 0}, {0x3C, 272},       {0x40, 0}, {0x4C, buffer},
+        {0x78, 0},        {0x84, 0}, {0x50, 2048}, {0x94, 2},   {0x98, 1}, {0xC0, 0x1000000}, {0x04, 1}};
     for (const auto& [at, value] : writes)
         rig.aw(kLcdDma + at, value);
 }
@@ -826,7 +843,7 @@ void psp_ports() {
             CHECK(rig.kermit.running());
             rig.kermit.run(kMicrosecond * 30);
             CHECK(rig.kermit.cpu().cycles() - cycles < 10'100);  // its count stood still too
-            const std::uint32_t after = rig.ar(kVideo);  // it went on, and did not start again
+            const std::uint32_t after = rig.ar(kVideo);          // it went on, and did not start again
             CHECK(after > before + 3300 && after < before + 3340);
             before = after;
         }
@@ -890,9 +907,9 @@ void psp_display() {
     const struct {
         std::uint32_t format, pixel, expected;
     } cases[] = {
-        {0, 0x001F, 0xFF0000FF}, {0, 0x07E0, 0xFF00FF00}, {0, 0xF800, 0xFFFF0000}, {0, 0x8410, 0xFF848284},
-        {1, 0x801F, 0xFF0000FF}, {1, 0x03E0, 0xFF00FF00}, {1, 0x7C00, 0xFFFF0000}, {1, 0x4210, 0xFF848484},
-        {2, 0xF00F, 0xFF0000FF}, {2, 0x00F0, 0xFF00FF00}, {2, 0x0F00, 0xFFFF0000}, {2, 0x0321, 0xFF332211},
+        {0, 0x001F, 0xFF0000FF},     {0, 0x07E0, 0xFF00FF00}, {0, 0xF800, 0xFFFF0000}, {0, 0x8410, 0xFF848284},
+        {1, 0x801F, 0xFF0000FF},     {1, 0x03E0, 0xFF00FF00}, {1, 0x7C00, 0xFFFF0000}, {1, 0x4210, 0xFF848484},
+        {2, 0xF00F, 0xFF0000FF},     {2, 0x00F0, 0xFF00FF00}, {2, 0x0F00, 0xFFFF0000}, {2, 0x0321, 0xFF332211},
         {3, 0x00563412, 0xFF563412},
     };
     for (const auto& c : cases) {

@@ -19,17 +19,18 @@ constexpr std::array<std::uint32_t, 8> kReplaced = {0x4EA579EF, 0xD0307849, 0x58
 constexpr std::uint32_t kLast = 0xF997286B;      // of the module's exported functions
 constexpr std::uint32_t kSlowMode = 0x491E25B5;  // reads one byte of the module's data
 // What it calls: lock, unlock, delay, disable an interrupt, the slot's clock, is there a card, keep awake.
-constexpr std::array<std::uint32_t, 7> kCalled = {0x70627F3A, 0xDB395782, 0x4B675D05, 0x180435EC, 0x64ABE589, 0x551EEE82, 0xEFD3C963};
+constexpr std::array<std::uint32_t, 7> kCalled = {0x70627F3A, 0xDB395782, 0x4B675D05, 0x180435EC,
+                                                  0x64ABE589, 0x551EEE82, 0xEFD3C963};
 
 class Module {
 public:
     Module(std::span<std::uint8_t> memory, std::size_t info) : memory_(memory), info_(info) {}
 
     std::optional<Changed> put() {
-        const std::uint32_t exports = word(info_ + 0x24), exports_end = word(info_ + 0x28), imports = word(info_ + 0x2C),
-                            imports_end = word(info_ + 0x30);
-        if (exports < kInfoSize || exports > kMostModule || exports - kInfoSize > info_ || exports_end < exports || imports < exports_end ||
-            imports_end < imports || imports_end > kMostModule)
+        const std::uint32_t exports = word(info_ + 0x24), exports_end = word(info_ + 0x28),
+                            imports = word(info_ + 0x2C), imports_end = word(info_ + 0x30);
+        if (exports < kInfoSize || exports > kMostModule || exports - kInfoSize > info_ || exports_end < exports ||
+            imports < exports_end || imports_end < imports || imports_end > kMostModule)
             return std::nullopt;
         start_ = info_ - (exports - kInfoSize);
         // The tables' pointers are virtual. One of them is to the library's name, which gives the difference.
@@ -55,7 +56,8 @@ public:
             return std::nullopt;
 
         const std::uint32_t data = slow_mode_byte();
-        const std::uint32_t last = exported(kLast), room_at = (last + 8 + 7) & ~7u, room_end = base_ + exports - kInfoSize;
+        const std::uint32_t last = exported(kLast), room_at = (last + 8 + 7) & ~7u,
+                            room_end = base_ + exports - kInfoSize;
         if (!data || last < base_ || last >= room_end || room_at + sizeof kAdapterDriver > room_end)
             return std::nullopt;
         for (const auto& [name, at] : exports_)
@@ -96,13 +98,15 @@ private:
 
     std::size_t name_of_library() const {
         static constexpr char kName[] = "SceMsifForDriver";
-        const auto from = memory_.begin() + static_cast<std::ptrdiff_t>(start_), to = from + std::min(kMostModule, memory_.size() - start_);
+        const auto from = memory_.begin() + static_cast<std::ptrdiff_t>(start_),
+                   to = from + std::min(kMostModule, memory_.size() - start_);
         const auto it = std::search(from, to, std::begin(kName), std::end(kName));
         return it == to ? 0 : static_cast<std::size_t>(it - memory_.begin());
     }
 
     // A library's names (NIDs) and, in the same order, where they are.
-    void names(std::map<std::uint32_t, std::uint32_t>& into, unsigned count, std::uint32_t name_table, std::uint32_t entry_table) {
+    void names(std::map<std::uint32_t, std::uint32_t>& into, unsigned count, std::uint32_t name_table,
+               std::uint32_t entry_table) {
         if (name_table - base_ > kMostModule || entry_table - base_ > kMostModule || count > 256) {
             sound_ = false;
             return;
@@ -122,9 +126,12 @@ private:
             return 0;
         const std::size_t code = here(at);
         const std::uint32_t low = word(code), high = word(code + 4);
-        if ((low & 0x8F00FBF0) != 0x0300F240 || (high & 0x8F00FBF0) != 0x0300F2C0 || word(code + 8) != 0x005DF893 || half(code + 12) != 0x4770)
+        if ((low & 0x8F00FBF0) != 0x0300F240 || (high & 0x8F00FBF0) != 0x0300F2C0 || word(code + 8) != 0x005DF893 ||
+            half(code + 12) != 0x4770)
             return 0;
-        const auto number = [](std::uint32_t op) { return (op & 0xF) << 12 | (op >> 10 & 1) << 11 | (op >> 28 & 7) << 8 | (op >> 16 & 0xFF); };
+        const auto number = [](std::uint32_t op) {
+            return (op & 0xF) << 12 | (op >> 10 & 1) << 11 | (op >> 28 & 7) << 8 | (op >> 16 & 0xFF);
+        };
         return (number(high) << 16 | number(low)) + 0x5D;
     }
 

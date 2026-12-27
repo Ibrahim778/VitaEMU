@@ -12,8 +12,8 @@ class GeTextureClock {
 public:
     // How a level lies in memory.
     struct Level {
-        unsigned bits = 32;       // of a texel in the cache: 4, 8, 16, 32
-        unsigned line = 0;        // clocks to bring one
+        unsigned bits = 32;  // of a texel in the cache: 4, 8, 16, 32
+        unsigned line = 0;   // clocks to bring one
     };
     static Level level(unsigned format, bool swizzled, bool video);
 

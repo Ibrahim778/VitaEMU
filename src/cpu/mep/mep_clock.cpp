@@ -23,45 +23,44 @@ MepUses mep_uses(std::uint32_t op, std::uint32_t ext) {
     const std::uint32_t n = bit(op >> 8), m = bit(op >> 4), n3 = bit(op >> 8 & 7), low = op & 15;
     const auto loads = [](std::uint32_t reads, std::uint32_t late) { return MepUses{reads, late, kLoad, 0}; };
     switch (op >> 12) {
-    case 0x0:
-        return low < 2 ? MepUses{m} : low >= 11 ? loads(m, n) : MepUses{n | m};
+    case 0x0: return low < 2 ? MepUses{m} : low >= 11 ? loads(m, n) : MepUses{n | m};
     case 0x1:
         switch (low) {
-        case 4: case 5: return {n | m, MepUses::kProduct, kMultiply, 0};
-        case 6: case 7: return {n | m, n | MepUses::kProduct, kMultiply, 0};
-        case 8: case 9: return {n | m, 0, 0, kDivide};
-        case 12: case 14: case 15: return {m};
+        case 4:
+        case 5: return {n | m, MepUses::kProduct, kMultiply, 0};
+        case 6:
+        case 7: return {n | m, n | MepUses::kProduct, kMultiply, 0};
+        case 8:
+        case 9: return {n | m, 0, 0, kDivide};
+        case 12:
+        case 14:
+        case 15: return {m};
         case 13: return {n};
         default: return {n | m};
         }
-    case 0x2:
-        return low < 3 ? MepUses{m} : low == 3 ? loads(m, bit(0)) : low == 4 ? loads(m, n) : MepUses{n | m};
-    case 0x3:
-        return {m};
+    case 0x2: return low < 3 ? MepUses{m} : low == 3 ? loads(m, bit(0)) : low == 4 ? loads(m, n) : MepUses{n | m};
+    case 0x3: return {m};
     case 0x4:
         if (!(op & 0x80))
             return (op & 3) == 0 ? MepUses{kSp} : (op & 3) == 2 ? MepUses{n | kSp} : loads(kSp, n);
         return op & 0x800 || (op & 3) == 3 ? loads(kTp, n3) : MepUses{n3 | kTp};
-    case 0x6:
-        return {n};
+    case 0x6: return {n};
     case 0x7:
         switch (low) {
-        case 8: case 9: return {n};                                     // stc
+        case 8:
+        case 9: return {n};                                                                            // stc
         case 10: return loads((op >> 4 & 15) == 7 || (op >> 4 & 15) == 8 ? MepUses::kProduct : 0, n);  // ldc
         case 11: return loads(0, n);
         case 12: return {n | m};
         case 13: return {m, n, kControlBus, 0};
-        case 4: case 5: return {m};
+        case 4:
+        case 5: return {m};
         default: return {};
         }
-    case 0x8:
-        return op & 0x800 ? loads(kTp, n3) : MepUses{n3 | kTp};
-    case 0x9:
-        return {n | m};
-    case 0xA:
-        return {n};
-    case 0xC:
-        return low == 1 ? MepUses{} : low >= 11 ? loads(m, n) : low >= 8 ? MepUses{n | m} : MepUses{m};
+    case 0x8: return op & 0x800 ? loads(kTp, n3) : MepUses{n3 | kTp};
+    case 0x9: return {n | m};
+    case 0xA: return {n};
+    case 0xC: return low == 1 ? MepUses{} : low >= 11 ? loads(m, n) : low >= 8 ? MepUses{n | m} : MepUses{m};
     case 0xE:
         if ((op & 3) == 3)
             return loads(0, n);
@@ -77,8 +76,7 @@ MepUses mep_uses(std::uint32_t op, std::uint32_t ext) {
         if (low == 4)
             return op & 0x10 ? MepUses{0, n, kControlBus, 0} : MepUses{n};
         return low == 7 ? MepUses{} : MepUses{m};
-    default:
-        return {};
+    default: return {};
     }
 }
 

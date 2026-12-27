@@ -138,13 +138,25 @@ Source Ge::fetch(const Format& f, unsigned index) {
                                     (f.color == 7 ? static_cast<std::uint32_t>(c[2] | c[3] << 8) << 16 : 0);
             std::uint32_t k[4];
             if (f.color == 4) {
-                k[0] = (v & 31) * 255 / 31, k[1] = (v >> 5 & 63) * 255 / 63, k[2] = (v >> 11 & 31) * 255 / 31, k[3] = 255;
+                k[0] = (v & 31) * 255 / 31;
+                k[1] = (v >> 5 & 63) * 255 / 63;
+                k[2] = (v >> 11 & 31) * 255 / 31;
+                k[3] = 255;
             } else if (f.color == 5) {
-                k[0] = (v & 31) * 255 / 31, k[1] = (v >> 5 & 31) * 255 / 31, k[2] = (v >> 10 & 31) * 255 / 31, k[3] = (v >> 15) * 255;
+                k[0] = (v & 31) * 255 / 31;
+                k[1] = (v >> 5 & 31) * 255 / 31;
+                k[2] = (v >> 10 & 31) * 255 / 31;
+                k[3] = (v >> 15) * 255;
             } else if (f.color == 6) {
-                k[0] = (v & 15) * 17, k[1] = (v >> 4 & 15) * 17, k[2] = (v >> 8 & 15) * 17, k[3] = (v >> 12 & 15) * 17;
+                k[0] = (v & 15) * 17;
+                k[1] = (v >> 4 & 15) * 17;
+                k[2] = (v >> 8 & 15) * 17;
+                k[3] = (v >> 12 & 15) * 17;
             } else {
-                k[0] = v & 0xFF, k[1] = v >> 8 & 0xFF, k[2] = v >> 16 & 0xFF, k[3] = v >> 24;
+                k[0] = v & 0xFF;
+                k[1] = v >> 8 & 0xFF;
+                k[2] = v >> 16 & 0xFF;
+                k[3] = v >> 24;
             }
             for (int i = 0; i < 4; i++)
                 s.color[i] = static_cast<float>(k[i]);
@@ -154,7 +166,8 @@ Source Ge::fetch(const Format& f, unsigned index) {
                 s.normal[i] = component(p + f.at_normal + i * size_of(f.normal), f.normal, true, false);
         for (int i = 0; i < 3; i++)
             // In through mode x and y are pixels and z is an unsigned depth.
-            s.position[i] = component(p + f.at_position + i * size_of(f.position), f.position, !(f.through && i == 2), f.through);
+            s.position[i] =
+                component(p + f.at_position + i * size_of(f.position), f.position, !(f.through && i == 2), f.through);
     }
     Source out = f.morphs == 1 ? parts[0] : mix(parts, factor, f.morphs);
     if (!f.color) {
@@ -314,7 +327,9 @@ Clip Ge::transform(const Format& f, const Source& s, const Lights* lights) {
         float in[3] = {position[0], position[1], position[2]};
         const unsigned from = arg(cmd::tmap) >> 8 & 3;
         if (from == 1) {
-            in[0] = s.uv[0], in[1] = s.uv[1], in[2] = 0;
+            in[0] = s.uv[0];
+            in[1] = s.uv[1];
+            in[2] = 0;
         } else if (from >= 2) {
             std::copy_n(normal, 3, in);
             if (from == 2)
@@ -322,7 +337,9 @@ Clip Ge::transform(const Format& f, const Source& s, const Lights* lights) {
         }
         float to[3];
         apply(tgen_.data(), in, 1, to);
-        u = to[0], v = to[1], q = to[2];
+        u = to[0];
+        v = to[1];
+        q = to[2];
         break;
     }
     case 2: {  // what two lights see of the normal: an environment map
@@ -334,8 +351,7 @@ Clip Ge::transform(const Format& f, const Source& s, const Lights* lights) {
         }
         break;
     }
-    default:
-        throw GeUnknown("texture mapping 3");
+    default: throw GeUnknown("texture mapping 3");
     }
     out.f[Clip::u] = u;
     out.f[Clip::v] = v;
@@ -351,12 +367,19 @@ Screen Ge::project(const Clip& c) const {
     const float iw = 1 / c.f[Clip::w];
     const float x = value(cmd::sx) * c.f[Clip::x] * iw + value(cmd::tx);
     const float y = value(cmd::sy) * c.f[Clip::y] * iw + value(cmd::ty);
-    out.x = static_cast<std::int32_t>(std::floor(held(x, -1e6f, 1e6f) * 16)) - static_cast<std::int32_t>(arg(cmd::offsetx) & 0xFFFF);
-    out.y = static_cast<std::int32_t>(std::floor(held(y, -1e6f, 1e6f) * 16)) - static_cast<std::int32_t>(arg(cmd::offsety) & 0xFFFF);
+    out.x = static_cast<std::int32_t>(std::floor(held(x, -1e6f, 1e6f) * 16)) -
+            static_cast<std::int32_t>(arg(cmd::offsetx) & 0xFFFF);
+    out.y = static_cast<std::int32_t>(std::floor(held(y, -1e6f, 1e6f) * 16)) -
+            static_cast<std::int32_t>(arg(cmd::offsety) & 0xFFFF);
     out.z = value(cmd::sz) * c.f[Clip::z] * iw + value(cmd::tz);
     out.iw = iw;
-    out.r = c.f[Clip::r], out.g = c.f[Clip::g], out.b = c.f[Clip::b], out.a = c.f[Clip::a];
-    out.sr = c.f[Clip::sr], out.sg = c.f[Clip::sg], out.sb = c.f[Clip::sb];
+    out.r = c.f[Clip::r];
+    out.g = c.f[Clip::g];
+    out.b = c.f[Clip::b];
+    out.a = c.f[Clip::a];
+    out.sr = c.f[Clip::sr];
+    out.sg = c.f[Clip::sg];
+    out.sb = c.f[Clip::sb];
     // In clip space a whole texture is 1; the pixels count in texels.
     const std::uint32_t size = arg(cmd::tsize0);
     out.u = c.f[Clip::u] * static_cast<float>(1u << (size & 15));
@@ -371,8 +394,12 @@ Screen Ge::through(const Format&, const Source& s) const {
     out.x = static_cast<std::int32_t>(std::floor(held(s.position[0], -4096, 4096) * 16));
     out.y = static_cast<std::int32_t>(std::floor(held(s.position[1], -4096, 4096) * 16));
     out.z = held(s.position[2], 0, 65535);
-    out.r = s.color[0], out.g = s.color[1], out.b = s.color[2], out.a = s.color[3];
-    out.u = s.uv[0], out.v = s.uv[1];
+    out.r = s.color[0];
+    out.g = s.color[1];
+    out.b = s.color[2];
+    out.a = s.color[3];
+    out.u = s.uv[0];
+    out.v = s.uv[1];
     return out;
 }
 
@@ -498,8 +525,12 @@ void Ge::assemble(const Format& f, const std::vector<Source>& source, const std:
         if (f.through) {
             Screen a = flat_screen[i], b = flat_screen[j], c = flat_screen[k];
             if (flat)
-                for (Screen* v : {&a, &b})
-                    v->r = c.r, v->g = c.g, v->b = c.b, v->a = c.a;
+                for (Screen* v : {&a, &b}) {
+                    v->r = c.r;
+                    v->g = c.g;
+                    v->b = c.b;
+                    v->a = c.a;
+                }
             triangle(a, b, c, cull);
         } else {
             Clip a = clip[i], b = clip[j], c = clip[k];
@@ -541,7 +572,8 @@ void Ge::assemble(const Format& f, const std::vector<Source>& source, const std:
                         b = between(a, b, da / (da - db));
                 }
                 if (ok) {
-                    p.v[0] = project(a), p.v[1] = project(b);
+                    p.v[0] = project(a);
+                    p.v[1] = project(b);
                     ok = in_space(p.v[0], offset_x, offset_y) && in_space(p.v[1], offset_x, offset_y);
                     for (int i = 0; i < 2; i++)
                         p.v[i].z = held(p.v[i].z, 0, 65535);
@@ -551,8 +583,12 @@ void Ge::assemble(const Format& f, const std::vector<Source>& source, const std:
             }
             if (!ok)
                 continue;
-            if (flat)
-                p.v[0].r = p.v[1].r, p.v[0].g = p.v[1].g, p.v[0].b = p.v[1].b, p.v[0].a = p.v[1].a;
+            if (flat) {
+                p.v[0].r = p.v[1].r;
+                p.v[0].g = p.v[1].g;
+                p.v[0].b = p.v[1].b;
+                p.v[0].a = p.v[1].a;
+            }
             add(p);
         }
         break;
@@ -578,15 +614,16 @@ void Ge::assemble(const Format& f, const std::vector<Source>& source, const std:
             if (!f.through) {
                 // Across a sprite the texture goes straight: divide at the corners.
                 for (int i = 0; i < 2; i++) {
-                    p.v[i].u /= p.v[i].q, p.v[i].v /= p.v[i].q;
-                    p.v[i].q = 1, p.v[i].iw = 1;
+                    p.v[i].u /= p.v[i].q;
+                    p.v[i].v /= p.v[i].q;
+                    p.v[i].q = 1;
+                    p.v[i].iw = 1;
                 }
             }
             add(p);
         }
         break;
-    default:
-        throw GeUnknown("primitive type " + std::to_string(type));
+    default: throw GeUnknown("primitive type " + std::to_string(type));
     }
 }
 
@@ -612,7 +649,8 @@ void Ge::bounding_box(std::uint32_t a) {
         return;
     const Format f = vertex_format();
     const std::vector<Source> source = fetch_all(f, count);
-    const float left = static_cast<float>(arg(cmd::scissor1) & 0x3FF), top = static_cast<float>(arg(cmd::scissor1) >> 10 & 0x3FF);
+    const float left = static_cast<float>(arg(cmd::scissor1) & 0x3FF),
+                top = static_cast<float>(arg(cmd::scissor1) >> 10 & 0x3FF);
     const float right = static_cast<float>((arg(cmd::scissor2) & 0x3FF) + 1),
                 bottom = static_cast<float>((arg(cmd::scissor2) >> 10 & 0x3FF) + 1);
     unsigned all = 0x3F;
@@ -625,8 +663,10 @@ void Ge::bounding_box(std::uint32_t a) {
             const Clip c = exact_ ? exact_place(f, s) : transform(f, s, nullptr);
             const float w = c.f[Clip::w];
             // The sides of the scissor, taken back through the viewport without dividing.
-            const float x = value(cmd::sx) * c.f[Clip::x] + (value(cmd::tx) - static_cast<float>(arg(cmd::offsetx) & 0xFFFF) / 16) * w;
-            const float y = value(cmd::sy) * c.f[Clip::y] + (value(cmd::ty) - static_cast<float>(arg(cmd::offsety) & 0xFFFF) / 16) * w;
+            const float x = value(cmd::sx) * c.f[Clip::x] +
+                            (value(cmd::tx) - static_cast<float>(arg(cmd::offsetx) & 0xFFFF) / 16) * w;
+            const float y = value(cmd::sy) * c.f[Clip::y] +
+                            (value(cmd::ty) - static_cast<float>(arg(cmd::offsety) & 0xFFFF) / 16) * w;
             out = (x < left * w ? 1u : 0u) | (x > right * w ? 2u : 0u) | (y < top * w ? 4u : 0u) |
                   (y > bottom * w ? 8u : 0u) | (c.f[Clip::z] < -w ? 16u : 0u) | (c.f[Clip::z] > w ? 32u : 0u);
         }
@@ -769,8 +809,8 @@ void Ge::patch(std::uint32_t a, bool spline) {
                 if (below)
                     order.insert(order.end(), {at(i, j), at(i, j + 1)});
             } else if (right && below) {
-                order.insert(order.end(), {at(i, j), at(i + 1, j), at(i, j + 1),
-                                           at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)});
+                order.insert(order.end(),
+                             {at(i, j), at(i + 1, j), at(i, j + 1), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)});
             }
         }
     assemble(f, grid, order, kind == 2 ? 0 : kind == 1 ? 1 : 3, true);

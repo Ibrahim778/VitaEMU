@@ -70,7 +70,8 @@ bool MepWriter::vector_insn(Ivc2::Slot slot, std::uint32_t first, std::uint32_t 
         return true;
     }
     // These may leave: before that the results are kept.
-    if (((beside->op == MepOp::bcpeq || beside->op == MepOp::bcpne) && vector_.changes_flags()) || beside->op == MepOp::repeat || beside->op == MepOp::erepeat)
+    if (((beside->op == MepOp::bcpeq || beside->op == MepOp::bcpne) && vector_.changes_flags()) ||
+        beside->op == MepOp::repeat || beside->op == MepOp::erepeat)
         return false;
     vector_.commit();
     return control_flow(*beside);
@@ -204,16 +205,31 @@ bool MepWriter::core_insn(const Insn& i) {
     case MepOp::and_rm: two(Alu::And); return true;
     case MepOp::or_rm: two(Alu::Or); return true;
     case MepOp::xor_rm: two(Alu::Xor); return true;
-    case MepOp::nor: two(Alu::Or); e_.invert(change(n)); return true;
+    case MepOp::nor:
+        two(Alu::Or);
+        e_.invert(change(n));
+        return true;
     case MepOp::and3: number(Alu::And); return true;
     case MepOp::or3: number(Alu::Or); return true;
     case MepOp::xor3: number(Alu::Xor); return true;
     case MepOp::slt3_r0: compare(If::Less); return true;
     case MepOp::sltu3_r0: compare(If::Below); return true;
-    case MepOp::slt3_imm5: e_.alu(Alu::Cmp, get(n), imm5); set_flag(If::Less, 0); return true;
-    case MepOp::sltu3_imm5: e_.alu(Alu::Cmp, get(n), imm5); set_flag(If::Below, 0); return true;
-    case MepOp::slt3_imm16: e_.alu(Alu::Cmp, get(m), sext(ext, 16)); set_flag(If::Less, n); return true;
-    case MepOp::sltu3_imm16: e_.alu(Alu::Cmp, get(m), ext); set_flag(If::Below, n); return true;
+    case MepOp::slt3_imm5:
+        e_.alu(Alu::Cmp, get(n), imm5);
+        set_flag(If::Less, 0);
+        return true;
+    case MepOp::sltu3_imm5:
+        e_.alu(Alu::Cmp, get(n), imm5);
+        set_flag(If::Below, 0);
+        return true;
+    case MepOp::slt3_imm16:
+        e_.alu(Alu::Cmp, get(m), sext(ext, 16));
+        set_flag(If::Less, n);
+        return true;
+    case MepOp::sltu3_imm16:
+        e_.alu(Alu::Cmp, get(m), ext);
+        set_flag(If::Below, n);
+        return true;
     case MepOp::sra_rm: shift_by_register(Shift::Sar); return true;
     case MepOp::srl_rm: shift_by_register(Shift::Shr); return true;
     case MepOp::sll_rm: shift_by_register(Shift::Shl); return true;
@@ -226,10 +242,26 @@ bool MepWriter::core_insn(const Insn& i) {
         e_.shift(Shift::Shl, to, imm5);
         return true;
     }
-    case MepOp::extb: { const Reg a = change(n); e_.sign8(a, a); return true; }
-    case MepOp::exth: { const Reg a = change(n); e_.sign16(a, a); return true; }
-    case MepOp::extub: { const Reg a = change(n); e_.zero8(a, a); return true; }
-    case MepOp::extuh: { const Reg a = change(n); e_.zero16(a, a); return true; }
+    case MepOp::extb: {
+        const Reg a = change(n);
+        e_.sign8(a, a);
+        return true;
+    }
+    case MepOp::exth: {
+        const Reg a = change(n);
+        e_.sign16(a, a);
+        return true;
+    }
+    case MepOp::extub: {
+        const Reg a = change(n);
+        e_.zero8(a, a);
+        return true;
+    }
+    case MepOp::extuh: {
+        const Reg a = change(n);
+        e_.zero16(a, a);
+        return true;
+    }
     case MepOp::sl1ad3:
     case MepOp::sl2ad3: {
         const Reg a = get(n), b = get(m);
@@ -291,14 +323,42 @@ bool MepWriter::core_insn(const Insn& i) {
         e_.store(ctrl(c), rax);
         return true;
     }
-    case MepOp::mul: product(true, n, m); set_hi_lo(false, n); return true;
-    case MepOp::mulu: product(false, n, m); set_hi_lo(false, n); return true;
-    case MepOp::mulr: product(true, n, m); set_hi_lo(true, n); return true;
-    case MepOp::mulru: product(false, n, m); set_hi_lo(true, n); return true;
-    case MepOp::madd: product(true, n, m); accumulate(); set_hi_lo(false, n); return true;
-    case MepOp::maddu: product(false, n, m); accumulate(); set_hi_lo(false, n); return true;
-    case MepOp::maddr: product(true, n, m); accumulate(); set_hi_lo(true, n); return true;
-    case MepOp::maddru: product(false, n, m); accumulate(); set_hi_lo(true, n); return true;
+    case MepOp::mul:
+        product(true, n, m);
+        set_hi_lo(false, n);
+        return true;
+    case MepOp::mulu:
+        product(false, n, m);
+        set_hi_lo(false, n);
+        return true;
+    case MepOp::mulr:
+        product(true, n, m);
+        set_hi_lo(true, n);
+        return true;
+    case MepOp::mulru:
+        product(false, n, m);
+        set_hi_lo(true, n);
+        return true;
+    case MepOp::madd:
+        product(true, n, m);
+        accumulate();
+        set_hi_lo(false, n);
+        return true;
+    case MepOp::maddu:
+        product(false, n, m);
+        accumulate();
+        set_hi_lo(false, n);
+        return true;
+    case MepOp::maddr:
+        product(true, n, m);
+        accumulate();
+        set_hi_lo(true, n);
+        return true;
+    case MepOp::maddru:
+        product(false, n, m);
+        accumulate();
+        set_hi_lo(true, n);
+        return true;
     case MepOp::div:
     case MepOp::divu: {
         const Reg a = get(n), b = get(m);
@@ -503,7 +563,9 @@ bool MepWriter::memory_insn(const Insn& i) {
         const std::uint32_t bit = 1u << n3;
         reach(m, 0, 1, true);
         load(rax, 1, false);
-        i.op == MepOp::bsetm ? e_.alu(Alu::Or, rax, bit) : i.op == MepOp::bclrm ? e_.alu(Alu::And, rax, ~bit) : e_.alu(Alu::Xor, rax, bit);
+        i.op == MepOp::bsetm   ? e_.alu(Alu::Or, rax, bit)
+        : i.op == MepOp::bclrm ? e_.alu(Alu::And, rax, ~bit)
+                               : e_.alu(Alu::Xor, rax, bit);
         store(1, rax);
         return true;
     }
@@ -599,13 +661,15 @@ bool MepWriter::vector_memory(const Insn& i) {
         const unsigned size = 1u << (ext >> 12 & 3), ring = ext >> 10 & 3;
         if (ring == 1)
             return false;
-        const Mem begin = ctrl(ring == 2 ? mepreg::mb0 : mepreg::mb1), end = ctrl(ring == 2 ? mepreg::me0 : mepreg::me1);
+        const Mem begin = ctrl(ring == 2 ? mepreg::mb0 : mepreg::mb1),
+                  end = ctrl(ring == 2 ? mepreg::me0 : mepreg::me1);
         if (ring) {
             e_.load(rax, begin);
             e_.alu(Alu::Or, rax, end);
             hand_over(If::Equal);  // nobody has set it
         }
-        i.op == MepOp::lbcpa || i.op == MepOp::lhcpa || i.op == MepOp::lwcpa || i.op == MepOp::lmcpa ? in(0, size) : out(0, size);
+        i.op == MepOp::lbcpa || i.op == MepOp::lhcpa || i.op == MepOp::lwcpa || i.op == MepOp::lmcpa ? in(0, size)
+                                                                                                     : out(0, size);
         if (!ring)
             return step(disp10);
         // See step_address: only the bits up to the highest one in either end count.

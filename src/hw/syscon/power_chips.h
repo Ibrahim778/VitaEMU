@@ -43,11 +43,14 @@ public:
     void stop() override;
 
     // `counted`: its current says whether it is charging; else it is as soon as it may.
-    void set_battery(const Battery& battery, bool counted = false) { battery_ = battery, counted_ = counted; }
+    void set_battery(const Battery& battery, bool counted = false) {
+        battery_ = battery;
+        counted_ = counted;
+    }
     const Battery& battery() const { return battery_; }
     ChargeLimits limits() const;  // as the syscon has set them
     bool charging() const;
-    bool light() const;           // the charging light
+    bool light() const;               // the charging light
     std::function<void()> on_change;  // a register was written
     void state(State& s);
 
@@ -58,9 +61,9 @@ private:
     Battery battery_;
     bool counted_ = false;
     std::array<std::array<std::uint8_t, 2>, 6> charger_{};  // registers 0xA3 to 0xA8
-    std::array<bool, 6> set_{};                              // written at least once
-    std::uint16_t order_ = 0;                                // the gauge's last control order
-    std::array<std::uint8_t, 3> bytes_{};                    // of the write under way
+    std::array<bool, 6> set_{};                             // written at least once
+    std::uint16_t order_ = 0;                               // the gauge's last control order
+    std::array<std::uint8_t, 3> bytes_{};                   // of the write under way
     std::uint8_t number_ = 0;
     unsigned written_ = 0, read_ = 0;
 };

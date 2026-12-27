@@ -19,8 +19,16 @@ struct FakeNetwork : NetLink {
     unsigned ins = 0, outs = 0;
     Scheduler* scheduler = nullptr;
     Turn turn;
-    void attached(Scheduler& s, Turn t) override { ins++, scheduler = &s, turn = std::move(t); }
-    void detached() override { outs++, scheduler->now(), scheduler = nullptr; }  // the clock is still there
+    void attached(Scheduler& s, Turn t) override {
+        ins++;
+        scheduler = &s;
+        turn = std::move(t);
+    }
+    void detached() override {
+        outs++;
+        scheduler->now();
+        scheduler = nullptr;
+    }  // the clock is still there
     void send(ByteSpan) override {}
 };
 
@@ -42,19 +50,27 @@ struct Rig {
     }
     // The vendor and the product, asked for as the host controller does: one queue head, a SETUP and an IN.
     std::uint32_t who() {
-        constexpr Addr kHead = armmap::dram + 0x1000, kFirst = kHead + 0x80, kSecond = kHead + 0xC0, kLast = kHead + 0x100,
-                       kAsked = kHead + 0x200, kData = kHead + 0x300;
+        constexpr Addr kHead = armmap::dram + 0x1000, kFirst = kHead + 0x80, kSecond = kHead + 0xC0,
+                       kLast = kHead + 0x100, kAsked = kHead + 0x200, kData = kHead + 0x300;
         const auto transfer = [&](Addr at, Addr next, std::uint32_t token, Addr buffer) {
-            put(at, next), put(at + 4, 1), put(at + 8, token), put(at + 12, buffer);
+            put(at, next);
+            put(at + 4, 1);
+            put(at + 8, token);
+            put(at + 12, buffer);
             for (unsigned i = 1; i < 5; i++)
                 put(at + 12 + 4 * i, 0);
         };
-        put(kAsked, 0x01000680), put(kAsked + 4, 0x00120000);
+        put(kAsked, 0x01000680);
+        put(kAsked + 4, 0x00120000);
         transfer(kFirst, kSecond, 8u << 16 | 0xE80, kAsked);
         transfer(kSecond, kLast, 0x80000000 | 18u << 16 | 0xD80, kData);
         transfer(kLast, 1, 0x80000000 | 0x8C80, 0);
-        put(kHead, kHead | 2), put(kHead + 4, 64u << 16 | 0xE000), put(kHead + 8, 0x40000000), put(kHead + 12, 0);
-        put(kHead + 16, kFirst), put(kHead + 20, 1);
+        put(kHead, kHead | 2);
+        put(kHead + 4, 64u << 16 | 0xE000);
+        put(kHead + 8, 0x40000000);
+        put(kHead + 12, 0);
+        put(kHead + 16, kFirst);
+        put(kHead + 20, 1);
         for (unsigned i = 6; i < 12; i++)
             put(kHead + 4 * i, 0);
         put(kPort + 0x28, kHead);

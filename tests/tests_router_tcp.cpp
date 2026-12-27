@@ -22,8 +22,8 @@ constexpr unsigned kFin = 1, kSyn = 2, kRst = 4, kPsh = 8, kAck = 16;
 
 Bytes b16(unsigned v) { return {static_cast<std::uint8_t>(v >> 8), static_cast<std::uint8_t>(v)}; }
 Bytes b32(std::uint32_t v) {
-    return {static_cast<std::uint8_t>(v >> 24), static_cast<std::uint8_t>(v >> 16),
-        static_cast<std::uint8_t>(v >> 8), static_cast<std::uint8_t>(v)};
+    return {static_cast<std::uint8_t>(v >> 24), static_cast<std::uint8_t>(v >> 16), static_cast<std::uint8_t>(v >> 8),
+            static_cast<std::uint8_t>(v)};
 }
 Bytes join(std::initializer_list<Bytes> parts) {
     Bytes out;
@@ -73,9 +73,10 @@ struct Segment {
 };
 
 Bytes tcp_bytes(const Segment& s, std::uint32_t from, std::uint32_t to) {
-    Bytes t = join({b16(s.from), b16(s.to), b32(s.seq), b32(s.ack),
-                    Bytes{static_cast<std::uint8_t>((5 + s.options.size() / 4) << 4), static_cast<std::uint8_t>(s.flags)},
-                    b16(s.window), b16(0), b16(0), s.options, s.data});
+    Bytes t =
+        join({b16(s.from), b16(s.to), b32(s.seq), b32(s.ack),
+              Bytes{static_cast<std::uint8_t>((5 + s.options.size() / 4) << 4), static_cast<std::uint8_t>(s.flags)},
+              b16(s.window), b16(0), b16(0), s.options, s.data});
     put(t, 16, b16(sum16(join({b32(from), b32(to), b16(6), b16(static_cast<unsigned>(t.size())), t}))));
     return t;
 }
@@ -204,7 +205,9 @@ struct Peer {
     unsigned window = 65535;
     std::uint32_t isn = 0, far_isn = 0;
 
-    Segment make(unsigned flags, const Bytes& data = {}) const { return {port, to_port, seq, ack, flags, window, data, {}}; }
+    Segment make(unsigned flags, const Bytes& data = {}) const {
+        return {port, to_port, seq, ack, flags, window, data, {}};
+    }
     void send(unsigned flags, const Bytes& data = {}) {
         t.send(make(flags, data));
         seq += static_cast<std::uint32_t>(data.size()) + ((flags & kFin) ? 1 : 0);
@@ -1137,7 +1140,8 @@ void test_soak() {
                 far->room = random(8) == 0 ? 0 : random(20'000);
             // The console sends what the window allows.
             while (sent < up.size() && sent < acked + far_window && random(8)) {
-                const std::size_t size = std::min({up.size() - sent, std::size_t{1 + random(1460)}, acked + far_window - sent});
+                const std::size_t size =
+                    std::min({up.size() - sent, std::size_t{1 + random(1460)}, acked + far_window - sent});
                 Segment s = p.make(kAck, slice(up, sent, size));
                 s.seq = start + static_cast<std::uint32_t>(sent);
                 transmit(s);
@@ -1179,8 +1183,10 @@ void test_soak() {
                     if (s.seq == p.ack && !got_fin) {
                         got.insert(got.end(), s.data.begin(), s.data.end());
                         p.ack += static_cast<std::uint32_t>(s.data.size());
-                        if (s.flags & kFin)
-                            p.ack++, got_fin = true;
+                        if (s.flags & kFin) {
+                            p.ack++;
+                            got_fin = true;
+                        }
                     }
                 }
             }
@@ -1246,7 +1252,8 @@ void test_garbage() {
             bytes[random(bytes.size())] = static_cast<std::uint8_t>(random(256));
             if (random(2)) {
                 put(bytes, 16, b16(0));
-                put(bytes, 16, b16(sum16(join({b32(kMe), b32(kFar), b16(6), b16(static_cast<unsigned>(bytes.size())), bytes}))));
+                put(bytes, 16,
+                    b16(sum16(join({b32(kMe), b32(kFar), b16(6), b16(static_cast<unsigned>(bytes.size())), bytes}))));
             }
         }
         if (random(30) == 0)
@@ -1364,8 +1371,8 @@ void test_page() {
     std::uint32_t seq = 0x7000, ack = 0;
     const auto frame_of = [](const Segment& s) {
         const Bytes t = tcp_bytes(s, kMe, kHost);
-        Bytes ip = join({Bytes{0x45, 0}, b16(static_cast<unsigned>(20 + t.size())), b16(1), b16(0), Bytes{64, 6}, b16(0), b32(kMe),
-                         b32(kHost)});
+        Bytes ip = join({Bytes{0x45, 0}, b16(static_cast<unsigned>(20 + t.size())), b16(1), b16(0), Bytes{64, 6},
+                         b16(0), b32(kMe), b32(kHost)});
         put(ip, 10, b16(sum16(ip)));
         return join({hex("02000a560050"), hex("02aabbccddee"), b16(0x0800), ip, t});
     };
@@ -1388,8 +1395,10 @@ void test_page() {
             continue;
         answer.insert(answer.end(), s.data.begin(), s.data.end());
         ack += static_cast<std::uint32_t>(s.data.size());
-        if (s.flags & kFin)
-            ack++, fin = true;
+        if (s.flags & kFin) {
+            ack++;
+            fin = true;
+        }
     }
     CHECK(fin);
     CHECK(std::string(answer.begin(), answer.end()) == answer_to("GET / HTTP/1.1\r\n\r\n"));

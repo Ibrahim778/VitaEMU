@@ -17,11 +17,12 @@ constexpr unsigned kFlags = 1, kControl = 8, kDetails = 16, kSyncList = 17, kTar
 constexpr unsigned kReady = 22, kGeometryStatuses = 23, kSceneStatuses = 24;
 constexpr unsigned kTransferSyncs = 25;  // the transfer queue's: writes and reads, for the geometry, then for the scene
 constexpr unsigned kSources = 33, kSource = 34, kOrder = 66, kGeometryStatus = 70, kSceneStatus = 134, kPatch = 167;
-constexpr std::uint32_t kFirst = 1, kLast = 2, kResumed = 4;          // of its flags
+constexpr std::uint32_t kFirst = 1, kLast = 2, kResumed = 4;                  // of its flags
 constexpr std::uint32_t kKeepsLocks = 0xC, kSignals = 0x200, kWaits = 0x400;  // of kControl, kControl and the flags
 // The bits of the two that the driver can set for a kick of the library's.
 constexpr std::uint32_t kFlagsKnown = 0x17C0'0477, kControlKnown = 0xEFBC;
-constexpr unsigned kMostSources = 8, kMostStatuses = 32, kMostSceneStatuses = 4, kMostPatches = (GpuQueues::kGeometryWords - kPatch) / 2;
+constexpr unsigned kMostSources = 8, kMostStatuses = 32, kMostSceneStatuses = 4,
+                   kMostPatches = (GpuQueues::kGeometryWords - kPatch) / 2;
 constexpr unsigned kMostWords = 26, kMostTransferSources = 3, kMostTransferStatuses = 1;
 
 void check(bool known, const char* what, std::uint32_t value) {
@@ -33,8 +34,8 @@ constexpr unsigned kTargetBusy = 1, kStatusAt = 31, kStatus = 32;
 constexpr std::uint32_t kComplete = 0x10, kGeometryDone = 0x20, kSkip = 0x40;
 
 // A transfer command, in words.
-constexpr unsigned kWords = 3, kStream = 4, kTransferSources = 30, kTransferSource = 31, kDestination = 43, kForGeometry = 47, kForScene = 51,
-                   kTransferStatuses = 55, kTransferStatus = 56;
+constexpr unsigned kWords = 3, kStream = 4, kTransferSources = 30, kTransferSource = 31, kDestination = 43,
+                   kForGeometry = 47, kForScene = 51, kTransferStatuses = 55, kTransferStatus = 56;
 
 // A count of finished reads or writes: how many there must have been, and where it is.
 bool reached(const GpuMemory& memory, std::uint32_t value, std::uint32_t at) { return !at || memory.word(at) == value; }
@@ -73,7 +74,8 @@ void GpuQueues::reset() {
 }
 
 void GpuQueues::add(const GpuMemory& microkernel, std::uint32_t context, bool transfers) {
-    auto found = std::find_if(contexts_.begin(), contexts_.end(), [&](const Context& c) { return c.at == context && c.transfers == transfers; });
+    auto found = std::find_if(contexts_.begin(), contexts_.end(),
+                              [&](const Context& c) { return c.at == context && c.transfers == transfers; });
     if (found == contexts_.end())
         found = contexts_.insert(contexts_.end(), {context, microkernel.word(context + 4 * kDirectory), transfers, 0});
     found->commands++;
@@ -121,7 +123,8 @@ bool GpuQueues::run_geometry(const Context& context) {
     Geometry c{};
     memory.read(at, c.data(), sizeof c);
     const std::uint32_t target = c[kTarget];
-    if (!(c[kReady] & 1) || !all_reached(memory, c, kTransferSyncs, 2) || ((c[kFlags] & kWaits) && !reached(memory, c[kOrder + 2], c[kOrder + 3])))
+    if (!(c[kReady] & 1) || !all_reached(memory, c, kTransferSyncs, 2) ||
+        ((c[kFlags] & kWaits) && !reached(memory, c[kOrder + 2], c[kOrder + 3])))
         return false;
     check(!(c[kFlags] & ~kFlagsKnown), "a geometry command with flags", c[kFlags]);
     check(!(c[kControl] & ~kControlKnown), "a geometry command with control", c[kControl]);
@@ -137,7 +140,8 @@ bool GpuQueues::run_geometry(const Context& context) {
     }
     const std::uint64_t clocks = on_geometry ? on_geometry(memory, c) : 0;
     memory.set_word(target + 4 * kStatus, status);
-    start(GpuPart::Geometry, clocks, [this, of = Scene{context.at, context.directory, c}, at] { geometry_done(of, at); });
+    start(GpuPart::Geometry, clocks,
+          [this, of = Scene{context.at, context.directory, c}, at] { geometry_done(of, at); });
     return true;
 }
 
@@ -169,8 +173,8 @@ bool GpuQueues::run_scene(const Scene& scene) {
     std::array<std::uint32_t, 6> target_syncs{};
     if (c[kSyncList])
         memory.read(c[kSyncList], target_syncs.data(), sizeof target_syncs);
-    if ((memory.word(scene.context) & kSuspended) || !all_reached(memory, target_syncs, 2, 2) || !all_reached(memory, c, kTransferSyncs + 4, 2) ||
-        !all_reached(memory, c, kSource, 2 * c[kSources]))
+    if ((memory.word(scene.context) & kSuspended) || !all_reached(memory, target_syncs, 2, 2) ||
+        !all_reached(memory, c, kTransferSyncs + 4, 2) || !all_reached(memory, c, kSource, 2 * c[kSources]))
         return false;
     const std::uint64_t clocks = on_scene ? on_scene(memory, c) : 0;
     start(GpuPart::Pixels, clocks, [this, scene, target_syncs] { scene_done(scene, target_syncs); });
@@ -211,7 +215,8 @@ bool GpuQueues::run_transfer(const Context& context) {
     check(c[kTransferStatuses] <= kMostTransferStatuses, "a transfer with statuses:", c[kTransferStatuses]);
     if (!all_reached(memory, c, kTransferSource, 2 * sources) || !all_reached(memory, c, kDestination, 6))
         return false;
-    const std::uint64_t clocks = on_transfer ? on_transfer(memory, {c.begin() + kStream, c.begin() + kStream + c[kWords]}) : 0;
+    const std::uint64_t clocks =
+        on_transfer ? on_transfer(memory, {c.begin() + kStream, c.begin() + kStream + c[kWords]}) : 0;
     start(GpuPart::Transfers, clocks, [this, c, at = context.at, directory = context.directory] {
         GpuMemory memory(bus_, directory);
         for (unsigned n = 0; n < c[kTransferSources]; n++)

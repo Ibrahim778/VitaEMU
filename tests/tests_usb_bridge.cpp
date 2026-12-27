@@ -110,8 +110,8 @@ struct World {
         qcma_port = qcma.port();
         if (!listening)
             qcma.close();
-        bridge.emplace(scheduler, [this](const std::string& line) { log.push_back(line); },
-                       QcmaBridge::Ports{qcma_port, 0});
+        bridge.emplace(
+            scheduler, [this](const std::string& line) { log.push_back(line); }, QcmaBridge::Ports{qcma_port, 0});
     }
 
     void step() { scheduler.advance(kMs); }
@@ -267,10 +267,12 @@ void net_socket_loopback() {
         sent += took = client.send(block);
     CHECK(took == 0 && sent > 0);
     client.finish_sending();
-    until([&] {
-        server->receive(in, 65536);
-        return server->state() == NetStream::State::Closed;
-    }, nothing);
+    until(
+        [&] {
+            server->receive(in, 65536);
+            return server->state() == NetStream::State::Closed;
+        },
+        nothing);
     CHECK(in.size() == sent);
 
     const std::uint16_t port = listener.port();
@@ -358,9 +360,8 @@ void qcma_bridge_refused() {
         CHECK(w.scheduler.now() == before + kMs);
         CHECK(w.qcma.listen_loopback(w.qcma_port));  // QCMA is started
         w.handshake();                               // and found on a later try
-        CHECK(std::count_if(w.log.begin(), w.log.end(), [](const std::string& l) {
-                  return l.find("not running") != std::string::npos;
-              }) == 1);
+        CHECK(std::count_if(w.log.begin(), w.log.end(),
+                            [](const std::string& l) { return l.find("not running") != std::string::npos; }) == 1);
     }
     {
         World w;
@@ -389,7 +390,7 @@ void qcma_bridge_refused() {
         w.commands.close();
         w.events.close();
         w.run([&] { return w.said("closed the connection"); });
-        w.handshake();                  // it starts over, the console still busy
+        w.handshake();  // it starts over, the console still busy
         w.send(command(0x1002, 0, {1}));
         for (int i = 0; i < 20; i++)
             w.step();

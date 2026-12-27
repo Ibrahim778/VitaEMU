@@ -73,10 +73,10 @@ private:
     Scheduler* scheduler_ = nullptr;
     std::function<Picoseconds()> now_;
     std::function<void()> alarm_set_;
-    std::uint64_t event_ = 0;                 // not 0: data are on their way
-    bool to_card_ = false;                    // that way
+    std::uint64_t event_ = 0;  // not 0: data are on their way
+    bool to_card_ = false;     // that way
     bool timed_commands_ = false;
-    std::uint64_t command_ = 0;               // not 0: a command or its answer is on its way
+    std::uint64_t command_ = 0;  // not 0: a command or its answer is on its way
     bool level_ = false;
     std::uint64_t commands_ = 0;
 };

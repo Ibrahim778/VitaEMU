@@ -1,3 +1,4 @@
+// clang-format off: a table
 // The 78K0R instruction table:
 // K0R(map, first opcode, step, count, text, names, length, clocks, flash clocks, ES:, body).
 //

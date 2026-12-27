@@ -36,7 +36,9 @@ ArmCaches::ArmCaches() {
 }
 
 void ArmCaches::set_clock(std::uint64_t picoseconds) {
-    const auto parts = [&](std::uint64_t ns) { return static_cast<unsigned>(ns * 1000 * ArmCore::kParts / std::max<std::uint64_t>(picoseconds, 1)); };
+    const auto parts = [&](std::uint64_t ns) {
+        return static_cast<unsigned>(ns * 1000 * ArmCore::kParts / std::max<std::uint64_t>(picoseconds, 1));
+    };
     main_ = {parts(315), parts(90), parts(291), parts(77), parts(57)};
     video_ = {parts(393), parts(98), parts(375), parts(98), parts(80)};
     far_ = parts(40);  // more than that if it is far from the line before
@@ -239,7 +241,8 @@ unsigned ArmCaches::not_kept(unsigned n, const Touch& t) {
             return 0;
         for (Store& s : core.stores)
             send(n, s, t.at);
-        Store* const s = &*std::min_element(core.stores.begin(), core.stores.end(), [](const Store& a, const Store& b) { return a.done < b.done; });
+        Store* const s = &*std::min_element(core.stores.begin(), core.stores.end(),
+                                            [](const Store& a, const Store& b) { return a.done < b.done; });
         const std::uint64_t wait = s->done > t.at ? s->done - t.at : 0;
         s->done = core.memory_free = std::max(core.memory_free, t.at + wait) + m.plain_write;
         core.counts.store_waits += wait;
@@ -261,7 +264,8 @@ unsigned ArmCaches::not_kept(unsigned n, const Touch& t) {
     const std::uint64_t start = std::max({core.memory_free, issue, slot});
     core.memory_free = start + m.plain_each;
     slot = start + m.plain_latency;
-    const std::uint64_t wanted = t.at + t.slack, waited = slot > wanted ? slot - wanted : 0, wait = std::max(waited, blocked);
+    const std::uint64_t wanted = t.at + t.slack, waited = slot > wanted ? slot - wanted : 0,
+                        wait = std::max(waited, blocked);
     core.counts.load_waits += wait;
     core.stall_from = t.at;
     core.stall_until = t.at + (t.blocks ? 0 : waited);
@@ -308,7 +312,8 @@ unsigned ArmCaches::load(unsigned n, const Touch& t) {
     }
     if (t.what == Access::Preload)
         return static_cast<unsigned>(blocked);
-    const std::uint64_t wanted = t.at + t.slack, waited = l->ready > wanted ? l->ready - wanted : 0, wait = std::max(waited, blocked);
+    const std::uint64_t wanted = t.at + t.slack, waited = l->ready > wanted ? l->ready - wanted : 0,
+                        wait = std::max(waited, blocked);
     core.stall_from = t.at;
     core.stall_until = t.at + (t.blocks ? 0 : waited);
     core.counts.load_waits += wait;
@@ -321,7 +326,8 @@ unsigned ArmCaches::store(unsigned n, const Touch& t) {
     if (Line* const l = find(core.data, line)) {
         std::uint64_t wait = 0;
         if (l->state == State::Shared) {  // the others are to drop theirs
-            Store& s = *std::min_element(core.stores.begin(), core.stores.end(), [](const Store& a, const Store& b) { return a.done < b.done; });
+            Store& s = *std::min_element(core.stores.begin(), core.stores.end(),
+                                         [](const Store& a, const Store& b) { return a.done < b.done; });
             wait = s.done > t.at ? s.done - t.at : 0;
             send(n, s, t.at);
             s.done = l->ready = fill(n, line, true, false, false, t.at + wait);
@@ -398,7 +404,8 @@ unsigned ArmCaches::translate(unsigned n, const Touch& t) {
     Core& core = cores_[n];
     const unsigned size = t.memory >> kPageShift & 3;
     const std::uint32_t page = t.address >> kPageBits[size];
-    const std::uint64_t key = std::uint64_t{1} << 63 | std::uint64_t{size} << kKeySize | (t.memory & kGlobal ? std::uint64_t{0x100} : t.space & 0xFF) << 28 | page;
+    const std::uint64_t key = std::uint64_t{1} << 63 | std::uint64_t{size} << kKeySize |
+                              (t.memory & kGlobal ? std::uint64_t{0x100} : t.space & 0xFF) << 28 | page;
     const unsigned code = t.what == Access::Fetch;
     auto& near_pages = core.near_pages[code];
     std::uint8_t& likely = core.likely_near[code][page % kLikely];
@@ -552,7 +559,8 @@ void ArmCaches::set_shared(bool on) { shared_on_ = on; }
 
 std::uint64_t ArmCaches::shared(unsigned event) const {
     const Shared& s = shared_counts_;
-    const std::uint64_t by[] = {0, s.evictions, s.read_hits, s.reads, s.write_hits, s.writes, s.written_through, s.fetch_hits, s.fetches, s.allocated};
+    const std::uint64_t by[] = {0,        s.evictions,       s.read_hits,  s.reads,   s.write_hits,
+                                s.writes, s.written_through, s.fetch_hits, s.fetches, s.allocated};
     return event < std::size(by) ? by[event] : 0;
 }
 

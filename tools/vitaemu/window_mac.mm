@@ -28,17 +28,29 @@ constexpr struct {
     int key;
     std::uint32_t button;
 } kKeys[] = {
-    {NSUpArrowFunctionKey, button::up},     {NSRightArrowFunctionKey, button::right},
-    {NSDownArrowFunctionKey, button::down}, {NSLeftArrowFunctionKey, button::left},
-    {'X', button::cross},  {'C', button::circle}, {'V', button::triangle}, {'Z', button::square},
-    {'Q', button::l},      {'E', button::r},      {'\r', button::start},   {0x7F, button::select},
-    {'H', button::ps},     {'P', button::power},  {'+', button::volume_up}, {'-', button::volume_down},
+    {NSUpArrowFunctionKey, button::up},
+    {NSRightArrowFunctionKey, button::right},
+    {NSDownArrowFunctionKey, button::down},
+    {NSLeftArrowFunctionKey, button::left},
+    {'X', button::cross},
+    {'C', button::circle},
+    {'V', button::triangle},
+    {'Z', button::square},
+    {'Q', button::l},
+    {'E', button::r},
+    {'\r', button::start},
+    {0x7F, button::select},
+    {'H', button::ps},
+    {'P', button::power},
+    {'+', button::volume_up},
+    {'-', button::volume_down},
 };
 constexpr struct {
     int key;
     unsigned axis;
     std::uint8_t value;
-} kSticks[] = {{'A', 0, 0}, {'D', 0, 255}, {'W', 1, 0}, {'S', 1, 255}, {'J', 2, 0}, {'L', 2, 255}, {'I', 3, 0}, {'K', 3, 255}};
+} kSticks[] = {{'A', 0, 0}, {'D', 0, 255}, {'W', 1, 0}, {'S', 1, 255},
+               {'J', 2, 0}, {'L', 2, 255}, {'I', 3, 0}, {'K', 3, 255}};
 
 std::atomic<bool> has_main_thread = false;  // AppKit runs there
 
@@ -51,7 +63,7 @@ struct Shared {
     std::atomic<bool> closed = false;
     bool has_monitor = false;
     std::atomic<bool> monitor = false;  // its picture is shown
-    std::mutex lock;  // for all below
+    std::mutex lock;                    // for all below
     vitaemu::Controls controls;
     unsigned width = 960, height = 544;
     std::vector<std::uint32_t> pixels;
@@ -72,30 +84,25 @@ struct Shared {
             monitor = !monitor;
             mouse.lift(controls);
         }
-        if (code == 'U' && down && !again)
-            controls.usb_cable = !controls.usb_cable;
-        if (code == 'N' && down && !again)
-            controls.network_adapter = !controls.network_adapter;
+        if (code == 'U' && down && !again) controls.usb_cable = !controls.usb_cable;
+        if (code == 'N' && down && !again) controls.network_adapter = !controls.network_adapter;
         if (code == 'O' && down && !again)
             controls.jack = controls.jack == vitaemu::Jack::empty ? vitaemu::Jack::headphones : vitaemu::Jack::empty;
-        if (code == 'R' && down)
-            motion_keys::flat(controls.motion);
-        if (code == 'T' && down && !again)
-            motion_keys::upright(controls.motion);
-        if (code == 'G')
-            controls.motion.shake = down;
+        if (code == 'R' && down) motion_keys::flat(controls.motion);
+        if (code == 'T' && down && !again) motion_keys::upright(controls.motion);
+        if (code == 'G') controls.motion.shake = down;
         for (const auto& k : kKeys)
-            if (k.key == code)
-                controls.buttons = down ? controls.buttons | k.button : controls.buttons & ~k.button;
+            if (k.key == code) controls.buttons = down ? controls.buttons | k.button : controls.buttons & ~k.button;
         for (const auto& s : kSticks)
             if (s.key == code)
-                controls.sticks[s.axis] = down ? s.value : controls.sticks[s.axis] == s.value ? std::uint8_t{0x80} : controls.sticks[s.axis];
+                controls.sticks[s.axis] = down                                 ? s.value
+                                          : controls.sticks[s.axis] == s.value ? std::uint8_t{0x80}
+                                                                               : controls.sticks[s.axis];
     }
     void finger(NSPoint at, NSSize area, bool two) {
         const std::lock_guard hold(lock);
         const Place p = place(area);
-        if (p.width <= 0 || p.height <= 0)
-            return;
+        if (p.width <= 0 || p.height <= 0) return;
         mouse_x = static_cast<unsigned>(std::clamp((at.x - p.x) * 1920 / p.width, 0.0, 1919.0));
         mouse_y = static_cast<unsigned>(std::clamp((at.y - p.y) * 1088 / p.height, 0.0, 1087.0));
         if (!monitor)  // that is no touchscreen
@@ -104,11 +111,10 @@ struct Shared {
     void tilt(NSPoint at, NSSize area, bool begins) {
         const std::lock_guard hold(lock);
         const Place p = place(area);
-        if (p.width <= 0 || p.height <= 0 || (!begins && !dragged))
-            return;
-        const std::pair to{static_cast<int>((at.x - p.x) * 960 / p.width), static_cast<int>((at.y - p.y) * 544 / p.height)};
-        if (!begins)
-            motion_keys::drag(controls.motion, dragged->first, dragged->second, to.first, to.second);
+        if (p.width <= 0 || p.height <= 0 || (!begins && !dragged)) return;
+        const std::pair to{static_cast<int>((at.x - p.x) * 960 / p.width),
+                           static_cast<int>((at.y - p.y) * 544 / p.height)};
+        if (!begins) motion_keys::drag(controls.motion, dragged->first, dragged->second, to.first, to.second);
         dragged = to;
     }
     void let_go_of_everything() {
@@ -123,13 +129,14 @@ struct Shared {
 
 // The picture as an image, which the caller releases; null if there is none.
 CGImageRef image_of(NSData* data, unsigned width, unsigned height) {
-    if (!data || !width || !height || data.length < std::size_t{width} * height * 4)
-        return nullptr;
+    if (!data || !width || !height || data.length < std::size_t{width} * height * 4) return nullptr;
     const CGDataProviderRef from = CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
     const CGColorSpaceRef colours = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
     // Red is the low byte; the fourth one is not looked at.
-    const CGImageRef image = CGImageCreate(width, height, 8, 32, std::size_t{width} * 4, colours,
-                                           static_cast<CGBitmapInfo>(kCGImageAlphaNoneSkipLast) | kCGBitmapByteOrder32Big, from, nullptr, true, kCGRenderingIntentDefault);
+    const CGImageRef image =
+        CGImageCreate(width, height, 8, 32, std::size_t{width} * 4, colours,
+                      static_cast<CGBitmapInfo>(kCGImageAlphaNoneSkipLast) | kCGBitmapByteOrder32Big, from, nullptr,
+                      true, kCGRenderingIntentDefault);
     CGColorSpaceRelease(colours);
     CGDataProviderRelease(from);
     return image;
@@ -138,8 +145,7 @@ CGImageRef image_of(NSData* data, unsigned width, unsigned height) {
 // The key an event is about, as kKeys has it; 0 for one that means nothing here.
 int key_of(NSEvent* event) {
     NSString* const text = event.charactersIgnoringModifiers.uppercaseString;
-    if ((event.modifierFlags & NSEventModifierFlagCommand) || text.length == 0)
-        return 0;
+    if ((event.modifierFlags & NSEventModifierFlagCommand) || text.length == 0) return 0;
     const unichar c = [text characterAtIndex:0];
     return c == '=' ? '+' : c == '_' ? '-' : c;  // the same keys, with Shift and without
 }
@@ -162,7 +168,9 @@ int key_of(NSEvent* event) {
     }
     return self;
 }
-- (BOOL)acceptsFirstMouse:(NSEvent*)event { return YES; }
+- (BOOL)acceptsFirstMouse:(NSEvent*)event {
+    return YES;
+}
 - (void)hold:(BOOL)down {
     const std::lock_guard hold(_shared->lock);
     _shared->controls.buttons = down ? _shared->controls.buttons | _button : _shared->controls.buttons & ~_button;
@@ -174,8 +182,8 @@ int key_of(NSEvent* event) {
     [super mouseDown:event];  // comes back when the mouse lets go
     const auto left = std::chrono::duration_cast<std::chrono::nanoseconds>(least - Clock::now()).count();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, std::max<std::int64_t>(left, 0)), dispatch_get_main_queue(), ^{
-        if (press == self->_presses)  // not pressed again since
-            [self hold:NO];
+      if (press == self->_presses)  // not pressed again since
+          [self hold:NO];
     });
 }
 @end
@@ -191,14 +199,21 @@ int key_of(NSEvent* event) {
     std::shared_ptr<Shared> _shared;
 }
 - (instancetype)initWithFrame:(NSRect)frame shared:(std::shared_ptr<Shared>)shared {
-    if ((self = [super initWithFrame:frame]))
-        _shared = std::move(shared);
+    if ((self = [super initWithFrame:frame])) _shared = std::move(shared);
     return self;
 }
-- (BOOL)isFlipped { return YES; }
-- (BOOL)isOpaque { return YES; }
-- (BOOL)acceptsFirstResponder { return YES; }
-- (BOOL)acceptsFirstMouse:(NSEvent*)event { return YES; }
+- (BOOL)isFlipped {
+    return YES;
+}
+- (BOOL)isOpaque {
+    return YES;
+}
+- (BOOL)acceptsFirstResponder {
+    return YES;
+}
+- (BOOL)acceptsFirstMouse:(NSEvent*)event {
+    return YES;
+}
 
 - (void)drawRect:(NSRect)dirty {
     [NSColor.blackColor setFill];
@@ -208,7 +223,8 @@ int key_of(NSEvent* event) {
     Place at;
     {
         const std::lock_guard hold(_shared->lock);
-        width = _shared->width, height = _shared->height;
+        width = _shared->width;
+        height = _shared->height;
         at = _shared->place(self.bounds.size);
         if (!_shared->pixels.empty())
             data = [NSData dataWithBytes:_shared->pixels.data() length:_shared->pixels.size() * 4];
@@ -247,37 +263,46 @@ int key_of(NSEvent* event) {
     unsigned width, height;
     {
         const std::lock_guard hold(_shared->lock);
-        width = _shared->width, height = _shared->height;
+        width = _shared->width;
+        height = _shared->height;
         pixels = _shared->pixels;
     }
     NSButton* const says = self.pictureButton;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        bool kept = false;
-        try {
-            NSString* const pictures = NSSearchPathForDirectoriesInDomains(NSPicturesDirectory, NSUserDomainMask, YES).firstObject;
-            keep_screenshot(pictures.fileSystemRepresentation, width, height, pixels);
-            kept = true;
-        } catch (const std::exception&) {  // the button says so
-        }
-        dispatch_async(dispatch_get_main_queue(), ^{ says.title = kept ? @"Saved" : @"Not saved"; });
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1500 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ says.title = @(button_bar::kItems[4].text); });
+      bool kept = false;
+      try {
+          NSString* const pictures =
+              NSSearchPathForDirectoriesInDomains(NSPicturesDirectory, NSUserDomainMask, YES).firstObject;
+          keep_screenshot(pictures.fileSystemRepresentation, width, height, pixels);
+          kept = true;
+      } catch (const std::exception&) {  // the button says so
+      }
+      dispatch_async(dispatch_get_main_queue(), ^{
+        says.title = kept ? @"Saved" : @"Not saved";
+      });
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1500 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        says.title = @(button_bar::kItems[4].text);
+      });
     });
 }
-- (NSPoint)placeOf:(NSEvent*)event { return [self convertPoint:event.locationInWindow fromView:nil]; }
+- (NSPoint)placeOf:(NSEvent*)event {
+    return [self convertPoint:event.locationInWindow fromView:nil];
+}
 
 - (void)keyDown:(NSEvent*)event {
     const int key = key_of(event);
-    if (key == 'B' && !event.isARepeat)
-        [self turnSide:nil];
-    if (key == 'F' && !event.isARepeat)
-        [self keepPicture:nil];
+    if (key == 'B' && !event.isARepeat) [self turnSide:nil];
+    if (key == 'F' && !event.isARepeat) [self keepPicture:nil];
     _shared->key(key, true, event.isARepeat);
     [self retitle];
 }
-- (void)keyUp:(NSEvent*)event { _shared->key(key_of(event), false, false); }
+- (void)keyUp:(NSEvent*)event {
+    _shared->key(key_of(event), false, false);
+}
 - (void)flagsChanged:(NSEvent*)event {  // with Control a second finger comes or goes where the first one is
     const std::lock_guard hold(_shared->lock);
-    _shared->mouse.move(_shared->controls, _shared->mouse_x, _shared->mouse_y, (event.modifierFlags & NSEventModifierFlagControl) != 0);
+    _shared->mouse.move(_shared->controls, _shared->mouse_x, _shared->mouse_y,
+                        (event.modifierFlags & NSEventModifierFlagControl) != 0);
 }
 - (void)mouseDown:(NSEvent*)event {
     {
@@ -293,7 +318,9 @@ int key_of(NSEvent* event) {
     const std::lock_guard hold(_shared->lock);
     _shared->mouse.lift(_shared->controls);
 }
-- (void)rightMouseDown:(NSEvent*)event { _shared->tilt([self placeOf:event], self.bounds.size, true); }
+- (void)rightMouseDown:(NSEvent*)event {
+    _shared->tilt([self placeOf:event], self.bounds.size, true);
+}
 - (void)rightMouseDragged:(NSEvent*)event {
     _shared->tilt([self placeOf:event], self.bounds.size, false);
     [self retitle];
@@ -309,17 +336,27 @@ int key_of(NSEvent* event) {
     motion_keys::turn(_shared->controls.motion, steps);
     _shared->wheeled -= steps;
 }
-- (void)windowWillEnterFullScreen:(NSNotification*)note { [self bar:NO]; }  // the picture has all of it
-- (void)windowDidExitFullScreen:(NSNotification*)note { [self bar:YES]; }
+- (void)windowWillEnterFullScreen:(NSNotification*)note {
+    [self bar:NO];
+}  // the picture has all of it
+- (void)windowDidExitFullScreen:(NSNotification*)note {
+    [self bar:YES];
+}
 - (void)bar:(BOOL)there {
     self.bar.hidden = !there;
     NSRect all = self.superview.bounds;
-    if (there)
-        all.size.height -= button_bar::kHeight, all.origin.y = button_bar::kHeight;
+    if (there) {
+        all.size.height -= button_bar::kHeight;
+        all.origin.y = button_bar::kHeight;
+    }
     self.frame = all;
 }
-- (void)windowDidResignKey:(NSNotification*)note { _shared->let_go_of_everything(); }  // what is held then would stay held
-- (void)windowWillClose:(NSNotification*)note { _shared->closed = true; }
+- (void)windowDidResignKey:(NSNotification*)note {
+    _shared->let_go_of_everything();
+}  // what is held then would stay held
+- (void)windowWillClose:(NSNotification*)note {
+    _shared->closed = true;
+}
 @end
 
 namespace {
@@ -332,7 +369,10 @@ NSView* bar_of(VitaScreen* screen, const std::shared_ptr<Shared>& shared, CGFloa
         if (item.what == button_bar::What::Console)
             b = [[VitaButton alloc] initWithTitle:@(item.text) button:item.button shared:shared];
         else
-            b = [NSButton buttonWithTitle:@(item.text) target:screen action:item.what == button_bar::What::Side ? @selector(turnSide:) : @selector(keepPicture:)];
+            b = [NSButton
+                buttonWithTitle:@(item.text)
+                         target:screen
+                         action:item.what == button_bar::What::Side ? @selector(turnSide:) : @selector(keepPicture:)];
         b.bezelStyle = NSBezelStyleRounded;
         b.refusesFirstResponder = YES;  // the keys stay the console's
         [b.widthAnchor constraintEqualToConstant:item.width].active = YES;
@@ -364,7 +404,7 @@ struct Window::State {
     std::shared_ptr<Shared> shared = std::make_shared<Shared>();
     NSWindow* window = nil;
     VitaScreen* screen = nil;
-    std::mutex lock;                            // for what is below
+    std::mutex lock;  // for what is below
     Clock::time_point shown{};
     std::function<void(vitaemu::Picture&)> next;  // for `artist`
     bool drawing = false, ending = false;
@@ -376,8 +416,7 @@ struct Window::State {
         std::unique_lock hold(lock);
         for (;;) {
             changed.wait(hold, [&] { return next || ending; });
-            if (ending)
-                return;
+            if (ending) return;
             {
                 const auto draw = std::exchange(next, nullptr);
                 drawing = true;
@@ -398,40 +437,42 @@ struct Window::State {
             shared->pixels = picture.pixels;
         }
         VitaScreen* const on = screen;
-        dispatch_async(dispatch_get_main_queue(), ^{ on.needsDisplay = YES; });
+        dispatch_async(dispatch_get_main_queue(), ^{
+          on.needsDisplay = YES;
+        });
     }
 };
 
 Window::Window(bool has_monitor, bool monitor_first) : state_(std::make_unique<State>()) {
-    if (!has_main_thread)
-        throw std::runtime_error("no window could be opened");
+    if (!has_main_thread) throw std::runtime_error("no window could be opened");
     State* const s = state_.get();
     s->shared->has_monitor = has_monitor;
     s->shared->monitor = monitor_first;
     dispatch_sync(dispatch_get_main_queue(), ^{
-        const NSRect area = NSMakeRect(0, 0, 960, 544 + kBar);
-        s->window = [[NSWindow alloc] initWithContentRect:area
-                                                styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable
-                                                  backing:NSBackingStoreBuffered
-                                                    defer:NO];
-        s->window.releasedWhenClosed = NO;
-        s->window.title = @"VitaEMU";
-        s->window.collectionBehavior = NSWindowCollectionBehaviorFullScreenPrimary;
-        s->window.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
-        s->window.contentMinSize = NSMakeSize(button_bar::kLeastWidth, button_bar::kLeastHeight + kBar);
-        s->screen = [[VitaScreen alloc] initWithFrame:NSMakeRect(0, kBar, 960, 544) shared:s->shared];
-        s->screen.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-        NSView* const all = [[NSView alloc] initWithFrame:area];
-        [all addSubview:s->screen];
-        s->screen.bar = bar_of(s->screen, s->shared, 960);
-        [all addSubview:s->screen.bar];
-        s->window.contentView = all;
-        s->window.delegate = s->screen;
-        [s->window makeFirstResponder:s->screen];
-        [s->screen retitle];
-        [s->window center];
-        [s->window makeKeyAndOrderFront:nil];
-        [NSApp activateIgnoringOtherApps:YES];
+      const NSRect area = NSMakeRect(0, 0, 960, 544 + kBar);
+      s->window = [[NSWindow alloc] initWithContentRect:area
+                                              styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
+                                                        NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable
+                                                backing:NSBackingStoreBuffered
+                                                  defer:NO];
+      s->window.releasedWhenClosed = NO;
+      s->window.title = @"VitaEMU";
+      s->window.collectionBehavior = NSWindowCollectionBehaviorFullScreenPrimary;
+      s->window.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+      s->window.contentMinSize = NSMakeSize(button_bar::kLeastWidth, button_bar::kLeastHeight + kBar);
+      s->screen = [[VitaScreen alloc] initWithFrame:NSMakeRect(0, kBar, 960, 544) shared:s->shared];
+      s->screen.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+      NSView* const all = [[NSView alloc] initWithFrame:area];
+      [all addSubview:s->screen];
+      s->screen.bar = bar_of(s->screen, s->shared, 960);
+      [all addSubview:s->screen.bar];
+      s->window.contentView = all;
+      s->window.delegate = s->screen;
+      [s->window makeFirstResponder:s->screen];
+      [s->screen retitle];
+      [s->window center];
+      [s->window makeKeyAndOrderFront:nil];
+      [NSApp activateIgnoringOtherApps:YES];
     });
 }
 
@@ -446,8 +487,8 @@ Window::~Window() {
     }
     NSWindow* const window = state_->window;
     dispatch_sync(dispatch_get_main_queue(), ^{
-        window.delegate = nil;
-        [window close];
+      window.delegate = nil;
+      [window close];
     });
 }
 
@@ -465,8 +506,7 @@ void Window::show_later(std::function<void(vitaemu::Picture&)> draw) {
         const std::lock_guard hold(state_->lock);
         state_->next = std::move(draw);
         state_->shown = Clock::now();
-        if (!state_->artist.joinable())
-            state_->artist = std::thread([s = state_.get()] { s->draw_all(); });
+        if (!state_->artist.joinable()) state_->artist = std::thread([s = state_.get()] { s->draw_all(); });
     }
     state_->changed.notify_all();
 }
@@ -477,14 +517,14 @@ vitaemu::Controls Window::controls() const {
 }
 bool Window::wants_more() const {
     const std::lock_guard hold(state_->lock);
-    return !state_->shared->closed && !state_->next && !state_->drawing && Clock::now() - state_->shown >= std::chrono::milliseconds(8);
+    return !state_->shared->closed && !state_->next && !state_->drawing &&
+           Clock::now() - state_->shown >= std::chrono::milliseconds(8);
 }
 bool Window::monitor() const { return state_->shared->monitor; }
 bool Window::closed() const { return state_->shared->closed; }
 
 int beside_the_window(bool wanted, const std::function<int()>& program) {
-    if (!wanted)
-        return program();
+    if (!wanted) return program();
     @autoreleasepool {
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
@@ -497,22 +537,31 @@ int beside_the_window(bool wanted, const std::function<int()>& program) {
         pthread_attr_init(&kind);
         pthread_attr_setstacksize(&kind, 8 << 20);  // what a first thread has; others get 512 KiB
         pthread_t thread;
-        const int failed = pthread_create(&thread, &kind, [](void* of) -> void* {
-            Run& it = *static_cast<Run*>(of);
-            @autoreleasepool {
-                it.status = it.program();
-            }
-            dispatch_async(dispatch_get_main_queue(), ^{
-                [NSApp stop:nil];  // which it looks at after the next event
-                [NSApp postEvent:[NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint modifierFlags:0 timestamp:0
-                                                windowNumber:0 context:nil subtype:0 data1:0 data2:0]
-                         atStart:YES];
-            });
-            return nullptr;
-        }, &run);
+        const int failed = pthread_create(
+            &thread, &kind,
+            [](void* of) -> void* {
+                Run& it = *static_cast<Run*>(of);
+                @autoreleasepool {
+                    it.status = it.program();
+                }
+                dispatch_async(dispatch_get_main_queue(), ^{
+                  [NSApp stop:nil];  // which it looks at after the next event
+                  [NSApp postEvent:[NSEvent otherEventWithType:NSEventTypeApplicationDefined
+                                                      location:NSZeroPoint
+                                                 modifierFlags:0
+                                                     timestamp:0
+                                                  windowNumber:0
+                                                       context:nil
+                                                       subtype:0
+                                                         data1:0
+                                                         data2:0]
+                           atStart:YES];
+                });
+                return nullptr;
+            },
+            &run);
         pthread_attr_destroy(&kind);
-        if (failed)
-            throw std::runtime_error("no thread for the program");
+        if (failed) throw std::runtime_error("no thread for the program");
         [NSApp run];
         pthread_join(thread, nullptr);
         has_main_thread = false;

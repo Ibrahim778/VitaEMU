@@ -118,14 +118,14 @@ struct K0rOps {
     // for CMP, what is there.
     static u8 alu(K0rCpu& c, u8 a, u8 b) {
         switch (c.op_ >> 4 & 7) {
-            case 0: return add(c, a, b, 0);
-            case 1: return add(c, a, b, c.psw_ & kCy);
-            case 2: return subtract(c, a, b, 0);
-            case 3: return subtract(c, a, b, c.psw_ & kCy);
-            case 4: subtract(c, a, b, 0); return a;
-            case 5: a &= b; break;
-            case 6: a |= b; break;
-            default: a ^= b; break;
+        case 0: return add(c, a, b, 0);
+        case 1: return add(c, a, b, c.psw_ & kCy);
+        case 2: return subtract(c, a, b, 0);
+        case 3: return subtract(c, a, b, c.psw_ & kCy);
+        case 4: subtract(c, a, b, 0); return a;
+        case 5: a &= b; break;
+        case 6: a |= b; break;
+        default: a ^= b; break;
         }
         flag(c, kZ, a == 0);
         return a;
@@ -187,7 +187,9 @@ struct K0rOps {
         const auto by = static_cast<std::int16_t>(imm16(c));
         return (c.next_ + static_cast<u32>(static_cast<std::int32_t>(by))) & 0xFFFFF;
     }
-    static void jump_by(K0rCpu& c, std::int8_t by) { c.next_ = (c.next_ + static_cast<u32>(static_cast<std::int32_t>(by))) & 0xFFFFF; }
+    static void jump_by(K0rCpu& c, std::int8_t by) {
+        c.next_ = (c.next_ + static_cast<u32>(static_cast<std::int32_t>(by))) & 0xFFFFF;
+    }
     // Relative by a byte from the code. Taken, it costs two clocks more, or one if the
     // bit it looked at came from flash.
     static void branch(K0rCpu& c, bool taken) {
@@ -219,8 +221,14 @@ struct K0rOps {
 
     static const auto& families() {
 #define K0R(map, first, step, count, text, names, length, clocks, flash_clocks, es, ...) \
-    {K0rMap::map, first, step, count, text, names,                                       \
-     {nullptr, length, clocks, flash_clocks, es, sizeof(#__VA_ARGS__) > 1 ? +[]([[maybe_unused]] K0rCpu& c) { __VA_ARGS__ } : nullptr}},
+    {K0rMap::map,                                                                        \
+     first,                                                                              \
+     step,                                                                               \
+     count,                                                                              \
+     text,                                                                               \
+     names,                                                                              \
+     {nullptr, length, clocks, flash_clocks, es,                                         \
+      sizeof(#__VA_ARGS__) > 1 ? +[]([[maybe_unused]] K0rCpu& c) { __VA_ARGS__ } : nullptr}},
         static const Family table[] = {
 #include "cpu/rl78/k0r_insn.inc"
         };
@@ -268,8 +276,10 @@ std::uint16_t written(std::string_view text) {
     if (name == "MULU")
         return registers("AX");
     std::string_view first = text.substr(space + 1), second;
-    if (const std::size_t comma = first.find(", "); comma != first.npos)
-        second = first.substr(comma + 2), first = first.substr(0, comma);
+    if (const std::size_t comma = first.find(", "); comma != first.npos) {
+        second = first.substr(comma + 2);
+        first = first.substr(0, comma);
+    }
     if (first.starts_with("A."))  // a bit of it
         first = "A";
     return static_cast<std::uint16_t>(registers(first) | (name.starts_with("XCH") ? registers(second) : 0));
@@ -338,7 +348,10 @@ bool k0r_waits(ByteSpan flash, std::uint32_t pc) {
         pc += flash[pc] == 0x11;
         opcode = flash[pc];
         const bool map = opcode == 0x61 || opcode == 0x71 || opcode == 0x31;
-        const K0rInsn* const insn = map ? k0r_decode(opcode == 0x61 ? K0rMap::After61 : opcode == 0x71 ? K0rMap::After71 : K0rMap::After31, flash[pc + 1])
+        const K0rInsn* const insn = map ? k0r_decode(opcode == 0x61   ? K0rMap::After61
+                                                     : opcode == 0x71 ? K0rMap::After71
+                                                                      : K0rMap::After31,
+                                                     flash[pc + 1])
                                         : k0r_decode(K0rMap::First, opcode);
         operand = flash[pc + 1];
         if (insn)

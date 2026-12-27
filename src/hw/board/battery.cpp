@@ -11,7 +11,8 @@ namespace {
 // numbers, a straight line between two of them. docs/STANDINS.md 281.
 constexpr struct {
     int percent, millivolts;
-} kAtRest[] = {{0, 3300}, {2, 3480}, {5, 3600}, {10, 3680}, {20, 3740}, {40, 3800}, {60, 3880}, {80, 3990}, {90, 4080}, {100, 4185}};
+} kAtRest[] = {{0, 3300},  {2, 3480},  {5, 3600},  {10, 3680}, {20, 3740},
+               {40, 3800}, {60, 3880}, {80, 3990}, {90, 4080}, {100, 4185}};
 constexpr int kResistance = 160;    // mOhm
 constexpr int kFullVoltage = 4200;  // the charger goes no higher, so the current falls towards the end
 constexpr int kRoom = 250;          // tenths of a degree
@@ -24,7 +25,8 @@ int at_rest(int share) {
     for (std::size_t n = 1; n < std::size(kAtRest); n++) {
         const auto &low = kAtRest[n - 1], &high = kAtRest[n];
         if (share <= high.percent * 10)
-            return low.millivolts + (high.millivolts - low.millivolts) * (share - low.percent * 10) / ((high.percent - low.percent) * 10);
+            return low.millivolts + (high.millivolts - low.millivolts) * (share - low.percent * 10) /
+                                        ((high.percent - low.percent) * 10);
     }
     return std::end(kAtRest)[-1].millivolts;
 }

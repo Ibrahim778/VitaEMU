@@ -18,8 +18,8 @@ public:
     enum class Step { Wait, Moved, Done, Failed };  // Wait: the device said Nak
 
     // `packet_size` is endpoint 0's.
-    void start(std::uint8_t type, std::uint8_t request, std::uint16_t value, std::uint16_t index,
-               std::uint16_t length, unsigned packet_size = 64);
+    void start(std::uint8_t type, std::uint8_t request, std::uint16_t value, std::uint16_t index, std::uint16_t length,
+               unsigned packet_size = 64);
     Step step(UsbLink& device);
     const Bytes& data() const { return data_; }
     std::size_t moved() const { return moved_; }  // the bytes of the last packet
@@ -63,11 +63,11 @@ public:
 
 private:
     enum class Phase {
-        Command,   // the command container is going out
-        DataOut,   // the data container is going out
-        Answer,    // waiting for a data or response container
-        DataIn,    // inside a data container
-        DataZlp,   // it ended on a full packet: an empty one is due
+        Command,  // the command container is going out
+        DataOut,  // the data container is going out
+        Answer,   // waiting for a data or response container
+        DataIn,   // inside a data container
+        DataZlp,  // it ended on a full packet: an empty one is due
     };
     enum class Recovery { None, Status, Clear };
 

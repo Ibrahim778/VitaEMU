@@ -98,7 +98,7 @@ private:
     std::shared_ptr<BlockDevice> base_;
     std::fstream file_;
     std::map<std::uint64_t, std::uint64_t> index_;  // sector -> offset of its data in the file
-    std::uint64_t end_ = 0;                          // where the next record goes
+    std::uint64_t end_ = 0;                         // where the next record goes
 };
 
 }  // namespace vitaemu

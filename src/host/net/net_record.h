@@ -17,7 +17,8 @@ std::unique_ptr<NetLink> make_net_recorder(std::unique_ptr<NetLink> inside, cons
 // The network of such a file: the frames for the console come at their recorded moments, and what the console sends is
 // compared. At the first difference `stop` is called once with what differs (never with the contents), and nothing
 // more is played. std::runtime_error if the file is not one of ours or is cut off.
-std::unique_ptr<NetLink> make_net_replay(const std::filesystem::path& file, std::function<void(const std::string& why)> stop,
+std::unique_ptr<NetLink> make_net_replay(const std::filesystem::path& file,
+                                         std::function<void(const std::string& why)> stop,
                                          std::function<void(const std::string& line)> trace = {});
 
 }  // namespace vitaemu

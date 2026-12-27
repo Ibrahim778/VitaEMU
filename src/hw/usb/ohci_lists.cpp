@@ -16,8 +16,8 @@ constexpr std::uint32_t kLowSpeed = 0x2000, kSkip = 0x4000, kIsochronous = 0x800
 constexpr std::uint32_t kHalted = 1, kCarry = 2, kPointer = ~0xFu;
 // The words of a TD, and its bits.
 enum { kControl, kBuffer, kNextTd, kBufferEnd };
-constexpr std::uint32_t kRounding = 1u << 18, kToggle = 1u << 24, kOwnToggle = 1u << 25, kError = 1u << 26, kErrors = 3u << 26,
-                        kCondition = 0xFu << 28;
+constexpr std::uint32_t kRounding = 1u << 18, kToggle = 1u << 24, kOwnToggle = 1u << 25, kError = 1u << 26,
+                        kErrors = 3u << 26, kCondition = 0xFu << 28;
 enum Pid : std::uint32_t { kSetup, kOut, kIn };
 // Condition codes.
 constexpr std::uint32_t kStall = 4, kNotResponding = 5, kDataOverrun = 8, kDataUnderrun = 9;
@@ -61,7 +61,8 @@ std::array<std::uint32_t, 4> OhciLists::words(Addr at) const {
 
 void OhciLists::store(Addr at, std::uint32_t value) {
     const std::array<std::uint8_t, 4> raw{static_cast<std::uint8_t>(value), static_cast<std::uint8_t>(value >> 8),
-                                          static_cast<std::uint8_t>(value >> 16), static_cast<std::uint8_t>(value >> 24)};
+                                          static_cast<std::uint8_t>(value >> 16),
+                                          static_cast<std::uint8_t>(value >> 24)};
     if (!memory_.write_block(at, raw))
         fault("a list leads outside memory", at);
 }
@@ -107,7 +108,8 @@ void OhciLists::periodic(std::uint32_t at, UsbNode& root) {
     }
 }
 
-// The control and bulk lists, 1 to 4 control EDs for each bulk ED, again and again until nothing moves or the frame is full.
+// The control and bulk lists, 1 to 4 control EDs for each bulk ED, again and again until nothing moves or the frame is
+// full.
 void OhciLists::nonperiodic(std::uint32_t switches, UsbNode& root) {
     do {
         moved_ = false;
@@ -183,7 +185,8 @@ void OhciLists::serve(Addr at, Ed& ed, UsbNode& root) {
         fault("an impossible packet size", what);
     const Addr td_at = ed[kHead] & kPointer;
     Td td = words(td_at);
-    const std::uint32_t direction = what >> 11 & 3, pid = direction == 1 || direction == 2 ? direction : td[kControl] >> 19 & 3;
+    const std::uint32_t direction = what >> 11 & 3,
+                        pid = direction == 1 || direction == 2 ? direction : td[kControl] >> 19 & 3;
     const std::uint32_t left = bytes_left(td);
     if (pid > kIn || (pid == kSetup && left != 8))
         fault("a bad PID, or a SETUP that is none", td[kControl]);
@@ -206,15 +209,18 @@ void OhciLists::serve(Addr at, Ed& ed, UsbNode& root) {
     } else if (pid == kIn) {
         answer = node->in(endpoint, data);
         moved = static_cast<std::uint32_t>(data.size());
-        if (answer == UsbLink::Answer::Ack && (moved > largest || moved > left))
-            condition = kDataOverrun, moved = std::min(largest, left);
+        if (answer == UsbLink::Answer::Ack && (moved > largest || moved > left)) {
+            condition = kDataOverrun;
+            moved = std::min(largest, left);
+        }
         if (answer == UsbLink::Answer::Ack && moved)
             end = copy(td, data.data(), moved, true);
     } else {
         data.resize(size);
         end = copy(td, data.data(), size, false);
         moved = size;
-        answer = pid == kSetup ? node->setup(std::span<const std::uint8_t, 8>(data.data(), 8)) : node->out(endpoint, data);
+        answer =
+            pid == kSetup ? node->setup(std::span<const std::uint8_t, 8>(data.data(), 8)) : node->out(endpoint, data);
     }
     room_ -= cost(moved);
     if (answer == UsbLink::Answer::Nak)

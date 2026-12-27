@@ -25,7 +25,9 @@ constexpr std::uint32_t kSlb2Sectors = 0x2000;
 constexpr std::uint32_t kMaxLoaderSectors = 0xDE;  // the first loader refuses 0xDF and up
 constexpr std::uint32_t kSysconPackage = 0x08, kCpPackage = 0x0B, kMotionPackage = 0x0C;  // package types
 
-std::uint32_t sectors_for(std::uint64_t bytes) { return static_cast<std::uint32_t>((bytes + kSectorSize - 1) / kSectorSize); }
+std::uint32_t sectors_for(std::uint64_t bytes) {
+    return static_cast<std::uint32_t>((bytes + kSectorSize - 1) / kSectorSize);
+}
 
 // The size a FAT volume says it has, in sectors; 0 when the image has no usable boot sector.
 std::uint64_t fat_volume_sectors(const Bytes& image) {
@@ -136,7 +138,8 @@ void give_motion_chip(Console& console, ByteSpan package) {
     const Bytes blocks[] = {neutral_inertial_block(scale, kMotionBoardType), neutral_compass_block(scale)};
     // Block 0 was made with the accelerometer in whole counts at first: such a one is made anew.
     SensorScale whole = scale;
-    whole.accel_zero /= 16, whole.accel_per_g /= 16;
+    whole.accel_zero /= 16;
+    whole.accel_per_g /= 16;
     const Bytes former = neutral_inertial_block(whole, kMotionBoardType);
     if (const auto at = flash.begin() + kMotionBlockAt[0]; std::equal(former.begin(), former.end(), at))
         std::copy(blocks[0].begin(), blocks[0].end(), at);
@@ -288,8 +291,10 @@ std::vector<std::string> apply_vs0_patches(const PupImages& pup, BlockDevice& de
             for (const Vs0Entry& e : list.entries) {
                 if (e.directory)
                     volume.make_directory(e.path, e.mode, list.when);
-                else
-                    volume.write_file(e.path, contents.at(e.path), e.mode, list.when), files++;
+                else {
+                    volume.write_file(e.path, contents.at(e.path), e.mode, list.when);
+                    files++;
+                }
             }
         }
         log.push_back("vs0: " + std::to_string(files) + " files added from the update's archives");
@@ -359,8 +364,8 @@ LoadedLoader run_stage0(BlockDevice& dev, const Console& console, const LoaderKe
         if (mb.loader_count == 0 || mb.loader_count > kMaxLoaderSectors)
             throw FormatError("the master block gives the loader " + std::to_string(mb.loader_count) +
                               " sectors; the first loader accepts 1 to " + std::to_string(kMaxLoaderSectors));
-        image = dev.read_bytes(std::uint64_t{mb.loader_start} * kSectorSize, std::uint64_t{mb.loader_count} * kSectorSize,
-                               "the second_loader image");
+        image = dev.read_bytes(std::uint64_t{mb.loader_start} * kSectorSize,
+                               std::uint64_t{mb.loader_count} * kSectorSize, "the second_loader image");
     } else {
         const Partition* boot = nullptr;
         for (const Partition& p : mb.partitions)
@@ -368,8 +373,8 @@ LoadedLoader run_stage0(BlockDevice& dev, const Console& console, const LoaderKe
                 boot = &p;
         if (!boot)
             throw FormatError("the master block's active boot partition is not in its partition table");
-        const Bytes slb2 = dev.read_bytes(std::uint64_t{boot->offset} * kSectorSize, std::uint64_t{boot->size} * kSectorSize,
-                                          "the boot partition");
+        const Bytes slb2 = dev.read_bytes(std::uint64_t{boot->offset} * kSectorSize,
+                                          std::uint64_t{boot->size} * kSectorSize, "the boot partition");
         image = slb2_read(slb2, "secure_kernel.enp");
     }
     return load_loader(image, console.slot(0x206), keys);

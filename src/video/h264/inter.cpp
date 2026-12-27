@@ -99,7 +99,8 @@ const std::uint8_t* samples(const Plane& plane, int width, int height, int x, in
 }
 
 // Figure 8-4: the sample at quarters (fx, fy) of each position.
-void luma(std::uint8_t* d, int ds, const Plane& plane, int width, int height, int x, int y, int fx, int fy, int w, int h) {
+void luma(std::uint8_t* d, int ds, const Plane& plane, int width, int height, int x, int y, int fx, int fy, int w,
+          int h) {
     alignas(16) std::uint8_t edge[kRow * 24], one[kRow * 16], two[kRow * 16];
     int ss;
     const std::uint8_t* s = samples(plane, width, height, x - 2, y - 2, std::max(w, 8) + 5, h + 5, edge, ss);
@@ -137,12 +138,15 @@ void luma(std::uint8_t* d, int ds, const Plane& plane, int width, int height, in
     }
 }
 
-void chroma(std::uint8_t* d, int ds, const Plane& plane, int width, int height, int x, int y, int dx, int dy, int w, int h) {
+void chroma(std::uint8_t* d, int ds, const Plane& plane, int width, int height, int x, int y, int dx, int dy, int w,
+            int h) {
     alignas(16) std::uint8_t edge[kRow * 10];
     int ss;
     const std::uint8_t* s = samples(plane, width, height, x, y, 9, h + 1, edge, ss);
-    const __m128i a = _mm_set1_epi16(static_cast<short>((8 - dx) * (8 - dy))), b = _mm_set1_epi16(static_cast<short>(dx * (8 - dy)));
-    const __m128i c = _mm_set1_epi16(static_cast<short>((8 - dx) * dy)), e = _mm_set1_epi16(static_cast<short>(dx * dy));
+    const __m128i a = _mm_set1_epi16(static_cast<short>((8 - dx) * (8 - dy))),
+                  b = _mm_set1_epi16(static_cast<short>(dx * (8 - dy)));
+    const __m128i c = _mm_set1_epi16(static_cast<short>((8 - dx) * dy)),
+                  e = _mm_set1_epi16(static_cast<short>(dx * dy));
     for (int j = 0; j < h; j++, d += ds, s += ss) {
         __m128i v = _mm_add_epi16(_mm_mullo_epi16(wide(s), a), _mm_mullo_epi16(wide(s + 1), b));
         v = _mm_add_epi16(v, _mm_add_epi16(_mm_mullo_epi16(wide(s + ss), c), _mm_mullo_epi16(wide(s + ss + 1), e)));
@@ -156,7 +160,8 @@ struct Mix {
     int w0, w1, round, shift, offset;
     void apply(std::uint8_t* d, int ds, const std::uint8_t* p0, const std::uint8_t* p1, int w, int h) const {
         const __m128i weights = _mm_set_epi16(static_cast<short>(w1), static_cast<short>(w0), static_cast<short>(w1),
-            static_cast<short>(w0), static_cast<short>(w1), static_cast<short>(w0), static_cast<short>(w1), static_cast<short>(w0));
+                                              static_cast<short>(w0), static_cast<short>(w1), static_cast<short>(w0),
+                                              static_cast<short>(w1), static_cast<short>(w0));
         const __m128i r = _mm_set1_epi32(round), o = _mm_set1_epi32(offset);
         const __m128i count = _mm_cvtsi32_si128(shift);
         for (int y = 0; y < h; y++, d += ds, p0 += kRow, p1 += kRow)
@@ -240,8 +245,8 @@ void block(State& s, int x, int y, int w, int h) {
             }
             // The chroma samples of a field of the other parity lie a quarter of a line away.
             const int cy = field ? my + 2 * (static_cast<int>(s.parity) - low) : my;
-            chroma(to, ts, view(plane == 1 ? p.cb : p.cr, p.chroma_stride), width / 2, height / 2, (left >> 1) + (mx >> 3),
-                   (top >> 1) + (cy >> 3), mx & 7, cy & 7, bw, bh);
+            chroma(to, ts, view(plane == 1 ? p.cb : p.cr, p.chroma_stride), width / 2, height / 2,
+                   (left >> 1) + (mx >> 3), (top >> 1) + (cy >> 3), mx & 7, cy & 7, bw, bh);
         }
         if (mixed)
             mix.apply(d, out.stride, held[0], both ? held[1] : held[0], bw, bh);
@@ -286,8 +291,8 @@ void prepare_weights(State& s) {
     const Picture& current = *s.set.current;
     for (unsigned t = 0; t < (s.set.mbaff ? 3u : 1u); t++) {
         const std::int32_t order = t == 1 || (s.set.field && !s.set.bottom) ? current.top_order
-                                 : t == 2 || s.set.field                    ? current.bottom_order
-                                               : std::min(current.top_order, current.bottom_order);
+                                   : t == 2 || s.set.field                  ? current.bottom_order
+                                                           : std::min(current.top_order, current.bottom_order);
         for (unsigned i = 0; i < 32; i++)
             for (unsigned j = 0; j < 32; j++) {
                 s.implicit[t][i][j] = 32;

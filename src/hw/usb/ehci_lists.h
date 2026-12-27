@@ -20,7 +20,8 @@ struct EhciFault : std::runtime_error {
 class EhciLists {
 public:
     static constexpr unsigned kPackets = 13;  // of 512 bytes, the most a microframe holds (USB 2.0, 5.8.4)
-    static constexpr unsigned kBytes = 7500, kPacketBytes = 55;  // what it holds, and a packet takes of it besides its data
+    static constexpr unsigned kBytes = 7500,
+                              kPacketBytes = 55;  // what it holds, and a packet takes of it besides its data
     static constexpr std::uint32_t kTransferred = 1, kFailed = 2;  // USBSTS: USBINT, USBERRINT
 
     // One visit of the lists.

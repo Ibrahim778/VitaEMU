@@ -28,23 +28,23 @@ constexpr std::uint16_t kOk = 0x2001, kGeneralError = 0x2002, kNotSupported = 0x
 constexpr std::uint16_t kInvalidContext = 0xA001, kInvalidOhfi = 0xA003, kNoData = 0xA004, kTooLarge = 0xA005,
                         kNotExist = 0xA00A, kNoPermission = 0xA012, kNoDownload = 0xA018, kCanceled = 0xA020,
                         kNoAccount = 0xA021, kDifferentObject = 0xA023, kFailedOperation = 0xA01F;
-constexpr std::uint16_t kGetDeviceInfo = 0x1001, kOpenSession = 0x1002, kGetObjectInfo = 0x1008,
-                        kGetObject = 0x1009, kSendObjectInfo = 0x100C, kSendObject = 0x100D;
+constexpr std::uint16_t kGetDeviceInfo = 0x1001, kOpenSession = 0x1002, kGetObjectInfo = 0x1008, kGetObject = 0x1009,
+                        kSendObjectInfo = 0x100C, kSendObject = 0x100D;
 constexpr std::uint16_t kVitaInfo = 0x9511, kNumOfObject = 0x9513, kBrowseInfo = 0x9514, kObjectMetadata = 0x9515,
                         kThumbnail = 0x9516, kReportResult = 0x9518, kInitiatorInfo = 0x951C, kGetUrl = 0x951F,
                         kHttpData = 0x9520, kSettingInfo = 0x9524, kObjectStatus = 0x9528, kHostStatus = 0x952A,
                         kPartRequest = 0x952B, kPartData = 0x952C, kStorageSize = 0x9533, kTreatObject = 0x9534,
-                        kTotalData = 0x9535, kMetadataItems = 0x9536, kTotalRequest = 0x9537,
-                        kGetCapability = 0x953B, kSendCapability = 0x953C;
+                        kTotalData = 0x9535, kMetadataItems = 0x9536, kTotalRequest = 0x9537, kGetCapability = 0x953B,
+                        kSendCapability = 0x953C;
 
 struct Type {
     const char* ext;
     int category, format, codec;
 };
 const Type kTypes[] = {
-    {".mp3", 1, 3, 12}, {".m4a", 1, 1, 13}, {".wav", 1, 2, 15}, {".jpg", 2, 4, 17}, {".jpeg", 2, 4, 17},
-    {".png", 2, 5, 18}, {".tif", 2, 8, 19}, {".tiff", 2, 8, 19}, {".bmp", 2, 7, 20}, {".gif", 2, 6, 21},
-    {".mp4", 3, 1, 0},
+    {".mp3", 1, 3, 12},  {".m4a", 1, 1, 13}, {".wav", 1, 2, 15}, {".jpg", 2, 4, 17},
+    {".jpeg", 2, 4, 17}, {".png", 2, 5, 18}, {".tif", 2, 8, 19}, {".tiff", 2, 8, 19},
+    {".bmp", 2, 7, 20},  {".gif", 2, 6, 21}, {".mp4", 3, 1, 0},
 };
 const char* const kFolders[] = {"Music", "Photos", "Videos"};  // the console's OHFI 1, 2, 3
 constexpr int kPhotos = 2;
@@ -182,8 +182,10 @@ bool read_movie_box(const fs::path& path, Bytes& out) {
     Bytes head;
     for (std::uint64_t at = 0; read_file(path, at, 16, head) && head.size() == 16;) {
         std::uint64_t size = std::uint64_t(head[0]) << 24 | head[1] << 16 | head[2] << 8 | head[3];
-        if (size == 1)
-            size = 0, std::for_each(head.begin() + 8, head.end(), [&](std::uint8_t b) { size = size << 8 | b; });
+        if (size == 1) {
+            size = 0;
+            std::for_each(head.begin() + 8, head.end(), [&](std::uint8_t b) { size = size << 8 | b; });
+        }
         const bool movie = std::memcmp(head.data() + 4, "moov", 4) == 0;
         if (movie)
             return read_file(path, at, size ? std::min<std::uint64_t>(size, 32 << 20) : 32 << 20, out);
@@ -242,8 +244,8 @@ void mp4_boxes(ByteSpan d, std::uint64_t at, std::uint64_t end, int depth, Media
         } else if (tag(d, at + 4, "mvhd")) {
             const bool wide = rd8(d, body) == 1;  // version 1 has 64-bit times
             const std::uint32_t scale = be32(d, body + (wide ? 20 : 12));
-            const std::uint64_t length = wide ? std::uint64_t(be32(d, body + 24)) << 32 | be32(d, body + 28)
-                                              : be32(d, body + 16);
+            const std::uint64_t length =
+                wide ? std::uint64_t(be32(d, body + 24)) << 32 | be32(d, body + 28) : be32(d, body + 16);
             if (scale && length / scale < 4'000'000)
                 info.duration_ms = static_cast<std::uint32_t>(length * 1000 / scale);
         } else if (tag(d, at + 4, "stsd") && be32(d, body + 4) > 0) {
@@ -272,8 +274,8 @@ void mp3_info(ByteSpan d, std::uint64_t size, MediaInfo& info) {
             continue;
         static const std::uint16_t kbit[2][14] = {{32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320},
                                                   {8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160}};
-        info.duration_ms = static_cast<std::uint32_t>(
-            std::min<std::uint64_t>((size - std::min(at, size)) * 8 / kbit[version == 3 ? 0 : 1][rate - 1], kMaxObject));
+        info.duration_ms = static_cast<std::uint32_t>(std::min<std::uint64_t>(
+            (size - std::min(at, size)) * 8 / kbit[version == 3 ? 0 : 1][rate - 1], kMaxObject));
         return;
     }
 }
@@ -315,7 +317,8 @@ std::string clean_file_name(const std::string& name) {
     const bool port = (stem.starts_with("com") || stem.starts_with("lpt")) &&
                       ((number.size() == 1 && number[0] >= '0' && number[0] <= '9') || number == "\xC2\xB9" ||
                        number == "\xC2\xB2" || number == "\xC2\xB3");
-    if (port || stem == "con" || stem == "prn" || stem == "aux" || stem == "nul" || stem == "conin$" || stem == "conout$")
+    if (port || stem == "con" || stem == "prn" || stem == "aux" || stem == "nul" || stem == "conin$" ||
+        stem == "conout$")
         out.insert(0, "_");
     if (out.size() > kMaxName) {  // the ending stays, and no letter is cut in two
         const std::size_t dot = out.find_last_of('.');
@@ -349,11 +352,11 @@ std::uint32_t FolderHost::add(const fs::path& path, std::uint32_t parent, int ca
     // the file's own time, but none after the machine's: a console rejects nothing from the past
     const auto written = fs::last_write_time(path, ec);
     const std::int64_t now = clock_();
-    item.time = ec ? now
-                   : std::min<std::int64_t>(now, std::chrono::duration_cast<std::chrono::seconds>(
-                                                     vitaemu::system_time(written)
-                                                         .time_since_epoch())
-                                                     .count());
+    item.time =
+        ec ? now
+           : std::min<std::int64_t>(
+                 now, std::chrono::duration_cast<std::chrono::seconds>(vitaemu::system_time(written).time_since_epoch())
+                          .count());
     items_.push_back(std::move(item));
     return items_.back().ohfi;
 }
@@ -443,9 +446,8 @@ std::string FolderHost::element(const Item& item, std::size_t index) const {
                          attribute("ohfi", item.ohfi) + attribute("size", total_size(item)) +
                          attribute("dateTimeCreated", date(item.time));
     if (item.folder)
-        return "<folder" + common + attribute("type", kFolderType[item.category - 1]) +
-               attribute("name", item.name) + attribute("title", item.name) +
-               attribute("numOfItems", children(item.ohfi).size()) + "/>";
+        return "<folder" + common + attribute("type", kFolderType[item.category - 1]) + attribute("name", item.name) +
+               attribute("title", item.name) + attribute("numOfItems", children(item.ohfi).size()) + "/>";
 
     const Type& type = *type_of(item.path);
     Bytes head;
@@ -465,8 +467,8 @@ std::string FolderHost::element(const Item& item, std::size_t index) const {
     if (type.category == 2)
         return "<photo" + common + attribute("dateTimeOriginal", date(item.time)) + ">" + track +
                attribute("type", 3ull) + "/></photo>";
-    return "<video" + common + attribute("dateTimeUpdated", date(item.time)) + attribute("parentalLevel", 0ull) +
-           ">" + track + attribute("type", 2ull) + attribute("duration", info.duration_ms) + "/></video>";
+    return "<video" + common + attribute("dateTimeUpdated", date(item.time)) + attribute("parentalLevel", 0ull) + ">" +
+           track + attribute("type", 2ull) + attribute("duration", info.duration_ms) + "/></video>";
 }
 
 std::string FolderHost::metadata(const std::vector<const Item*>& items, std::size_t first_index) const {
@@ -515,35 +517,36 @@ void FolderHost::start(MtpMessage command, bool has_data, Bytes data, Next next)
     later([this, command = std::move(command), has_data, data = std::move(data), next = std::move(next)]() mutable {
         // outside a session, and for the command that opens it, the number is 0
         command.transaction = command.code == kGetDeviceInfo || command.code == kOpenSession ? 0 : ++transaction_;
-        link_->transact(command, has_data ? &data : nullptr,
-                        [this, code = command.code, next = std::move(next)](MtpLink::Result result) {
-                            if (!link_)
-                                return;  // the console ended the session meanwhile
-                            if (cancelled_ && code != kReportResult) {
-                                cancelled_ = false;
-                                return report(kCanceled);
-                            }
-                            const std::uint16_t answer = result.response.code;
-                            // an optional step of the greeting may be refused
-                            const bool optional = code == kGetCapability || code == kSendCapability;
-                            if (answer != kOk && !optional) {
-                                char text[80];
-                                std::snprintf(text, sizeof text, "USB folder: request %04X answered %04X", code, answer);
-                                // Until the user has chosen the PC in Content Manager, the console may be there to
-                                // charge only: it speaks plain MTP. It comes back to the bus for the rest.
-                                log_(code == kVitaInfo && answer == kNotSupported
-                                         ? "USB folder: the console only charges for now; choose the PC in Content Manager"
-                                         : text);
-                                if (!connected_ || code == kReportResult)
-                                    return finish();
-                                return report(kGeneralError);
-                            }
-                            try {
-                                next(result);
-                            } catch (const FormatError& e) {  // the console sent less than it should
-                                refuse(kGeneralError, e.what());
-                            }
-                        });
+        link_->transact(
+            command, has_data ? &data : nullptr,
+            [this, code = command.code, next = std::move(next)](MtpLink::Result result) {
+                if (!link_)
+                    return;  // the console ended the session meanwhile
+                if (cancelled_ && code != kReportResult) {
+                    cancelled_ = false;
+                    return report(kCanceled);
+                }
+                const std::uint16_t answer = result.response.code;
+                // an optional step of the greeting may be refused
+                const bool optional = code == kGetCapability || code == kSendCapability;
+                if (answer != kOk && !optional) {
+                    char text[80];
+                    std::snprintf(text, sizeof text, "USB folder: request %04X answered %04X", code, answer);
+                    // Until the user has chosen the PC in Content Manager, the console may be there to
+                    // charge only: it speaks plain MTP. It comes back to the bus for the rest.
+                    log_(code == kVitaInfo && answer == kNotSupported
+                             ? "USB folder: the console only charges for now; choose the PC in Content Manager"
+                             : text);
+                    if (!connected_ || code == kReportResult)
+                        return finish();
+                    return report(kGeneralError);
+                }
+                try {
+                    next(result);
+                } catch (const FormatError& e) {  // the console sent less than it should
+                    refuse(kGeneralError, e.what());
+                }
+            });
     });
 }
 
@@ -588,7 +591,8 @@ void FolderHost::event(const MtpMessage& message) {
         return;
     const std::uint32_t context = message.parameters.empty() ? 0 : message.parameters[0];
     if (message.code == 0xC108) {  // cancel a task: waiting, or under way
-        std::erase_if(events_, [&](const MtpMessage& e) { return !e.parameters.empty() && e.parameters[0] == context; });
+        std::erase_if(events_,
+                      [&](const MtpMessage& e) { return !e.parameters.empty() && e.parameters[0] == context; });
         if (working_ && connected_ && context == context_)
             cancelled_ = true;
         return;
@@ -635,28 +639,27 @@ void FolderHost::handle(const MtpMessage& event) {
     char number[8];
     std::snprintf(number, sizeof number, "%04X", event.code);
     switch (event.code) {
-        case 0xC104: return send_count(parameter(1));
-        case 0xC105: return send_list();
-        case 0xC107: return send_object(parameter(1), parameter(2));
-        case 0xC10B: return send_url();
-        case 0xC10F: return search();
-        case 0xC110: return send_thumbnail(parameter(1));
-        case 0xC112:  // the console's settings name its account: taken, and dropped unread
-            return send(kSettingInfo, {context_}, [this](const MtpLink::Result&) { report(kOk); });
-        case 0xC115: return send_part();
-        case 0xC119: return send_storage();
-        case 0xC120: return report(kDifferentObject);  // nothing is overwritten, so nothing is "the same"
-        case 0xC122: return receive_object();
-        case 0xC123: return send_total();
-        case 0xC124:
-            return send(kMetadataItems, {context_},
-                        [this](const MtpLink::Result& r) { send_one(rd32(r.data, 0)); });
-        case 0xC10D:
-        case 0xC125: return refuse(kNoAccount, std::string("no account data is given (event ") + number + ")");
-        case 0xC113: return refuse(kNoDownload, "no downloads are offered (event C113)");
-        case 0xC111:
-        case 0xC118: return refuse(kNoPermission, std::string("the folder is not changed (event ") + number + ")");
-        default: return refuse(kGeneralError, std::string("event ") + number + " is not supported");
+    case 0xC104: return send_count(parameter(1));
+    case 0xC105: return send_list();
+    case 0xC107: return send_object(parameter(1), parameter(2));
+    case 0xC10B: return send_url();
+    case 0xC10F: return search();
+    case 0xC110: return send_thumbnail(parameter(1));
+    case 0xC112:  // the console's settings name its account: taken, and dropped unread
+        return send(kSettingInfo, {context_}, [this](const MtpLink::Result&) { report(kOk); });
+    case 0xC115: return send_part();
+    case 0xC119: return send_storage();
+    case 0xC120: return report(kDifferentObject);  // nothing is overwritten, so nothing is "the same"
+    case 0xC122: return receive_object();
+    case 0xC123: return send_total();
+    case 0xC124:
+        return send(kMetadataItems, {context_}, [this](const MtpLink::Result& r) { send_one(rd32(r.data, 0)); });
+    case 0xC10D:
+    case 0xC125: return refuse(kNoAccount, std::string("no account data is given (event ") + number + ")");
+    case 0xC113: return refuse(kNoDownload, "no downloads are offered (event C113)");
+    case 0xC111:
+    case 0xC118: return refuse(kNoPermission, std::string("the folder is not changed (event ") + number + ")");
+    default: return refuse(kGeneralError, std::string("event ") + number + " is not supported");
     }
 }
 
@@ -764,16 +767,15 @@ void FolderHost::send_object(std::uint32_t ohfi, std::uint32_t target) {
     put_string(info, date(item->time, true));
     put_string(info, "");
 
-    send_data(kSendObjectInfo, {storage, target}, info,
-              [this, bytes, name = item->name](const MtpLink::Result& r) {
-                  if (r.response.parameters.size() < 3)
-                      return refuse(kGeneralError, "no handle for " + name);
-                  const std::uint32_t handle = r.response.parameters[2];
-                  send_data(kSendObject, {}, std::move(*bytes), [this, name, handle](const MtpLink::Result&) {
-                      log_("USB folder: sent " + name);
-                      report(kOk, {handle});
-                  });
-              });
+    send_data(kSendObjectInfo, {storage, target}, info, [this, bytes, name = item->name](const MtpLink::Result& r) {
+        if (r.response.parameters.size() < 3)
+            return refuse(kGeneralError, "no handle for " + name);
+        const std::uint32_t handle = r.response.parameters[2];
+        send_data(kSendObject, {}, std::move(*bytes), [this, name, handle](const MtpLink::Result&) {
+            log_("USB folder: sent " + name);
+            report(kOk, {handle});
+        });
+    });
 }
 
 // Only a small JPEG is its own thumbnail; otherwise the answer is that there is none.
@@ -786,13 +788,13 @@ void FolderHost::send_thumbnail(std::uint32_t ohfi) {
     if (!type || type->codec != 17 || item->size > kMaxThumbnail || !read_file(item->path, 0, kMaxThumbnail, image))
         return report(kNoData);
     const MediaInfo info = media_info(type->ext, image, image.size());
-    Bytes data = document("<objectMetadata><thumbnail" + attribute("index", 0ull) +
-                          attribute("ohfiParent", item->parent) + attribute("ohfi", item->ohfi) +
-                          attribute("size", image.size()) + attribute("dateTimeCreated", date(item->time)) +
-                          attribute("codecType", 17ull) + attribute("width", info.width) +
-                          attribute("height", info.height) + attribute("type", 0ull) +
-                          attribute("orientationType", 1ull) + attribute("aspectRatio", "1,000000") +
-                          attribute("fromType", 2ull) + "/></objectMetadata>");
+    Bytes data =
+        document("<objectMetadata><thumbnail" + attribute("index", 0ull) + attribute("ohfiParent", item->parent) +
+                 attribute("ohfi", item->ohfi) + attribute("size", image.size()) +
+                 attribute("dateTimeCreated", date(item->time)) + attribute("codecType", 17ull) +
+                 attribute("width", info.width) + attribute("height", info.height) + attribute("type", 0ull) +
+                 attribute("orientationType", 1ull) + attribute("aspectRatio", "1,000000") +
+                 attribute("fromType", 2ull) + "/></objectMetadata>");
     put64(data, image.size());
     data.insert(data.end(), image.begin(), image.end());
     send_data(kThumbnail, {context_}, data, [this](const MtpLink::Result&) { report(kOk); });
@@ -850,7 +852,8 @@ void FolderHost::receive_object() {
     });
 }
 
-void FolderHost::save_object(std::uint32_t destination, std::uint32_t handle, std::uint32_t size, const std::string& name) {
+void FolderHost::save_object(std::uint32_t destination, std::uint32_t handle, std::uint32_t size,
+                             const std::string& name) {
     const Type* type = name.empty() ? nullptr : type_of(from_utf8(name));
     if (!type)  // no saves, games or licences
         return refuse(kNoPermission, "only music, photos and videos are taken from the console");

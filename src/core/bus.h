@@ -83,7 +83,9 @@ public:
         Addr base = 0;
         std::uint64_t size = 0;
         std::uint8_t* bytes = nullptr;
-        bool has(Addr addr, unsigned length) const { return addr >= base && std::uint64_t{addr} - base + length <= size; }
+        bool has(Addr addr, unsigned length) const {
+            return addr >= base && std::uint64_t{addr} - base + length <= size;
+        }
     };
     Window window(Addr addr) const;
     std::vector<Window> windows() const;  // all there are

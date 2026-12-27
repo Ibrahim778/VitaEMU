@@ -62,7 +62,8 @@ void unpack_slb2_image(ByteSpan image, const fs::path& out, const KeyStore& keys
     const auto entries = parse_slb2(image);
     report.log.push_back("SLB2: " + std::to_string(entries.size()) + " files");
     for (const Slb2Entry& entry : entries) {
-        const ByteSpan data = image.subspan(static_cast<std::size_t>(entry.offset), static_cast<std::size_t>(entry.size));
+        const ByteSpan data =
+            image.subspan(static_cast<std::size_t>(entry.offset), static_cast<std::size_t>(entry.size));
         try {
             write_file(raw_dir / entry.name, data);
             report.log.push_back("  SLB2/" + entry.name + " (" + std::to_string(entry.size) + " bytes)");
@@ -158,7 +159,8 @@ UnpackReport unpack_pup(const fs::path& pup_path, const fs::path& out, const Key
     for (auto& [name, parts] : groups) {
         try {
             // Stable, so parts with the same index keep package order, as sceutils has it.
-            std::stable_sort(parts.begin(), parts.end(), [](const Part& a, const Part& b) { return a.index < b.index; });
+            std::stable_sort(parts.begin(), parts.end(),
+                             [](const Part& a, const Part& b) { return a.index < b.index; });
             const fs::path image = dec_dir / (name + ".bin");
             std::ofstream joined(image, std::ios::binary | std::ios::trunc);
             if (!joined)

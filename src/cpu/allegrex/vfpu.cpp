@@ -1,5 +1,6 @@
 // The vector unit. Results are correctly rounded from double precision, and random numbers are ours. With
-// Allegrex::exact_vectors they are those of a PSP (vfpu_exact.h); in between are the functions of VfpuOps from `plus` on.
+// Allegrex::exact_vectors they are those of a PSP (vfpu_exact.h); in between are the functions of VfpuOps from `plus`
+// on.
 #include "cpu/allegrex/vfpu.h"
 
 #include <algorithm>
@@ -277,7 +278,8 @@ struct VfpuOps {
     static std::uint32_t products(const Allegrex& c, const Values& a, const Values& b, unsigned n) {
         if (exact(c)) {
             Values x = {}, y = {};
-            std::copy_n(a, n, x), std::copy_n(b, n, y);
+            std::copy_n(a, n, x);
+            std::copy_n(b, n, y);
             return vfpu_exact::dot(x, y);
         }
         double sum = 0;
@@ -285,10 +287,18 @@ struct VfpuOps {
             sum += d(a[i]) * d(b[i]);
         return rounded(sum);
     }
-    OP(vadd) { two(c, op, [&](std::uint32_t a, std::uint32_t b) { return plus(c, a, b); }); }
-    OP(vsub) { two(c, op, [&](std::uint32_t a, std::uint32_t b) { return minus(c, a, b); }); }
-    OP(vmul) { two(c, op, [&](std::uint32_t a, std::uint32_t b) { return times(c, a, b); }); }
-    OP(vdiv) { two(c, op, [&](std::uint32_t a, std::uint32_t b) { return over(c, a, b); }); }
+    OP(vadd) {
+        two(c, op, [&](std::uint32_t a, std::uint32_t b) { return plus(c, a, b); });
+    }
+    OP(vsub) {
+        two(c, op, [&](std::uint32_t a, std::uint32_t b) { return minus(c, a, b); });
+    }
+    OP(vmul) {
+        two(c, op, [&](std::uint32_t a, std::uint32_t b) { return times(c, a, b); });
+    }
+    OP(vdiv) {
+        two(c, op, [&](std::uint32_t a, std::uint32_t b) { return over(c, a, b); });
+    }
     // With a NaN the two are ordered as sign and magnitude.
     static bool below(std::uint32_t a, std::uint32_t b) {
         if (!std::isnan(f32(a)) && !std::isnan(f32(b)))
@@ -298,12 +308,22 @@ struct VfpuOps {
         };
         return key(a) < key(b);
     }
-    OP(vmin) { two(c, op, [](std::uint32_t a, std::uint32_t b) { return below(b, a) ? b : a; }); }
-    OP(vmax) { two(c, op, [](std::uint32_t a, std::uint32_t b) { return below(a, b) ? b : a; }); }
-    OP(vsge) { two(c, op, [](std::uint32_t a, std::uint32_t b) { return f32(a) >= f32(b) ? kOne : 0; }); }
-    OP(vslt) { two(c, op, [](std::uint32_t a, std::uint32_t b) { return f32(a) < f32(b) ? kOne : 0; }); }
+    OP(vmin) {
+        two(c, op, [](std::uint32_t a, std::uint32_t b) { return below(b, a) ? b : a; });
+    }
+    OP(vmax) {
+        two(c, op, [](std::uint32_t a, std::uint32_t b) { return below(a, b) ? b : a; });
+    }
+    OP(vsge) {
+        two(c, op, [](std::uint32_t a, std::uint32_t b) { return f32(a) >= f32(b) ? kOne : 0; });
+    }
+    OP(vslt) {
+        two(c, op, [](std::uint32_t a, std::uint32_t b) { return f32(a) < f32(b) ? kOne : 0; });
+    }
     static std::uint32_t sign_of(double x) { return x > 0 ? kOne : x < 0 ? kOne | kSign : 0; }
-    OP(vscmp) { two(c, op, [](std::uint32_t a, std::uint32_t b) { return sign_of(d(a) - d(b)); }); }
+    OP(vscmp) {
+        two(c, op, [](std::uint32_t a, std::uint32_t b) { return sign_of(d(a) - d(b)); });
+    }
 
     template <typename F>
     static void one(Allegrex& c, std::uint32_t op, F&& f) {
@@ -317,15 +337,31 @@ struct VfpuOps {
             out[i] = f(s[i]);
         write(c, vd(op), n, out);
     }
-    OP(vmov) { one(c, op, [](std::uint32_t a) { return a; }); }
-    OP(vabs) { one(c, op, [](std::uint32_t a) { return a & ~kSign; }); }
-    OP(vneg) { one(c, op, [](std::uint32_t a) { return a ^ kSign; }); }
-    OP(vsat0) { one(c, op, [](std::uint32_t a) { return f32(a) <= 0 ? 0 : f32(a) > 1 ? kOne : a; }); }
-    OP(vsat1) { one(c, op, [](std::uint32_t a) { return f32(a) < -1 ? kOne | kSign : f32(a) > 1 ? kOne : a; }); }
-    OP(vocp) { one(c, op, [&](std::uint32_t a) { return minus(c, kOne, a); }); }
-    OP(vsgn) { one(c, op, [](std::uint32_t a) { return sign_of(d(a)); }); }
+    OP(vmov) {
+        one(c, op, [](std::uint32_t a) { return a; });
+    }
+    OP(vabs) {
+        one(c, op, [](std::uint32_t a) { return a & ~kSign; });
+    }
+    OP(vneg) {
+        one(c, op, [](std::uint32_t a) { return a ^ kSign; });
+    }
+    OP(vsat0) {
+        one(c, op, [](std::uint32_t a) { return f32(a) <= 0 ? 0 : f32(a) > 1 ? kOne : a; });
+    }
+    OP(vsat1) {
+        one(c, op, [](std::uint32_t a) { return f32(a) < -1 ? kOne | kSign : f32(a) > 1 ? kOne : a; });
+    }
+    OP(vocp) {
+        one(c, op, [&](std::uint32_t a) { return minus(c, kOne, a); });
+    }
+    OP(vsgn) {
+        one(c, op, [](std::uint32_t a) { return sign_of(d(a)); });
+    }
     template <Fn fn>
-    OP(function) { one(c, op, [&](std::uint32_t a) { return function(c, fn, a); }); }
+    OP(function) {
+        one(c, op, [&](std::uint32_t a) { return function(c, fn, a); });
+    }
     // On a PSP these three are the plain function with the prefix that turns the operand's sign over, always, so that
     // a prefix of the program's that does the same changes nothing.
     template <Fn fn>
@@ -404,7 +440,7 @@ struct VfpuOps {
         write(c, vd(op), vsize(op), out, true);
     }
     OP(vrndi) { draw(c, op, 0xFFFFFFFF, 0); }
-    OP(vrndf1) { draw(c, op, 0x007FFFFF, kOne); }         // from 1 up to 2
+    OP(vrndf1) { draw(c, op, 0x007FFFFF, kOne); }        // from 1 up to 2
     OP(vrndf2) { draw(c, op, 0x007FFFFF, 0x40000000); }  // from 2 up to 4
 
     // ------------------------------------------------------------ across the elements
@@ -468,7 +504,8 @@ struct VfpuOps {
         Values s, t;
         if (!usable(c) || !sized(c, op, 1 << 2) || !s_of(c, op, 2, s) || !t_of(c, op, 2, t))
             return;
-        single(c, op, exact(c) ? products(c, s, {t[1], t[0] ^ kSign}, 2) : rounded(d(s[0]) * d(t[1]) - d(s[1]) * d(t[0])));
+        single(c, op,
+               exact(c) ? products(c, s, {t[1], t[0] ^ kSign}, 2) : rounded(d(s[0]) * d(t[1]) - d(s[1]) * d(t[0])));
     }
     OP(vcrs) {
         Values s, t;
@@ -649,7 +686,7 @@ struct VfpuOps {
                 continue;
             }
             x = mode == 0 ? std::nearbyint(x) : mode == 1 ? std::trunc(x) : mode == 2 ? std::ceil(x) : std::floor(x);
-            out[i] = x >= 2147483647.0 ? 0x7FFFFFFF
+            out[i] = x >= 2147483647.0    ? 0x7FFFFFFF
                      : x <= -2147483648.0 ? 0x80000000
                                           : static_cast<std::uint32_t>(static_cast<std::int32_t>(x));
         }
@@ -717,8 +754,7 @@ struct VfpuOps {
         if (!usable(c) || !sized(c, op, 1 << 4) || !s_of(c, op, 4, s))
             return;
         for (unsigned i = 0; i < 4; i++) {
-            const std::uint32_t byte =
-                positive ? (static_cast<std::int32_t>(s[i]) < 0 ? 0 : s[i] >> 23) : s[i] >> 24;
+            const std::uint32_t byte = positive ? (static_cast<std::int32_t>(s[i]) < 0 ? 0 : s[i] >> 23) : s[i] >> 24;
             out[0] |= byte << (8 * i);
         }
         write(c, vd(op), 1, out, true);
@@ -731,8 +767,7 @@ struct VfpuOps {
         if (!usable(c) || !sized(c, op, 1 << 2 | 1 << 4) || !s_of(c, op, n, s))
             return;
         for (unsigned i = 0; i < n; i++) {
-            const std::uint32_t half =
-                positive ? (static_cast<std::int32_t>(s[i]) < 0 ? 0 : s[i] >> 15) : s[i] >> 16;
+            const std::uint32_t half = positive ? (static_cast<std::int32_t>(s[i]) < 0 ? 0 : s[i] >> 15) : s[i] >> 16;
             out[i / 2] |= half << (16 * (i & 1));
         }
         write(c, vd(op), n / 2, out, true);
@@ -881,7 +916,7 @@ struct VfpuOps {
     }
     static void set_control(Allegrex& c, unsigned number, std::uint32_t value) {
         static constexpr std::uint32_t kept[4] = {0x000FFFFF, 0x000FFFFF, 0x00000FFF, 0x3F};
-        ctrl(c)[number] = number < 4                                      ? value & kept[number]
+        ctrl(c)[number] = number < 4                             ? value & kept[number]
                           : number >= vfpuctrl::rcx0 && exact(c) ? vfpu_exact::kept(value)
                                                                  : value;
     }
@@ -1003,66 +1038,119 @@ std::span<const AllegrexInsn> vfpu_table() {
 #define X(name, mask, match, does) {mask, match, name, &VfpuOps::does}
     static const AllegrexInsn table[] = {
         // three operands: the top bits name the operation
-        X("vadd", 0xFF800000, 0x60000000, vadd), X("vsub", 0xFF800000, 0x60800000, vsub),
-        X("vsbn", 0xFF800000, 0x61000000, named), X("vdiv", 0xFF800000, 0x63800000, vdiv),
-        X("vmul", 0xFF800000, 0x64000000, vmul), X("vdot", 0xFF800000, 0x64800000, vdot),
-        X("vscl", 0xFF800000, 0x65000000, vscl), X("vhdp", 0xFF800000, 0x66000000, vhdp),
-        X("vcrs", 0xFF800000, 0x66800000, vcrs), X("vdet", 0xFF800000, 0x67000000, vdet),
-        X("vcmp", 0xFF800070, 0x6C000000, vcmp), X("vmin", 0xFF800000, 0x6D000000, vmin),
-        X("vmax", 0xFF800000, 0x6D800000, vmax), X("vscmp", 0xFF800000, 0x6E800000, vscmp),
-        X("vsge", 0xFF800000, 0x6F000000, vsge), X("vslt", 0xFF800000, 0x6F800000, vslt),
+        X("vadd", 0xFF800000, 0x60000000, vadd),
+        X("vsub", 0xFF800000, 0x60800000, vsub),
+        X("vsbn", 0xFF800000, 0x61000000, named),
+        X("vdiv", 0xFF800000, 0x63800000, vdiv),
+        X("vmul", 0xFF800000, 0x64000000, vmul),
+        X("vdot", 0xFF800000, 0x64800000, vdot),
+        X("vscl", 0xFF800000, 0x65000000, vscl),
+        X("vhdp", 0xFF800000, 0x66000000, vhdp),
+        X("vcrs", 0xFF800000, 0x66800000, vcrs),
+        X("vdet", 0xFF800000, 0x67000000, vdet),
+        X("vcmp", 0xFF800070, 0x6C000000, vcmp),
+        X("vmin", 0xFF800000, 0x6D000000, vmin),
+        X("vmax", 0xFF800000, 0x6D800000, vmax),
+        X("vscmp", 0xFF800000, 0x6E800000, vscmp),
+        X("vsge", 0xFF800000, 0x6F000000, vsge),
+        X("vslt", 0xFF800000, 0x6F800000, vslt),
         // one operand
-        X("vmov", 0xFFFF0000, 0xD0000000, vmov), X("vabs", 0xFFFF0000, 0xD0010000, vabs),
-        X("vneg", 0xFFFF0000, 0xD0020000, vneg), X("vidt", 0xFFFF0000, 0xD0030000, vidt),
-        X("vsat0", 0xFFFF0000, 0xD0040000, vsat0), X("vsat1", 0xFFFF0000, 0xD0050000, vsat1),
-        X("vzero", 0xFFFF0000, 0xD0060000, vzero), X("vone", 0xFFFF0000, 0xD0070000, vone),
-        X("vrcp", 0xFFFF0000, 0xD0100000, function<Fn::rcp>), X("vrsq", 0xFFFF0000, 0xD0110000, function<Fn::rsq>),
-        X("vsin", 0xFFFF0000, 0xD0120000, function<Fn::sin>), X("vcos", 0xFFFF0000, 0xD0130000, function<Fn::cos>),
-        X("vexp2", 0xFFFF0000, 0xD0140000, function<Fn::exp2>), X("vlog2", 0xFFFF0000, 0xD0150000, function<Fn::log2>),
-        X("vsqrt", 0xFFFF0000, 0xD0160000, function<Fn::sqrt>), X("vasin", 0xFFFF0000, 0xD0170000, function<Fn::asin>),
-        X("vnrcp", 0xFFFF0000, 0xD0180000, turned<Fn::nrcp>), X("vnsin", 0xFFFF0000, 0xD01A0000, turned<Fn::nsin>),
-        X("vrexp2", 0xFFFF0000, 0xD01C0000, turned<Fn::rexp2>), X("vrnds", 0xFFFF0000, 0xD0200000, vrnds),
-        X("vrndi", 0xFFFF0000, 0xD0210000, vrndi), X("vrndf1", 0xFFFF0000, 0xD0220000, vrndf1),
-        X("vrndf2", 0xFFFF0000, 0xD0230000, vrndf2), X("vf2h", 0xFFFF0000, 0xD0320000, vf2h),
-        X("vh2f", 0xFFFF0000, 0xD0330000, vh2f), X("vsbz", 0xFFFF0000, 0xD0360000, named),
-        X("vlgb", 0xFFFF0000, 0xD0370000, named), X("vuc2i", 0xFFFF0000, 0xD0380000, vuc2i),
-        X("vc2i", 0xFFFF0000, 0xD0390000, vc2i), X("vus2i", 0xFFFF0000, 0xD03A0000, vus2i),
-        X("vs2i", 0xFFFF0000, 0xD03B0000, vs2i), X("vi2uc", 0xFFFF0000, 0xD03C0000, vi2uc),
-        X("vi2c", 0xFFFF0000, 0xD03D0000, vi2c), X("vi2us", 0xFFFF0000, 0xD03E0000, vi2us),
-        X("vi2s", 0xFFFF0000, 0xD03F0000, vi2s), X("vsrt1", 0xFFFF0000, 0xD0400000, vsrt1),
-        X("vsrt2", 0xFFFF0000, 0xD0410000, vsrt2), X("vbfy1", 0xFFFF0000, 0xD0420000, vbfy1),
-        X("vbfy2", 0xFFFF0000, 0xD0430000, vbfy2), X("vocp", 0xFFFF0000, 0xD0440000, vocp),
-        X("vsocp", 0xFFFF0000, 0xD0450000, vsocp), X("vfad", 0xFFFF0000, 0xD0460000, vfad),
-        X("vavg", 0xFFFF0000, 0xD0470000, vavg), X("vsrt3", 0xFFFF0000, 0xD0480000, vsrt3),
-        X("vsrt4", 0xFFFF0000, 0xD0490000, vsrt4), X("vsgn", 0xFFFF0000, 0xD04A0000, vsgn),
-        X("vmfvc", 0xFFFF0000, 0xD0500000, vmfvc), X("vmtvc", 0xFFFF0000, 0xD0510000, vmtvc),
-        X("vt4444", 0xFFFF0000, 0xD0590000, vt4444), X("vt5551", 0xFFFF0000, 0xD05A0000, vt5551),
-        X("vt5650", 0xFFFF0000, 0xD05B0000, vt5650), X("vcst", 0xFFE00000, 0xD0600000, vcst),
-        X("vf2in", 0xFFE00000, 0xD2000000, vf2in), X("vf2iz", 0xFFE00000, 0xD2200000, vf2iz),
-        X("vf2iu", 0xFFE00000, 0xD2400000, vf2iu), X("vf2id", 0xFFE00000, 0xD2600000, vf2id),
-        X("vi2f", 0xFFE00000, 0xD2800000, vi2f), X("vcmovt", 0xFFF80000, 0xD2A00000, vcmovt),
-        X("vcmovf", 0xFFF80000, 0xD2A80000, vcmovf), X("vwbn", 0xFF000000, 0xD3000000, named),
+        X("vmov", 0xFFFF0000, 0xD0000000, vmov),
+        X("vabs", 0xFFFF0000, 0xD0010000, vabs),
+        X("vneg", 0xFFFF0000, 0xD0020000, vneg),
+        X("vidt", 0xFFFF0000, 0xD0030000, vidt),
+        X("vsat0", 0xFFFF0000, 0xD0040000, vsat0),
+        X("vsat1", 0xFFFF0000, 0xD0050000, vsat1),
+        X("vzero", 0xFFFF0000, 0xD0060000, vzero),
+        X("vone", 0xFFFF0000, 0xD0070000, vone),
+        X("vrcp", 0xFFFF0000, 0xD0100000, function<Fn::rcp>),
+        X("vrsq", 0xFFFF0000, 0xD0110000, function<Fn::rsq>),
+        X("vsin", 0xFFFF0000, 0xD0120000, function<Fn::sin>),
+        X("vcos", 0xFFFF0000, 0xD0130000, function<Fn::cos>),
+        X("vexp2", 0xFFFF0000, 0xD0140000, function<Fn::exp2>),
+        X("vlog2", 0xFFFF0000, 0xD0150000, function<Fn::log2>),
+        X("vsqrt", 0xFFFF0000, 0xD0160000, function<Fn::sqrt>),
+        X("vasin", 0xFFFF0000, 0xD0170000, function<Fn::asin>),
+        X("vnrcp", 0xFFFF0000, 0xD0180000, turned<Fn::nrcp>),
+        X("vnsin", 0xFFFF0000, 0xD01A0000, turned<Fn::nsin>),
+        X("vrexp2", 0xFFFF0000, 0xD01C0000, turned<Fn::rexp2>),
+        X("vrnds", 0xFFFF0000, 0xD0200000, vrnds),
+        X("vrndi", 0xFFFF0000, 0xD0210000, vrndi),
+        X("vrndf1", 0xFFFF0000, 0xD0220000, vrndf1),
+        X("vrndf2", 0xFFFF0000, 0xD0230000, vrndf2),
+        X("vf2h", 0xFFFF0000, 0xD0320000, vf2h),
+        X("vh2f", 0xFFFF0000, 0xD0330000, vh2f),
+        X("vsbz", 0xFFFF0000, 0xD0360000, named),
+        X("vlgb", 0xFFFF0000, 0xD0370000, named),
+        X("vuc2i", 0xFFFF0000, 0xD0380000, vuc2i),
+        X("vc2i", 0xFFFF0000, 0xD0390000, vc2i),
+        X("vus2i", 0xFFFF0000, 0xD03A0000, vus2i),
+        X("vs2i", 0xFFFF0000, 0xD03B0000, vs2i),
+        X("vi2uc", 0xFFFF0000, 0xD03C0000, vi2uc),
+        X("vi2c", 0xFFFF0000, 0xD03D0000, vi2c),
+        X("vi2us", 0xFFFF0000, 0xD03E0000, vi2us),
+        X("vi2s", 0xFFFF0000, 0xD03F0000, vi2s),
+        X("vsrt1", 0xFFFF0000, 0xD0400000, vsrt1),
+        X("vsrt2", 0xFFFF0000, 0xD0410000, vsrt2),
+        X("vbfy1", 0xFFFF0000, 0xD0420000, vbfy1),
+        X("vbfy2", 0xFFFF0000, 0xD0430000, vbfy2),
+        X("vocp", 0xFFFF0000, 0xD0440000, vocp),
+        X("vsocp", 0xFFFF0000, 0xD0450000, vsocp),
+        X("vfad", 0xFFFF0000, 0xD0460000, vfad),
+        X("vavg", 0xFFFF0000, 0xD0470000, vavg),
+        X("vsrt3", 0xFFFF0000, 0xD0480000, vsrt3),
+        X("vsrt4", 0xFFFF0000, 0xD0490000, vsrt4),
+        X("vsgn", 0xFFFF0000, 0xD04A0000, vsgn),
+        X("vmfvc", 0xFFFF0000, 0xD0500000, vmfvc),
+        X("vmtvc", 0xFFFF0000, 0xD0510000, vmtvc),
+        X("vt4444", 0xFFFF0000, 0xD0590000, vt4444),
+        X("vt5551", 0xFFFF0000, 0xD05A0000, vt5551),
+        X("vt5650", 0xFFFF0000, 0xD05B0000, vt5650),
+        X("vcst", 0xFFE00000, 0xD0600000, vcst),
+        X("vf2in", 0xFFE00000, 0xD2000000, vf2in),
+        X("vf2iz", 0xFFE00000, 0xD2200000, vf2iz),
+        X("vf2iu", 0xFFE00000, 0xD2400000, vf2iu),
+        X("vf2id", 0xFFE00000, 0xD2600000, vf2id),
+        X("vi2f", 0xFFE00000, 0xD2800000, vi2f),
+        X("vcmovt", 0xFFF80000, 0xD2A00000, vcmovt),
+        X("vcmovf", 0xFFF80000, 0xD2A80000, vcmovf),
+        X("vwbn", 0xFF000000, 0xD3000000, named),
         // prefixes and immediates
-        X("vpfxs", 0xFF000000, 0xDC000000, vpfxs), X("vpfxt", 0xFF000000, 0xDD000000, vpfxt),
-        X("vpfxd", 0xFF000000, 0xDE000000, vpfxd), X("viim", 0xFF800000, 0xDF000000, viim),
+        X("vpfxs", 0xFF000000, 0xDC000000, vpfxs),
+        X("vpfxt", 0xFF000000, 0xDD000000, vpfxt),
+        X("vpfxd", 0xFF000000, 0xDE000000, vpfxd),
+        X("viim", 0xFF800000, 0xDF000000, viim),
         X("vfim", 0xFF800000, 0xDF800000, vfim),
         // matrices
-        X("vmmul", 0xFF800000, 0xF0000000, vmmul), X("vtfm2", 0xFF800000, 0xF0800000, vtfm),
-        X("vtfm3", 0xFF800000, 0xF1000000, vtfm), X("vtfm4", 0xFF800000, 0xF1800000, vtfm),
-        X("vmscl", 0xFF800000, 0xF2000000, vmscl), X("vcrsp/vqmul", 0xFF800000, 0xF2800000, vcrsp),
-        X("vmmov", 0xFFFF0000, 0xF3800000, vmmov), X("vmidt", 0xFFFF0000, 0xF3830000, vmidt),
-        X("vmzero", 0xFFFF0000, 0xF3860000, vmzero), X("vmone", 0xFFFF0000, 0xF3870000, vmone),
+        X("vmmul", 0xFF800000, 0xF0000000, vmmul),
+        X("vtfm2", 0xFF800000, 0xF0800000, vtfm),
+        X("vtfm3", 0xFF800000, 0xF1000000, vtfm),
+        X("vtfm4", 0xFF800000, 0xF1800000, vtfm),
+        X("vmscl", 0xFF800000, 0xF2000000, vmscl),
+        X("vcrsp/vqmul", 0xFF800000, 0xF2800000, vcrsp),
+        X("vmmov", 0xFFFF0000, 0xF3800000, vmmov),
+        X("vmidt", 0xFFFF0000, 0xF3830000, vmidt),
+        X("vmzero", 0xFFFF0000, 0xF3860000, vmzero),
+        X("vmone", 0xFFFF0000, 0xF3870000, vmone),
         X("vrot", 0xFFE00000, 0xF3A00000, vrot),
-        X("vnop", 0xFFFFFFFF, 0xFFFF0000, nothing), X("vsync", 0xFFFFFFFF, 0xFFFF0320, nothing),
+        X("vnop", 0xFFFFFFFF, 0xFFFF0000, nothing),
+        X("vsync", 0xFFFFFFFF, 0xFFFF0320, nothing),
         X("vflush", 0xFFFFFFFF, 0xFFFF040D, nothing),
         // coprocessor 2 and its memory accesses
-        X("mfv", 0xFFE0FF00, 0x48600000, mfv), X("mtv", 0xFFE0FF00, 0x48E00000, mtv),
-        X("bvf", 0xFFE30000, 0x49000000, bvf), X("bvt", 0xFFE30000, 0x49010000, bvt),
-        X("bvfl", 0xFFE30000, 0x49020000, bvfl), X("bvtl", 0xFFE30000, 0x49030000, bvtl),
-        X("lv.s", 0xFC000000, 0xC8000000, lv_s), X("sv.s", 0xFC000000, 0xE8000000, sv_s),
-        X("lv.q", 0xFC000002, 0xD8000000, lv_q), X("sv.q", 0xFC000000, 0xF8000000, sv_q),
-        X("lvl.q", 0xFC000002, 0xD4000000, lvl_q), X("lvr.q", 0xFC000002, 0xD4000002, lvr_q),
-        X("svl.q", 0xFC000002, 0xF4000000, svl_q), X("svr.q", 0xFC000002, 0xF4000002, svr_q),
+        X("mfv", 0xFFE0FF00, 0x48600000, mfv),
+        X("mtv", 0xFFE0FF00, 0x48E00000, mtv),
+        X("bvf", 0xFFE30000, 0x49000000, bvf),
+        X("bvt", 0xFFE30000, 0x49010000, bvt),
+        X("bvfl", 0xFFE30000, 0x49020000, bvfl),
+        X("bvtl", 0xFFE30000, 0x49030000, bvtl),
+        X("lv.s", 0xFC000000, 0xC8000000, lv_s),
+        X("sv.s", 0xFC000000, 0xE8000000, sv_s),
+        X("lv.q", 0xFC000002, 0xD8000000, lv_q),
+        X("sv.q", 0xFC000000, 0xF8000000, sv_q),
+        X("lvl.q", 0xFC000002, 0xD4000000, lvl_q),
+        X("lvr.q", 0xFC000002, 0xD4000002, lvr_q),
+        X("svl.q", 0xFC000002, 0xF4000000, svl_q),
+        X("svr.q", 0xFC000002, 0xF4000002, svr_q),
     };
 #undef X
     return table;

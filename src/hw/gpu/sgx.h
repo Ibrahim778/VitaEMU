@@ -67,7 +67,7 @@ private:
     std::unique_ptr<GpuUnits> units_;  // if the microkernel runs: then all that follows is idle
     std::map<Addr, std::uint32_t> regs_;
     bool running_ = false;
-    bool waiting_ = false;  // a command waits until nothing is being done
+    bool waiting_ = false;       // a command waits until nothing is being done
     std::uint32_t control_ = 0;  // where the block that the driver made for the microkernel is
 };
 

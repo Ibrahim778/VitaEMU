@@ -36,18 +36,23 @@ std::uint32_t from_level(const State& s, unsigned level, float u, float v, bool 
     const Image& image = *s.levels[level];
     int x = sixteenths(u, image.full_width), y = sixteenths(v, image.full_height);
     if (!linear) {
-        x >>= 4, y >>= 4;
+        x >>= 4;
+        y >>= 4;
         if (s.clock)
             tell(s, level, x, y, false);
         return texel(image, x, y, s.clamp_u, s.clamp_v);
     }
-    x = static_cast<int>(static_cast<unsigned>(x) - 8), y = static_cast<int>(static_cast<unsigned>(y) - 8);
+    x = static_cast<int>(static_cast<unsigned>(x) - 8);
+    y = static_cast<int>(static_cast<unsigned>(y) - 8);
     const unsigned fu = x & 15, fv = y & 15;
-    x >>= 4, y >>= 4;
+    x >>= 4;
+    y >>= 4;
     if (s.clock)
         tell(s, level, x, y, true);
-    const std::uint32_t top = mix(texel(image, x, y, s.clamp_u, s.clamp_v), texel(image, x + 1, y, s.clamp_u, s.clamp_v), fu);
-    const std::uint32_t under = mix(texel(image, x, y + 1, s.clamp_u, s.clamp_v), texel(image, x + 1, y + 1, s.clamp_u, s.clamp_v), fu);
+    const std::uint32_t top =
+        mix(texel(image, x, y, s.clamp_u, s.clamp_v), texel(image, x + 1, y, s.clamp_u, s.clamp_v), fu);
+    const std::uint32_t under =
+        mix(texel(image, x, y + 1, s.clamp_u, s.clamp_v), texel(image, x + 1, y + 1, s.clamp_u, s.clamp_v), fu);
     return mix(top, under, fv);
 }
 
@@ -162,7 +167,8 @@ void pixel(const State& s, std::uint8_t* video, int x, int y, const Fragment& f)
     for (int& i : c)
         i = std::clamp(i, 0, 255);
     const auto packed = [&] {
-        return static_cast<std::uint32_t>(c[0]) | static_cast<std::uint32_t>(c[1]) << 8 | static_cast<std::uint32_t>(c[2]) << 16;
+        return static_cast<std::uint32_t>(c[0]) | static_cast<std::uint32_t>(c[1]) << 8 |
+               static_cast<std::uint32_t>(c[2]) << 16;
     };
     if (s.alpha_test && !compare(s.alpha_func, c[3] & s.alpha_mask, s.alpha_ref & s.alpha_mask))
         return;
@@ -176,19 +182,23 @@ void pixel(const State& s, std::uint8_t* video, int x, int y, const Fragment& f)
     y -= s.shift_y;
     x = s.reversed ? (x - s.shift_x) ^ 3 : x - s.shift_x;
     std::uint8_t* const at = video + s.fb + (std::ptrdiff_t{y} * s.fb_width + x) * bytes_of(s.format);
-    std::uint8_t* const depth = video + depth_place(static_cast<std::uint32_t>(std::ptrdiff_t{s.zb} + (std::ptrdiff_t{y} * s.zb_width + x) * 2),
-                                                    s.depth_order, s.format == 3);
+    std::uint8_t* const depth =
+        video + depth_place(static_cast<std::uint32_t>(std::ptrdiff_t{s.zb} + (std::ptrdiff_t{y} * s.zb_width + x) * 2),
+                            s.depth_order, s.format == 3);
     const std::uint32_t raw = read_raw(at, s.format), old = widen_pixel(raw, s.format);
     // Alpha is written by a stencil test and by clearing it, by nothing else.
     const std::uint32_t kept = pack_pixel(s.keep | (s.stencil_test || s.clear_alpha ? 0 : 0xFF000000), s.format);
-    const auto store = [&](std::uint32_t color) { write_raw(at, s.format, (pack_pixel(color, s.format) & ~kept) | (raw & kept)); };
+    const auto store = [&](std::uint32_t color) {
+        write_raw(at, s.format, (pack_pixel(color, s.format) & ~kept) | (raw & kept));
+    };
     unsigned stencil = s.clear ? static_cast<unsigned>(c[3]) : old >> 24;
     const auto reject = [&](unsigned op) { store((old & 0xFFFFFF) | stencil_op(op, stencil, s) << 24); };
     if (s.stencil_test && !compare(s.stencil_func, s.stencil_ref & s.stencil_mask, stencil & s.stencil_mask)) {
         reject(s.sfail);
         return;
     }
-    if (s.depth_test && !compare(s.depth_func, static_cast<unsigned>(f.z), static_cast<unsigned>(depth[0] | depth[1] << 8))) {
+    if (s.depth_test &&
+        !compare(s.depth_func, static_cast<unsigned>(f.z), static_cast<unsigned>(depth[0] | depth[1] << 8))) {
         if (s.stencil_test)
             reject(s.zfail);
         return;
@@ -235,12 +245,15 @@ void pixel(const State& s, std::uint8_t* video, int x, int y, const Fragment& f)
 struct Plane {
     std::uint64_t base = 0, x = 0, y = 0;
     int at(int px, int py) const {
-        return static_cast<int>(static_cast<std::int64_t>(base + x * static_cast<std::uint64_t>(std::int64_t{px} * 16 + 8) +
-                                                          y * static_cast<std::uint64_t>(std::int64_t{py} * 16 + 8)) >> 14);
+        return static_cast<int>(static_cast<std::int64_t>(base +
+                                                          x * static_cast<std::uint64_t>(std::int64_t{px} * 16 + 8) +
+                                                          y * static_cast<std::uint64_t>(std::int64_t{py} * 16 + 8)) >>
+                                14);
     }
     double most() const {  // the steeper slope, to one side or the other, for a pixel
         return std::max(std::fabs(static_cast<double>(static_cast<std::int64_t>(x))),
-                        std::fabs(static_cast<double>(static_cast<std::int64_t>(y)))) * 16 / 16384;
+                        std::fabs(static_cast<double>(static_cast<std::int64_t>(y)))) *
+               16 / 16384;
     }
 };
 
@@ -251,7 +264,12 @@ struct Point {
 class Slopes {
 public:
     Slopes(const Point& a, const Point& b, const Point& c)
-        : at_{a, b, c}, dx1_(b.x - a.x), dy1_(b.y - a.y), dx2_(c.x - a.x), dy2_(c.y - a.y), size_(dx1_ * dy2_ - dx2_ * dy1_),
+        : at_{a, b, c},
+          dx1_(b.x - a.x),
+          dy1_(b.y - a.y),
+          dx2_(c.x - a.x),
+          dy2_(c.y - a.y),
+          size_(dx1_ * dy2_ - dx2_ * dy1_),
           setup_(static_cast<std::uint64_t>(size_ < 0 ? -size_ : size_)) {
         // From the top to the bottom; of two that are as high, the left one is the top or the bottom.
         int top = 0, bottom = 0;
@@ -276,8 +294,10 @@ public:
     }
     Plane plane(std::int64_t a, std::int64_t b, std::int64_t c) const {
         std::int64_t nx = (b - a) * dy2_ - (c - a) * dy1_, ny = (c - a) * dx1_ - (b - a) * dx2_;
-        if (size_ < 0)
-            nx = -nx, ny = -ny;
+        if (size_ < 0) {
+            nx = -nx;
+            ny = -ny;
+        }
         Plane p;
         p.x = static_cast<std::uint64_t>(setup_.slope(nx));
         p.y = static_cast<std::uint64_t>(setup_.slope(ny));
@@ -326,7 +346,8 @@ void divide(const State& s, float su, float sv, float q, Fragment& f) {
         return;
     }
     const float r = reciprocal(q);
-    f.u = texture_coordinate(su, r), f.v = texture_coordinate(sv, r);
+    f.u = texture_coordinate(su, r);
+    f.v = texture_coordinate(sv, r);
     if (s.through) {
         f.u /= static_cast<float>(s.levels[0]->full_width);
         f.v /= static_cast<float>(s.levels[0]->full_height);
@@ -389,7 +410,7 @@ std::uint64_t draw_triangle(const State& s, std::uint8_t* video, const Primitive
         return true;
     };
 
-    const auto plane = [&](float Screen::*m) { return slopes.plane(whole(v[0].*m), whole(v[1].*m), whole(v[2].*m)); };
+    const auto plane = [&](float Screen::* m) { return slopes.plane(whole(v[0].*m), whole(v[1].*m), whole(v[2].*m)); };
     const Plane z = plane(&Screen::z), fog = plane(&Screen::fog);
     const Plane color[4] = {plane(&Screen::r), plane(&Screen::g), plane(&Screen::b), plane(&Screen::a)};
     const Plane second[3] = {plane(&Screen::sr), plane(&Screen::sg), plane(&Screen::sb)};
@@ -423,7 +444,8 @@ std::uint64_t draw_triangle(const State& s, std::uint8_t* video, const Primitive
                     if (detailed && x >> 2 != four) {
                         // Four pixels have one level: that of the second one drawn, or of the first there is.
                         four = x >> 2;
-                        const int first = slopes.from_right ? 4 * four + 3 : 4 * four, step = slopes.from_right ? -1 : 1;
+                        const int first = slopes.from_right ? 4 * four + 3 : 4 * four,
+                                  step = slopes.from_right ? -1 : 1;
                         int by = first + step;
                         for (int i = 0; i < 4 && !covers(by, y); i++)
                             by = first + i * step;
@@ -435,7 +457,8 @@ std::uint64_t draw_triangle(const State& s, std::uint8_t* video, const Primitive
         }
     };
     if (s.textured) {
-        const Coordinates coordinates(s, slopes, {v[0].u, v[1].u, v[2].u}, {v[0].v, v[1].v, v[2].v}, {v[0].q, v[1].q, v[2].q});
+        const Coordinates coordinates(s, slopes, {v[0].u, v[1].u, v[2].u}, {v[0].v, v[1].v, v[2].v},
+                                      {v[0].q, v[1].q, v[2].q});
         run(&coordinates);
     } else {
         run(nullptr);
@@ -446,8 +469,13 @@ std::uint64_t draw_triangle(const State& s, std::uint8_t* video, const Primitive
 void flat(Fragment& f, const Screen& v) {
     f.z = whole(v.z);
     f.fog = whole(v.fog);
-    f.color[0] = whole(v.r), f.color[1] = whole(v.g), f.color[2] = whole(v.b), f.color[3] = whole(v.a);
-    f.second[0] = whole(v.sr), f.second[1] = whole(v.sg), f.second[2] = whole(v.sb);
+    f.color[0] = whole(v.r);
+    f.color[1] = whole(v.g);
+    f.color[2] = whole(v.b);
+    f.color[3] = whole(v.a);
+    f.second[0] = whole(v.sr);
+    f.second[1] = whole(v.sg);
+    f.second[2] = whole(v.sb);
 }
 
 std::uint64_t draw_sprite(const State& s, std::uint8_t* video, const Primitive& p, const Rect& area) {
@@ -547,7 +575,7 @@ std::uint64_t draw_line(const State& s, std::uint8_t* video, const Primitive& p,
         int at(std::int64_t walk) const { return static_cast<int>((from * 16384 + slope * walk) >> 14); }
     };
     const auto along = [&](std::int64_t from, std::int64_t to) { return Along{from, setup.slope(to - from)}; };
-    const auto channel = [&](float Screen::*m) { return along(whole(a.*m), whole(b.*m)); };
+    const auto channel = [&](float Screen::* m) { return along(whole(a.*m), whole(b.*m)); };
     const Along z = channel(&Screen::z);
     const Along color[4] = {channel(&Screen::r), channel(&Screen::g), channel(&Screen::b), channel(&Screen::a)};
     const Along second[3] = {channel(&Screen::sr), channel(&Screen::sg), channel(&Screen::sb)};
@@ -559,7 +587,8 @@ std::uint64_t draw_line(const State& s, std::uint8_t* video, const Primitive& p,
     if (detailed) {
         const double wide = s.through ? 1 : s.levels[0]->full_width, high = s.through ? 1 : s.levels[0]->full_height;
         gradient = static_cast<float>(std::max(std::fabs(static_cast<double>(su.slope)) * u.one * wide,
-                                               std::fabs(static_cast<double>(sv.slope)) * v.one * high) * 16 / 16384);
+                                               std::fabs(static_cast<double>(sv.slope)) * v.one * high) *
+                                      16 / 16384);
     }
 
     std::uint64_t covered = 0;
@@ -602,8 +631,10 @@ std::uint64_t draw_line(const State& s, std::uint8_t* video, const Primitive& p,
     const int low = flat_one ? area.left : area.top, high = flat_one ? area.right : area.bottom;
     for (int m = 0; m < high - low; m++) {
         const int at = major > 0 ? low + m : high - 1 - m;
-        const double t = std::clamp((at * 16.0 + 8 - static_cast<double>(start)) / static_cast<double>(major), 0.0, 1.0);
-        const int middle = static_cast<int>(std::floor((static_cast<double>(beside) + t * static_cast<double>(minor)) / 16));
+        const double t =
+            std::clamp((at * 16.0 + 8 - static_cast<double>(start)) / static_cast<double>(major), 0.0, 1.0);
+        const int middle =
+            static_cast<int>(std::floor((static_cast<double>(beside) + t * static_cast<double>(minor)) / 16));
         for (int other = middle - 1; other <= middle + 1; other++) {
             const int x = flat_one ? at : other, y = flat_one ? other : at;
             if (x >= area.left && x < area.right && y >= area.top && y < area.bottom)
@@ -633,8 +664,7 @@ std::uint64_t draw_point(const State& s, std::uint8_t* video, const Primitive& p
 Rect exact_reach(const Primitive& p) {
     const Screen* v = p.v;
     switch (p.kind) {
-    case Primitive::Kind::point:
-        return {v[0].x >> 4, v[0].y >> 4, (v[0].x >> 4) + 1, (v[0].y >> 4) + 1};
+    case Primitive::Kind::point: return {v[0].x >> 4, v[0].y >> 4, (v[0].x >> 4) + 1, (v[0].y >> 4) + 1};
     case Primitive::Kind::line:  // a start on a rim belongs to the pixel beside it
         return {(std::min(v[0].x, v[1].x) >> 4) - 1, (std::min(v[0].y, v[1].y) >> 4) - 1,
                 (std::max(v[0].x, v[1].x) >> 4) + 2, (std::max(v[0].y, v[1].y) >> 4) + 2};

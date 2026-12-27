@@ -41,9 +41,15 @@ Mode mode(const std::string& text, unsigned t) {
     if (text == "[HL + byte]")
         return {text, {0x86}, pair(3, t - 0x86)};
     if (text == "[HL + B]")
-        return {text, {}, [=](State& s) { s.rp(3, t - 0x94); s.b = 0x94; }};
+        return {text, {}, [=](State& s) {
+                    s.rp(3, t - 0x94);
+                    s.b = 0x94;
+                }};
     if (text == "[HL + C]")
-        return {text, {}, [=](State& s) { s.rp(3, t - 0xA6); s.c = 0xA6; }};
+        return {text, {}, [=](State& s) {
+                    s.rp(3, t - 0xA6);
+                    s.c = 0xA6;
+                }};
     if (text == "word[B]")
         return {text, lo_hi(t - 0x94), [](State& s) { s.b = 0x94; }};
     if (text == "word[C]")
@@ -57,9 +63,7 @@ Mode mode(const std::string& text, unsigned t) {
 
 constexpr unsigned kRamAt = 0xFE46, kFlashAt = 0x3456;
 unsigned place(const std::string& text) { return text.starts_with("sfr") ? 0xFF46 : kRamAt; }
-bool from_flash(const std::string& text) {
-    return !text.starts_with("s") && text != "[SP + byte]";
-}
+bool from_flash(const std::string& text) { return !text.starts_with("s") && text != "[SP + byte]"; }
 
 struct Form {
     const char* code;
@@ -83,31 +87,49 @@ const Change none = [](State&) {};
 std::vector<K0rCase> transfer_cases() {
     List l;
     // ---- 8 bits
-    const Form loads[] = {{"8D", "saddr"}, {"8E", "sfr"}, {"8F", "!addr16"}, {"89", "[DE]"}, {"8A", "[DE + byte]"},
-                          {"8B", "[HL]"}, {"8C", "[HL + byte]"}, {"61C9", "[HL + B]"}, {"61E9", "[HL + C]"},
-                          {"09", "word[B]"}, {"29", "word[C]"}, {"49", "word[BC]"}, {"88", "[SP + byte]"}};
+    const Form loads[] = {{"8D", "saddr"},       {"8E", "sfr"},     {"8F", "!addr16"},     {"89", "[DE]"},
+                          {"8A", "[DE + byte]"}, {"8B", "[HL]"},    {"8C", "[HL + byte]"}, {"61C9", "[HL + B]"},
+                          {"61E9", "[HL + C]"},  {"09", "word[B]"}, {"29", "word[C]"},     {"49", "word[BC]"},
+                          {"88", "[SP + byte]"}};
     for (const Form& f : loads) {
         const unsigned t = place(f.mode);
         Mode m = mode(f.mode, t);
-        l.keep("MOV A, " + m.text, hex(f.code) + m.operands, [=](State& s) { m.setup(s); s.mem[0xF0000 + t] = 0x5A; },
-               [](State& s) { s.a = 0x5A; });
+        l.keep(
+            "MOV A, " + m.text, hex(f.code) + m.operands,
+            [=](State& s) {
+                m.setup(s);
+                s.mem[0xF0000 + t] = 0x5A;
+            },
+            [](State& s) { s.a = 0x5A; });
         if (!from_flash(f.mode))
             continue;
         m = mode(f.mode, kFlashAt);
-        l.keep("MOV A, " + m.text, hex(f.code) + m.operands, [=](State& s) { m.setup(s); s.mem[kFlashAt] = 0xA5; },
-               [](State& s) { s.a = 0xA5; }, 4);
+        l.keep(
+            "MOV A, " + m.text, hex(f.code) + m.operands,
+            [=](State& s) {
+                m.setup(s);
+                s.mem[kFlashAt] = 0xA5;
+            },
+            [](State& s) { s.a = 0xA5; }, 4);
     }
-    const Form stores[] = {{"9D", "saddr"}, {"9E", "sfr"}, {"9F", "!addr16"}, {"99", "[DE]"}, {"9A", "[DE + byte]"},
-                           {"9B", "[HL]"}, {"9C", "[HL + byte]"}, {"61D9", "[HL + B]"}, {"61F9", "[HL + C]"},
-                           {"18", "word[B]"}, {"28", "word[C]"}, {"48", "word[BC]"}, {"98", "[SP + byte]"}};
+    const Form stores[] = {{"9D", "saddr"},       {"9E", "sfr"},     {"9F", "!addr16"},     {"99", "[DE]"},
+                           {"9A", "[DE + byte]"}, {"9B", "[HL]"},    {"9C", "[HL + byte]"}, {"61D9", "[HL + B]"},
+                           {"61F9", "[HL + C]"},  {"18", "word[B]"}, {"28", "word[C]"},     {"48", "word[BC]"},
+                           {"98", "[SP + byte]"}};
     for (const Form& f : stores) {
         const unsigned t = place(f.mode);
         const Mode m = mode(f.mode, t);
-        l.keep("MOV " + m.text + ", A", hex(f.code) + m.operands, [=](State& s) { m.setup(s); s.a = 0x5A; },
-               [=](State& s) { s.mem[0xF0000 + t] = 0x5A; });
+        l.keep(
+            "MOV " + m.text + ", A", hex(f.code) + m.operands,
+            [=](State& s) {
+                m.setup(s);
+                s.a = 0x5A;
+            },
+            [=](State& s) { s.mem[0xF0000 + t] = 0x5A; });
     }
-    const Form store_byte[] = {{"CD", "saddr"}, {"CE", "sfr"}, {"CF", "!addr16"}, {"CA", "[DE + byte]"}, {"CC", "[HL + byte]"},
-                               {"19", "word[B]"}, {"38", "word[C]"}, {"39", "word[BC]"}, {"C8", "[SP + byte]"}};
+    const Form store_byte[] = {{"CD", "saddr"},       {"CE", "sfr"},         {"CF", "!addr16"},
+                               {"CA", "[DE + byte]"}, {"CC", "[HL + byte]"}, {"19", "word[B]"},
+                               {"38", "word[C]"},     {"39", "word[BC]"},    {"C8", "[SP + byte]"}};
     for (const Form& f : store_byte) {
         const unsigned t = place(f.mode);
         const Mode m = mode(f.mode, t);
@@ -116,32 +138,61 @@ std::vector<K0rCase> transfer_cases() {
     }
     for (unsigned n = 0; n < 8; ++n) {
         const std::string r = kR[n];
-        l.keep("MOV " + r + ", #byte", {static_cast<std::uint8_t>(0x50 + n), 0x5A}, none, [=](State& s) { s.r[n] = 0x5A; });
+        l.keep("MOV " + r + ", #byte", {static_cast<std::uint8_t>(0x50 + n), 0x5A}, none,
+               [=](State& s) { s.r[n] = 0x5A; });
         if (n == 1)
             continue;
-        l.keep("MOV A, " + r, {static_cast<std::uint8_t>(0x60 + n)}, [=](State& s) { s.r[n] = 0x5A; }, [](State& s) { s.a = 0x5A; });
-        l.keep("MOV " + r + ", A", {static_cast<std::uint8_t>(0x70 + n)}, [](State& s) { s.a = 0xA5; }, [=](State& s) { s.r[n] = 0xA5; });
-        l.keep("XCH A, " + r, n ? Bytes{0x61, static_cast<std::uint8_t>(0x88 + n)} : Bytes{0x08},
-               [=](State& s) { s.a = 0xA5; s.r[n] = 0x5A; }, [=](State& s) { s.a = 0x5A; s.r[n] = 0xA5; });
+        l.keep(
+            "MOV A, " + r, {static_cast<std::uint8_t>(0x60 + n)}, [=](State& s) { s.r[n] = 0x5A; },
+            [](State& s) { s.a = 0x5A; });
+        l.keep(
+            "MOV " + r + ", A", {static_cast<std::uint8_t>(0x70 + n)}, [](State& s) { s.a = 0xA5; },
+            [=](State& s) { s.r[n] = 0xA5; });
+        l.keep(
+            "XCH A, " + r, n ? Bytes{0x61, static_cast<std::uint8_t>(0x88 + n)} : Bytes{0x08},
+            [=](State& s) {
+                s.a = 0xA5;
+                s.r[n] = 0x5A;
+            },
+            [=](State& s) {
+                s.a = 0x5A;
+                s.r[n] = 0xA5;
+            });
     }
-    const struct { std::uint8_t row; unsigned n; } xbc[] = {{0xD0, 0}, {0xE0, 3}, {0xF0, 2}};
+    const struct {
+        std::uint8_t row;
+        unsigned n;
+    } xbc[] = {{0xD0, 0}, {0xE0, 3}, {0xF0, 2}};
     for (const auto& [row, n] : xbc) {
         const std::string r = kR[n];
-        l.keep("MOV " + r + ", saddr", {static_cast<std::uint8_t>(row + 8), 0x46}, [](State& s) { s.mem[0xFFE46] = 0x5A; },
-               [=](State& s) { s.r[n] = 0x5A; });
-        l.keep("MOV " + r + ", !addr16", {static_cast<std::uint8_t>(row + 9), 0x46, 0xFE}, [](State& s) { s.mem[0xFFE46] = 0x5A; },
-               [=](State& s) { s.r[n] = 0x5A; });
-        l.keep("MOV " + r + ", !addr16", {static_cast<std::uint8_t>(row + 9), 0x56, 0x34}, [](State& s) { s.mem[0x03456] = 0xA5; },
-               [=](State& s) { s.r[n] = 0xA5; }, 4);
+        l.keep(
+            "MOV " + r + ", saddr", {static_cast<std::uint8_t>(row + 8), 0x46}, [](State& s) { s.mem[0xFFE46] = 0x5A; },
+            [=](State& s) { s.r[n] = 0x5A; });
+        l.keep(
+            "MOV " + r + ", !addr16", {static_cast<std::uint8_t>(row + 9), 0x46, 0xFE},
+            [](State& s) { s.mem[0xFFE46] = 0x5A; }, [=](State& s) { s.r[n] = 0x5A; });
+        l.keep(
+            "MOV " + r + ", !addr16", {static_cast<std::uint8_t>(row + 9), 0x56, 0x34},
+            [](State& s) { s.mem[0x03456] = 0xA5; }, [=](State& s) { s.r[n] = 0xA5; }, 4);
     }
-    const Form exchanges[] = {{"61A8", "saddr"}, {"61AB", "sfr"}, {"61AA", "!addr16"}, {"61AE", "[DE]"}, {"61AF", "[DE + byte]"},
-                              {"61AC", "[HL]"}, {"61AD", "[HL + byte]"}, {"61B9", "[HL + B]"}, {"61A9", "[HL + C]"}};
+    const Form exchanges[] = {{"61A8", "saddr"},       {"61AB", "sfr"},         {"61AA", "!addr16"},
+                              {"61AE", "[DE]"},        {"61AF", "[DE + byte]"}, {"61AC", "[HL]"},
+                              {"61AD", "[HL + byte]"}, {"61B9", "[HL + B]"},    {"61A9", "[HL + C]"}};
     for (const Form& f : exchanges) {
         const unsigned t = place(f.mode);
         const Mode m = mode(f.mode, t);
-        l.keep("XCH A, " + m.text, hex(f.code) + m.operands,
-               [=](State& s) { m.setup(s); s.a = 0x5A; s.mem[0xF0000 + t] = 0xA5; },
-               [=](State& s) { s.a = 0xA5; s.mem[0xF0000 + t] = 0x5A; }, 2);
+        l.keep(
+            "XCH A, " + m.text, hex(f.code) + m.operands,
+            [=](State& s) {
+                m.setup(s);
+                s.a = 0x5A;
+                s.mem[0xF0000 + t] = 0xA5;
+            },
+            [=](State& s) {
+                s.a = 0xA5;
+                s.mem[0xF0000 + t] = 0x5A;
+            },
+            2);
     }
     for (unsigned one = 0; one < 2; ++one) {
         const std::string name = one ? "ONEB " : "CLRB ", wide = one ? "ONEW " : "CLRW ";
@@ -149,33 +200,49 @@ std::vector<K0rCase> transfer_cases() {
         for (unsigned n = 0; n < 4; ++n)
             l.keep(name + kR[n], {static_cast<std::uint8_t>(row + n)}, none, [=](State& s) { s.r[n] = v; });
         l.keep(name + "saddr", {static_cast<std::uint8_t>(row + 4), 0x46}, none, [=](State& s) { s.mem[0xFFE46] = v; });
-        l.keep(name + "!addr16", {static_cast<std::uint8_t>(row + 5), 0x46, 0xFE}, none, [=](State& s) { s.mem[0xFFE46] = v; });
+        l.keep(name + "!addr16", {static_cast<std::uint8_t>(row + 5), 0x46, 0xFE}, none,
+               [=](State& s) { s.mem[0xFFE46] = v; });
         l.keep(wide + "AX", {static_cast<std::uint8_t>(row + 6)}, none, [=](State& s) { s.rp(0, v); });
         l.keep(wide + "BC", {static_cast<std::uint8_t>(row + 7)}, none, [=](State& s) { s.rp(1, v); });
     }
     // ---- 16 bits
-    const Form word_loads[] = {{"AD", "saddrp"}, {"AE", "sfrp"}, {"AF", "!addr16"}, {"A9", "[DE]"}, {"AA", "[DE + byte]"},
-                               {"AB", "[HL]"}, {"AC", "[HL + byte]"}, {"59", "word[B]"}, {"69", "word[C]"}, {"79", "word[BC]"},
-                               {"A8", "[SP + byte]"}};
+    const Form word_loads[] = {{"AD", "saddrp"},      {"AE", "sfrp"},     {"AF", "!addr16"},     {"A9", "[DE]"},
+                               {"AA", "[DE + byte]"}, {"AB", "[HL]"},     {"AC", "[HL + byte]"}, {"59", "word[B]"},
+                               {"69", "word[C]"},     {"79", "word[BC]"}, {"A8", "[SP + byte]"}};
     for (const Form& f : word_loads) {
         const unsigned t = place(f.mode);
         Mode m = mode(f.mode, t);
-        l.keep("MOVW AX, " + m.text, hex(f.code) + m.operands, [=](State& s) { m.setup(s); s.word(0xF0000 + t, 0xA55B); },
-               [](State& s) { s.rp(0, 0xA55B); });
+        l.keep(
+            "MOVW AX, " + m.text, hex(f.code) + m.operands,
+            [=](State& s) {
+                m.setup(s);
+                s.word(0xF0000 + t, 0xA55B);
+            },
+            [](State& s) { s.rp(0, 0xA55B); });
         if (!from_flash(f.mode))
             continue;
         m = mode(f.mode, kFlashAt);
-        l.keep("MOVW AX, " + m.text, hex(f.code) + m.operands, [=](State& s) { m.setup(s); s.word(kFlashAt, 0xB55A); },
-               [](State& s) { s.rp(0, 0xB55A); }, 4);
+        l.keep(
+            "MOVW AX, " + m.text, hex(f.code) + m.operands,
+            [=](State& s) {
+                m.setup(s);
+                s.word(kFlashAt, 0xB55A);
+            },
+            [](State& s) { s.rp(0, 0xB55A); }, 4);
     }
-    const Form word_stores[] = {{"BD", "saddrp"}, {"BE", "sfrp"}, {"BF", "!addr16"}, {"B9", "[DE]"}, {"BA", "[DE + byte]"},
-                                {"BB", "[HL]"}, {"BC", "[HL + byte]"}, {"58", "word[B]"}, {"68", "word[C]"}, {"78", "word[BC]"},
-                                {"B8", "[SP + byte]"}};
+    const Form word_stores[] = {{"BD", "saddrp"},      {"BE", "sfrp"},     {"BF", "!addr16"},     {"B9", "[DE]"},
+                                {"BA", "[DE + byte]"}, {"BB", "[HL]"},     {"BC", "[HL + byte]"}, {"58", "word[B]"},
+                                {"68", "word[C]"},     {"78", "word[BC]"}, {"B8", "[SP + byte]"}};
     for (const Form& f : word_stores) {
         const unsigned t = place(f.mode);
         const Mode m = mode(f.mode, t);
-        l.keep("MOVW " + m.text + ", AX", hex(f.code) + m.operands, [=](State& s) { m.setup(s); s.rp(0, 0xA55B); },
-               [=](State& s) { s.word(0xF0000 + t, 0xA55B); });
+        l.keep(
+            "MOVW " + m.text + ", AX", hex(f.code) + m.operands,
+            [=](State& s) {
+                m.setup(s);
+                s.rp(0, 0xA55B);
+            },
+            [=](State& s) { s.word(0xF0000 + t, 0xA55B); });
     }
     l.keep("MOVW saddrp, #word", hex("C9465BA5"), none, [](State& s) { s.word(0xFFE46, 0xA55B); });
     l.keep("MOVW sfrp, #word", hex("CB465BA5"), none, [](State& s) { s.word(0xFFF46, 0xA55B); });
@@ -183,27 +250,56 @@ std::vector<K0rCase> transfer_cases() {
         const std::string rp = kRp[n];
         const auto op = [=](unsigned base) { return static_cast<std::uint8_t>(base + 2 * n); };
         l.keep("MOVW " + rp + ", #word", {op(0x30), 0x5B, 0xA5}, none, [=](State& s) { s.rp(n, 0xA55B); });
-        l.keep("PUSH " + rp, {op(0xC1)}, [=](State& s) { s.rp(n, 0xA55B); }, [](State& s) { s.sp = 0xFDFE; s.word(0xFFDFE, 0xA55B); });
-        l.keep("POP " + rp, {op(0xC0)}, [](State& s) { s.word(0xFFE00, 0xA55B); }, [=](State& s) { s.sp = 0xFE02; s.rp(n, 0xA55B); });
+        l.keep(
+            "PUSH " + rp, {op(0xC1)}, [=](State& s) { s.rp(n, 0xA55B); },
+            [](State& s) {
+                s.sp = 0xFDFE;
+                s.word(0xFFDFE, 0xA55B);
+            });
+        l.keep(
+            "POP " + rp, {op(0xC0)}, [](State& s) { s.word(0xFFE00, 0xA55B); },
+            [=](State& s) {
+                s.sp = 0xFE02;
+                s.rp(n, 0xA55B);
+            });
         if (!n)
             continue;
         l.keep("MOVW AX, " + rp, {op(0x11)}, [=](State& s) { s.rp(n, 0xA55B); }, [](State& s) { s.rp(0, 0xA55B); });
-        l.keep("MOVW " + rp + ", AX", {op(0x10)}, [](State& s) { s.rp(0, 0xA55B); }, [=](State& s) { s.rp(n, 0xA55B); });
-        l.keep("XCHW AX, " + rp, {op(0x31)}, [=](State& s) { s.rp(0, 0xA55B); s.rp(n, 0x1234); },
-               [=](State& s) { s.rp(0, 0x1234); s.rp(n, 0xA55B); });
+        l.keep(
+            "MOVW " + rp + ", AX", {op(0x10)}, [](State& s) { s.rp(0, 0xA55B); }, [=](State& s) { s.rp(n, 0xA55B); });
+        l.keep(
+            "XCHW AX, " + rp, {op(0x31)},
+            [=](State& s) {
+                s.rp(0, 0xA55B);
+                s.rp(n, 0x1234);
+            },
+            [=](State& s) {
+                s.rp(0, 0x1234);
+                s.rp(n, 0xA55B);
+            });
         const auto row = [=](unsigned low) { return static_cast<std::uint8_t>(0xC0 + 16 * n + low); };
-        l.keep("MOVW " + rp + ", saddrp", {row(10), 0x46}, [](State& s) { s.word(0xFFE46, 0xA55B); }, [=](State& s) { s.rp(n, 0xA55B); });
-        l.keep("MOVW " + rp + ", !addr16", {row(11), 0x46, 0xFE}, [](State& s) { s.word(0xFFE46, 0xA55B); },
-               [=](State& s) { s.rp(n, 0xA55B); });
-        l.keep("MOVW " + rp + ", !addr16", {row(11), 0x56, 0x34}, [](State& s) { s.word(0x03456, 0xB55A); },
-               [=](State& s) { s.rp(n, 0xB55A); }, 4);
+        l.keep(
+            "MOVW " + rp + ", saddrp", {row(10), 0x46}, [](State& s) { s.word(0xFFE46, 0xA55B); },
+            [=](State& s) { s.rp(n, 0xA55B); });
+        l.keep(
+            "MOVW " + rp + ", !addr16", {row(11), 0x46, 0xFE}, [](State& s) { s.word(0xFFE46, 0xA55B); },
+            [=](State& s) { s.rp(n, 0xA55B); });
+        l.keep(
+            "MOVW " + rp + ", !addr16", {row(11), 0x56, 0x34}, [](State& s) { s.word(0x03456, 0xB55A); },
+            [=](State& s) { s.rp(n, 0xB55A); }, 4);
     }
     // ---- one by one
     l.add("MOV sfr, #byte", hex("CEFA81"), none, [](State& s) { s.psw = 0x81; }, 3);
     l.add("MOV sfr, A", hex("9EFA"), [](State& s) { s.a = 0x40; }, [](State& s) { s.psw = 0x40; }, 3);
     l.add("MOV A, sfr", hex("8EFA"), [](State& s) { s.psw = 0xC7; }, [](State& s) { s.a = 0xC7; });
     // PSW changes the bank, and what it was goes into A of the old one.
-    l.add("XCH A, sfr", hex("61ABFA"), [](State& s) { s.a = 0x2E; }, [](State& s) { s.a = 0x06; s.psw = 0x2E; }, 4);
+    l.add(
+        "XCH A, sfr", hex("61ABFA"), [](State& s) { s.a = 0x2E; },
+        [](State& s) {
+            s.a = 0x06;
+            s.psw = 0x2E;
+        },
+        4);
     l.keep("MOVW sfrp, #word", hex("CBF801FE"), [](State& s) { s.sp = 0xFD00; }, [](State& s) { s.sp = 0xFE00; });
     l.keep("MOVW sfrp, AX", hex("BEF8"), [](State& s) { s.rp(0, 0xFD47); }, [](State& s) { s.sp = 0xFD46; });
     l.keep("MOVW AX, sfrp", hex("AEF8"), [](State& s) { s.sp = 0xFD46; }, [](State& s) { s.rp(0, 0xFD46); });
@@ -216,14 +312,53 @@ std::vector<K0rCase> transfer_cases() {
     l.keep("MOV A, sfr", hex("8EFC"), [](State& s) { s.cs = 0x02; }, [](State& s) { s.a = 0x02; });
     l.keep("MOV ES, #byte", hex("41F5"), none, [](State& s) { s.es = 0x05; });
     l.keep("MOV ES, saddr", hex("61B820"), [](State& s) { s.mem[0xFFE20] = 0x4C; }, [](State& s) { s.es = 0x0C; });
-    l.add("MOVS [HL + byte], X", hex("61CE02"), [](State& s) { s.rp(3, 0xFE40); s.x = 0; s.a = 5; },
-          [](State& s) { s.mem[0xFFE42] = 0; s.psw = 0x47; });
-    l.add("MOVS [HL + byte], X", hex("61CE02"), [](State& s) { s.rp(3, 0xFE40); s.x = 0x55; s.a = 0; },
-          [](State& s) { s.mem[0xFFE42] = 0x55; s.psw = 0x07; });
-    l.add("MOVS [HL + byte], X", hex("61CE02"), [](State& s) { s.rp(3, 0xFE40); s.x = 0x55; s.a = 1; s.psw = 0x57; },
-          [](State& s) { s.mem[0xFFE42] = 0x55; s.psw = 0x16; });  // AC stays
-    l.add("PUSH PSW", hex("61DD"), [](State& s) { s.psw = 0xC7; }, [](State& s) { s.sp = 0xFDFE; s.word(0xFFDFE, 0xC700); });
-    l.add("POP PSW", hex("61CD"), [](State& s) { s.word(0xFFE00, 0x28FF); }, [](State& s) { s.sp = 0xFE02; s.psw = 0x28; }, 3);
+    l.add(
+        "MOVS [HL + byte], X", hex("61CE02"),
+        [](State& s) {
+            s.rp(3, 0xFE40);
+            s.x = 0;
+            s.a = 5;
+        },
+        [](State& s) {
+            s.mem[0xFFE42] = 0;
+            s.psw = 0x47;
+        });
+    l.add(
+        "MOVS [HL + byte], X", hex("61CE02"),
+        [](State& s) {
+            s.rp(3, 0xFE40);
+            s.x = 0x55;
+            s.a = 0;
+        },
+        [](State& s) {
+            s.mem[0xFFE42] = 0x55;
+            s.psw = 0x07;
+        });
+    l.add(
+        "MOVS [HL + byte], X", hex("61CE02"),
+        [](State& s) {
+            s.rp(3, 0xFE40);
+            s.x = 0x55;
+            s.a = 1;
+            s.psw = 0x57;
+        },
+        [](State& s) {
+            s.mem[0xFFE42] = 0x55;
+            s.psw = 0x16;
+        });  // AC stays
+    l.add(
+        "PUSH PSW", hex("61DD"), [](State& s) { s.psw = 0xC7; },
+        [](State& s) {
+            s.sp = 0xFDFE;
+            s.word(0xFFDFE, 0xC700);
+        });
+    l.add(
+        "POP PSW", hex("61CD"), [](State& s) { s.word(0xFFE00, 0x28FF); },
+        [](State& s) {
+            s.sp = 0xFE02;
+            s.psw = 0x28;
+        },
+        3);
     l.keep("ADDW SP, #byte", hex("1084"), none, [](State& s) { s.sp = 0xFE84; });
     l.keep("ADDW SP, #byte", hex("1005"), none, [](State& s) { s.sp = 0xFE04; });
     l.keep("SUBW SP, #byte", hex("2084"), none, [](State& s) { s.sp = 0xFD7C; });
@@ -247,30 +382,56 @@ struct Byte {  // a first operand, a second, CY before; the result, and Z, AC, C
 struct AluOp {
     const char* name;
     std::vector<Byte> values;
-    Byte same;            // for the form with A twice
+    Byte same;  // for the form with A twice
     bool stores = true;
-    bool logic = false;   // AC and CY stay
+    bool logic = false;  // AC and CY stay
 };
 
 // In the order of bits 4 to 6 of the opcode.
 const AluOp kAluOps[] = {
-    {"ADD", {{0x0F, 0x01, 1, 0x10, 0, 1, 0}, {0xFF, 0x01, 0, 0x00, 1, 1, 1}, {0x80, 0x80, 0, 0x00, 1, 0, 1}}, {0x81, 0x81, 0, 0x02, 0, 0, 1}},
-    {"ADDC", {{0xFF, 0x00, 1, 0x00, 1, 1, 1}, {0x0F, 0xF0, 0, 0xFF, 0, 0, 0}, {0x0F, 0xF0, 1, 0x00, 1, 1, 1}, {0x7F, 0x20, 1, 0xA0, 0, 1, 0}},
+    {"ADD",
+     {{0x0F, 0x01, 1, 0x10, 0, 1, 0}, {0xFF, 0x01, 0, 0x00, 1, 1, 1}, {0x80, 0x80, 0, 0x00, 1, 0, 1}},
+     {0x81, 0x81, 0, 0x02, 0, 0, 1}},
+    {"ADDC",
+     {{0xFF, 0x00, 1, 0x00, 1, 1, 1},
+      {0x0F, 0xF0, 0, 0xFF, 0, 0, 0},
+      {0x0F, 0xF0, 1, 0x00, 1, 1, 1},
+      {0x7F, 0x20, 1, 0xA0, 0, 1, 0}},
      {0x80, 0x80, 1, 0x01, 0, 0, 1}},
-    {"SUB", {{0x10, 0x01, 1, 0x0F, 0, 1, 0}, {0x00, 0x01, 0, 0xFF, 0, 1, 1}, {0x40, 0x50, 0, 0xF0, 0, 0, 1}}, {0x5A, 0x5A, 1, 0x00, 1, 0, 0}},
-    {"SUBC", {{0x00, 0xFF, 1, 0x00, 1, 1, 1}, {0x05, 0x05, 1, 0xFF, 0, 1, 1}, {0x05, 0x04, 0, 0x01, 0, 0, 0}}, {0x5A, 0x5A, 1, 0xFF, 0, 1, 1}},
-    {"CMP", {{0x42, 0x42, 1, 0x42, 1, 0, 0}, {0x10, 0x01, 1, 0x10, 0, 1, 0}, {0x40, 0x50, 0, 0x40, 0, 0, 1}}, {0x5A, 0x5A, 1, 0x5A, 1, 0, 0}, false},
-    {"AND", {{0xF0, 0x0F, 0, 0x00, 1, 0, 0}, {0xF0, 0xF0, 0, 0xF0, 0, 0, 0}, {0x3C, 0x5A, 0, 0x18, 0, 0, 0}}, {0x5A, 0x5A, 0, 0x5A, 0, 0, 0}, true, true},
-    {"OR", {{0xF0, 0x0F, 0, 0xFF, 0, 0, 0}, {0x00, 0x00, 0, 0x00, 1, 0, 0}, {0x3C, 0x5A, 0, 0x7E, 0, 0, 0}}, {0x5A, 0x5A, 0, 0x5A, 0, 0, 0}, true, true},
-    {"XOR", {{0xF0, 0x0F, 0, 0xFF, 0, 0, 0}, {0xF0, 0xF0, 0, 0x00, 1, 0, 0}, {0x3C, 0x5A, 0, 0x66, 0, 0, 0}}, {0x5A, 0x5A, 0, 0x00, 1, 0, 0}, true, true},
+    {"SUB",
+     {{0x10, 0x01, 1, 0x0F, 0, 1, 0}, {0x00, 0x01, 0, 0xFF, 0, 1, 1}, {0x40, 0x50, 0, 0xF0, 0, 0, 1}},
+     {0x5A, 0x5A, 1, 0x00, 1, 0, 0}},
+    {"SUBC",
+     {{0x00, 0xFF, 1, 0x00, 1, 1, 1}, {0x05, 0x05, 1, 0xFF, 0, 1, 1}, {0x05, 0x04, 0, 0x01, 0, 0, 0}},
+     {0x5A, 0x5A, 1, 0xFF, 0, 1, 1}},
+    {"CMP",
+     {{0x42, 0x42, 1, 0x42, 1, 0, 0}, {0x10, 0x01, 1, 0x10, 0, 1, 0}, {0x40, 0x50, 0, 0x40, 0, 0, 1}},
+     {0x5A, 0x5A, 1, 0x5A, 1, 0, 0},
+     false},
+    {"AND",
+     {{0xF0, 0x0F, 0, 0x00, 1, 0, 0}, {0xF0, 0xF0, 0, 0xF0, 0, 0, 0}, {0x3C, 0x5A, 0, 0x18, 0, 0, 0}},
+     {0x5A, 0x5A, 0, 0x5A, 0, 0, 0},
+     true,
+     true},
+    {"OR",
+     {{0xF0, 0x0F, 0, 0xFF, 0, 0, 0}, {0x00, 0x00, 0, 0x00, 1, 0, 0}, {0x3C, 0x5A, 0, 0x7E, 0, 0, 0}},
+     {0x5A, 0x5A, 0, 0x5A, 0, 0, 0},
+     true,
+     true},
+    {"XOR",
+     {{0xF0, 0x0F, 0, 0xFF, 0, 0, 0}, {0xF0, 0xF0, 0, 0x00, 1, 0, 0}, {0x3C, 0x5A, 0, 0x66, 0, 0, 0}},
+     {0x5A, 0x5A, 0, 0x00, 1, 0, 0},
+     true,
+     true},
 };
 
 void z(K0rState& s, bool on) { s.psw = static_cast<std::uint8_t>((s.psw & ~0x40) | (on ? 0x40 : 0)); }
 
 // One form of an ALU operation, over all its values. `first` and `second` put the
 // operands in place, and `first` is also where the result goes.
-void alu(List& l, const AluOp& op, const std::string& text, const Bytes& code, const std::function<void(State&, unsigned)>& first,
-         const std::function<void(State&, unsigned)>& second, unsigned clocks = 1, bool immediate = false) {
+void alu(List& l, const AluOp& op, const std::string& text, const Bytes& code,
+         const std::function<void(State&, unsigned)>& first, const std::function<void(State&, unsigned)>& second,
+         unsigned clocks = 1, bool immediate = false) {
     for (const Byte& v : op.values) {
         const Bytes all = immediate ? code + Bytes{static_cast<std::uint8_t>(v.b)} : code;
         const Change before = [=](State& s) {
@@ -296,7 +457,9 @@ void alu(List& l, const AluOp& op, const std::string& text, const Bytes& code, c
 std::vector<K0rCase> arithmetic_cases() {
     List l;
     const auto reg = [](unsigned n) { return [n](State& s, unsigned v) { s.r[n] = static_cast<std::uint8_t>(v); }; };
-    const auto memory = [](unsigned at) { return [at](State& s, unsigned v) { s.mem[at] = static_cast<std::uint8_t>(v); }; };
+    const auto memory = [](unsigned at) {
+        return [at](State& s, unsigned v) { s.mem[at] = static_cast<std::uint8_t>(v); };
+    };
     // ---- 8 bits
     for (unsigned n = 0; n < 8; ++n) {
         const AluOp& op = kAluOps[n];
@@ -304,16 +467,22 @@ std::vector<K0rCase> arithmetic_cases() {
         const auto two = [=](unsigned base) { return Bytes{0x61, static_cast<std::uint8_t>(base + 16 * n)}; };
         alu(l, op, " A, #byte", one(0x0C), reg(1), {}, 1, true);
         alu(l, op, " saddr, #byte", one(0x0A) + Bytes{0x46}, memory(0xFFE46), {}, op.stores ? 2 : 1, true);
-        const struct { Bytes code; const char* mode; } forms[] = {
-            {one(0x0B), "saddr"}, {one(0x0D), "[HL]"}, {one(0x0E), "[HL + byte]"}, {one(0x0F), "!addr16"},
-            {two(0x80), "[HL + B]"}, {two(0x82), "[HL + C]"}};
+        const struct {
+            Bytes code;
+            const char* mode;
+        } forms[] = {{one(0x0B), "saddr"},   {one(0x0D), "[HL]"},     {one(0x0E), "[HL + byte]"},
+                     {one(0x0F), "!addr16"}, {two(0x80), "[HL + B]"}, {two(0x82), "[HL + C]"}};
         for (const auto& f : forms)
             for (const bool flash : {false, true}) {
                 if (flash && !from_flash(f.mode))
                     continue;
                 const Mode m = mode(f.mode, flash ? kFlashAt : kRamAt);
-                alu(l, op, " A, " + m.text, f.code + m.operands, reg(1),
-                    [=](State& s, unsigned v) { m.setup(s); s.mem[flash ? kFlashAt : 0xF0000 + kRamAt] = static_cast<std::uint8_t>(v); },
+                alu(
+                    l, op, " A, " + m.text, f.code + m.operands, reg(1),
+                    [=](State& s, unsigned v) {
+                        m.setup(s);
+                        s.mem[flash ? kFlashAt : 0xF0000 + kRamAt] = static_cast<std::uint8_t>(v);
+                    },
                     flash ? 4 : 1);
             }
         for (unsigned r = 0; r < 8; ++r) {
@@ -331,42 +500,74 @@ std::vector<K0rCase> arithmetic_cases() {
     alu(l, kAluOps[4], " !addr16, #byte", hex("4046FE"), memory(0xFFE46), {}, 1, true);
     alu(l, kAluOps[4], " !addr16, #byte", hex("405634"), memory(0x03456), {}, 4, true);
     for (const unsigned v : {0x00u, 0x80u}) {
-        const auto put = [=](unsigned at) { return [=](State& s) { s.mem[at] = static_cast<std::uint8_t>(v); s.flags(v != 0, true, true); }; };
+        const auto put = [=](unsigned at) {
+            return [=](State& s) {
+                s.mem[at] = static_cast<std::uint8_t>(v);
+                s.flags(v != 0, true, true);
+            };
+        };
         const Change after = [=](State& s) { s.flags(v == 0, false, false); };
         for (unsigned n = 0; n < 4; ++n)
-            l.add(std::string("CMP0 ") + kR[n], {static_cast<std::uint8_t>(0xD0 + n)},
-                  [=](State& s) { s.r[n] = static_cast<std::uint8_t>(v); s.flags(v != 0, true, true); }, after);
+            l.add(
+                std::string("CMP0 ") + kR[n], {static_cast<std::uint8_t>(0xD0 + n)},
+                [=](State& s) {
+                    s.r[n] = static_cast<std::uint8_t>(v);
+                    s.flags(v != 0, true, true);
+                },
+                after);
         l.add("CMP0 saddr", hex("D446"), put(0xFFE46), after);
         l.add("CMP0 !addr16", hex("D546FE"), put(0xFFE46), after);
         l.add("CMP0 !addr16", hex("D55634"), put(0x03456), after, 4);
     }
-    const struct { unsigned x, memory, a; bool z, ac, cy; } strings[] = {
-        {0x42, 0x42, 1, 1, 0, 0}, {0x42, 0x42, 0, 1, 0, 1}, {0x00, 0x00, 1, 1, 0, 1},
-        {0x42, 0x41, 1, 0, 0, 1}, {0x41, 0x42, 1, 0, 1, 1}, {0x42, 0x00, 1, 0, 0, 1}};
+    const struct {
+        unsigned x, memory, a;
+        bool z, ac, cy;
+    } strings[] = {{0x42, 0x42, 1, 1, 0, 0}, {0x42, 0x42, 0, 1, 0, 1}, {0x00, 0x00, 1, 1, 0, 1},
+                   {0x42, 0x41, 1, 0, 0, 1}, {0x41, 0x42, 1, 0, 1, 1}, {0x42, 0x00, 1, 0, 0, 1}};
     for (const auto& v : strings)
         for (const bool flash : {false, true})
-            l.add("CMPS X, [HL + byte]", hex("61DE86"),
-                  [=](State& s) {
-                      s.rp(3, (flash ? kFlashAt : kRamAt) - 0x86);
-                      s.x = static_cast<std::uint8_t>(v.x);
-                      s.a = static_cast<std::uint8_t>(v.a);
-                      s.mem[flash ? kFlashAt : 0xF0000 + kRamAt] = static_cast<std::uint8_t>(v.memory);
-                      s.flags(!v.z, !v.ac, !v.cy);
-                  },
-                  [=](State& s) { s.flags(v.z, v.ac, v.cy); }, flash ? 4 : 1);
+            l.add(
+                "CMPS X, [HL + byte]", hex("61DE86"),
+                [=](State& s) {
+                    s.rp(3, (flash ? kFlashAt : kRamAt) - 0x86);
+                    s.x = static_cast<std::uint8_t>(v.x);
+                    s.a = static_cast<std::uint8_t>(v.a);
+                    s.mem[flash ? kFlashAt : 0xF0000 + kRamAt] = static_cast<std::uint8_t>(v.memory);
+                    s.flags(!v.z, !v.ac, !v.cy);
+                },
+                [=](State& s) { s.flags(v.z, v.ac, v.cy); }, flash ? 4 : 1);
     // ---- 16 bits
-    struct Word { unsigned a, b, result; bool z, cy; };
-    const struct { const char* name; Word values[3]; Word same; } wide[] = {
-        {"ADDW", {{0xFFFF, 0x0001, 0x0000, 1, 1}, {0x12F4, 0x1111, 0x2405, 0, 0}, {0x8001, 0x8001, 0x0002, 0, 1}}, {0x8000, 0x8000, 0x0000, 1, 1}},
+    struct Word {
+        unsigned a, b, result;
+        bool z, cy;
+    };
+    const struct {
+        const char* name;
+        Word values[3];
+        Word same;
+    } wide[] = {
+        {"ADDW",
+         {{0xFFFF, 0x0001, 0x0000, 1, 1}, {0x12F4, 0x1111, 0x2405, 0, 0}, {0x8001, 0x8001, 0x0002, 0, 1}},
+         {0x8000, 0x8000, 0x0000, 1, 1}},
         {"SUBW", {{0x0100, 0x0001, 0x00FF, 0, 0}, {0x0000, 0x0001, 0xFFFF, 0, 1}, {0x5AA5, 0x5AA5, 0x0000, 1, 0}}, {}},
         {"CMPW", {{0x0000, 0x0001, 0x0000, 0, 1}, {0x4242, 0x4242, 0x4242, 1, 0}, {0x0100, 0x0001, 0x0100, 0, 0}}, {}}};
     for (unsigned n = 0; n < 3; ++n) {
         const auto& op = wide[n];
         const auto one = [=](unsigned base) { return Bytes{static_cast<std::uint8_t>(base + 32 * n)}; };
-        const auto add = [&](const std::string& operand, const Bytes& code, const Word& v, const Change& second, unsigned clocks = 1) {
-            l.add(op.name + std::string(" AX, ") + operand, code,
-                  [=](State& s) { second(s); s.rp(0, v.a); s.flags(!v.z, true, !v.cy); },  // AC ends clear
-                  [=](State& s) { s.rp(0, v.result); s.flags(v.z, false, v.cy); }, clocks);
+        const auto add = [&](const std::string& operand, const Bytes& code, const Word& v, const Change& second,
+                             unsigned clocks = 1) {
+            l.add(
+                op.name + std::string(" AX, ") + operand, code,
+                [=](State& s) {
+                    second(s);
+                    s.rp(0, v.a);
+                    s.flags(!v.z, true, !v.cy);
+                },  // AC ends clear
+                [=](State& s) {
+                    s.rp(0, v.result);
+                    s.flags(v.z, false, v.cy);
+                },
+                clocks);
         };
         if (n == 0)
             add("AX", hex("01"), op.same, none);
@@ -374,57 +575,105 @@ std::vector<K0rCase> arithmetic_cases() {
             add("#word", one(0x04) + lo_hi(v.b), v, none);
             for (unsigned p = 1; p < 4; ++p)
                 add(kRp[p], one(0x01 + 2 * p), v, [=](State& s) { s.rp(p, v.b); });
-            const struct { Bytes code; const char* mode; } forms[] = {
-                {one(0x06), "saddrp"}, {one(0x02), "!addr16"}, {Bytes{0x61} + one(0x09), "[HL + byte]"}};
+            const struct {
+                Bytes code;
+                const char* mode;
+            } forms[] = {{one(0x06), "saddrp"}, {one(0x02), "!addr16"}, {Bytes{0x61} + one(0x09), "[HL + byte]"}};
             for (const auto& f : forms)
                 for (const bool flash : {false, true}) {
                     if (flash && !from_flash(f.mode))
                         continue;
                     const Mode m = mode(f.mode, flash ? kFlashAt : kRamAt);
-                    add(m.text, f.code + m.operands, v, [=](State& s) { m.setup(s); s.word(flash ? kFlashAt : 0xF0000 + kRamAt, v.b); },
+                    add(
+                        m.text, f.code + m.operands, v,
+                        [=](State& s) {
+                            m.setup(s);
+                            s.word(flash ? kFlashAt : 0xF0000 + kRamAt, v.b);
+                        },
                         flash ? 4 : 1);
                 }
         }
     }
-    l.keep("MULU X", hex("D6"), [](State& s) { s.a = 0xFF; s.x = 0xFF; }, [](State& s) { s.rp(0, 0xFE01); });
-    l.keep("MULU X", hex("D6"), [](State& s) { s.a = 0x12; s.x = 0x34; }, [](State& s) { s.rp(0, 0x03A8); });
+    l.keep(
+        "MULU X", hex("D6"),
+        [](State& s) {
+            s.a = 0xFF;
+            s.x = 0xFF;
+        },
+        [](State& s) { s.rp(0, 0xFE01); });
+    l.keep(
+        "MULU X", hex("D6"),
+        [](State& s) {
+            s.a = 0x12;
+            s.x = 0x34;
+        },
+        [](State& s) { s.rp(0, 0x03A8); });
     // ---- by one
-    const struct { unsigned from, to; bool z, ac; } up[] = {{0xFF, 0x00, 1, 1}, {0x0F, 0x10, 0, 1}, {0x41, 0x42, 0, 0}},
-                                                    down[] = {{0x00, 0xFF, 0, 1}, {0x10, 0x0F, 0, 1}, {0x01, 0x00, 1, 0}};
-    const unsigned word_up[][2] = {{0xFFFF, 0x0000}, {0x12FF, 0x1300}}, word_down[][2] = {{0x0000, 0xFFFF}, {0x1300, 0x12FF}};
+    struct ByOne {
+        unsigned from, to;
+        bool z, ac;
+    };
+    constexpr ByOne up[] = {{0xFF, 0x00, true, true}, {0x0F, 0x10, false, true}, {0x41, 0x42, false, false}};
+    constexpr ByOne down[] = {{0x00, 0xFF, false, true}, {0x10, 0x0F, false, true}, {0x01, 0x00, true, false}};
+    const unsigned word_up[][2] = {{0xFFFF, 0x0000}, {0x12FF, 0x1300}},
+                   word_down[][2] = {{0x0000, 0xFFFF}, {0x1300, 0x12FF}};
     for (const bool dec : {false, true}) {
         const std::string name = dec ? "DEC" : "INC";
         const std::uint8_t row = dec ? 0x10 : 0;
         for (const auto& v : dec ? down : up) {
-            const auto add = [&](const std::string& operand, const Bytes& code, const std::function<void(State&, unsigned)>& put, unsigned clocks) {
-                l.keep(name + " " + operand, code, [=](State& s) { put(s, v.from); },  // CY stays
-                       [=](State& s) { put(s, v.to); s.flags(v.z, v.ac, s.psw & 1); }, clocks);
+            const auto add = [&](const std::string& operand, const Bytes& code,
+                                 const std::function<void(State&, unsigned)>& put, unsigned clocks) {
+                l.keep(
+                    name + " " + operand, code, [=](State& s) { put(s, v.from); },  // CY stays
+                    [=](State& s) {
+                        put(s, v.to);
+                        s.flags(v.z, v.ac, s.psw & 1);
+                    },
+                    clocks);
             };
             for (unsigned r = 0; r < 8; ++r)
                 add(kR[r], {static_cast<std::uint8_t>(0x80 + row + r)}, reg(r), 1);
             add("saddr", {static_cast<std::uint8_t>(0xA4 + row), 0x46}, memory(0xFFE46), 2);
             add("!addr16", {static_cast<std::uint8_t>(0xA0 + row), 0x46, 0xFE}, memory(0xFFE46), 2);
-            add("[HL + byte]", {0x61, static_cast<std::uint8_t>(0x59 + row), 0x86},
-                [=](State& s, unsigned value) { s.rp(3, kRamAt - 0x86); s.mem[0xFFE46] = static_cast<std::uint8_t>(value); }, 2);
+            add(
+                "[HL + byte]", {0x61, static_cast<std::uint8_t>(0x59 + row), 0x86},
+                [=](State& s, unsigned value) {
+                    s.rp(3, kRamAt - 0x86);
+                    s.mem[0xFFE46] = static_cast<std::uint8_t>(value);
+                },
+                2);
         }
         for (const auto& v : dec ? word_down : word_up) {
             const unsigned from = v[0], to = v[1];
             for (unsigned p = 0; p < 4; ++p)
-                l.keep(name + "W " + kRp[p], {static_cast<std::uint8_t>(0xA1 + row + 2 * p)}, [=](State& s) { s.rp(p, from); },
-                       [=](State& s) { s.rp(p, to); });
-            l.keep(name + "W saddrp", {static_cast<std::uint8_t>(0xA6 + row), 0x46}, [=](State& s) { s.word(0xFFE46, from); },
-                   [=](State& s) { s.word(0xFFE46, to); }, 2);
-            l.keep(name + "W !addr16", {static_cast<std::uint8_t>(0xA2 + row), 0x46, 0xFE}, [=](State& s) { s.word(0xFFE46, from); },
-                   [=](State& s) { s.word(0xFFE46, to); }, 2);
-            l.keep(name + "W [HL + byte]", {0x61, static_cast<std::uint8_t>(0x79 + row), 0x86},
-                   [=](State& s) { s.rp(3, kRamAt - 0x86); s.word(0xFFE46, from); }, [=](State& s) { s.word(0xFFE46, to); }, 2);
+                l.keep(
+                    name + "W " + kRp[p], {static_cast<std::uint8_t>(0xA1 + row + 2 * p)},
+                    [=](State& s) { s.rp(p, from); }, [=](State& s) { s.rp(p, to); });
+            l.keep(
+                name + "W saddrp", {static_cast<std::uint8_t>(0xA6 + row), 0x46},
+                [=](State& s) { s.word(0xFFE46, from); }, [=](State& s) { s.word(0xFFE46, to); }, 2);
+            l.keep(
+                name + "W !addr16", {static_cast<std::uint8_t>(0xA2 + row), 0x46, 0xFE},
+                [=](State& s) { s.word(0xFFE46, from); }, [=](State& s) { s.word(0xFFE46, to); }, 2);
+            l.keep(
+                name + "W [HL + byte]", {0x61, static_cast<std::uint8_t>(0x79 + row), 0x86},
+                [=](State& s) {
+                    s.rp(3, kRamAt - 0x86);
+                    s.word(0xFFE46, from);
+                },
+                [=](State& s) { s.word(0xFFE46, to); }, 2);
         }
     }
     // ---- shifts and rotates: only CY of the flags
-    const auto shift = [&](const std::string& text, unsigned low, unsigned count, bool word, unsigned n, unsigned from, unsigned to, bool cy) {
-        l.keep(text + ", " + std::to_string(count), {0x31, static_cast<std::uint8_t>(16 * count + low)},
-               [=](State& s) { word ? s.rp(n, from) : void(s.r[n] = static_cast<std::uint8_t>(from)); },
-               [=](State& s) { word ? s.rp(n, to) : void(s.r[n] = static_cast<std::uint8_t>(to)); s.cy(cy); });
+    const auto shift = [&](const std::string& text, unsigned low, unsigned count, bool word, unsigned n, unsigned from,
+                           unsigned to, bool cy) {
+        l.keep(
+            text + ", " + std::to_string(count), {0x31, static_cast<std::uint8_t>(16 * count + low)},
+            [=](State& s) { word ? s.rp(n, from) : void(s.r[n] = static_cast<std::uint8_t>(from)); },
+            [=](State& s) {
+                word ? s.rp(n, to) : void(s.r[n] = static_cast<std::uint8_t>(to));
+                s.cy(cy);
+            });
     };
     shift("SHR A", 0xA, 3, false, 1, 0xF5, 0x1E, true);
     shift("SAR A", 0xB, 4, false, 1, 0x8C, 0xF8, true);
@@ -448,20 +697,61 @@ std::vector<K0rCase> arithmetic_cases() {
         shift("SHLW AX", 0xD, count, true, 0, 0xB24D, 0xB24D * two % 0x10000, 0xB24D * two / 0x10000 % 2 == 1);
         shift("SHLW BC", 0xC, count, true, 1, 0x4DB2, 0x4DB2 * two % 0x10000, 0x4DB2 * two / 0x10000 % 2 == 1);
     }
-    const struct { const char* text; const char* code; unsigned from; bool cy; unsigned to; bool cy_after; } turns[] = {
-        {"ROR A, 1", "61DB", 0x01, 0, 0x80, 1}, {"ROR A, 1", "61DB", 0x82, 1, 0x41, 0},
-        {"ROL A, 1", "61EB", 0x80, 0, 0x01, 1}, {"ROL A, 1", "61EB", 0x41, 1, 0x82, 0},
-        {"RORC A, 1", "61FB", 0x01, 1, 0x80, 1}, {"RORC A, 1", "61FB", 0x82, 0, 0x41, 0},
-        {"ROLC A, 1", "61DC", 0x80, 0, 0x00, 1}, {"ROLC A, 1", "61DC", 0x41, 1, 0x83, 0}};
+    const struct {
+        const char* text;
+        const char* code;
+        unsigned from;
+        bool cy;
+        unsigned to;
+        bool cy_after;
+    } turns[] = {{"ROR A, 1", "61DB", 0x01, 0, 0x80, 1},  {"ROR A, 1", "61DB", 0x82, 1, 0x41, 0},
+                 {"ROL A, 1", "61EB", 0x80, 0, 0x01, 1},  {"ROL A, 1", "61EB", 0x41, 1, 0x82, 0},
+                 {"RORC A, 1", "61FB", 0x01, 1, 0x80, 1}, {"RORC A, 1", "61FB", 0x82, 0, 0x41, 0},
+                 {"ROLC A, 1", "61DC", 0x80, 0, 0x00, 1}, {"ROLC A, 1", "61DC", 0x41, 1, 0x83, 0}};
     for (const auto& t : turns)
-        l.add(t.text, hex(t.code), [=](State& s) { s.a = static_cast<std::uint8_t>(t.from); s.cy(t.cy); },
-              [=](State& s) { s.a = static_cast<std::uint8_t>(t.to); s.cy(t.cy_after); });
+        l.add(
+            t.text, hex(t.code),
+            [=](State& s) {
+                s.a = static_cast<std::uint8_t>(t.from);
+                s.cy(t.cy);
+            },
+            [=](State& s) {
+                s.a = static_cast<std::uint8_t>(t.to);
+                s.cy(t.cy_after);
+            });
     for (unsigned p = 0; p < 2; ++p) {
         const std::string text = std::string("ROLWC ") + kRp[p] + ", 1";
         const Bytes code = {0x61, static_cast<std::uint8_t>(0xEE + 16 * p)};
-        l.add(text, code, [=](State& s) { s.rp(p, 0x8000); s.cy(true); }, [=](State& s) { s.rp(p, 0x0001); s.cy(true); });
-        l.add(text, code, [=](State& s) { s.rp(p, 0x4080); s.cy(false); }, [=](State& s) { s.rp(p, 0x8100); s.cy(false); });
-        l.add(text, code, [=](State& s) { s.rp(p, 0x8080); s.cy(false); }, [=](State& s) { s.rp(p, 0x0100); s.cy(true); });
+        l.add(
+            text, code,
+            [=](State& s) {
+                s.rp(p, 0x8000);
+                s.cy(true);
+            },
+            [=](State& s) {
+                s.rp(p, 0x0001);
+                s.cy(true);
+            });
+        l.add(
+            text, code,
+            [=](State& s) {
+                s.rp(p, 0x4080);
+                s.cy(false);
+            },
+            [=](State& s) {
+                s.rp(p, 0x8100);
+                s.cy(false);
+            });
+        l.add(
+            text, code,
+            [=](State& s) {
+                s.rp(p, 0x8080);
+                s.cy(false);
+            },
+            [=](State& s) {
+                s.rp(p, 0x0100);
+                s.cy(true);
+            });
     }
     return l.cases;
 }
@@ -480,7 +770,10 @@ std::vector<BitPlace> bit_places() {
     for (const char* text : {"saddr", "sfr", "[HL]", "!addr16"}) {
         const unsigned t = place(text);
         const Mode m = mode(text, t);
-        places.push_back({text, m.operands, [=](State& s, unsigned v) { m.setup(s); s.mem[0xF0000 + t] = static_cast<std::uint8_t>(v); }});
+        places.push_back({text, m.operands, [=](State& s, unsigned v) {
+                              m.setup(s);
+                              s.mem[0xF0000 + t] = static_cast<std::uint8_t>(v);
+                          }});
     }
     places.push_back({"A", {}, [](State& s, unsigned v) { s.a = static_cast<std::uint8_t>(v); }});
     return places;
@@ -497,32 +790,52 @@ std::vector<K0rCase> bit_cases() {
     const auto op = [](unsigned base, unsigned bit) { return static_cast<std::uint8_t>(base + 16 * bit); };
     for (unsigned bit = 0; bit < 8; ++bit) {
         const std::string dot = "." + std::to_string(bit);
-        const struct { const char* name; std::uint8_t row; } reads[] = {{"MOV1", 4}, {"AND1", 5}, {"OR1", 6}, {"XOR1", 7}};
+        const struct {
+            const char* name;
+            std::uint8_t row;
+        } reads[] = {{"MOV1", 4}, {"AND1", 5}, {"OR1", 6}, {"XOR1", 7}};
         const std::uint8_t column[] = {0x00, 0x08, 0x80, 0xFF, 0x88};
         for (const auto& [name, row] : reads)
             for (unsigned p : {0u, 1u, 2u, 4u})
                 for (unsigned v = 0; v < 4; ++v) {
                     const bool cy = v & 1, on = v & 2;
                     const bool result = row == 4 ? on : row == 5 ? cy && on : row == 6 ? cy || on : cy != on;
-                    l.add(std::string(name) + " CY, " + places[p].text + dot, Bytes{0x71, op(column[p] + row, bit)} + places[p].operands,
-                          [=](State& s) { places[p].put(s, with_bit(bit, on)); s.cy(cy); }, [=](State& s) { s.cy(result); });
+                    l.add(
+                        std::string(name) + " CY, " + places[p].text + dot,
+                        Bytes{0x71, op(column[p] + row, bit)} + places[p].operands,
+                        [=](State& s) {
+                            places[p].put(s, with_bit(bit, on));
+                            s.cy(cy);
+                        },
+                        [=](State& s) { s.cy(result); });
                 }
         for (const auto& [name, row] : reads)
             for (const bool on : {false, true})
-                l.add(std::string(name) + " CY, [HL]" + dot, {0x71, op(0x80 + row, bit)},
-                      [=](State& s) { s.rp(3, kFlashAt); s.mem[kFlashAt] = static_cast<std::uint8_t>(with_bit(bit, on)); s.cy(row != 6); },
-                      [=](State& s) { s.cy(row == 7 ? !on : on); }, 4);
+                l.add(
+                    std::string(name) + " CY, [HL]" + dot, {0x71, op(0x80 + row, bit)},
+                    [=](State& s) {
+                        s.rp(3, kFlashAt);
+                        s.mem[kFlashAt] = static_cast<std::uint8_t>(with_bit(bit, on));
+                        s.cy(row != 6);
+                    },
+                    [=](State& s) { s.cy(row == 7 ? !on : on); }, 4);
         const std::uint8_t store[] = {0x01, 0x09, 0x81, 0xFF, 0x89}, set[] = {0x02, 0x0A, 0x82, 0x00, 0x8A},
                            clear[] = {0x03, 0x0B, 0x83, 0x08, 0x8B};
         for (unsigned p = 0; p < 5; ++p) {
             const unsigned clocks = p == 4 ? 1 : 2;
             for (const bool on : {false, true}) {
                 if (p != 3)
-                    l.add("MOV1 " + places[p].text + dot + ", CY", Bytes{0x71, op(store[p], bit)} + places[p].operands,
-                          [=](State& s) { places[p].put(s, with_bit(bit, !on)); s.cy(on); },
-                          [=](State& s) { places[p].put(s, with_bit(bit, on)); }, clocks);
-                l.keep((on ? "SET1 " : "CLR1 ") + places[p].text + dot, Bytes{0x71, op(on ? set[p] : clear[p], bit)} + places[p].operands,
-                       [=](State& s) { places[p].put(s, with_bit(bit, !on)); }, [=](State& s) { places[p].put(s, with_bit(bit, on)); }, clocks);
+                    l.add(
+                        "MOV1 " + places[p].text + dot + ", CY", Bytes{0x71, op(store[p], bit)} + places[p].operands,
+                        [=](State& s) {
+                            places[p].put(s, with_bit(bit, !on));
+                            s.cy(on);
+                        },
+                        [=](State& s) { places[p].put(s, with_bit(bit, on)); }, clocks);
+                l.keep((on ? "SET1 " : "CLR1 ") + places[p].text + dot,
+                       Bytes{0x71, op(on ? set[p] : clear[p], bit)} + places[p].operands,
+                       [=](State& s) { places[p].put(s, with_bit(bit, !on)); },
+                       [=](State& s) { places[p].put(s, with_bit(bit, on)); }, clocks);
             }
         }
     }
@@ -532,8 +845,8 @@ std::vector<K0rCase> bit_cases() {
         l.add("CLR1 CY", hex("7188"), before, [](State& s) { s.cy(false); });
         l.add("NOT1 CY", hex("71C0"), before, [=](State& s) { s.cy(!cy); });
     }
-    l.add("SET1 sfr.7", hex("717AFA"), none, [](State& s) { s.psw = 0x86; }, 4);                                   // EI
-    l.add("CLR1 sfr.7", hex("717BFA"), [](State& s) { s.psw = 0xD7; }, [](State& s) { s.psw = 0x57; }, 4);        // DI
+    l.add("SET1 sfr.7", hex("717AFA"), none, [](State& s) { s.psw = 0x86; }, 4);                            // EI
+    l.add("CLR1 sfr.7", hex("717BFA"), [](State& s) { s.psw = 0xD7; }, [](State& s) { s.psw = 0x57; }, 4);  // DI
     l.add("MOV1 sfr.0, CY", hex("7109FA"), [](State& s) { s.psw = 0x47; }, none, 4);
     l.add("MOV1 sfr.6, CY", hex("7169FA"), [](State& s) { s.psw = 0x07; }, [](State& s) { s.psw = 0x47; }, 4);
     l.add("MOV1 CY, sfr.6", hex("716CFA"), [](State& s) { s.psw = 0x46; }, [](State& s) { s.psw = 0x47; });
@@ -545,10 +858,13 @@ std::vector<K0rCase> flow_cases() {
     const auto to = [](std::uint32_t pc) { return Change([=](State& s) { s.pc = pc; }); };
     const auto z_cy = [](unsigned v) { return Change([=](State& s) { s.flags(v & 2, false, v & 1); }); };
     // ---- on Z and CY: branches, and the skips, which find a NOP behind them
-    const struct { const char *name, *branch, *skip_name, *skip; bool when[4]; } conditions[] = {  // Z, CY = 00, 01, 10, 11
-        {"BC", "DC", "SKC", "61C8", {0, 1, 0, 1}},   {"BNC", "DE", "SKNC", "61D8", {1, 0, 1, 0}},
-        {"BZ", "DD", "SKZ", "61E8", {0, 0, 1, 1}},   {"BNZ", "DF", "SKNZ", "61F8", {1, 1, 0, 0}},
-        {"BH", "61C3", "SKH", "61E3", {1, 0, 0, 0}}, {"BNH", "61D3", "SKNH", "61F3", {0, 1, 1, 1}}};
+    const struct {
+        const char *name, *branch, *skip_name, *skip;
+        bool when[4];
+    } conditions[] = {// Z, CY = 00, 01, 10, 11
+                      {"BC", "DC", "SKC", "61C8", {0, 1, 0, 1}},   {"BNC", "DE", "SKNC", "61D8", {1, 0, 1, 0}},
+                      {"BZ", "DD", "SKZ", "61E8", {0, 0, 1, 1}},   {"BNZ", "DF", "SKNZ", "61F8", {1, 1, 0, 0}},
+                      {"BH", "61C3", "SKH", "61E3", {1, 0, 0, 0}}, {"BNH", "61D3", "SKNH", "61F3", {0, 1, 1, 1}}};
     for (const auto& c : conditions)
         for (unsigned v = 0; v < 4; ++v) {
             const Bytes code = hex(c.branch);
@@ -565,54 +881,103 @@ std::vector<K0rCase> flow_cases() {
     l.keep("BR $!addr20", hex("EEFF7F"), none, to(0x0A002), 3);
     l.keep("BR !addr16", hex("ED3412"), none, to(0x01234), 3);
     l.keep("BR !!addr20", hex("EC563402"), none, to(0x23456), 3);
-    l.keep("BR AX", hex("61CB"), [](State& s) { s.cs = 2; s.rp(0, 0x3456); }, to(0x23456), 3);
+    l.keep(
+        "BR AX", hex("61CB"),
+        [](State& s) {
+            s.cs = 2;
+            s.rp(0, 0x3456);
+        },
+        to(0x23456), 3);
     const auto call = [](std::uint8_t back, std::uint32_t pc) {
-        return Change([=](State& s) { s.sp = 0xFDFC; s.word(0xFFDFC, 0x2000u + back); s.word(0xFFDFE, 0); s.pc = pc; });
+        return Change([=](State& s) {
+            s.sp = 0xFDFC;
+            s.word(0xFFDFC, 0x2000u + back);
+            s.word(0xFFDFE, 0);
+            s.pc = pc;
+        });
     };
     l.keep("CALL !addr16", hex("FD3412"), none, call(3, 0x01234), 3);
     l.keep("CALL !!addr20", hex("FC563402"), none, call(4, 0x23456), 3);
     l.keep("CALL $!addr20", hex("FE0010"), none, call(3, 0x03003), 3);
     l.keep("CALL $!addr20", hex("FEFDFF"), none, call(3, 0x02000), 3);
     for (unsigned n = 0; n < 4; ++n)
-        l.keep(std::string("CALL ") + kRp[n], {0x61, static_cast<std::uint8_t>(0xCA + 16 * n)},
-               [=](State& s) { s.cs = 2; s.rp(n, 0x3456); }, call(2, 0x23456), 3);
+        l.keep(
+            std::string("CALL ") + kRp[n], {0x61, static_cast<std::uint8_t>(0xCA + 16 * n)},
+            [=](State& s) {
+                s.cs = 2;
+                s.rp(n, 0x3456);
+            },
+            call(2, 0x23456), 3);
     for (unsigned at = 0x80; at < 0xC0; at += 2) {
         char text[24];
         std::snprintf(text, sizeof text, "CALLT [%04XH]", at);
         const std::uint8_t code = static_cast<std::uint8_t>(0x84 + (at / 16 - 8) + at % 16 / 2 * 16);
         l.keep(text, {0x61, code}, [=](State& s) { s.word(at, 0x1200 + at); }, call(2, 0x1200 + at), 5);
     }
-    l.keep("RET", hex("D7"), [](State& s) { s.word(0xFFE00, 0x3456); s.word(0xFFE02, 0xFF02); },
-           [](State& s) { s.sp = 0xFE04; s.pc = 0x23456; }, 6);
-    l.keep("RET", hex("D7"), [](State& s) { s.word(0xFFE00, 0x3456); s.word(0xFFE02, 0x00F1); },
-           [](State& s) { s.sp = 0xFE04; s.pc = 0x13456; }, 6);
+    l.keep(
+        "RET", hex("D7"),
+        [](State& s) {
+            s.word(0xFFE00, 0x3456);
+            s.word(0xFFE02, 0xFF02);
+        },
+        [](State& s) {
+            s.sp = 0xFE04;
+            s.pc = 0x23456;
+        },
+        6);
+    l.keep(
+        "RET", hex("D7"),
+        [](State& s) {
+            s.word(0xFFE00, 0x3456);
+            s.word(0xFFE02, 0x00F1);
+        },
+        [](State& s) {
+            s.sp = 0xFE04;
+            s.pc = 0x13456;
+        },
+        6);
     // ---- on a bit
     const std::vector<BitPlace> places = bit_places();
     for (unsigned bit = 0; bit < 8; ++bit)
         for (unsigned p : {0u, 1u, 2u, 4u})
             for (const bool on : {false, true}) {
-                const struct { const char* name; std::uint8_t row; bool taken; } kinds[] = {{"BTCLR ", 0, on}, {"BT ", 2, on}, {"BF ", 4, !on}};
+                const struct {
+                    const char* name;
+                    std::uint8_t row;
+                    bool taken;
+                } kinds[] = {{"BTCLR ", 0, on}, {"BT ", 2, on}, {"BF ", 4, !on}};
                 for (const auto& [name, row, taken] : kinds) {
                     const std::uint8_t column = p == 0 ? 0x00 : p == 1 ? 0x80 : p == 2 ? 0x81 : 0x01;
-                    const Bytes code = Bytes{0x31, static_cast<std::uint8_t>(row + column + 16 * bit)} + places[p].operands + Bytes{0x10};
+                    const Bytes code = Bytes{0x31, static_cast<std::uint8_t>(row + column + 16 * bit)} +
+                                       places[p].operands + Bytes{0x10};
                     const bool jumps = taken, clears = taken && row == 0;
-                    l.keep(std::string(name) + places[p].text + "." + std::to_string(bit) + ", $addr20", code,
-                           [=](State& s) { places[p].put(s, with_bit(bit, on)); },
-                           [=, size = static_cast<std::uint32_t>(code.size())](State& s) {
-                               if (clears)
-                                   places[p].put(s, with_bit(bit, false));
-                               if (jumps)
-                                   s.pc = 0x02010 + size;
-                           },
-                           jumps ? 5 : 3);
+                    l.keep(
+                        std::string(name) + places[p].text + "." + std::to_string(bit) + ", $addr20", code,
+                        [=](State& s) { places[p].put(s, with_bit(bit, on)); },
+                        [=, size = static_cast<std::uint32_t>(code.size())](State& s) {
+                            if (clears)
+                                places[p].put(s, with_bit(bit, false));
+                            if (jumps)
+                                s.pc = 0x02010 + size;
+                        },
+                        jumps ? 5 : 3);
                 }
             }
     for (const bool on : {false, true}) {
-        const Change before = [=](State& s) { s.rp(3, kFlashAt); s.mem[kFlashAt] = static_cast<std::uint8_t>(with_bit(5, on)); };
+        const Change before = [=](State& s) {
+            s.rp(3, kFlashAt);
+            s.mem[kFlashAt] = static_cast<std::uint8_t>(with_bit(5, on));
+        };
         l.keep("BT [HL].5, $addr20", hex("31D310"), before, on ? to(0x02013) : none, on ? 7 : 6);
         l.keep("BF [HL].5, $addr20", hex("31D510"), before, on ? none : to(0x02013), on ? 6 : 7);
     }
-    l.add("BTCLR sfr.7, $addr20", hex("31F0FA10"), [](State& s) { s.psw = 0x86; }, [](State& s) { s.psw = 0x06; s.pc = 0x02014; }, 5);
+    l.add(
+        "BTCLR sfr.7, $addr20", hex("31F0FA10"), [](State& s) { s.psw = 0x86; },
+        [](State& s) {
+            s.psw = 0x06;
+            s.pc = 0x02014;
+        },
+        5);
     l.add("BTCLR sfr.7, $addr20", hex("31F0FA10"), none, none, 3);
     return l.cases;
 }

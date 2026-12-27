@@ -9,7 +9,8 @@ namespace {
 
 constexpr std::uint32_t kKey1 = 0x45670123, kKey2 = 0xCDEF89AB;
 constexpr std::uint32_t kBusy = 1, kProgramError = 4, kProtectError = 0x10, kDone = 0x20;
-constexpr std::uint32_t kProgram = 1, kErase = 2, kGo = 0x40, kLock = 0x80, kErrorInterrupt = 0x400, kDoneInterrupt = 0x1000;
+constexpr std::uint32_t kProgram = 1, kErase = 2, kGo = 0x40, kLock = 0x80, kErrorInterrupt = 0x400,
+                        kDoneInterrupt = 0x1000;
 constexpr Picoseconds kEraseTime = 20'000'000'000, kProgramTime = 50'000'000;
 constexpr std::uint32_t kPage = 1024;
 
@@ -33,7 +34,8 @@ void Stm32Flash::reset() {
 }
 
 void Stm32Flash::line() {
-    wires_.irq(4, ((sr_ & kDone) && (cr_ & kDoneInterrupt)) || ((sr_ & (kProgramError | kProtectError)) && (cr_ & kErrorInterrupt)));
+    wires_.irq(4, ((sr_ & kDone) && (cr_ & kDoneInterrupt)) ||
+                      ((sr_ & (kProgramError | kProtectError)) && (cr_ & kErrorInterrupt)));
 }
 
 void Stm32Flash::program(Addr address, unsigned size, std::uint32_t value) {

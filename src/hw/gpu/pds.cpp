@@ -19,7 +19,9 @@ PdsProgram read_pds(GpuView& memory, std::uint32_t at, unsigned data) {
     // The data are two banks: words 0 and 1 of every four, and words 2 and 3.
     std::vector<std::uint32_t> words(data * 4 + 4);
     memory.read(at, words.data(), data * 16);
-    const auto bank0 = [&](std::uint32_t n) { return n < data ? &words[4 * n] : throw GpuUnknown("a PDS program that reads past its data"); };
+    const auto bank0 = [&](std::uint32_t n) {
+        return n < data ? &words[4 * n] : throw GpuUnknown("a PDS program that reads past its data");
+    };
     const auto bank1 = [&](std::uint32_t n) { return bank0(n) + 2; };
 
     PdsProgram program;
@@ -30,7 +32,8 @@ PdsProgram read_pds(GpuView& memory, std::uint32_t at, unsigned data) {
         const std::uint32_t code = memory.word(at + data * 16 + 4 * n);
         if (code == kHalt)
             return program;
-        if ((code & 0xFFFD'E1FF) == 0x6780'0070) {  // the number of the vertex, or of its copy, times the stream's stride
+        if ((code & 0xFFFD'E1FF) ==
+            0x6780'0070) {  // the number of the vertex, or of its copy, times the stream's stride
             by_copy = code >> 17 & 1;
             const std::uint32_t stream = code >> 9 & 15;
             stride = bank1(stream / 2)[stream & 1];
@@ -51,7 +54,9 @@ PdsProgram read_pds(GpuView& memory, std::uint32_t at, unsigned data) {
         if (code >> 27)
             throw GpuUnknown("PDS instruction " + hex(code));
         // Two words of each bank are at hand; four fields choose among them.
-        const auto from = [&](std::uint32_t which) { return (which & 2 ? bank1(code >> 12 & 63) : bank0(code >> 18 & 63))[which & 1]; };
+        const auto from = [&](std::uint32_t which) {
+            return (which & 2 ? bank1(code >> 12 & 63) : bank0(code >> 18 & 63))[which & 1];
+        };
         const auto moved = [&](unsigned word) { return from(code >> (10 - 2 * word) & 3); };
         switch (code & 15) {
         case kIterate:
@@ -81,19 +86,20 @@ PdsProgram read_pds(GpuView& memory, std::uint32_t at, unsigned data) {
             program.has_shader = true;
             break;
         case kState: {
-            constexpr std::uint32_t kNumber = 0x0080'0000;  // what is moved is no data, but a number that the program is started with
+            constexpr std::uint32_t kNumber =
+                0x0080'0000;  // what is moved is no data, but a number that the program is started with
             if (!(code & kNumber))
                 break;  // the tiles that the end of a scene concerns
             const std::uint32_t which = code >> 18 & 31, to = moved(1);
             if (which > 1 || (code & 0xCC0) || (code >> 4 & 3) != (code >> 8 & 3) || !(code & 0x200) || (to & ~0xFF00u))
                 throw GpuUnknown("PDS instruction " + hex(code) + " with " + hex(to));
             const PdsNumber number{to >> 8, which == 1};
-            if (program.numbers.empty() || program.numbers.back() != number)  // the library has the last one three times
+            if (program.numbers.empty() ||
+                program.numbers.back() != number)  // the library has the last one three times
                 program.numbers.push_back(number);
             break;
         }
-        default:
-            throw GpuUnknown("PDS instruction " + hex(code));
+        default: throw GpuUnknown("PDS instruction " + hex(code));
         }
     }
     throw GpuUnknown("a PDS program without an end");

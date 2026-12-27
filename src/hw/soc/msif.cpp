@@ -9,8 +9,8 @@ namespace vitaemu {
 namespace {
 
 // Status: what happened, and that eight bytes can go through the FIFO.
-constexpr std::uint16_t kTimeout = 0x0100, kChecksum = 0x0200, kReady = 0x1000, kStickCalls = 0x2000, kFifoReady = 0x4000,
-                        kEvents = kTimeout | kChecksum | kReady | kStickCalls;
+constexpr std::uint16_t kTimeout = 0x0100, kChecksum = 0x0200, kReady = 0x1000, kStickCalls = 0x2000,
+                        kFifoReady = 0x4000, kEvents = kTimeout | kChecksum | kReady | kStickCalls;
 // Its control register.
 constexpr std::uint16_t kEight = 0x0040, kSerial = 0x0080, kCallsOn = 0x2000, kReadClears = 0x4000, kReset = 0x8000,
                         kControlAtReset = 0x20A5;
@@ -41,13 +41,15 @@ std::string hex4(std::uint32_t v) {
 
 }  // namespace
 
-Msif::Msif(Bus& bus, Diagnostics& diag, Scheduler& scheduler, std::function<Picoseconds()> now, std::function<void()> alarm_set)
+Msif::Msif(Bus& bus, Diagnostics& diag, Scheduler& scheduler, std::function<Picoseconds()> now,
+           std::function<void()> alarm_set)
     : bus_(bus), diag_(diag), scheduler_(scheduler), now_(std::move(now)), alarm_set_(std::move(alarm_set)) {
     reset();
 }
 
 unsigned Msif::clock_of(std::uint32_t select) {
-    constexpr unsigned kClocks[2][4] = {{12'000'000, 24'000'000, 48'000'000, 12'000'000}, {18'500'000, 37'000'000, 55'500'000, 12'000'000}};
+    constexpr unsigned kClocks[2][4] = {{12'000'000, 24'000'000, 48'000'000, 12'000'000},
+                                        {18'500'000, 37'000'000, 55'500'000, 12'000'000}};
     return kClocks[select >> 16 & 1][select & 3];
 }
 
@@ -157,7 +159,8 @@ void Msif::start_packet(std::uint32_t word, bool by_program) {
         return bad("packet " + hex4(word) + " while another is on its way");
     const bool to_stick = kind == tpc::set_registers || kind == tpc::long_command || kind == tpc::write_register ||
                           kind == tpc::write_short_data || kind == tpc::write_long_data || kind == tpc::command;
-    if (!to_stick && kind != tpc::read_long_data && kind != tpc::read_short_data && kind != tpc::read_register && kind != tpc::get_interrupt)
+    if (!to_stick && kind != tpc::read_long_data && kind != tpc::read_short_data && kind != tpc::read_register &&
+        kind != tpc::get_interrupt)
         return bad("packet " + hex4(word) + " is of no known kind");
     if (!size)
         return bad("packet " + hex4(word) + " without data");
@@ -220,10 +223,14 @@ PacketResult Msif::pass_lines() {
         return {};
     }
     const PacketResult passed =
-        pass(*adapter_, {packet_.kind, packet_.to_stick, width(), 4 * patience + 2, std::span(packet_.data).first(packet_.size)}, now_(), period());
+        pass(*adapter_,
+             {packet_.kind, packet_.to_stick, width(), 4 * patience + 2, std::span(packet_.data).first(packet_.size)},
+             now_(), period());
     if (diag_.wants(vitaemu::Channel::Emmc))
-        diag_.event(vitaemu::Channel::Emmc, "sd adapter: packet " + hex4(packet_.kind << 12 | packet_.size) + (width() == 1 ? " on one line, " : " on four lines, ") +
-                                       std::to_string(passed.clocks) + " clocks: " + (passed.ready ? "ready" : "nobody is ready"));
+        diag_.event(vitaemu::Channel::Emmc, "sd adapter: packet " + hex4(packet_.kind << 12 | packet_.size) +
+                                                (width() == 1 ? " on one line, " : " on four lines, ") +
+                                                std::to_string(passed.clocks) +
+                                                " clocks: " + (passed.ready ? "ready" : "nobody is ready"));
     return passed;
 }
 
@@ -539,9 +546,23 @@ std::uint16_t Msif::half(Addr offset) const {
     case 0x30: return command_;
     case 0x3C: return control_;
     // The driver writes these words down after an error. What the rest of them says is not known.
-    case 0x06: case 0x0A: case 0x12: case 0x14: case 0x18: case 0x1A: case 0x1C: case 0x1E: case 0x2A: case 0x2C: case 0x2E:
-    case 0x32: case 0x3E: case 0x40: case 0x42: case 0x44: case 0x46:
-        return 0;
+    case 0x06:
+    case 0x0A:
+    case 0x12:
+    case 0x14:
+    case 0x18:
+    case 0x1A:
+    case 0x1C:
+    case 0x1E:
+    case 0x2A:
+    case 0x2C:
+    case 0x2E:
+    case 0x32:
+    case 0x3E:
+    case 0x40:
+    case 0x42:
+    case 0x44:
+    case 0x46: return 0;
     default: throw UnmappedOffset("msif", offset);
     }
 }
@@ -614,8 +635,14 @@ void Msif::write(Addr offset, unsigned size, std::uint32_t value) {
             reset_program();
         reset_ = value & 4;
         break;
-    case 0x0C: need(4); configuration_ = value; break;
-    case 0x10: need(2); count_ = static_cast<std::uint16_t>(value); break;
+    case 0x0C:
+        need(4);
+        configuration_ = value;
+        break;
+    case 0x10:
+        need(2);
+        count_ = static_cast<std::uint16_t>(value);
+        break;
     case 0x20:
         need(2);
         if (running_)
@@ -636,8 +663,14 @@ void Msif::write(Addr offset, unsigned size, std::uint32_t value) {
         command_ = static_cast<std::uint16_t>(value);
         start_packet(value, false);
         break;
-    case 0x34: need(4); fifo_write(value); break;
-    case 0x38: need(2); events_ &= static_cast<std::uint16_t>(~value); break;
+    case 0x34:
+        need(4);
+        fifo_write(value);
+        break;
+    case 0x38:
+        need(2);
+        events_ &= static_cast<std::uint16_t>(~value);
+        break;
     case 0x3C:
         need(2);
         if (value & kReset)
@@ -645,7 +678,14 @@ void Msif::write(Addr offset, unsigned size, std::uint32_t value) {
         else
             control_ = static_cast<std::uint16_t>(value);
         break;
-    case 0x80: case 0x84: case 0x88: case 0x8C: case 0x90: case 0x94: case 0x98: case 0x9C: {
+    case 0x80:
+    case 0x84:
+    case 0x88:
+    case 0x8C:
+    case 0x90:
+    case 0x94:
+    case 0x98:
+    case 0x9C: {
         need(4);
         Channel& c = dma_[offset >> 4 & 1];
         switch (offset & 0xC) {
@@ -656,7 +696,10 @@ void Msif::write(Addr offset, unsigned size, std::uint32_t value) {
         }
         break;
     }
-    case 0xA0: need(4); interface_ = value; break;
+    case 0xA0:
+        need(4);
+        interface_ = value;
+        break;
     default: throw UnmappedOffset(name(), offset);
     }
     line();

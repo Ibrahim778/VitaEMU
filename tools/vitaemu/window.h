@@ -15,7 +15,7 @@ public:
     ~Window();  // closes it
     void show(const vitaemu::Picture& picture);
     void show_later(std::function<void(vitaemu::Picture&)> draw);  // on a thread of the window's
-    vitaemu::Controls controls() const;  // what the keys and the mouse hold now
+    vitaemu::Controls controls() const;                            // what the keys and the mouse hold now
     bool wants_more() const;  // open, and the last picture has been up for half of 1/60 of a second
     bool monitor() const;     // its picture is wanted, not the panel's
     bool closed() const;      // by the user

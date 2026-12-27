@@ -17,7 +17,7 @@ namespace vitaemu {
 // Where the cores see what of the memory: pervasive2's registers, as the ARM's driver
 // writes them before it lets the cores go.
 struct VeneziaWindows {
-    Addr image = 0;                         // at 0x00800000, 8 MiB
+    Addr image = 0;                          // at 0x00800000, 8 MiB
     std::array<Addr, 4> public_memory = {};  // at 0xC0000000, 128 MiB each
     std::array<Addr, 4> uncached = {};       // at 0xF0000000, 32 MiB each
 };
@@ -46,7 +46,7 @@ public:
     std::function<void(unsigned slot, bool level)> on_interrupt;  // to the ARM
     std::function<void()> on_work;                                // the ARM gave the cores something to do
 
-    std::function<std::uint64_t()> clock;                         // the time as a turn begins, in instructions of a core
+    std::function<std::uint64_t()> clock;  // the time as a turn begins, in instructions of a core
 
     // Held in reset, they do nothing; let go, all begin at the start of the image.
     void hold(bool held);
@@ -55,7 +55,7 @@ public:
     // One turn: every core that is awake runs up to `count` instructions, side by side.
     // The result's cycles are the time that takes, in instructions of one core.
     RunResult run(std::uint64_t count);
-    bool stays_asleep() const;                                    // all of them, and nothing would wake one
+    bool stays_asleep() const;  // all of them, and nothing would wake one
     std::uint64_t instructions() const { return instructions_ + turns_.passed(); }  // in the same measure
     void end_turn() { turns_.end_turn(); }  // from inside `run`: another processor has something to do
 
@@ -82,7 +82,7 @@ private:
     bool timed_ = false;
     std::uint64_t instructions_ = 0;  // before this turn
     MepTurns turns_;
-    std::uint64_t turn_began_ = 0;    // the time as the count of the core that runs now was 0
+    std::uint64_t turn_began_ = 0;  // the time as the count of the core that runs now was 0
 };
 
 }  // namespace vitaemu

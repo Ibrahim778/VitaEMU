@@ -39,16 +39,22 @@ static std::optional<std::uint32_t> clock_of(std::uint32_t control) {
     case 2:
         switch (control >> 8 & 7) {
         case 0: return 27;
-        case 1: case 6: case 7: return 0;
+        case 1:
+        case 6:
+        case 7: return 0;
         default: return std::nullopt;
         }
     case 3: return 48;
-    case 4: case 5: case 8: case 9: return std::nullopt;
+    case 4:
+    case 5:
+    case 8:
+    case 9: return std::nullopt;
     default: return 0;
     }
 }
 
-SocTimer::SocTimer(std::string name, Kind kind, Diagnostics& diag, Scheduler& scheduler, std::function<Picoseconds()> now)
+SocTimer::SocTimer(std::string name, Kind kind, Diagnostics& diag, Scheduler& scheduler,
+                   std::function<Picoseconds()> now)
     : name_(std::move(name)), kind_(kind), diag_(diag), scheduler_(scheduler), now_(std::move(now)) {}
 
 SocTimer::~SocTimer() { scheduler_.cancel(event_); }
@@ -68,7 +74,8 @@ std::uint64_t SocTimer::count() const {
     const Picoseconds now = running_ ? now_() : 0;
     if (!running_ || now <= started_)
         return start_;
-    const std::uint64_t ticks = (now - started_) / kMicrosecond * mhz_ + (now - started_) % kMicrosecond * mhz_ / kMicrosecond;
+    const std::uint64_t ticks =
+        (now - started_) / kMicrosecond * mhz_ + (now - started_) % kMicrosecond * mhz_ / kMicrosecond;
     const std::uint64_t whole = start_ + ticks / divider_;
     if ((control_ & kAgain) && limit_)
         return whole % limit_;
@@ -153,11 +160,12 @@ std::uint32_t SocTimer::read(Addr offset, unsigned size) {
 
 void SocTimer::write(Addr offset, unsigned size, std::uint32_t value) {
     enum class Register { Count, CountHigh, Limit, LimitHigh, Control, Status, Unused, None };
-    static constexpr Register kLong[] = {Register::Count, Register::CountHigh, Register::Limit, Register::LimitHigh,
-                                         Register::Unused, Register::Unused, Register::Status, Register::Control};
-    static constexpr Register kWord[] = {Register::Limit, Register::Count, Register::Control, Register::Unused,
-                                         Register::None, Register::Status, Register::None, Register::None};
-    const Register which = size != 4 || offset % 4 || offset > 0x1C ? Register::None : (kind_ == Kind::Long ? kLong : kWord)[offset / 4];
+    static constexpr Register kLong[] = {Register::Count,  Register::CountHigh, Register::Limit,  Register::LimitHigh,
+                                         Register::Unused, Register::Unused,    Register::Status, Register::Control};
+    static constexpr Register kWord[] = {Register::Limit, Register::Count,  Register::Control, Register::Unused,
+                                         Register::None,  Register::Status, Register::None,    Register::None};
+    const Register which =
+        size != 4 || offset % 4 || offset > 0x1C ? Register::None : (kind_ == Kind::Long ? kLong : kWord)[offset / 4];
     switch (which) {
     case Register::None: throw UnmappedOffset(name(), offset);
     case Register::Unused:

@@ -37,18 +37,14 @@ bool Stm32Block::open(Addr offset, unsigned size) {
     return false;
 }
 
-std::uint32_t Stm32Block::read(Addr offset, unsigned size) {
-    return open(offset, size) ? load(offset) : 0;
-}
+std::uint32_t Stm32Block::read(Addr offset, unsigned size) { return open(offset, size) ? load(offset) : 0; }
 
 void Stm32Block::write(Addr offset, unsigned size, std::uint32_t value) {
     if (open(offset, size))
         store(offset, value);
 }
 
-void Stm32Block::stop(const std::string& what) {
-    wires_.diag.stop("motion chip", std::string(name_) + ": " + what);
-}
+void Stm32Block::stop(const std::string& what) { wires_.diag.stop("motion chip", std::string(name_) + ": " + what); }
 
 bool Stm32Block::only(Addr offset, std::uint32_t value, std::uint32_t allowed) {
     if (!(value & ~allowed))

@@ -13,12 +13,12 @@ namespace vitaemu {
 namespace {
 // The top byte of a surface's word, of a source position's word and of the control word.
 constexpr std::uint32_t kSource = 0x40, kDestination = 0x50, kSourcePosition = 0x10;
-constexpr std::uint32_t kColourKey = 2;  // the word before a key's value and mask
+constexpr std::uint32_t kColourKey = 2;      // the word before a key's value and mask
 constexpr std::uint32_t kEnd = 0x8000'0000;  // the last word, which the driver puts after the library's
 constexpr std::uint32_t kControl = 0x6000'0000, kFill = 0x10, kKeyed = 0x20, kHalve = 0x80, kKeyPass = 0x100;
 enum Layout : unsigned { kLinear = 0, kTiled = 1, kSwizzled = 2 };
 constexpr unsigned kRgba8888 = 6, kRgb2101010 = 13;  // formats
-using Channels = std::array<unsigned, 4>;              // red, green, blue, alpha
+using Channels = std::array<unsigned, 4>;            // red, green, blue, alpha
 
 [[noreturn]] void refuse(const char* what) { throw GpuUnknown(std::string("a transfer ") + what); }
 [[noreturn]] void refuse(const char* what, std::uint32_t value) {
@@ -30,28 +30,21 @@ using Channels = std::array<unsigned, 4>;              // red, green, blue, alph
 enum class Kind { Colour, Yuv, Raw };
 struct Format {
     Kind kind;
-    unsigned bytes;         // of an element
-    unsigned pixels = 1;    // in an element
-    Channels widths{};      // of colours, in bits, from the lowest
-    Channels places{};      // of Y, Cb and Cr: the bytes of Y0, Cb, Y1 and Cr
+    unsigned bytes;       // of an element
+    unsigned pixels = 1;  // in an element
+    Channels widths{};    // of colours, in bits, from the lowest
+    Channels places{};    // of Y, Cb and Cr: the bytes of Y0, Cb, Y1 and Cr
 };
 
 Format format_of(std::uint32_t code) {
     switch (code) {
-    case 0x00:
-        return {Kind::Colour, 1, 1, {8, 0, 0, 0}};
-    case 0x01:
-        return {Kind::Colour, 2, 1, {4, 4, 4, 4}};
-    case 0x02:
-        return {Kind::Colour, 2, 1, {5, 5, 5, 1}};
-    case 0x03:
-        return {Kind::Colour, 2, 1, {5, 6, 5, 0}};
-    case 0x04:
-        return {Kind::Colour, 2, 1, {8, 8, 0, 0}};
-    case 0x05:
-        return {Kind::Colour, 3, 1, {8, 8, 8, 0}};
-    case kRgba8888:
-        return {Kind::Colour, 4, 1, {8, 8, 8, 8}};
+    case 0x00: return {Kind::Colour, 1, 1, {8, 0, 0, 0}};
+    case 0x01: return {Kind::Colour, 2, 1, {4, 4, 4, 4}};
+    case 0x02: return {Kind::Colour, 2, 1, {5, 5, 5, 1}};
+    case 0x03: return {Kind::Colour, 2, 1, {5, 6, 5, 0}};
+    case 0x04: return {Kind::Colour, 2, 1, {8, 8, 0, 0}};
+    case 0x05: return {Kind::Colour, 3, 1, {8, 8, 8, 0}};
+    case kRgba8888: return {Kind::Colour, 4, 1, {8, 8, 8, 8}};
     case 0x07:  // VYUY
         return {Kind::Yuv, 4, 2, {}, {0, 1, 2, 3}};
     case 0x08:  // YVYU
@@ -60,18 +53,12 @@ Format format_of(std::uint32_t code) {
         return {Kind::Yuv, 4, 2, {}, {0, 3, 2, 1}};
     case 0x0A:  // YUYV
         return {Kind::Yuv, 4, 2, {}, {1, 2, 3, 0}};
-    case kRgb2101010:
-        return {Kind::Colour, 4, 1, {10, 10, 10, 2}};
-    case 0x0F:
-        return {Kind::Raw, 2};
-    case 0x11:
-        return {Kind::Raw, 4};
-    case 0x12:
-        return {Kind::Raw, 8};
-    case 0x13:
-        return {Kind::Raw, 16};
-    default:
-        refuse("of format", code);
+    case kRgb2101010: return {Kind::Colour, 4, 1, {10, 10, 10, 2}};
+    case 0x0F: return {Kind::Raw, 2};
+    case 0x11: return {Kind::Raw, 4};
+    case 0x12: return {Kind::Raw, 8};
+    case 0x13: return {Kind::Raw, 16};
+    default: refuse("of format", code);
     }
 }
 
@@ -89,7 +76,10 @@ unsigned resize(unsigned value, unsigned from, unsigned to) {
 Channels decode(const Format& f, std::uint32_t raw, unsigned depth) {
     Channels out{};
     for (unsigned c = 0, at = 0; c < 4; at += f.widths[c++])
-        out[c] = f.widths[c] == 2 ? raw >> at : f.widths[c] ? resize(raw >> at & ((1u << f.widths[c]) - 1), f.widths[c], depth) : c == 3 && f.widths[2] ? (1u << depth) - 1 : 0;
+        out[c] = f.widths[c] == 2        ? raw >> at
+                 : f.widths[c]           ? resize(raw >> at & ((1u << f.widths[c]) - 1), f.widths[c], depth)
+                 : c == 3 && f.widths[2] ? (1u << depth) - 1
+                                         : 0;
     return out;
 }
 std::uint32_t encode(const Format& f, const Channels& channels, unsigned depth) {
@@ -124,7 +114,8 @@ struct Side {
         const unsigned px = n * f.pixels;
         std::uint32_t index;
         if (layout == kLinear)
-            return at + static_cast<std::uint32_t>(static_cast<std::int32_t>(y + row) * stride) + (x + px) / f.pixels * f.bytes;
+            return at + static_cast<std::uint32_t>(static_cast<std::int32_t>(y + row) * stride) +
+                   (x + px) / f.pixels * f.bytes;
         if (layout == kTiled)  // tiles of 32 x 32 pixels, row by row
             index = (px / 32 + row / 32 * (w / 32)) * 1024 + row % 32 * 32 + px % 32;
         else
@@ -193,7 +184,8 @@ void write(GpuView& memory, std::uint32_t at, const std::uint8_t* from, std::siz
     }
 }
 // A row, the lowest x first. Only the elements that wanted names, if it is not empty.
-void write_row(GpuView& memory, const Side& s, unsigned row, const std::uint8_t* line, const std::vector<bool>& wanted = {}) {
+void write_row(GpuView& memory, const Side& s, unsigned row, const std::uint8_t* line,
+               const std::vector<bool>& wanted = {}) {
     const unsigned across = s.across(), bytes = s.f.bytes;
     if (s.layout == kLinear && wanted.empty())
         return write(memory, s.address(0, row), line, std::size_t{across} * bytes);
@@ -222,7 +214,9 @@ void copy(GpuView& memory, const Side& from, const Side& to, const Key* key) {
         refuse("between formats that do not go together");
     if ((from.layout == kSwizzled && to.layout != kLinear) || (to.layout == kSwizzled && from.layout != kLinear))
         refuse("between these two layouts");
-    if ((from.f.kind == Kind::Raw && from.w * from.h > (from.f.bytes == 8 ? 0x80000u : from.f.bytes == 16 ? 0x40000u : 0x100000u)))
+    if ((from.f.kind == Kind::Raw && from.w * from.h > (from.f.bytes == 8    ? 0x80000u
+                                                        : from.f.bytes == 16 ? 0x40000u
+                                                                             : 0x100000u)))
         refuse("of more raw pixels than the library allows");
     const bool deep = from.code == kRgb2101010 && to.code == kRgb2101010;
     if (key && (from.layout != kLinear || to.layout != kLinear || from.f.kind == Kind::Raw ||
@@ -248,8 +242,9 @@ void copy(GpuView& memory, const Side& from, const Side& to, const Key* key) {
             if (from.code == to.code) {
                 std::memcpy(result, element, to.f.bytes);
                 if (key)
-                    seen = from.f.kind == Kind::Yuv || deep ? little(element, from.f.bytes)
-                                                            : encode(format_of(kRgba8888), decode(from.f, little(element, from.f.bytes), 8), 8);
+                    seen = from.f.kind == Kind::Yuv || deep
+                               ? little(element, from.f.bytes)
+                               : encode(format_of(kRgba8888), decode(from.f, little(element, from.f.bytes), 8), 8);
             } else if (from.f.kind == Kind::Yuv) {
                 for (unsigned c = 0; c < 4; c++)
                     result[to.f.places[c]] = element[from.f.places[c]];
@@ -287,7 +282,8 @@ void halve(GpuView& memory, const Side& from, const Side& to) {
             }
             for (unsigned c = 0; c < 4; c++)
                 mean[c] = (pairs[0][c] / 2 + pairs[1][c] / 2) / 2 >> (ten && !both && c < 3 ? 2 : 0);
-            little(out.data() + (std::size_t{y} * to.w + x) * to.f.bytes, to.f.bytes, encode(to.f, mean, both ? 10 : 8));
+            little(out.data() + (std::size_t{y} * to.w + x) * to.f.bytes, to.f.bytes,
+                   encode(to.f, mean, both ? 10 : 8));
         }
     write(memory, to, out);
 }
@@ -304,7 +300,8 @@ void fill(GpuView& memory, const Side& to, std::uint32_t colour) {
         element[to.f.places[1]] = static_cast<std::uint8_t>(colour >> 8);
         element[to.f.places[3]] = static_cast<std::uint8_t>(colour);
     } else {
-        little(element.data(), to.f.bytes, to.code == kRgb2101010 ? colour : encode(to.f, decode(format_of(kRgba8888), colour, 8), 8));
+        little(element.data(), to.f.bytes,
+               to.code == kRgb2101010 ? colour : encode(to.f, decode(format_of(kRgba8888), colour, 8), 8));
     }
     std::vector<std::uint8_t> row(std::size_t{to.across()} * to.f.bytes);
     for (std::size_t n = 0; n < row.size(); n++)
@@ -343,7 +340,8 @@ std::uint64_t transfer(GpuView& memory, std::vector<std::uint32_t> words) {
         refuse("of a form that is not known, in words:", static_cast<std::uint32_t>(words.size()));
     const std::uint32_t control = w[6];
     const bool halves = control == (kControl | kHalve);
-    if (keyed ? control != (kControl | kKeyed) && control != (kControl | kKeyed | kKeyPass) : control != kControl && !halves)
+    if (keyed ? control != (kControl | kKeyed) && control != (kControl | kKeyed | kKeyPass)
+              : control != kControl && !halves)
         refuse("with the control word", control);
     Side from = side(w[0], kSource, w[1]), to = side(w[4], kDestination, w[5]);
     place(from, w[2] & 0x03FF'FFFF, w[3]);

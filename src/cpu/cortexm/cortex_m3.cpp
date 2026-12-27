@@ -18,8 +18,8 @@ using namespace cm3;
 
 namespace {
 
-constexpr std::uint64_t kWorthIt = 64;        // cycles; for fewer, going into translated code is not
-constexpr unsigned kRefill = 2;               // the pipeline after a change of the PC (1 to 3)
+constexpr std::uint64_t kWorthIt = 64;  // cycles; for fewer, going into translated code is not
+constexpr unsigned kRefill = 2;         // the pipeline after a change of the PC (1 to 3)
 
 constexpr std::uint32_t kSystem = 0xE000E000, kSystemSize = 0x1000;
 constexpr std::uint32_t kRamAlias = 0x22000000, kPeripheralAlias = 0x42000000, kAliasSize = 0x02000000;
@@ -41,12 +41,8 @@ std::uint32_t shift(std::uint32_t value, unsigned type, unsigned amount, bool& c
     if (!amount)
         return value;
     switch (type) {
-    case kLsl:
-        carry = amount <= 32 && (value >> (32 - amount) & 1);
-        return amount < 32 ? value << amount : 0;
-    case kLsr:
-        carry = amount <= 32 && (value >> (amount - 1) & 1);
-        return amount < 32 ? value >> amount : 0;
+    case kLsl: carry = amount <= 32 && (value >> (32 - amount) & 1); return amount < 32 ? value << amount : 0;
+    case kLsr: carry = amount <= 32 && (value >> (amount - 1) & 1); return amount < 32 ? value >> amount : 0;
     case kAsr: {
         const std::uint32_t signs = value >> 31 ? 0xFFFFFFFFu : 0;
         if (amount >= 32) {
@@ -286,9 +282,22 @@ void CortexM3::State::execute(const Insn& i) {
     };
 
     switch (i.op) {
-    case Op::And: case Op::Bic: case Op::Orr: case Op::Orn: case Op::Eor: case Op::Mov: case Op::Mvn:
-    case Op::Tst: case Op::Teq: case Op::Add: case Op::Adc: case Op::Sbc: case Op::Sub: case Op::Rsb:
-    case Op::Cmp: case Op::Cmn: {
+    case Op::And:
+    case Op::Bic:
+    case Op::Orr:
+    case Op::Orn:
+    case Op::Eor:
+    case Op::Mov:
+    case Op::Mvn:
+    case Op::Tst:
+    case Op::Teq:
+    case Op::Add:
+    case Op::Adc:
+    case Op::Sbc:
+    case Op::Sub:
+    case Op::Rsb:
+    case Op::Cmp:
+    case Op::Cmn: {
         bool carry = c;
         std::uint32_t b;
         if (i.flags & kImm) {
@@ -303,18 +312,52 @@ void CortexM3::State::execute(const Insn& i) {
         unsigned carry_in = 0;
         bool arithmetic = true;
         switch (i.op) {
-        case Op::Add: case Op::Cmn: break;
+        case Op::Add:
+        case Op::Cmn: break;
         case Op::Adc: carry_in = c; break;
-        case Op::Sub: case Op::Cmp: y = ~b; carry_in = 1; break;
-        case Op::Sbc: y = ~b; carry_in = c; break;
-        case Op::Rsb: x = ~a; carry_in = 1; break;
-        case Op::And: case Op::Tst: result = a & b; arithmetic = false; break;
-        case Op::Bic: result = a & ~b; arithmetic = false; break;
-        case Op::Orr: result = a | b; arithmetic = false; break;
-        case Op::Orn: result = a | ~b; arithmetic = false; break;
-        case Op::Eor: case Op::Teq: result = a ^ b; arithmetic = false; break;
-        case Op::Mov: result = b; arithmetic = false; break;
-        default: result = ~b; arithmetic = false; break;
+        case Op::Sub:
+        case Op::Cmp:
+            y = ~b;
+            carry_in = 1;
+            break;
+        case Op::Sbc:
+            y = ~b;
+            carry_in = c;
+            break;
+        case Op::Rsb:
+            x = ~a;
+            carry_in = 1;
+            break;
+        case Op::And:
+        case Op::Tst:
+            result = a & b;
+            arithmetic = false;
+            break;
+        case Op::Bic:
+            result = a & ~b;
+            arithmetic = false;
+            break;
+        case Op::Orr:
+            result = a | b;
+            arithmetic = false;
+            break;
+        case Op::Orn:
+            result = a | ~b;
+            arithmetic = false;
+            break;
+        case Op::Eor:
+        case Op::Teq:
+            result = a ^ b;
+            arithmetic = false;
+            break;
+        case Op::Mov:
+            result = b;
+            arithmetic = false;
+            break;
+        default:
+            result = ~b;
+            arithmetic = false;
+            break;
         }
         if (arithmetic) {
             const std::uint64_t sum = std::uint64_t{x} + y + carry_in;
@@ -346,12 +389,8 @@ void CortexM3::State::execute(const Insn& i) {
         }
         return;
     }
-    case Op::Adr:
-        put(i.rd, i.flags & kAdd ? (r[15] & ~3u) + i.imm : (r[15] & ~3u) - i.imm);
-        return;
-    case Op::Movt:
-        put(i.rd, (r[i.rd] & 0xFFFF) | i.imm << 16);
-        return;
+    case Op::Adr: put(i.rd, i.flags & kAdd ? (r[15] & ~3u) + i.imm : (r[15] & ~3u) - i.imm); return;
+    case Op::Movt: put(i.rd, (r[i.rd] & 0xFFFF) | i.imm << 16); return;
     case Op::Bfi: {
         const std::uint32_t mask = (0xFFFFFFFFu >> (31 - (i.imm - i.amount))) << i.amount;
         const std::uint32_t source = i.rn == 15 ? 0 : r[i.rn] << i.amount;
@@ -375,7 +414,10 @@ void CortexM3::State::execute(const Insn& i) {
         put(i.rd, divide(r[i.rn], r[i.rm], i.op == Op::Sdiv, cost));
         return;
     }
-    case Op::Sxtb: case Op::Sxth: case Op::Uxtb: case Op::Uxth: {
+    case Op::Sxtb:
+    case Op::Sxth:
+    case Op::Uxtb:
+    case Op::Uxth: {
         const std::uint32_t value = std::rotr(r[i.rm], i.amount);
         if (i.op == Op::Sxtb)
             put(i.rd, static_cast<std::uint32_t>(static_cast<std::int8_t>(value)));
@@ -477,9 +519,7 @@ void CortexM3::State::execute(const Insn& i) {
             jump(target);  // after the writeback: an exception return needs the final SP
         return;
     }
-    case Op::B:
-        branch(r[15] + i.imm);
-        return;
+    case Op::B: branch(r[15] + i.imm); return;
     case Op::Bcond:
         if (condition(i.ra, n, z, c, v))
             branch(r[15] + i.imm);
@@ -503,21 +543,14 @@ void CortexM3::State::execute(const Insn& i) {
         branch(target);
         return;
     }
-    case Op::Bx:
-        jump(r[i.rm]);
-        return;
-    case Op::It:
-        itstate = static_cast<std::uint8_t>(i.imm);
-        return;
+    case Op::Bx: jump(r[i.rm]); return;
+    case Op::It: itstate = static_cast<std::uint8_t>(i.imm); return;
     case Op::Cps:
         primask = i.imm != 0;
         attention = true;
         return;
-    case Op::Bkpt:
-        stop("guest failure", "BKPT");
-        return;
-    case Op::Nop:
-        return;
+    case Op::Bkpt: stop("guest failure", "BKPT"); return;
+    case Op::Nop: return;
     case Op::Wfe:
         if (event) {
             event = false;
@@ -530,8 +563,7 @@ void CortexM3::State::execute(const Insn& i) {
         check_wake();
         return;
     case Op::None:
-    case Op::Unknown:
-        return;
+    case Op::Unknown: return;
     }
 }
 

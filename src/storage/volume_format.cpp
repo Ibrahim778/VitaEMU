@@ -47,7 +47,9 @@ void format_fat16(BlockDevice& dev, std::uint32_t first, std::uint32_t sectors, 
         if (clusters > kMost)
             continue;
         Bytes head(std::size_t{before_data} * kSectorSize);
-        head[0] = 0xEB, head[1] = 0x3C, head[2] = 0x90;
+        head[0] = 0xEB;
+        head[1] = 0x3C;
+        head[2] = 0x90;
         put_text(head, 3, "VITAEMU ");
         wr16(head, 0x0B, kSectorSize);
         head[0x0D] = static_cast<std::uint8_t>(cluster);
@@ -91,7 +93,9 @@ void format_exfat(BlockDevice& dev, std::uint32_t first, std::uint32_t sectors, 
 
     // The boot region: the boot sector, eight more, the OEM's and a spare one, the checksum.
     Bytes boot(12 * kSectorSize);
-    boot[0] = 0xEB, boot[1] = 0x76, boot[2] = 0x90;
+    boot[0] = 0xEB;
+    boot[1] = 0x76;
+    boot[2] = 0x90;
     put_text(boot, 3, "EXFAT   ");
     wr64(boot, 0x40, first);
     wr64(boot, 0x48, sectors);

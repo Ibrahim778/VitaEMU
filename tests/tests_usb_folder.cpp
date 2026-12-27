@@ -13,7 +13,7 @@ namespace {
 namespace fs = std::filesystem;
 using namespace vitaemu;
 
-constexpr std::int64_t kNow = 1'700'000'000;  // the made-up machine's date
+constexpr std::int64_t kNow = 1'700'000'000;   // the made-up machine's date
 constexpr std::uint32_t kTarget = 0x2C000005;  // a made-up folder handle of the console
 
 struct Sent {
@@ -40,7 +40,7 @@ struct Console final : MtpLink {
     Scheduler scheduler;
     std::vector<std::string> log;
     std::vector<Sent> sent;
-    std::map<std::uint16_t, Bytes> answers;  // the data the console gives for a request
+    std::map<std::uint16_t, Bytes> answers;        // the data the console gives for a request
     std::map<std::uint16_t, std::uint16_t> codes;  // its answer, if that is not OK
     std::function<void(Result)> done;
     fs::path root;
@@ -52,8 +52,8 @@ struct Console final : MtpLink {
 
     void transact(const MtpMessage& command, const Bytes* data, std::function<void(Result)> then) override {
         CHECK(!done);
-        sent.push_back({command.code, command.parameters,
-                        data ? std::optional<Bytes>(*data) : std::nullopt, scheduler.now()});
+        sent.push_back(
+            {command.code, command.parameters, data ? std::optional<Bytes>(*data) : std::nullopt, scheduler.now()});
         done = std::move(then);
     }
     bool busy() const override { return static_cast<bool>(done); }
@@ -158,7 +158,10 @@ Bytes mp4() {
     Bytes entry(36, 0);  // one video sample entry of 640 by 360
     entry[3] = 36;
     std::memcpy(entry.data() + 4, "avc1", 4);
-    entry[32] = 640 >> 8, entry[33] = 640 & 255, entry[34] = 360 >> 8, entry[35] = 360 & 255;
+    entry[32] = 640 >> 8;
+    entry[33] = 640 & 255;
+    entry[34] = 360 >> 8;
+    entry[35] = 360 & 255;
     Bytes stsd{0, 0, 0, 0, 0, 0, 0, 1};
     stsd.insert(stsd.end(), entry.begin(), entry.end());
     Bytes moov = box("mvhd", mvhd);
@@ -226,12 +229,14 @@ void folder_host_lists() {
     // Files beside a folder are in a folder of their own, the first: for a list that begins with a folder the
     // applications offer no copying.
     const std::string top = c.list(3);
-    CHECK(has(top, "<folder index=\"0\" ohfiParent=\"3\" ohfi=\"258\"") && has(top, "name=\"Videos\"") && !has(top, "<video"));
+    CHECK(has(top, "<folder index=\"0\" ohfiParent=\"3\" ohfi=\"258\"") && has(top, "name=\"Videos\"") &&
+          !has(top, "<video"));
     CHECK(has(top, "<folder index=\"1\" ohfiParent=\"3\" ohfi=\"261\" size=\"300\"") && has(top, "name=\"sub\""));
     CHECK(has(top, "type=\"67108865\"") && has(top, "numOfItems=\"1\"") && has(top, "numOfItems=\"2\""));
     const std::string videos = c.list(258);
     const std::size_t a = videos.find("a.mp4"), b = videos.find("b.mp4");
-    CHECK(a < b && b != std::string::npos && !has(videos, "note.txt") && !has(videos, "c.mp4") && !has(videos, "<folder"));
+    CHECK(a < b && b != std::string::npos && !has(videos, "note.txt") && !has(videos, "c.mp4") &&
+          !has(videos, "<folder"));
     CHECK(has(videos, "<video index=\"0\" ohfiParent=\"258\" ohfi=\"259\""));
     CHECK(has(videos, "title=\"a\" fileName=\"a.mp4\" fileFormatType=\"1\" statusType=\"1\""));
     CHECK(has(videos, "dateTimeCreated=\"2020-09-13T12:26:40+00:00\""));
@@ -288,7 +293,8 @@ void folder_host_sends_object() {
     CHECK(rd8(*info->data, 52) == 6 && rd16(*info->data, 53) == 'q');  // "q.png" and its NUL
     CHECK(object->data == big);
     const std::size_t date = 53 + 2 * 6;  // its letters: "20200913T122640Z" and the NUL
-    CHECK(rd8(*info->data, date) == 17 && rd16(*info->data, date + 1) == '2' && rd16(*info->data, date + 1 + 2 * 15) == 'Z');
+    CHECK(rd8(*info->data, date) == 17 && rd16(*info->data, date + 1) == '2' &&
+          rd16(*info->data, date + 1 + 2 * 15) == 'Z');
     CHECK(c.reported(0x2001) && c.sent.back().parameters == (std::vector<std::uint32_t>{7, 0x2001, 0x1234}));
     CHECK(has(c.log.back(), "q.png"));
 
@@ -311,7 +317,8 @@ void folder_host_sends_object() {
     c.answers[0x952B] = part;
     c.event(0xC115, {7});
     const Bytes& piece = *c.request(0x952C)->data;
-    CHECK(rd64(piece, 0) == 64 && Bytes(piece.begin() + 8, piece.end()) == Bytes(big.begin() + 1000, big.begin() + 1064));
+    CHECK(rd64(piece, 0) == 64 &&
+          Bytes(piece.begin() + 8, piece.end()) == Bytes(big.begin() + 1000, big.begin() + 1064));
     fs::remove_all(root);
 }
 
@@ -433,7 +440,8 @@ void folder_host_flat() {
     CHECK(has(c.list(257), "b.mp3") && !has(c.list(257), "a.mp3") && has(c.list(258), "a.mp3"));
     for (const std::uint32_t category : {2u, 3u}) {
         const std::string list = c.list(category);
-        CHECK(has(list, "name=\"trip\"") && has(list, "name=\"trip - day 1\"") && has(list, category == 2 ? "type=\"33554433\"" : "type=\"67108865\""));
+        CHECK(has(list, "name=\"trip\"") && has(list, "name=\"trip - day 1\"") &&
+              has(list, category == 2 ? "type=\"33554433\"" : "type=\"67108865\""));
         c.event(0xC104, {7, category, 0});
         CHECK(c.request(0x9513)->parameters.at(1) == 2);
     }
@@ -511,7 +519,8 @@ void folder_host_paths() {
         many += "\xE6\x97\xA5";
     const std::string cut = clean_file_name(many + ".mp3");
     CHECK(cut.size() == 78 * 3 + 4 && cut == many.substr(0, 78 * 3) + ".mp3");
-    CHECK(clean_file_name(std::string(300, 'a')).size() == 240 && clean_file_name("a." + std::string(300, 'b')).size() <= 240);
+    CHECK(clean_file_name(std::string(300, 'a')).size() == 240 &&
+          clean_file_name("a." + std::string(300, 'b')).size() <= 240);
 
     const fs::path root = make_folder("usb_paths"), outside = scratch_dir("usb_paths_outside");
     write_file(outside / "secret.jpg", jpeg(1, 1));
@@ -552,7 +561,8 @@ void folder_host_repeatable() {
         }
         for (Sent& s : all)
             if (s.code == 0x9533)
-                std::fill_n(s.data->begin() + 8, 8, std::uint8_t{0});  // what is free on this PC, which others change meanwhile
+                std::fill_n(s.data->begin() + 8, 8,
+                            std::uint8_t{0});  // what is free on this PC, which others change meanwhile
         return all;
     };
     const std::vector<Sent> first = talk();
@@ -585,8 +595,8 @@ void folder_host_parsers() {
     CHECK(s.duration_ms == 2000 && s.codec == 12);
 
     // cut short at every length, or filled with rubbish: no throw, no loop
-    for (const auto& [ext, file] : {std::pair<std::string, Bytes>{".jpg", j}, {".png", png}, {".mp4", movie},
-                                    {".mp3", mp3}}) {
+    for (const auto& [ext, file] :
+         {std::pair<std::string, Bytes>{".jpg", j}, {".png", png}, {".mp4", movie}, {".mp3", mp3}}) {
         for (std::size_t n = 0; n < file.size(); n += file.size() > 200 ? 7 : 1)
             media_info(ext, ByteSpan(file.data(), n), n);
         for (const std::uint8_t fill : std::initializer_list<std::uint8_t>{0x00, 0xFF, 0x01})

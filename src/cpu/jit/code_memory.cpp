@@ -12,7 +12,7 @@ namespace vitaemu {
 namespace {
 using namespace x64;
 constexpr Reg kSaved[] = {rbx, rbp, rsi, rdi, r12, r13, r14, r15};
-constexpr unsigned kVectors = 10;             // xmm6 to xmm15
+constexpr unsigned kVectors = 10;                    // xmm6 to xmm15
 constexpr unsigned kFrame = 32 + 16 * kVectors + 8;  // room for four arguments, the vectors, and to a multiple of 16
 
 // What the operating system wants to know of a frame (UNWIND_INFO).
@@ -21,7 +21,9 @@ struct Unwind {
     struct Code {
         std::uint8_t offset, what;
     } code[40];
-    void add(std::uint8_t offset, unsigned op, unsigned info) { code[codes++] = {offset, static_cast<std::uint8_t>(op | info << 4)}; }
+    void add(std::uint8_t offset, unsigned op, unsigned info) {
+        code[codes++] = {offset, static_cast<std::uint8_t>(op | info << 4)};
+    }
     void add(std::uint16_t number) { std::memcpy(&code[codes++], &number, 2); }
 };
 }  // namespace

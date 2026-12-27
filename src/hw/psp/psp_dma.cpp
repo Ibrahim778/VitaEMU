@@ -106,9 +106,7 @@ std::uint64_t PspDmaEngine::when_over(std::function<void()> over) {
 // 0x04 ends seen, 0x08 writes them off; 0x0C, 0x10 the same for errors, of which there are
 // none here; 0x14, 0x18 both before the channel's say whether to interrupt.
 
-PspFrame PspDmacPlus::frame() const {
-    return {(lcd_[4] & 1) != 0, lcd_[0] & kPhysical, lcd_[1], lcd_[2], lcd_[3]};
-}
+PspFrame PspDmacPlus::frame() const { return {(lcd_[4] & 1) != 0, lcd_[0] & kPhysical, lcd_[1], lcd_[2], lcd_[3]}; }
 
 void PspDmacPlus::update() { irq_.set(pspirq::dmacplus, (done_ & telling_) != 0); }
 
@@ -116,9 +114,14 @@ std::uint32_t PspDmacPlus::read(Addr offset, unsigned size) {
     words_only(diag_, *this, offset, size);
     switch (offset) {
     case 0x04: return done_ & telling_;
-    case 0x0C: case 0x18: return 0;
+    case 0x0C:
+    case 0x18: return 0;
     case 0x14: return done_;
-    case 0x100: case 0x104: case 0x108: case 0x10C: case 0x110: return lcd_[(offset - 0x100) / 4];
+    case 0x100:
+    case 0x104:
+    case 0x108:
+    case 0x10C:
+    case 0x110: return lcd_[(offset - 0x100) / 4];
     case 0x1C0: return copy_.src;
     case 0x1C4: return copy_.dst;
     case 0x1C8: return copy_.next;
@@ -146,7 +149,9 @@ void PspDmacPlus::write(Addr offset, unsigned size, std::uint32_t value) {
             psp_refuse(diag_, "unknown value", name(), offset, "the display's channel");
         lcd_[4] = value;
         break;
-    case 0x100: case 0x108: case 0x10C: lcd_[(offset - 0x100) / 4] = value; break;
+    case 0x100:
+    case 0x108:
+    case 0x10C: lcd_[(offset - 0x100) / 4] = value; break;
     case 0x1C0: copy_.src = value; break;
     case 0x1C4: copy_.dst = value; break;
     case 0x1C8: copy_.next = value; break;
@@ -218,8 +223,10 @@ void PspDmac::over(unsigned n, bool tell) {
 std::uint32_t PspDmac::read(Addr offset, unsigned size) {
     words_only(diag_, *this, offset, size);
     switch (offset) {
-    case 0x00: case 0x04: return done_ & telling_;
-    case 0x0C: case 0x18: return 0;  // errors: a bad transfer stops the run instead
+    case 0x00:
+    case 0x04: return done_ & telling_;
+    case 0x0C:
+    case 0x18: return 0;  // errors: a bad transfer stops the run instead
     case 0x14: return done_;
     case 0x1C: {  // those still at it
         std::uint32_t busy = 0;

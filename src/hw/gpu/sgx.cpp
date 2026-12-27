@@ -21,7 +21,8 @@ constexpr Addr kSharedClocks = 0x4008, kSharedClocks2 = 0x4024;
 constexpr Addr kHost = 0x04, kRing = 0x08, kCommands = 0xB4;
 constexpr Addr kInitStatus = 0x00, kPowerStatus = 0x04, kCleanupStatus = 0x08;
 constexpr std::uint32_t kPower = 0x08A, kHold = 0x0A1, kForget = 0x113;  // commands
-constexpr std::uint32_t kOff = 0x2C, kIdle = 0x04;  // of the power status: idle is done; off is done as well, and there is no work
+constexpr std::uint32_t kOff = 0x2C,
+                        kIdle = 0x04;  // of the power status: idle is done; off is done as well, and there is no work
 
 std::string hex(std::uint32_t v) {
     char text[16];
@@ -31,16 +32,23 @@ std::string hex(std::uint32_t v) {
 
 // The registers that keep what is written, by bank; the first bank's are written for every
 // core. What they set up is for the cores that do not run.
-constexpr Addr kEveryCore[] = {0x000, 0x004, 0x01C, 0x040, 0x078, 0x110, 0x130, 0x13C, 0x800, 0x804, 0x814, 0x818, 0xA00, 0xA0C, 0xA10, 0xA14, 0xA18,
-                               0xA1C, 0xA20, 0xA24, 0xA28, 0xA2C, 0xA30, 0xA34, 0xA38, 0xA3C, 0xA40, 0xA44, 0xA48, 0xA58, 0xA68, 0xA6C, 0xA70, 0xA74,
-                               0xA7C, 0xA80, 0xAB8, 0xABC, 0xAC4, 0xB30, 0xBB4, 0xC00, 0xC38, 0xC3C, 0xC40, 0xC44, 0xC48, 0xC4C, 0xC50, 0xC74, 0xC78,
-                               0xC84, 0xE80};
+constexpr Addr kEveryCore[] = {0x000, 0x004, 0x01C, 0x040, 0x078, 0x110, 0x130, 0x13C, 0x800, 0x804, 0x814,
+                               0x818, 0xA00, 0xA0C, 0xA10, 0xA14, 0xA18, 0xA1C, 0xA20, 0xA24, 0xA28, 0xA2C,
+                               0xA30, 0xA34, 0xA38, 0xA3C, 0xA40, 0xA44, 0xA48, 0xA58, 0xA68, 0xA6C, 0xA70,
+                               0xA74, 0xA7C, 0xA80, 0xAB8, 0xABC, 0xAC4, 0xB30, 0xBB4, 0xC00, 0xC38, 0xC3C,
+                               0xC40, 0xC44, 0xC48, 0xC4C, 0xC50, 0xC74, 0xC78, 0xC84, 0xE80};
 constexpr Addr kShared[] = {0x4000, 0x4004, 0x4020, 0x4080, 0x4144, 0x414C, 0x4808, 0x4A58, 0x4C00, 0x4D00, 0x4D04};
 constexpr Addr kEachCore[] = {0x090, 0x094, 0x098, 0x09C, 0xA58, 0xA68, 0xA6C, 0xA70, 0xBA0};
 }  // namespace
 
 Sgx::Sgx(Bus& bus, Diagnostics& diag, Scheduler& scheduler, std::function<Picoseconds()> now)
-    : bus_(bus), diag_(diag), scheduler_(scheduler), now_(now), parts_(scheduler, std::move(now)), queues_(bus), renderer_(bus) {
+    : bus_(bus),
+      diag_(diag),
+      scheduler_(scheduler),
+      now_(now),
+      parts_(scheduler, std::move(now)),
+      queues_(bus),
+      renderer_(bus) {
     queues_.on_done = [this] { tell_host(); };
     queues_.on_start = [this](GpuPart part, std::uint64_t clocks, std::function<void()> end) {
         parts_.begin(part, clocks, [this, end = std::move(end)] {
@@ -53,8 +61,12 @@ Sgx::Sgx(Bus& bus, Diagnostics& diag, Scheduler& scheduler, std::function<Picose
             update();
         });
     };
-    queues_.on_geometry = [this](GpuMemory& memory, const GpuQueues::Geometry& command) { return renderer_.geometry(memory.directory(), command, code_bases()); };
-    queues_.on_scene = [this](GpuMemory& memory, const GpuQueues::Geometry& command) { return renderer_.scene(memory.directory(), command, code_bases()); };
+    queues_.on_geometry = [this](GpuMemory& memory, const GpuQueues::Geometry& command) {
+        return renderer_.geometry(memory.directory(), command, code_bases());
+    };
+    queues_.on_scene = [this](GpuMemory& memory, const GpuQueues::Geometry& command) {
+        return renderer_.scene(memory.directory(), command, code_bases());
+    };
     queues_.on_transfer = [this](GpuMemory& memory, const std::vector<std::uint32_t>& words) {
         GpuView view(bus_, memory.directory());
         return transfer(view, words);
@@ -113,7 +125,9 @@ std::uint32_t Sgx::read(Addr offset, unsigned size) {
         return units_->read(offset);
     const Addr bank = offset / kBankSize;
     // No clock is on while nothing is being done, and the driver does not ask at another time.
-    if (offset == kSharedClocks || offset == kSharedClocks2 || (bank >= kFirstCore && bank < kFirstCore + 4 && (offset % kBankSize == kClockStatus || offset % kBankSize == kClocks)))
+    if (offset == kSharedClocks || offset == kSharedClocks2 ||
+        (bank >= kFirstCore && bank < kFirstCore + 4 &&
+         (offset % kBankSize == kClockStatus || offset % kBankSize == kClocks)))
         return 0;
     // What the microkernel last did, which the driver watches to tell that it is alive: it
     // looks at least at its timer, a thousand times a second.
@@ -134,12 +148,8 @@ void Sgx::write(Addr offset, unsigned size, std::uint32_t value) {
         return update();
     }
     switch (offset) {
-    case kClear:
-        reg(kStatus) &= ~(value & ~kMaster);
-        break;
-    case kClearStatus2:
-        reg(kStatus2) &= ~value;
-        break;
+    case kClear: reg(kStatus) &= ~(value & ~kMaster); break;
+    case kClearStatus2: reg(kStatus2) &= ~value; break;
     case kStart:
         if (value & 1)
             start();
@@ -148,9 +158,7 @@ void Sgx::write(Addr offset, unsigned size, std::uint32_t value) {
         if (value & 1)
             kick();
         break;
-    default:
-        reg(offset) = value;
-        break;
+    default: reg(offset) = value; break;
     }
     update();
 }
@@ -227,7 +235,8 @@ void Sgx::kick() {
 void Sgx::commands() {
     GpuMemory memory = microkernel_memory();
     const std::uint32_t ring = memory.word(control_ + kRing), list = memory.word(control_ + kCommands);
-    for (std::uint32_t next = memory.word(ring + 4) & 0xFF; next != (memory.word(ring) & 0xFF); next = (next + 1) & 0xFF) {
+    for (std::uint32_t next = memory.word(ring + 4) & 0xFF; next != (memory.word(ring) & 0xFF);
+         next = (next + 1) & 0xFF) {
         std::array<std::uint32_t, 8> words{};
         for (unsigned n = 0; n < words.size(); n++)
             words[n] = memory.word(list + 32 * next + 4 * n);
@@ -274,9 +283,7 @@ void Sgx::command(std::uint32_t function, const std::array<std::uint32_t, 8>& wo
         queues_.transfer(memory, words[3]);
         queues_.run();
         break;
-    case 0x151:
-        misc_info(words[3]);
-        break;
+    case 0x151: misc_info(words[3]); break;
     default:
         diag_.stop("gpu", "command " + hex(function) + ": the model of its microkernel has no answer to it");
         break;
@@ -286,7 +293,8 @@ void Sgx::command(std::uint32_t function, const std::array<std::uint32_t, 8>& wo
 void Sgx::misc_info(std::uint32_t at) {
     // What the microkernel was built for and, if asked for, how long its structures are.
     static constexpr std::uint32_t kFeatures[] = {0x20106, 0x0, 0x10711, 0x13A5, 0x21F, 0x20106, 0x30322518};
-    static constexpr std::uint32_t kSizes[] = {0xE8, 0x70, 0x2A4, 0x1E0, 0x4C0, 0xDC, 0x104, 0x3C, 0x6C, 0x220, 0x84, 0x9C, 0xB4, 0x84, 0x20};
+    static constexpr std::uint32_t kSizes[] = {0xE8, 0x70,  0x2A4, 0x1E0, 0x4C0, 0xDC, 0x104, 0x3C,
+                                               0x6C, 0x220, 0x84,  0x9C,  0xB4,  0x84, 0x20};
     GpuMemory memory = microkernel_memory();
     for (unsigned n = 0; n < std::size(kFeatures); n++)
         memory.set_word(at + 4 + 4 * n, kFeatures[n]);

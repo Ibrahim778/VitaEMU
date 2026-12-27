@@ -3,7 +3,6 @@
 #include <string>
 #include <utility>
 
-
 namespace vitaemu {
 namespace {
 
@@ -48,11 +47,26 @@ std::uint16_t SdCard::crc16(const std::vector<std::uint8_t>& bits) {
 SdCard::SdCard(std::shared_ptr<BlockDevice> storage, Diagnostics& diag) : storage_(std::move(storage)), diag_(diag) {
     const std::uint64_t sectors = storage_->sector_count();
     if (!sectors || sectors % 1024 || sectors / 1024 > 0x40'0000)
-        throw FormatError("an SD card has a size of whole 512 KB, 2 TB at most: this one has " + std::to_string(sectors) + " sectors");
+        throw FormatError("an SD card has a size of whole 512 KB, 2 TB at most: this one has " +
+                          std::to_string(sectors) + " sectors");
     const std::uint32_t size = static_cast<std::uint32_t>(sectors / 1024 - 1);
     cid_ = {0x00, 'V', 'E', 'V', 'S', 'D', '0', '0', 0x10, 0, 0, 0, 1, 0x01, 0x8C, 0};  // nobody's: manufacturer 0
-    csd_ = {0x40, 0x0E, 0x00, 0x32, 0x5B, 0x59, 0x00, static_cast<std::uint8_t>(size >> 16), static_cast<std::uint8_t>(size >> 8),
-            static_cast<std::uint8_t>(size), 0x7F, 0x80, 0x0A, 0x40, 0x00, 0};
+    csd_ = {0x40,
+            0x0E,
+            0x00,
+            0x32,
+            0x5B,
+            0x59,
+            0x00,
+            static_cast<std::uint8_t>(size >> 16),
+            static_cast<std::uint8_t>(size >> 8),
+            static_cast<std::uint8_t>(size),
+            0x7F,
+            0x80,
+            0x0A,
+            0x40,
+            0x00,
+            0};
     close(cid_);
     close(csd_);
 }
@@ -137,7 +151,8 @@ void SdCard::answer(unsigned index, std::uint32_t word, bool checked) {
 }
 
 void SdCard::answer_status(unsigned index) {
-    answer(index, std::exchange(lasting_, 0) | shown_ | static_cast<unsigned>(state_) << 9 | (busy_ ? 0 : kReadyForData) | (application_ ? kApplication : 0));
+    answer(index, std::exchange(lasting_, 0) | shown_ | static_cast<unsigned>(state_) << 9 |
+                      (busy_ ? 0 : kReadyForData) | (application_ ? kApplication : 0));
 }
 
 void SdCard::answer_wide(const std::array<std::uint8_t, 16>& reg) {
@@ -197,8 +212,7 @@ void SdCard::command(unsigned index, std::uint32_t argument, unsigned dat3, Pico
             return;
         case 13:
         case 51:
-        case 22:
-            return not_modelled("reading a card's status, configuration or count of written sectors");
+        case 22: return not_modelled("reading a card's status, configuration or count of written sectors");
         default: break;  // the ordinary command of that number
         }
     }

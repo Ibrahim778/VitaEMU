@@ -16,7 +16,8 @@ void psp_refuse(Diagnostics& diag, const char* kind, const char* device, Addr of
 
 class PspBus::Mirror : public Device {
 public:
-    Mirror(std::shared_ptr<Ram> edram, Order order, bool wide) : edram_(std::move(edram)), order_(std::move(order)), wide_(wide) {}
+    Mirror(std::shared_ptr<Ram> edram, Order order, bool wide)
+        : edram_(std::move(edram)), order_(std::move(order)), wide_(wide) {}
     const char* name() const override { return "video RAM"; }
 
     std::uint32_t read(Addr offset, unsigned size) override {
@@ -50,7 +51,8 @@ void PspBus::add_device(Addr base, Addr size, std::shared_ptr<Device> device) {
 std::uint8_t* PspBus::ram(Addr phys, std::size_t size) {
     const Addr offset = phys - pspmap::edram;
     if (mirrors_[0] && offset < 4 * pspmap::edram_size && offset / pspmap::edram_size % 2)
-        return offset % 32 + size <= 32 ? mirrors_[offset / pspmap::edram_size / 2]->at(offset % pspmap::edram_size) : nullptr;
+        return offset % 32 + size <= 32 ? mirrors_[offset / pspmap::edram_size / 2]->at(offset % pspmap::edram_size)
+                                        : nullptr;
     return bus_.ram(phys, size);
 }
 
@@ -98,7 +100,8 @@ void PspBus::build() {
         const Addr target = value & ~1u;
         bool found = false;
         for (const Memory& m : memory_) {
-            if (target < m.base || std::uint64_t{target} + pspmap::bank_size > std::uint64_t{m.base} + m.ram->bytes().size())
+            if (target < m.base ||
+                std::uint64_t{target} + pspmap::bank_size > std::uint64_t{m.base} + m.ram->bytes().size())
                 continue;
             bus_.map_ram(pspmap::main + n * pspmap::bank_size, m.ram, target - m.base, pspmap::bank_size, kBank[n]);
             found = true;

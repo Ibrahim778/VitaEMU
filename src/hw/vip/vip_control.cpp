@@ -8,17 +8,20 @@ namespace vitaemu {
 namespace {
 constexpr std::uint32_t kPending = 1;
 constexpr std::uint32_t kDmaStart = 0x1000, kDmaTells = 0x1001, kDmaFirst = 0x1002;
-constexpr std::uint32_t kTimerEnable = 0x4000, kTimerRun = 0x4002, kTimerCount = 0x4004, kTimerTells = 0x4005, kTimerRest = 0x4007, kDisplayField = 0x4030;
+constexpr std::uint32_t kTimerEnable = 0x4000, kTimerRun = 0x4002, kTimerCount = 0x4004, kTimerTells = 0x4005,
+                        kTimerRest = 0x4007, kDisplayField = 0x4030;
 // Kept, and nothing more: the cache's control, the timer's mode and reload, the stream unit
 // and a spare, the units' clocks.
-constexpr std::uint32_t kOnlyKept[] = {0x800, kTimerEnable, 0x4001, kTimerRun, 0x4003, kTimerRest, 0x6000, 0x6010, 0x6800, 0x6801, 0x8000};
+constexpr std::uint32_t kOnlyKept[] = {0x800,  kTimerEnable, 0x4001, kTimerRun, 0x4003, kTimerRest,
+                                       0x6000, 0x6010,       0x6800, 0x6801,    0x8000};
 constexpr unsigned kDmaInterrupt = 0, kTimerInterrupt = 4;
 
 // How the engine moves. The source can be in pieces that lie a step apart, and so can the
 // destination; a step of 0 is how it fills.
-constexpr std::uint32_t kToLocal = 1, kInBank1 = 2, kBetweenBanks = 4, kDestinationSteps = 0x100, kSourceSteps = 0x200, kList = 0x800,
-                        kWorkMemory = 0x3'1000;
-constexpr std::uint32_t kKnown = kToLocal | kInBank1 | kBetweenBanks | kDestinationSteps | kSourceSteps | kList | kWorkMemory;
+constexpr std::uint32_t kToLocal = 1, kInBank1 = 2, kBetweenBanks = 4, kDestinationSteps = 0x100, kSourceSteps = 0x200,
+                        kList = 0x800, kWorkMemory = 0x3'1000;
+constexpr std::uint32_t kKnown =
+    kToLocal | kInBank1 | kBetweenBanks | kDestinationSteps | kSourceSteps | kList | kWorkMemory;
 constexpr std::uint32_t kUnit = 8;
 }  // namespace
 
@@ -195,7 +198,8 @@ bool VipControl::move(std::uint32_t external, std::uint32_t local, std::uint32_t
 
 bool VipControl::transfer() {
     const std::uint32_t flags = dma_[kFlags], local = dma_[kLocal] >> 16, length = dma_[kLocal] & 0xFFFF;
-    if ((flags & ~kKnown) || ((flags & kWorkMemory) && (flags & kWorkMemory) != kWorkMemory) || (flags & (kDestinationSteps | kSourceSteps)) == (kDestinationSteps | kSourceSteps))
+    if ((flags & ~kKnown) || ((flags & kWorkMemory) && (flags & kWorkMemory) != kWorkMemory) ||
+        (flags & (kDestinationSteps | kSourceSteps)) == (kDestinationSteps | kSourceSteps))
         return false;
     if (flags & kList) {
         if (length % kUnit || local % kUnit)
@@ -206,7 +210,10 @@ bool VipControl::transfer() {
             if (!entry)
                 return false;
             // As a core reads two words: the first is in the upper half.
-            const auto word = [&](unsigned i) { return entry[i] | entry[i + 1] << 8 | entry[i + 2] << 16 | static_cast<std::uint32_t>(entry[i + 3]) << 24; };
+            const auto word = [&](unsigned i) {
+                return entry[i] | entry[i + 1] << 8 | entry[i + 2] << 16 |
+                       static_cast<std::uint32_t>(entry[i + 3]) << 24;
+            };
             if (const std::uint32_t second = word(0); !move(word(4), second >> 16, second & 0xFFFF))
                 return false;
         }

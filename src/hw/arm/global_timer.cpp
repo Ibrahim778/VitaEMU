@@ -9,7 +9,8 @@ namespace vitaemu {
 namespace {
 constexpr Addr kLow = 0x00, kHigh = 0x04, kControl = 0x08, kStatus = 0x0C, kAtLow = 0x10, kAtHigh = 0x14, kStep = 0x18;
 // Of the control register. The first and the prescaler are there once, the others for each core.
-constexpr std::uint32_t kEnable = 1, kCompare = 2, kAsk = 4, kAgain = 8, kPrescaler = 0xFF00, kShared = kEnable | kPrescaler, kOwn = kCompare | kAsk | kAgain;
+constexpr std::uint32_t kEnable = 1, kCompare = 2, kAsk = 4, kAgain = 8, kPrescaler = 0xFF00,
+                        kShared = kEnable | kPrescaler, kOwn = kCompare | kAsk | kAgain;
 
 std::uint64_t with_word(std::uint64_t whole, bool high, std::uint32_t word) {
     return high ? (whole & 0xFFFFFFFF) | std::uint64_t{word} << 32 : (whole & ~std::uint64_t{0xFFFFFFFF}) | word;
@@ -80,8 +81,8 @@ std::uint32_t GlobalTimer::read(Addr offset, unsigned size) {
 
 void GlobalTimer::write(Addr offset, unsigned size, std::uint32_t value) {
     // The architecture has the counter written only while it is off.
-    if (size != 4 || offset % 4 || offset > kStep || ((offset == kLow || offset == kHigh) && (control_ & kEnable)) || (offset == kControl && (value & ~(kShared | kOwn))) ||
-        (offset == kStatus && value > 1))
+    if (size != 4 || offset % 4 || offset > kStep || ((offset == kLow || offset == kHigh) && (control_ & kEnable)) ||
+        (offset == kControl && (value & ~(kShared | kOwn))) || (offset == kStatus && value > 1))
         throw UnmappedOffset(name(), offset);
     look();
     Comparator& c = comparators_[core ? core() : 0];

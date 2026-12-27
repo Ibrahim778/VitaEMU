@@ -10,7 +10,24 @@ namespace cm3asm {
 
 enum Cond : unsigned { EQ, NE, CS, CC, MI, PL, VS, VC, HI, LS, GE, LT, GT, LE, AL };
 // The operation field of the 16-bit register forms (010000 oooo).
-enum Alu : unsigned { kAND, kEOR, kLSLr, kLSRr, kASRr, kADC, kSBC, kRORr, kTST, kRSB, kCMP, kCMN, kORR, kMUL, kBIC, kMVN };
+enum Alu : unsigned {
+    kAND,
+    kEOR,
+    kLSLr,
+    kLSRr,
+    kASRr,
+    kADC,
+    kSBC,
+    kRORr,
+    kTST,
+    kRSB,
+    kCMP,
+    kCMN,
+    kORR,
+    kMUL,
+    kBIC,
+    kMVN
+};
 // And that of the 32-bit data-processing forms.
 enum Dp : unsigned { AND = 0, BIC = 1, ORR = 2, ORN = 3, EOR = 4, ADD = 8, ADC = 10, SBC = 11, SUB = 13, RSB = 14 };
 enum Shift : unsigned { LSL, LSR, ASR, ROR };
@@ -34,7 +51,10 @@ struct Asm {
     }
 
     void h(unsigned v) { code.push_back(static_cast<std::uint16_t>(v)); }
-    void w(unsigned first, unsigned second) { h(first), h(second); }
+    void w(unsigned first, unsigned second) {
+        h(first);
+        h(second);
+    }
     void word(std::uint32_t v) { w(v & 0xFFFF, v >> 16); }
 
     // 16 bits
@@ -100,7 +120,8 @@ struct Asm {
     // 32 bits
     // imm12 is the encoded form: i:imm3:imm8.
     void dp_imm(Dp op, bool s, unsigned d, unsigned n, unsigned imm12) {
-        w(0xF000 | (imm12 >> 11 & 1) << 10 | op << 5 | (s ? 16 : 0) | n, (imm12 >> 8 & 7) << 12 | d << 8 | (imm12 & 0xFF));
+        w(0xF000 | (imm12 >> 11 & 1) << 10 | op << 5 | (s ? 16 : 0) | n,
+          (imm12 >> 8 & 7) << 12 | d << 8 | (imm12 & 0xFF));
     }
     void dp_reg(Dp op, bool s, unsigned d, unsigned n, unsigned m, Shift type = LSL, unsigned amount = 0) {
         w(0xEA00 | op << 5 | (s ? 16 : 0) | n, (amount >> 2 & 7) << 12 | d << 8 | (amount & 3) << 6 | type << 4 | m);
@@ -112,7 +133,10 @@ struct Asm {
     void subw(unsigned d, unsigned n, unsigned imm) { plain(0x0A, d, n, imm); }
     void movw(unsigned d, unsigned imm16) { plain(0x04, d, imm16 >> 12, imm16 & 0xFFF); }
     void movt(unsigned d, unsigned imm16) { plain(0x0C, d, imm16 >> 12, imm16 & 0xFFF); }
-    void load32(unsigned d, std::uint32_t value) { movw(d, value & 0xFFFF), movt(d, value >> 16); }
+    void load32(unsigned d, std::uint32_t value) {
+        movw(d, value & 0xFFFF);
+        movt(d, value >> 16);
+    }
     void bfi(unsigned d, unsigned n, unsigned lsb, unsigned width) {
         w(0xF360 | n, (lsb >> 2) << 12 | d << 8 | (lsb & 3) << 6 | (lsb + width - 1));
     }
@@ -129,7 +153,9 @@ struct Asm {
     void mls(unsigned d, unsigned n, unsigned m, unsigned a) { w(0xFB00 | n, a << 12 | d << 8 | 0x10 | m); }
     void sdiv(unsigned d, unsigned n, unsigned m) { w(0xFB90 | n, 0xF0F0 | d << 8 | m); }
     void udiv(unsigned d, unsigned n, unsigned m) { w(0xFBB0 | n, 0xF0F0 | d << 8 | m); }
-    static unsigned single(bool load, Size size, bool sign) { return 0xF800 | (sign ? 0x100 : 0) | size << 5 | (load ? 16 : 0); }
+    static unsigned single(bool load, Size size, bool sign) {
+        return 0xF800 | (sign ? 0x100 : 0) | size << 5 | (load ? 16 : 0);
+    }
     void ls_imm12(bool load, Size size, bool sign, unsigned t, unsigned n, unsigned offset) {
         w(single(load, size, sign) | 0x80 | n, t << 12 | offset);
     }
@@ -146,7 +172,8 @@ struct Asm {
     }
     void dual(bool load, unsigned t, unsigned t2, unsigned n, int offset, bool index, bool wback) {
         const unsigned add = offset >= 0, imm = static_cast<unsigned>(offset >= 0 ? offset : -offset);
-        w(0xE840 | (index ? 0x100 : 0) | add << 7 | (wback ? 0x20 : 0) | (load ? 16 : 0) | n, t << 12 | t2 << 8 | imm / 4);
+        w(0xE840 | (index ? 0x100 : 0) | add << 7 | (wback ? 0x20 : 0) | (load ? 16 : 0) | n,
+          t << 12 | t2 << 8 | imm / 4);
     }
     void multiple(bool load, bool decrement_before, unsigned n, bool wback, unsigned list) {
         w((decrement_before ? 0xE900 : 0xE880) | (wback ? 0x20 : 0) | (load ? 16 : 0) | n, list);

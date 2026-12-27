@@ -23,7 +23,7 @@ std::optional<Bytes> find_motion_package(ByteSpan pup, const KeyStore& keys, uns
 
 inline constexpr unsigned kMotionBoardType = 7;  // the chip of the console VitaEMU emulates
 inline constexpr std::size_t kMotionFlashSize = 0x10000;
-inline constexpr std::uint32_t kMotionProgramAt = 0x3000;   // in the flash
+inline constexpr std::uint32_t kMotionProgramAt = 0x3000;                     // in the flash
 inline constexpr std::uint32_t kMotionBlockAt[3] = {0xFC00, 0xF800, 0xF400};  // calibration blocks 0 to 2
 
 // The whole flash: what the loader says of the board, the program, and the calibration,

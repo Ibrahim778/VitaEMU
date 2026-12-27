@@ -101,7 +101,8 @@ void vfpu_exact_sums() {
     for (const Sum& s : kSums)
         CHECK(dot(s.a, s.b) == s.sum && dot(s.b, s.a) == s.sum);
     // One product alone is not what times gives: two bits are cut off first.
-    CHECK(dot({0x3F800001, 0, 0, 0}, {0x3FC00000, 0, 0, 0}) == 0x3FC00001 && times(0x3F800001, 0x3FC00000) == 0x3FC00002);
+    CHECK(dot({0x3F800001, 0, 0, 0}, {0x3FC00000, 0, 0, 0}) == 0x3FC00001 &&
+          times(0x3F800001, 0x3FC00000) == 0x3FC00002);
     const std::uint32_t endless[4] = {kInfinity, kOne, kOne, kOne};
     CHECK(dot(endless, {kOne, kOne, kOne, kOne}) == kInfinity);
     CHECK(dot(endless, {kOne | kSign, kOne, kOne, kOne}) == (kInfinity | kSign));
@@ -118,8 +119,10 @@ void vfpu_exact_sums() {
     };
     for (int i = 0; i < 20000; i++) {
         std::uint32_t a[4], b[4];
-        for (int k = 0; k < 4; k++)
-            a[k] = next(i & 1), b[k] = next(i & 1);
+        for (int k = 0; k < 4; k++) {
+            a[k] = next(i & 1);
+            b[k] = next(i & 1);
+        }
         hash = (hash ^ dot(a, b)) * 0x100000001B3;
     }
     CHECK(hash == 0x2204DE5413AF4A46);
@@ -133,11 +136,14 @@ void vfpu_exact_products() {
     CHECK(times(0x007FFFFF, 0x40000000) == 0 && times(0x807FFFFF, 0x7F000000) == kSign);  // nor is a denormal anything
     CHECK(over(0x00800000, 0x40000000) == 0 && over(kOne, 0x00000001) == kInfinity);
     CHECK(times(0x7F000000, 0xC0800000) == (kInfinity | kSign) && over(kOne, 0) == kInfinity);
-    CHECK(times(kInfinity, kSign) == (kNan | kSign) && over(0, 0) == kNan && over(kInfinity, kInfinity | kSign) == (kNan | kSign));
+    CHECK(times(kInfinity, kSign) == (kNan | kSign) && over(0, 0) == kNan &&
+          over(kInfinity, kInfinity | kSign) == (kNan | kSign));
     CHECK(times(kAny, kOne | kSign) == (kNan | kSign) && times(kAny | kSign, kOne | kSign) == kNan);
     CHECK(plus(kOne, 0x33800000) == kOne && plus(kOne, 0x33800001) == 0x3F800001);
-    CHECK(plus(0x00800001, 0x80800000) == 0 && plus(1, 1) == 0 && plus(kSign, kSign) == kSign && plus(kOne, kOne | kSign) == 0);
-    CHECK(plus(kInfinity, kInfinity | kSign) == kNan && plus(kAny | kSign, 0) == kNan && plus(kInfinity, kOne) == kInfinity);
+    CHECK(plus(0x00800001, 0x80800000) == 0 && plus(1, 1) == 0 && plus(kSign, kSign) == kSign &&
+          plus(kOne, kOne | kSign) == 0);
+    CHECK(plus(kInfinity, kInfinity | kSign) == kNan && plus(kAny | kSign, 0) == kNan &&
+          plus(kInfinity, kOne) == kInfinity);
 }
 
 std::uint64_t check_sum(std::uint32_t (*f)(std::uint32_t)) {
@@ -164,15 +170,19 @@ void vfpu_exact_functions() {
     CHECK(check_sum(cosine) == 0xADDDF565D3B7C869 && check_sum(arcsine) == 0xF4F805DFD137C6D8);
 
     CHECK(reciprocal(kOne) == kOne && root(kOne) == kOne && reciprocal_root(kOne) == kOne);
-    CHECK(reciprocal(0x7E800000) == 0x00800000 && reciprocal(0x7E800001) == 0 && reciprocal(kInfinity | kSign) == kSign);
-    CHECK(reciprocal(kSign) == (kInfinity | kSign) && reciprocal(0x007FFFFF) == kInfinity && reciprocal(kAny | kSign) == (kNan | kSign));
+    CHECK(reciprocal(0x7E800000) == 0x00800000 && reciprocal(0x7E800001) == 0 &&
+          reciprocal(kInfinity | kSign) == kSign);
+    CHECK(reciprocal(kSign) == (kInfinity | kSign) && reciprocal(0x007FFFFF) == kInfinity &&
+          reciprocal(kAny | kSign) == (kNan | kSign));
     CHECK(root(kSign) == 0 && root(kOne | kSign) == kNan && root(kInfinity) == kInfinity && root(kAny) == kNan);
     CHECK(reciprocal_root(kSign) == (kInfinity | kSign) && reciprocal_root(kOne | kSign) == (kNan | kSign));
     CHECK(reciprocal_root(kInfinity) == 0 && reciprocal_root(kAny) == kNan);
-    CHECK(power(0) == kOne && power(0x41200000) == 0x44800000 && power(0xC2FC0000) == 0 && power(0x43000000) == kInfinity);
+    CHECK(power(0) == kOne && power(0x41200000) == 0x44800000 && power(0xC2FC0000) == 0 &&
+          power(0x43000000) == kInfinity);
     CHECK(power(kAny) == kNan && power(kInfinity | kSign) == 0);
     CHECK(logarithm(0x3F7FFEF6) == 0xB8000000 && logarithm(0x3F7FFEF7) == kSign);  // cut towards nothing below 1
-    CHECK(cosine(kOne) == kSign && cosine(0) == kOne && cosine(0x40000000) == (kOne | kSign) && cosine(kAny | kSign) == kNan);
+    CHECK(cosine(kOne) == kSign && cosine(0) == kOne && cosine(0x40000000) == (kOne | kSign) &&
+          cosine(kAny | kSign) == kNan);
     CHECK(arcsine(kOne) == kOne && arcsine(0xBF800001) == (kNan | kSign) && arcsine(0x3F7FA732) == 0x3F7C7714);
 }
 
@@ -191,7 +201,8 @@ void vfpu_exact_random() {
     CHECK((draw(r) & 0x7FFFFF) == 0x74AC2F);
     CHECK(is(r, {0x3F80C2F9, 0x3F801C6B, 0x3F80CCCC, 0x3F80CCCB, 0x3F80FAD5, 0x3F804F52, 0x3F80FECC, 0x3F803D4C}));
     seed(r, 0);
-    for (const std::uint32_t v : {0x00000001u, 0x00010DCEu, 0x1C5983F7u, 0xC35937CCu, 0x2E130A5Du, 0xE723057Au, 0xE3CC94B3u, 0x63132A58u})
+    for (const std::uint32_t v :
+         {0x00000001u, 0x00010DCEu, 0x1C5983F7u, 0xC35937CCu, 0x2E130A5Du, 0xE723057Au, 0xE3CC94B3u, 0x63132A58u})
         CHECK(draw(r) == v);
     seed(r, kOne);
     for (int i = 0; i < 4; i++)

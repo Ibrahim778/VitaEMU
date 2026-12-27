@@ -7,15 +7,19 @@ namespace vitaemu {
 void Plugs::check(const std::vector<InputStep>& steps) const {
     for (const InputStep& s : steps) {
         if (s.controls.usb_cable && !pc_)
-            throw std::invalid_argument("the USB cable goes in, and there is nothing at its other end: say what with --usb");
+            throw std::invalid_argument(
+                "the USB cable goes in, and there is nothing at its other end: say what with --usb");
         if (s.controls.network_adapter && !network_)
-            throw std::invalid_argument("the network's adapter goes in, and there is no network: say which with --network");
+            throw std::invalid_argument(
+                "the network's adapter goes in, and there is no network: say which with --network");
         if (s.controls.hdmi_cable && !monitor_)
             throw std::invalid_argument("the HDMI cable goes in, and there is no monitor: --hdmi gives one");
         if (s.controls.memory_stick && !stick_)
-            throw std::invalid_argument("the card goes in, and there is none: say which with --sd-card, --sd-adapter or --memory-stick");
+            throw std::invalid_argument(
+                "the card goes in, and there is none: say which with --sd-card, --sd-adapter or --memory-stick");
         if (s.controls.usb_cable && s.controls.network_adapter)
-            throw std::invalid_argument("the USB cable and the network's adapter are in at once, and the console has one connector for both");
+            throw std::invalid_argument(
+                "the USB cable and the network's adapter are in at once, and the console has one connector for both");
     }
 }
 

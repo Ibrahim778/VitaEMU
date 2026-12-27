@@ -30,7 +30,7 @@ public:
 
     // Whether its programs are translated for the PC, where that is possible, or interpreted.
     static inline bool translated_by_default = true;
-    void translated(bool on);  // before start()
+    void translated(bool on);                                                // before start()
     const MixerTranslator* translator() const { return translator_.get(); }  // once a program has been started
 
     // Words of the program, and of y memory, from this one on. False: they do not fit.
@@ -58,13 +58,13 @@ public:
     using Wide = std::int64_t;
     // The state that every step changes; go_on() has it in variables of its own.
     struct Quick {
-        std::array<Wide, 2> wide{};           // the two accumulators
-        Wide sum = 0;                         // the multiplier's own one
+        std::array<Wide, 2> wide{};  // the two accumulators
+        Wide sum = 0;                // the multiplier's own one
         // What the multiplier gives is in its accumulator after the next instruction.
         Wide late = 0;
-        unsigned late_to = 0;                 // 1 or 2, 0: nowhere
-        std::int32_t x = 0, y = 0;            // r02 and r03
-        std::int32_t flags = 0;               // r66
+        unsigned late_to = 0;       // 1 or 2, 0: nowhere
+        std::int32_t x = 0, y = 0;  // r02 and r03
+        std::int32_t flags = 0;     // r66
         unsigned pc = 0;
     };
     const Quick& quick() const { return quick_; }
@@ -75,20 +75,55 @@ private:
     friend class MixerTranslator;
     friend class MixerWriter;
     enum class Kind : std::uint8_t {
-        Unknown, Nothing, Multiply, SumOn, Arithmetic, Move, MoveWide, SetPair, LoadBoth, Change, Jump, Only, Return, Branch, BranchLate, Repeat, Filter
+        Unknown,
+        Nothing,
+        Multiply,
+        SumOn,
+        Arithmetic,
+        Move,
+        MoveWide,
+        SetPair,
+        LoadBoth,
+        Change,
+        Jump,
+        Only,
+        Return,
+        Branch,
+        BranchLate,
+        Repeat,
+        Filter
     };
     // What an operand is: where a word comes from, or where it goes.
     enum class Place : std::uint8_t {
-        Constant, X, Y, Register, Pointers, AtXPointer, AtYPointer, AtX, AtY, Accumulator, Low, Middle, Top, Flags, Port, Command, Nowhere, Unknown
+        Constant,
+        X,
+        Y,
+        Register,
+        Pointers,
+        AtXPointer,
+        AtYPointer,
+        AtX,
+        AtY,
+        Accumulator,
+        Low,
+        Middle,
+        Top,
+        Flags,
+        Port,
+        Command,
+        Nowhere,
+        Unknown
     };
     struct Step {  // an instruction, taken apart
         Kind kind = Kind::Unknown;
-        bool ends = false;              // some block that is repeated
-        std::uint8_t what = 0;          // the multiplier or the ALU does
+        bool ends = false;      // some block that is repeated
+        std::uint8_t what = 0;  // the multiplier or the ALU does
         Place from = Place::Constant, into = Place::Nowhere;
-        std::uint8_t a = 0, b = 0;      // registers: into, from; or what the ALU works with; or a condition and what is done besides
-        std::uint8_t side = 0;          // what goes on between x memory and r02
-        std::uint8_t x = 0, y = 0;      // accesses beside the work: pointer << 3 | how it goes on
+        std::uint8_t
+            a = 0,
+            b = 0;  // registers: into, from; or what the ALU works with; or a condition and what is done besides
+        std::uint8_t side = 0;      // what goes on between x memory and r02
+        std::uint8_t x = 0, y = 0;  // accesses beside the work: pointer << 3 | how it goes on
         std::uint16_t to = 0;
         std::int32_t value = 0;
     };
@@ -110,9 +145,9 @@ private:
     std::vector<std::uint16_t> code_;
     std::vector<Step> steps_;
     std::vector<std::int32_t> x_, y_;
-    std::array<std::int32_t, 0x80> r_{};      // but for those in quick_
+    std::array<std::int32_t, 0x80> r_{};                 // but for those in quick_
     std::array<std::array<std::int32_t, 8>, 4> goes_{};  // how far each pointer goes, each way it can
-    std::array<std::int32_t, 4> ring_{};      // and in what part of an address it goes round
+    std::array<std::int32_t, 4> ring_{};                 // and in what part of an address it goes round
     Quick quick_;
     unsigned block_ = 0, block_end_ = 0, block_left_ = 0;
     std::vector<std::uint32_t> command_;

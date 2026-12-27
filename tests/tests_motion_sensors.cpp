@@ -32,7 +32,8 @@ bool near(const Vec3& v, double x, double y, double z, double by = 1e-9) {
 // A pose that has arrived there.
 MotionPose lying(int pitch, int roll, int yaw = 0) {
     MotionPose pose;
-    pose.set({static_cast<std::int16_t>(pitch), static_cast<std::int16_t>(roll), static_cast<std::int16_t>(yaw), false});
+    pose.set(
+        {static_cast<std::int16_t>(pitch), static_cast<std::int16_t>(roll), static_cast<std::int16_t>(yaw), false});
     pose.advance(2000 * kMs);
     return pose;
 }
@@ -63,7 +64,8 @@ void motion_counts_at_rest() {
     const MotionPose tilted = lying(300, 0);
     CHECK(near(tilted.gravity(), 0, -0.5, -0.86602540378443865, 1e-14));
     CHECK(near(lying(0, -1500).gravity(), -0.5, 0, 0.86602540378443865, 1e-14));
-    CHECK(throws<std::out_of_range>([&] { sensors.convert(1); }) && throws<std::out_of_range>([&] { sensors.convert(11); }));
+    CHECK(throws<std::out_of_range>([&] { sensors.convert(1); }) &&
+          throws<std::out_of_range>([&] { sensors.convert(11); }));
     CHECK(throws<std::invalid_argument>([] { MotionSensors other({}, 5); }));
 }
 
@@ -75,10 +77,10 @@ void motion_counts_turning() {
         int type7, type6;
         Vec3 rate;
     };
-    for (const Case& c : {Case{{1800, 0, 0, false}, 7, 1435, 2515, {360, 0, 0}},
-                          Case{{0, 1800, 0, false}, 15, 1435, 1435, {0, 360, 0}},
-                          Case{{0, 0, 900, false}, 9, 1435, 1435, {0, 0, 360}},
-                          Case{{0, 0, -900, false}, 9, 2515, 2515, {0, 0, -360}}}) {
+    for (const Case& c :
+         {Case{{1800, 0, 0, false}, 7, 1435, 2515, {360, 0, 0}}, Case{{0, 1800, 0, false}, 15, 1435, 1435, {0, 360, 0}},
+          Case{{0, 0, 900, false}, 9, 1435, 1435, {0, 0, 360}},
+          Case{{0, 0, -900, false}, 9, 2515, 2515, {0, 0, -360}}}) {
         MotionPose pose;
         pose.set(c.target);
         pose.advance(150 * kMs);
@@ -161,8 +163,9 @@ void motion_same_in_any_slices() {
     const auto run = [](Picoseconds slice) {
         MotionPose pose;
         std::vector<std::vector<std::uint64_t>> seen;
-        for (const Controls::Motion& target : {Controls::Motion{600, -300, 1200, true}, Controls::Motion{-200, 450, -900, true},
-                                               Controls::Motion{-200, 450, -900, false}, Controls::Motion{-200, 450, -900, true}}) {
+        for (const Controls::Motion& target :
+             {Controls::Motion{600, -300, 1200, true}, Controls::Motion{-200, 450, -900, true},
+              Controls::Motion{-200, 450, -900, false}, Controls::Motion{-200, 450, -900, true}}) {
             pose.set(target);
             for (Picoseconds done = 0; done < 130 * kMs; done += slice)
                 pose.advance(slice);
@@ -248,7 +251,9 @@ struct Compass {
     std::string unknown;
     Ak8975 part{scheduler, [this] { return raw; }, [this](bool level) { line.push_back(level); }};
     Compass() {
-        part.on_unknown = [this](std::uint8_t reg, bool write) { unknown += (write ? "W" : "R") + std::to_string(reg); };
+        part.on_unknown = [this](std::uint8_t reg, bool write) {
+            unknown += (write ? "W" : "R") + std::to_string(reg);
+        };
         part.set_power(true);
     }
     void write(std::uint8_t reg, std::uint8_t value) {
@@ -296,7 +301,8 @@ void motion_compass_sequence() {
     // North ahead and 40 down: -25, 0, 40 microtesla in the part's axes, at 0.3 a count.
     c.write(0x0A, 0x01);
     c.scheduler.advance(8 * kMs);
-    CHECK(c.ready() && (c.field() == std::array<int, 3>{-83, 0, 133}) && (c.line == std::vector<bool>{true, false, true, false}));
+    CHECK(c.ready() && (c.field() == std::array<int, 3>{-83, 0, 133}) &&
+          (c.line == std::vector<bool>{true, false, true, false}));
     CHECK(c.read(0x0A, 1)[0] == 0);
     c.scheduler.advance(100 * kMs);
     CHECK(!c.ready());  // once only
@@ -421,15 +427,17 @@ void motion_calibration_blocks() {
 
     // And through the sensors: what the chip makes of their counts comes out as the pose.
     for (const unsigned type : {6u, 7u})
-        for (const Controls::Motion& target : {Controls::Motion{}, Controls::Motion{1800, 0, 0, false},
-                                               Controls::Motion{0, -1800, 0, false}, Controls::Motion{0, 0, 900, false}}) {
+        for (const Controls::Motion& target :
+             {Controls::Motion{}, Controls::Motion{1800, 0, 0, false}, Controls::Motion{0, -1800, 0, false},
+              Controls::Motion{0, 0, 900, false}}) {
             MotionPose pose;
             pose.set(target);
             pose.advance(150 * kMs);
             MotionSensors sensors(scale, type);
             const Scan s = scan(sensors, pose);
             const Three chip = {s[0] * 32768.0 / s[1], s[2] * 32768.0 / s[3], s[4] * 32768.0 / s[5]};
-            const Vec3 w = turn_rate(inertial, chip, type), a = acceleration(inertial, {s[6] * 16.0, s[7] * 16.0, s[8] * 16.0});
+            const Vec3 w = turn_rate(inertial, chip, type),
+                       a = acceleration(inertial, {s[6] * 16.0, s[7] * 16.0, s[8] * 16.0});
             const Vec3 g = pose.gravity(), r = pose.rate();
             CHECK(near(w, r.x, r.y, r.z, 0.5));
             CHECK(near(a, g.x, g.y, g.z, 0.5 / 600));

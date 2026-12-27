@@ -2,11 +2,11 @@
 // docs/hardware/cmep-io.md has the memory map.
 #pragma once
 
-#include <optional>
 #include <array>
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -15,21 +15,21 @@
 #include "cpu/mep/mep.h"
 #include "cpu/mep/mep_clock.h"
 #include "crypto/crypto.h"
+#include "hw/board/scene.h"
 #include "hw/cmep/bigmac.h"
+#include "hw/cmep/bignum.h"
 #include "hw/cmep/cmep_io.h"
 #include "hw/cmep/keyring.h"
-#include "hw/board/scene.h"
 #include "hw/devkit/cp.h"
 #include "hw/emmc/card.h"
-#include "hw/soc/gpio.h"
-#include "hw/cmep/bignum.h"
 #include "hw/soc/ddrc.h"
+#include "hw/soc/dma_keyring.h"
+#include "hw/soc/gpio.h"
+#include "hw/soc/pervasive.h"
 #include "hw/soc/sdif.h"
 #include "hw/soc/spi.h"
-#include "hw/syscon/syscon_model.h"
-#include "hw/soc/pervasive.h"
 #include "hw/soc/uart.h"
-#include "hw/soc/dma_keyring.h"
+#include "hw/syscon/syscon_model.h"
 
 namespace vitaemu {
 
@@ -58,9 +58,9 @@ struct KeptMemory {
 };
 
 struct MachineOptions {
-    std::uint64_t seed = 0;                    // of the hardware random number generator
-    std::size_t dram_bytes = 0x40000000;       // 1 GiB, a development kit's; what Ddrc's part reports
-    std::uint32_t pervasive_revision = 0x42;   // a profile value (docs/STANDINS.md)
+    std::uint64_t seed = 0;                   // of the hardware random number generator
+    std::size_t dram_bytes = 0x40000000;      // 1 GiB, a development kit's; what Ddrc's part reports
+    std::uint32_t pervasive_revision = 0x42;  // a profile value (docs/STANDINS.md)
     // For VitaMachine, which runs the ARM beside the Cmep (docs/STANDINS.md):
     // The time one ARM instruction takes, in picoseconds, until the guest selects a clock:
     // then it is one cycle of that.
@@ -68,9 +68,9 @@ struct MachineOptions {
     // Instructions an ARM core runs before the machine looks again, when nothing else is
     // awake. The rules for when something is: VitaMachine::run.
     std::uint64_t arm_slice = 256;
-    std::uint64_t arm_together = 64;              // the same with another core awake
-    std::uint64_t cmep_slice = 1000;              // the same for the Cmep, always
-    std::size_t dram2_bytes = 0x1000000;          // the second bank, at 0x80000000 for the ARM: 16 MiB
+    std::uint64_t arm_together = 64;      // the same with another core awake
+    std::uint64_t cmep_slice = 1000;      // the same for the Cmep, always
+    std::size_t dram2_bytes = 0x1000000;  // the second bank, at 0x80000000 for the ARM: 16 MiB
     // A console from a shop (docs/hardware/ddrc.md): its chip says that it has two channels of the same memory part,
     // and that there is no second controller, whose bank is the kit's.
     void have_retail_memory() {
@@ -80,10 +80,10 @@ struct MachineOptions {
     }
     // From the SoC's reset to its first instruction here: what its boot ROM and first loader take.
     std::uint64_t boot_rom_ps = 50'000'000'000;
-    bool arm_fresh = false;                       // ArmCore::set_fresh, on every core: slow, for checking
-    std::shared_ptr<const Scene> scene;           // what the cameras see; without it, a test card
-    CpClock cp_clock;                             // the communication processor's, as the machine begins
-    std::uint32_t cp_firmware = Cp::kFirmware;    // the version of its program
+    bool arm_fresh = false;                     // ArmCore::set_fresh, on every core: slow, for checking
+    std::shared_ptr<const Scene> scene;         // what the cameras see; without it, a test card
+    CpClock cp_clock;                           // the communication processor's, as the machine begins
+    std::uint32_t cp_firmware = Cp::kFirmware;  // the version of its program
     // Where the machine reports; one of its own without this. Machines that follow each other
     // (VitaMachine::stay_off) share one, which begins anew with each.
     std::shared_ptr<Diagnostics> diagnostics;
@@ -97,7 +97,7 @@ struct MachineEvent {
     // The clock when it happened, in picoseconds, as that processor had it. 0 in a
     // CmepMachine on its own, which keeps no clock.
     std::uint64_t time = 0;
-    std::string source = "cmep";    // the processor that was running: "cmep", "arm0"...
+    std::string source = "cmep";  // the processor that was running: "cmep", "arm0"...
 };
 
 class CmepMachine {
@@ -183,7 +183,6 @@ public:
 
 private:
     void set_clock(std::uint64_t hz);
-
 
     Random random_;
     std::vector<MachineEvent> events_;

@@ -7,10 +7,10 @@
 #ifdef _WIN32
 #include <windows.h>
 #else
-#include <cerrno>
 #include <fcntl.h>
 #include <sys/file.h>
 #include <unistd.h>
+#include <cerrno>
 #endif
 
 namespace vitaemu {
@@ -19,7 +19,8 @@ namespace {
 // Nothing if another program holds it.
 std::optional<std::intptr_t> hold(const std::filesystem::path& path) {
 #ifdef _WIN32
-    const HANDLE h = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    const HANDLE h = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                                 FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h != INVALID_HANDLE_VALUE)
         return reinterpret_cast<std::intptr_t>(h);
     if (GetLastError() == ERROR_SHARING_VIOLATION)
@@ -39,7 +40,8 @@ std::optional<std::intptr_t> hold(const std::filesystem::path& path) {
 
 }  // namespace
 
-HeldFile::HeldFile(const std::filesystem::path& path, std::chrono::milliseconds patience, const std::function<void()>& waiting) {
+HeldFile::HeldFile(const std::filesystem::path& path, std::chrono::milliseconds patience,
+                   const std::function<void()>& waiting) {
     const auto until = std::chrono::steady_clock::now() + patience;
     std::optional<std::intptr_t> handle = hold(path);
     if (!handle && waiting)

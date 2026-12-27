@@ -102,7 +102,8 @@ bool K0rRegisters::write(std::uint32_t address, unsigned size, std::uint32_t val
         entry->reg.write_low(static_cast<std::uint8_t>(value));
         return true;
     }
-    if (!entry || size > entry->reg.size || (size == 2 && address != entry->address) || (entry->reg.whole && size != entry->reg.size))
+    if (!entry || size > entry->reg.size || (size == 2 && address != entry->address) ||
+        (entry->reg.whole && size != entry->reg.size))
         return false;
     const std::uint16_t old = entry->stored;
     if (size == entry->reg.size) {

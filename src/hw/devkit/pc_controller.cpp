@@ -75,7 +75,8 @@ void PcController::press() {
     wr32(p, deci4p::kHeader + 4, ++number_);
     wr32(p, kFront + 4, kData);
     wr32(p, kFront + 8, held_.buttons);
-    for (std::size_t i = 0; i < 8; i++)  // the sticks twice: as programs usually have them, and with the whole of their way
+    for (std::size_t i = 0; i < 8;
+         i++)  // the sticks twice: as programs usually have them, and with the whole of their way
         p[kFront + 12 + i] = held_.sticks[i % 4];
     cp_->from_pc(p);
 }
@@ -85,19 +86,21 @@ void PcController::from_kit(ByteSpan p) {
         cp_->from_pc(*order);
     if (!asked_)
         return;
-    if (deci4p::protocol(p) == deci4p::kDcmp && p.size() >= kDcmpFront + deci4p::kHeader && p[deci4p::kHeader] == kDcmpError &&
-        deci4p::protocol(p.subspan(kDcmpFront)) == kProtocol) {
+    if (deci4p::protocol(p) == deci4p::kDcmp && p.size() >= kDcmpFront + deci4p::kHeader &&
+        p[deci4p::kHeader] == kDcmpError && deci4p::protocol(p.subspan(kDcmpFront)) == kProtocol) {
         told_.reset();
         asked_ = false;
         return;  // the next look sends it again
     }
-    if (deci4p::protocol(p) != kProtocol || p.size() < kFront + 4 || rd16(p, deci4p::kHeader + 2) != kEmulated || rd32(p, deci4p::kHeader + 4) != number_)
+    if (deci4p::protocol(p) != kProtocol || p.size() < kFront + 4 || rd16(p, deci4p::kHeader + 2) != kEmulated ||
+        rd32(p, deci4p::kHeader + 4) != number_)
         return;
     asked_ = false;
     const std::uint32_t error = rd32(p, kFront);
     if (error && !std::exchange(refused_, true)) {
         char text[96];
-        std::snprintf(text, sizeof text, "controller: the kit does not take what is pressed: error 0x%x", static_cast<unsigned>(error));
+        std::snprintf(text, sizeof text, "controller: the kit does not take what is pressed: error 0x%x",
+                      static_cast<unsigned>(error));
         say_(text);
     }
 }

@@ -64,9 +64,9 @@ void interpolate(const TilePlane& value, const float* x, const float* y, float* 
 // Such values over others, which is how they get there where w is not the same everywhere: times
 // the reciprocal of those, both with their 16 bits (planes.h).
 struct Divisors {
-    alignas(32) std::uint32_t by[64];  // the reciprocal's bits
-    alignas(32) std::int32_t up[64];   // what it adds to the exponent
-    alignas(32) float plain[64];       // the reciprocal as floats have it, for what is no ordinary number
+    alignas(32) std::uint32_t by[64];         // the reciprocal's bits
+    alignas(32) std::int32_t up[64];          // what it adds to the exponent
+    alignas(32) float plain[64];              // the reciprocal as floats have it, for what is no ordinary number
     alignas(32) std::uint16_t parts[11][64];  // of eight at a time only
 };
 void find_divisors(const float* w, Divisors& out, unsigned lanes);
@@ -105,7 +105,8 @@ struct FromYuv {
 // `count` pixels of a line, red in the lowest byte and 255 in the highest. Each has a byte of
 // brightness; a byte of either colour is for two of them, and the next one is `apart` bytes on: 1, or
 // 2 where the two colours take turns.
-void from_yuv_line(const FromYuv& k, const std::uint8_t* luma, const std::uint8_t* cb, const std::uint8_t* cr, unsigned apart, std::uint32_t* out, std::size_t count);
+void from_yuv_line(const FromYuv& k, const std::uint8_t* luma, const std::uint8_t* cb, const std::uint8_t* cr,
+                   unsigned apart, std::uint32_t* out, std::size_t count);
 
 // The depth test of a row of 32 pixels: of those in `bits`, the ones that pass.
 struct DepthRow {
@@ -136,7 +137,8 @@ namespace lanes {
 // log2(m) for m from the root of 1/2 to the root of 2: s times a series in s * s, s = (m - 1) / (m + 1)
 inline constexpr float kLog2[] = {3.20598898e-1f, 4.12198583e-1f, 5.77078016e-1f, 9.61796694e-1f, 2.88539008f};
 // 2^f for f from -1/2 to 1/2: ln(2)^n / n!, from n = 7 down to 1
-inline constexpr float kExp2[] = {1.52527338e-5f, 1.54035304e-4f, 1.33335581e-3f, 9.61812911e-3f, 5.55041087e-2f, 2.40226507e-1f, 6.93147181e-1f};
+inline constexpr float kExp2[] = {1.52527338e-5f, 1.54035304e-4f, 1.33335581e-3f, 9.61812911e-3f,
+                                  5.55041087e-2f, 2.40226507e-1f, 6.93147181e-1f};
 inline constexpr std::uint32_t kRootOfHalf = 0x3F35'04F3;
 inline constexpr float kInfinite = std::numeric_limits<float>::infinity();
 inline constexpr float kMostExp2 = 129.0f, kLeastExp2 = -152.0f;  // from here on it is infinite, or 0

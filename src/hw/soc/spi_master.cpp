@@ -28,9 +28,7 @@ void SpiMaster::reset() {
     line();
 }
 
-std::uint32_t SpiMaster::status() const {
-    return latched_ | (trigger_ && rx_.size() >= trigger_ ? kReceived : 0);
-}
+std::uint32_t SpiMaster::status() const { return latched_ | (trigger_ && rx_.size() >= trigger_ ? kReceived : 0); }
 
 void SpiMaster::line() {
     const bool level = (status() & enabled_) != 0;
@@ -61,7 +59,8 @@ void SpiMaster::send() {
             swap(out);
             continue;
         }
-        const Picoseconds clock = scheduler_->now(), ends = now_() + bits_ * 1'000'000'000'000 / (kSource >> (divider_ & 7));
+        const Picoseconds clock = scheduler_->now(),
+                          ends = now_() + bits_ * 1'000'000'000'000 / (kSource >> (divider_ & 7));
         event_ = scheduler_->schedule(std::max(ends, clock) - clock, [this, out] {
             event_ = 0;
             swap(out);

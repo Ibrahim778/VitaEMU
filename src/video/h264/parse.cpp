@@ -39,7 +39,9 @@ void fill(T* cache, int x, int y, int w, int h, T value) {
 struct Cavlc {
     State& s;
     unsigned mb_type() {
-        const unsigned most = s.set.type == SliceType::I ? kIPcm : s.set.type == SliceType::P ? kPIntra + kIPcm : kBIntra + kIPcm;
+        const unsigned most = s.set.type == SliceType::I   ? kIPcm
+                              : s.set.type == SliceType::P ? kPIntra + kIPcm
+                                                           : kBIntra + kIPcm;
         return limited(s.bits.ue(), most);
     }
     unsigned sub_type() { return limited(s.bits.ue(), s.set.type == SliceType::P ? 3 : 12); }
@@ -55,9 +57,9 @@ struct Cavlc {
     }
     unsigned cbp(bool intra) {
         static const std::uint8_t kPatterns[2][48] = {
-            {47, 31, 15, 0, 23, 27, 29, 30, 7, 11, 13, 14, 39, 43, 45, 46, 16, 3, 5, 10, 12, 19, 21, 26,
-             28, 35, 37, 42, 44, 1, 2, 4, 8, 17, 18, 20, 24, 6, 9, 22, 25, 32, 33, 34, 36, 40, 38, 41},
-            {0, 16, 1, 2, 4, 8, 32, 3, 5, 10, 12, 15, 47, 7, 11, 13, 14, 6, 9, 31, 35, 37, 42, 44,
+            {47, 31, 15, 0,  23, 27, 29, 30, 7, 11, 13, 14, 39, 43, 45, 46, 16, 3,  5,  10, 12, 19, 21, 26,
+             28, 35, 37, 42, 44, 1,  2,  4,  8, 17, 18, 20, 24, 6,  9,  22, 25, 32, 33, 34, 36, 40, 38, 41},
+            {0,  16, 1,  2,  4,  8,  32, 3,  5,  10, 12, 15, 47, 7,  11, 13, 14, 6,  9,  31, 35, 37, 42, 44,
              33, 34, 36, 40, 39, 43, 45, 46, 17, 18, 20, 24, 19, 21, 26, 28, 23, 27, 29, 30, 22, 25, 38, 41}};
         return kPatterns[!intra][limited(s.bits.ue(), 47)];
     }
@@ -386,7 +388,10 @@ void intra_modes(State& s, E& e, bool t8x8) {
         const int rem = e.intra_mode();
         const int mode = rem < 0 ? predicted : rem < predicted ? rem : rem + 1;
         check_mode(mode, x || s.use_left[y / 2], y || s.use_top,
-                   x && y ? true : x ? s.use_top : y ? s.use_left[(y - 1) / 2] : s.use_top_left);
+                   x && y ? true
+                   : x    ? s.use_top
+                   : y    ? s.use_left[(y - 1) / 2]
+                          : s.use_top_left);
         mb.modes[raster] = static_cast<std::int8_t>(mode);
         fill(s.cache.modes, x, y, size, size, static_cast<std::int8_t>(mode));
     }
@@ -405,8 +410,14 @@ void motion_syntax(State& s, E& e, unsigned type, bool& no_small) {
         for (unsigned i = 0; i < 4; i++) {
             mb.sub[i] = static_cast<std::uint8_t>(e.sub_type());
             const Shape shape = b ? kBSub[mb.sub[i]] : kPSub[mb.sub[i]];
-            parts[i] = {shape.lists, static_cast<std::uint8_t>(i % 2 * 2), static_cast<std::uint8_t>(i / 2 * 2), 2, 2,
-                        shape.count, shape.w, shape.h};
+            parts[i] = {shape.lists,
+                        static_cast<std::uint8_t>(i % 2 * 2),
+                        static_cast<std::uint8_t>(i / 2 * 2),
+                        2,
+                        2,
+                        shape.count,
+                        shape.w,
+                        shape.h};
             if (b && mb.sub[i] == 0) {
                 no_small &= s.set.direct_8x8_inference;
                 s.mb_info->direct |= 1u << i;
@@ -427,7 +438,14 @@ void motion_syntax(State& s, E& e, unsigned type, bool& no_small) {
         for (unsigned i = 0; i < 2; i++) {
             const std::uint8_t lists = b ? kHalves[type / 2 - 2][i] : 1;
             const std::uint8_t w = tall ? 2 : 4, h = tall ? 4 : 2;
-            parts[i] = {lists, static_cast<std::uint8_t>(tall ? i * 2 : 0), static_cast<std::uint8_t>(tall ? 0 : i * 2), w, h, 1, w, h};
+            parts[i] = {lists,
+                        static_cast<std::uint8_t>(tall ? i * 2 : 0),
+                        static_cast<std::uint8_t>(tall ? 0 : i * 2),
+                        w,
+                        h,
+                        1,
+                        w,
+                        h};
         }
     }
     const bool zero_refs = !b && type == 4;  // P_8x8ref0
@@ -599,8 +617,6 @@ bool cabac_skip_flag(State& s) {
     return s.cabac.decision((s.set.type == SliceType::P ? 11 : 24) + inc);
 }
 
-bool cabac_field_flag(State& s) {
-    return s.cabac.decision(70 + s.a.field() + s.b.field());
-}
+bool cabac_field_flag(State& s) { return s.cabac.decision(70 + s.a.field() + s.b.field()); }
 
 }  // namespace vitaemu::h264

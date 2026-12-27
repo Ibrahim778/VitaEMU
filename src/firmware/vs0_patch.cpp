@@ -15,7 +15,8 @@ std::string checked_path(std::string_view path) {
     for (std::size_t at = 0; at <= path.size();) {
         const std::size_t end = std::min(path.find('/', at), path.size());
         const std::string_view part = path.substr(at, end - at);
-        const bool plain = std::all_of(part.begin(), part.end(), [](char c) { return c >= ' ' && c <= '~' && c != '\\' && c != ':'; });
+        const bool plain =
+            std::all_of(part.begin(), part.end(), [](char c) { return c >= ' ' && c <= '~' && c != '\\' && c != ':'; });
         if (part.empty() || !plain || part.back() == '.' || part.back() == ' ')
             throw FormatError("\"" + std::string(path) + "\" is not a path that can be put on vs0");
         at = end + 1;

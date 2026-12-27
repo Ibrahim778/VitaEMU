@@ -16,7 +16,8 @@ namespace vitaemu {
 class K0rHostLink {
 public:
     // `ram` is the processor's, from K0rCpu::kRamBase, and must outlive this.
-    K0rHostLink(std::span<std::uint8_t> ram, K0rRegisters& registers, K0rInterruptUnit& interrupts, Scheduler& scheduler, Diagnostics& diagnostics);
+    K0rHostLink(std::span<std::uint8_t> ram, K0rRegisters& registers, K0rInterruptUnit& interrupts,
+                Scheduler& scheduler, Diagnostics& diagnostics);
     K0rHostLink(const K0rHostLink&) = delete;
 
     // The other end: takes the byte sent and gives the one received, at the end of the

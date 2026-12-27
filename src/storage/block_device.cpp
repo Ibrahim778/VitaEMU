@@ -8,6 +8,7 @@
 
 #ifdef _WIN32
 #include <windows.h>
+
 #include <winioctl.h>
 #endif
 
@@ -71,7 +72,8 @@ Bytes BlockDevice::read_bytes(std::uint64_t byte_offset, std::uint64_t size, con
     const std::uint64_t step = 1u << 16;
     for (std::uint64_t done = 0; done < last - first + 1; done += step) {
         const std::uint32_t n = static_cast<std::uint32_t>(std::min(step, last - first + 1 - done));
-        read(first + done, n, std::span(sectors).subspan(static_cast<std::size_t>(done * kSectorSize), n * kSectorSize));
+        read(first + done, n,
+             std::span(sectors).subspan(static_cast<std::size_t>(done * kSectorSize), n * kSectorSize));
     }
     const std::size_t skip = static_cast<std::size_t>(byte_offset % kSectorSize);
     return Bytes(sectors.begin() + skip, sectors.begin() + skip + static_cast<std::size_t>(size));
@@ -83,7 +85,8 @@ void BlockDevice::write_bytes(std::uint64_t lba, ByteSpan data) {
     while (sector * kSectorSize < data.size()) {
         const std::size_t at = static_cast<std::size_t>(sector * kSectorSize);
         const std::size_t left = data.size() - at;
-        const std::uint32_t n = static_cast<std::uint32_t>(std::min<std::uint64_t>(step, (left + kSectorSize - 1) / kSectorSize));
+        const std::uint32_t n =
+            static_cast<std::uint32_t>(std::min<std::uint64_t>(step, (left + kSectorSize - 1) / kSectorSize));
         if (left >= static_cast<std::size_t>(n) * kSectorSize) {
             write(lba + sector, n, data.subspan(at, static_cast<std::size_t>(n) * kSectorSize));
         } else {
@@ -183,7 +186,8 @@ void FileBlockDevice::write(std::uint64_t lba, std::uint32_t count, ByteSpan in)
 void ScratchBlockDevice::read(std::uint64_t lba, std::uint32_t count, std::span<std::uint8_t> out) {
     base_->read(lba, count, out);
     for (auto it = changed_.lower_bound(lba); it != changed_.end() && it->first < lba + count; ++it)
-        std::copy(it->second.begin(), it->second.end(), out.begin() + static_cast<std::ptrdiff_t>((it->first - lba) * kSectorSize));
+        std::copy(it->second.begin(), it->second.end(),
+                  out.begin() + static_cast<std::ptrdiff_t>((it->first - lba) * kSectorSize));
 }
 
 void ScratchBlockDevice::write(std::uint64_t lba, std::uint32_t count, ByteSpan in) {

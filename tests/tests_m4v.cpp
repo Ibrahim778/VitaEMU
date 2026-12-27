@@ -117,8 +117,9 @@ void m4v_intra() {
 // The DC above decides the scan, one row to the next.
 void m4v_predicts() {
     Unit u;
-    u.load(stuffed("1 1 0011  011 011 1011 011 11 11"
-                   "1 1 00010  011 01110  011 011 011 11 11"));
+    u.load(
+        stuffed("1 1 0011  011 011 1011 011 11 11"
+                "1 1 00010  011 01110  011 011 011 11 11"));
     u.packet(1, 8, 0);
     u.run(2);
     CHECK(u.get(0x0A) == 3 && u.get(0x0B) == 0);
@@ -127,8 +128,9 @@ void m4v_predicts() {
 
     // The row above ended with a DC far from the one below it: that is not to this one's left.
     Unit v;
-    v.load(stuffed("1 1 0011  011 010111 1011 011 11 11"
-                   "1 1 00010  011 01110  011 011 011 11 11"));
+    v.load(
+        stuffed("1 1 0011  011 010111 1011 011 11 11"
+                "1 1 00010  011 01110  011 011 011 11 11"));
     v.packet(1, 8, 0);
     v.run(2);
     CHECK(v.get(0x0A) == 3 && v.get(0x0B) == 0);
@@ -211,8 +213,8 @@ void m4v_stops() {
     CHECK(stops(0x07, 16));
 }
 
-// After a broken packet the firmware resets the unit and goes on with the next: it sets where the tables are, but neither
-// the mode nor how large they are.
+// After a broken packet the firmware resets the unit and goes on with the next: it sets where the tables are, but
+// neither the mode nor how large they are.
 void m4v_reset() {
     Unit u;
     u.load("0000 0000 0000 0000");

@@ -39,7 +39,7 @@ private:
         std::uint64_t left = 0, done = 0;  // clocks, up to `since`
         Picoseconds since = 0, clock = 0;  // what one takes now; 0: it stands still
         std::uint64_t event = 0;
-        std::function<void()> end;         // none: nothing to do
+        std::function<void()> end;  // none: nothing to do
         bool held = false;
     };
     void count();  // what was done until now

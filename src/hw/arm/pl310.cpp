@@ -19,8 +19,7 @@ bool is_setting(Addr o) {
     case 0x204:  // what event counter 1 counts
     case 0x208:  // what event counter 0 counts
         return true;
-    default:
-        return false;
+    default: return false;
     }
 }
 
@@ -34,8 +33,7 @@ bool is_operation(Addr o) {
     case 0x7F0:  // clean and invalidate a line by physical address
     case 0x7FC:  // clean and invalidate by way
         return true;
-    default:
-        return false;
+    default: return false;
     }
 }
 // The event counters. They count requests that reach the level 2 cache and what becomes of them.

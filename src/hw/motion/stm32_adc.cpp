@@ -7,7 +7,8 @@ namespace vitaemu {
 namespace {
 
 constexpr std::uint32_t kEoc = 2, kScan = 0x100, kEocInterrupt = 0x20;
-constexpr std::uint32_t kOn = 1, kCalibrate = 4, kResetCalibration = 8, kDma = 0x100, kExternal = 1u << 20, kTemperature = 1u << 23;
+constexpr std::uint32_t kOn = 1, kCalibrate = 4, kResetCalibration = 8, kDma = 0x100, kExternal = 1u << 20,
+                        kTemperature = 1u << 23;
 constexpr std::uint64_t kCalibration = 83;  // clocks of the converter
 constexpr std::uint32_t kTim1Cc3 = 2u << 17;
 constexpr Addr kDataRegister = 0x4001244C;

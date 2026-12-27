@@ -37,7 +37,7 @@ public:
 
     std::uint64_t blocks() const { return blocks_; }
     std::uint64_t flushes() const { return flushes_; }
-    std::uint64_t ran() const { return ran_; }      // instructions in translated code
+    std::uint64_t ran() const { return ran_; }        // instructions in translated code
     std::uint64_t called() const { return called_; }  // those of them that the interpreter's functions did
     bool translated(std::uint32_t pc) const { return places_.translated(name(pc)); }
 
@@ -64,11 +64,11 @@ private:
     CodeMemory memory_;
     std::uint8_t *start_ = nullptr, *at_ = nullptr;  // after the common parts; where there is room
     const std::uint8_t *way_in_ = nullptr, *way_out_ = nullptr, *indirect_ = nullptr, *look_ = nullptr;
-    const std::uint8_t* go_ = nullptr;  // where the way in goes to
-    std::uint8_t* link_ = nullptr;      // of the jump that came out
-    std::uint32_t left_ = 0;            // after a call that ends the stay
+    const std::uint8_t* go_ = nullptr;   // where the way in goes to
+    std::uint8_t* link_ = nullptr;       // of the jump that came out
+    std::uint32_t left_ = 0;             // after a call that ends the stay
     std::uint64_t end_ = 0, apart_ = 0;  // the time when nothing is left; the time less the instructions
-    Places<2> places_;                  // by address, with bit 0 set for user mode
+    Places<2> places_;                   // by address, with bit 0 set for user mode
     std::unordered_map<std::uint32_t, std::uint8_t*> stale_;  // blocks of a program that is gone, which others jump to
     std::deque<Call> calls_;
     // By physical page: where its bytes are, less its address, or 0 if it is not memory; how often a

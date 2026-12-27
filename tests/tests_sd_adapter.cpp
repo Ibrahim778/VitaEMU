@@ -94,7 +94,9 @@ struct Socket {
     }
     void clock(bool cmd_out = true, bool dat0_out = true) {
         const Pins out = card.pins();
-        const auto level = [&](unsigned pin, bool mine) { return mine && (!(out.driven >> pin & 1) || (out.high >> pin & 1)); };
+        const auto level = [&](unsigned pin, bool mine) {
+            return mine && (!(out.driven >> pin & 1) || (out.high >> pin & 1));
+        };
         const bool c = level(SdCard::kCmd, cmd_out), d = level(SdCard::kDat0, dat0_out);
         cmd.push_back(c);
         dat0.push_back(d);
@@ -178,12 +180,13 @@ struct Socket {
 void sd_card_begins() {
     Socket s;
     // The checksums against the standard's own examples
-    CHECK(SdCard::crc7(command_bits(0, 0)) == SdCard::crc7(command_bits(0, 0)) && number(command_bits(0, 0), 40, 8) == 0x95);
+    CHECK(SdCard::crc7(command_bits(0, 0)) == SdCard::crc7(command_bits(0, 0)) &&
+          number(command_bits(0, 0), 40, 8) == 0x95);
     CHECK(number(command_bits(17, 0), 40, 8) == 0x55 && number(command_bits(8, 0x1AA), 40, 8) == 0x87);
     CHECK(SdCard::crc16(Bits(4096, 1)) == 0x7FA1);
     CHECK(s.ask(0, 0).empty() && s.status(8, 0x1AA) == 0x1AA);
-    CHECK(s.ask(17, 0).empty());                                                        // not yet
-    CHECK(s.status(55, 0) == (0x0040'0000 | 0x120) && s.status(55, 0) == 0x120);        // of which it speaks once
+    CHECK(s.ask(17, 0).empty());                                                  // not yet
+    CHECK(s.status(55, 0) == (0x0040'0000 | 0x120) && s.status(55, 0) == 0x120);  // of which it speaks once
     Bits ocr = s.ask(41, 0x40FF'8000);
     CHECK(number(ocr, 0, 8) == 0x3F && number(ocr, 8, 32) == 0x00FF'8000 && number(ocr, 40, 8) == 0xFF);
     s.now += SdCard::kStart;
@@ -266,9 +269,11 @@ void sd_card_writes() {
         s.until_ready();
     }
     CHECK((s.status(12, 0) >> 9 & 0xF) == 6 && s.status(13, rca) == 0x900);
-    CHECK(sector_of(*s.file, 1) == pattern(50) && sector_of(*s.file, 2) == pattern(51) && sector_of(*s.file, 3) == pattern(3));
+    CHECK(sector_of(*s.file, 1) == pattern(50) && sector_of(*s.file, 2) == pattern(51) &&
+          sector_of(*s.file, 3) == pattern(3));
     CHECK(s.card.heard().sectors_written == 3 && !s.diag.stopped());
-    CHECK(s.application(6, 2, rca) == 0 && s.diag.stopped() && s.diag.report().detail.find("four lines") != std::string::npos);
+    CHECK(s.application(6, 2, rca) == 0 && s.diag.stopped() &&
+          s.diag.report().detail.find("four lines") != std::string::npos);
 }
 
 void adapter_wiring() {
@@ -283,7 +288,8 @@ void adapter_wiring() {
         return false;
     };
     CHECK(wrong("CMD", "a wire is") && wrong("CLK=DATA0", "begins at") && wrong("CMD=INS", "ends at"));
-    CHECK(wrong("CMD=BS cmd=DATA1", "has a wire already") && wrong("CMD~DATA0", "a diode goes") && wrong("DATA0~GND", "a diode goes"));
+    CHECK(wrong("CMD=BS cmd=DATA1", "has a wire already") && wrong("CMD~DATA0", "a diode goes") &&
+          wrong("DATA0~GND", "a diode goes"));
 
     constexpr std::uint8_t kBs = 16;
     SlotAdapter none(file, diag, "");
@@ -371,9 +377,11 @@ struct Slot {
     std::shared_ptr<MemoryBlockDevice> file;
     SlotAdapter adapter;
     unsigned hz = 12'000'000, idle = 0;  // clocks before each packet, if the clock does not rest
-    std::shared_ptr<Msif> host = std::make_shared<Msif>(bus, diag, scheduler, [this] { return scheduler.now(); }, [] {});
+    std::shared_ptr<Msif> host =
+        std::make_shared<Msif>(bus, diag, scheduler, [this] { return scheduler.now(); }, [] {});
 
-    explicit Slot(const char* wiring = SlotAdapter::kWiring, std::uint32_t sectors = kSectors) : file(filled(sectors)), adapter(file, diag, wiring) {
+    explicit Slot(const char* wiring = SlotAdapter::kWiring, std::uint32_t sectors = kSectors)
+        : file(filled(sectors)), adapter(file, diag, wiring) {
         bus.map_device(kHost, 0x1000, host);
         bus.set_observer(&diag);
         host->card_clock = [this] { return hz; };
@@ -435,7 +443,8 @@ void adapter_straight() {
         const std::uint64_t clocks = h.clocks;
         const Picoseconds from = s.scheduler.now();
         s.host->set_power(false);
-        CHECK((s.send(0xE, {0x25}) & (kReady | kTimeout)) == kTimeout && s.scheduler.now() - from > 3 * kMicro && h.clocks == clocks);
+        CHECK((s.send(0xE, {0x25}) & (kReady | kTimeout)) == kTimeout && s.scheduler.now() - from > 3 * kMicro &&
+              h.clocks == clocks);
     }
     // One of the controller's own programs ends as with an empty slot.
     Slot s;
@@ -456,7 +465,7 @@ void adapter_straight() {
 // sector does not exist. An answer waits between packets, because the clock does.
 struct Driver {
     Slot& s;
-    unsigned after = 0;      // clocks from a command to where "ready" is looked for: the card's own haste
+    unsigned after = 0;  // clocks from a command to where "ready" is looked for: the card's own haste
     std::uint32_t rca = 0;
     unsigned guesses = 0;
 
@@ -544,8 +553,12 @@ struct Driver {
         Bits bits;
         for (const std::uint8_t b : s.receive(0x2, 0x7FF).value_or(Bytes{}))
             put(bits, b, 8);
-        const std::size_t at = static_cast<std::size_t>(std::find(bits.begin() + std::min<std::size_t>(8, bits.size()), bits.end(), 0) - bits.begin()) + 1;
-        if (at + 4096 + 16 > bits.size() || number(bits, at + 4096, 16) != SdCard::crc16(Bits(bits.begin() + at, bits.begin() + at + 4096))) {
+        const std::size_t at =
+            static_cast<std::size_t>(std::find(bits.begin() + std::min<std::size_t>(8, bits.size()), bits.end(), 0) -
+                                     bits.begin()) +
+            1;
+        if (at + 4096 + 16 > bits.size() ||
+            number(bits, at + 4096, 16) != SdCard::crc16(Bits(bits.begin() + at, bits.begin() + at + 4096))) {
             stop();
             return std::nullopt;
         }
@@ -624,10 +637,10 @@ void adapter_driver() {
 // The driver that the console itself can run (guest/sd_adapter/driver.c), without the console: on one
 // processor, in a module that has the firmware's tables and nothing else of it.
 struct Console {
-    static constexpr Addr kModule = 0x10000, kInfo = kModule + 0x2C00, kData = 0x20000, kWork = 0x30000, kReturn = 0x40000, kBuffer = 0x50000,
-                          kStack = 0x7F000, kSelect = 0x60000, kIn = 0x60004;
-    static constexpr std::uint32_t kStart = 0x4EA579EF, kInfoOf = 0xD0307849, kRead = 0x58654AA3, kWrite = 0x329035EF, kZero = 0x0F86BEEA,
-                                   kFormat = 0x6EDE7DBA, kMediaId = 0x718BDFDE, kThere = 0xF997286B;
+    static constexpr Addr kModule = 0x10000, kInfo = kModule + 0x2C00, kData = 0x20000, kWork = 0x30000,
+                          kReturn = 0x40000, kBuffer = 0x50000, kStack = 0x7F000, kSelect = 0x60000, kIn = 0x60004;
+    static constexpr std::uint32_t kStart = 0x4EA579EF, kInfoOf = 0xD0307849, kRead = 0x58654AA3, kWrite = 0x329035EF,
+                                   kZero = 0x0F86BEEA, kFormat = 0x6EDE7DBA, kMediaId = 0x718BDFDE, kThere = 0xF997286B;
     Slot s;
     std::shared_ptr<Ram> ram = std::make_shared<Ram>(0x80000);
     ArmCore core{0, s.bus, s.diag};
@@ -647,24 +660,31 @@ struct Console {
         put(kData + 0x78, {kWork});
         // The module: its functions, 16 bytes each, its description, and the tables of names
         const std::uint32_t exports[] = {kStart, kInfoOf, kRead, kWrite, kZero, kFormat, kMediaId, 0x491E25B5, kThere};
-        const std::uint32_t imports[] = {0x70627F3A, 0xDB395782, 0x4B675D05, 0x180435EC, 0x64ABE589, 0x551EEE82, 0xEFD3C963};
-        const auto text = [&](Addr at, const char* name) { std::copy_n(name, std::strlen(name) + 1, ram->bytes().begin() + at); };
+        const std::uint32_t imports[] = {0x70627F3A, 0xDB395782, 0x4B675D05, 0x180435EC,
+                                         0x64ABE589, 0x551EEE82, 0xEFD3C963};
+        const auto text = [&](Addr at, const char* name) {
+            std::copy_n(name, std::strlen(name) + 1, ram->bytes().begin() + at);
+        };
         const Addr tables = kInfo + 0x5C, names = tables + 0x100;
         put(kInfo, {0x01010007});
         text(kInfo + 4, "SceMsif");
-        put(kInfo + 0x24, {tables - kModule, tables + 0x40 - kModule, tables + 0x40 - kModule, tables + 0x64 - kModule});
+        put(kInfo + 0x24,
+            {tables - kModule, tables + 0x40 - kModule, tables + 0x40 - kModule, tables + 0x64 - kModule});
         put(tables, {0x00010020, 0, 0, 0, 0, 0, names, names});  // the module's own, without a name
-        put(tables + 0x20, {0x00010020, std::uint32_t{std::size(exports)} << 16, 0, 0, 0xB706084A, names + 0x80, names, names + 0x40});
+        put(tables + 0x20,
+            {0x00010020, std::uint32_t{std::size(exports)} << 16, 0, 0, 0xB706084A, names + 0x80, names, names + 0x40});
         text(names + 0x80, "SceMsifForDriver");
-        put(tables + 0x40, {0x00010024, std::uint32_t{std::size(imports)} << 16, 0, 0, 0, names + 0x100, names + 0x140, 0, 0});
+        put(tables + 0x40,
+            {0x00010024, std::uint32_t{std::size(imports)} << 16, 0, 0, 0, names + 0x100, names + 0x140, 0, 0});
         for (unsigned i = 0; i < std::size(exports); i++) {
             functions[exports[i]] = kModule + 0x100 + 16 * i;
             put(names + 4 * i, {exports[i]});
             put(names + 0x40 + 4 * i, {functions[exports[i]] | 1});
             put(functions[exports[i]], {0x47702001});  // movs r0, #1; bx lr
         }
-        put(functions[0x491E25B5], {0x0300F240 | (kData & 0xFF) << 16 | (kData >> 8 & 7) << 28 | (kData >> 11 & 1) << 10 | (kData >> 12 & 0xF),
-                                    0x0300F2C0 | (kData >> 16 & 0xFF) << 16, 0x005DF893, 0x4770});
+        put(functions[0x491E25B5],
+            {0x0300F240 | (kData & 0xFF) << 16 | (kData >> 8 & 7) << 28 | (kData >> 11 & 1) << 10 | (kData >> 12 & 0xF),
+             0x0300F2C0 | (kData >> 16 & 0xFF) << 16, 0x005DF893, 0x4770});
         for (unsigned i = 0; i < std::size(imports); i++) {
             put(names + 0x100 + 4 * i, {imports[i]});
             put(names + 0x140 + 4 * i, {kModule + 0x80 + 16 * i});
@@ -690,16 +710,20 @@ struct Console {
         CHECK(core.pc() == kReturn && core.reg(13) == kStack && !s.diag.stopped());
         return core.reg(0);
     }
-    Bytes buffer(std::size_t size, Addr at = kBuffer) const { return Bytes(ram->bytes().begin() + at, ram->bytes().begin() + at + size); }
+    Bytes buffer(std::size_t size, Addr at = kBuffer) const {
+        return Bytes(ram->bytes().begin() + at, ram->bytes().begin() + at + size);
+    }
 };
 
 void adapter_driver_source() {
-    std::ifstream file(std::filesystem::path(__FILE__).parent_path() / "../guest/sd_adapter/driver.c", std::ios::binary);
+    std::ifstream file(std::filesystem::path(__FILE__).parent_path() / "../guest/sd_adapter/driver.c",
+                       std::ios::binary);
     std::string text((std::istreambuf_iterator<char>(file)), {});
     if (text.empty())
         throw TestSkip("the source is not here");
     std::erase(text, '\r');
-    CHECK(sha256(ByteSpan(reinterpret_cast<const std::uint8_t*>(text.data()), text.size())) == hex(kAdapterDriverSource));
+    CHECK(sha256(ByteSpan(reinterpret_cast<const std::uint8_t*>(text.data()), text.size())) ==
+          hex(kAdapterDriverSource));
 }
 
 void adapter_driver_put() {
@@ -720,9 +744,12 @@ void adapter_driver_put() {
         return put_adapter_driver(other).empty() && other == kept;
     };
     const Addr names = Console::kInfo + 0x15C;
-    CHECK(refused(names, 0) && refused(names + 0x100, 0) && refused(c.functions[0x491E25B5] + 8, 0) && refused(names + 0x80, 0));
-    CHECK(refused(names + 0x40, 0x7F000001) && refused(names + 0x44, 1) && refused(names + 0x40 + 4 * 8, 1));  // functions that are elsewhere
-    CHECK(refused(names + 0x40 + 4 * 8, Console::kInfo - 0x400 + 1) && refused(Console::kInfo + 0x24, 0xFFFFFFF0) && refused(Console::kInfo + 0x30, 0x20000));
+    CHECK(refused(names, 0) && refused(names + 0x100, 0) && refused(c.functions[0x491E25B5] + 8, 0) &&
+          refused(names + 0x80, 0));
+    CHECK(refused(names + 0x40, 0x7F000001) && refused(names + 0x44, 1) &&
+          refused(names + 0x40 + 4 * 8, 1));  // functions that are elsewhere
+    CHECK(refused(names + 0x40 + 4 * 8, Console::kInfo - 0x400 + 1) && refused(Console::kInfo + 0x24, 0xFFFFFFF0) &&
+          refused(Console::kInfo + 0x30, 0x20000));
     Bytes small(0x40);
     CHECK(put_adapter_driver(small).empty() && put_adapter_driver({}).empty());
 }
@@ -737,7 +764,8 @@ void adapter_driver_code() {
     CHECK(c.call(Console::kStart) == 0);
     CHECK(c.call(Console::kInfoOf, Console::kBuffer) == 0);
     const Bytes info = c.buffer(64);
-    CHECK(rd32(info, 0) == 2 && rd32(info, 4) == 0 && rd32(info, 8) == kSectors * 512 && rd32(info, 12) == 0 && rd32(info, 24) == 512);
+    CHECK(rd32(info, 0) == 2 && rd32(info, 4) == 0 && rd32(info, 8) == kSectors * 512 && rd32(info, 12) == 0 &&
+          rd32(info, 24) == 512);
     // Reads, to memory at any word
     CHECK(c.call(Console::kRead, 0, Console::kBuffer + 4, 5) == 0);
     for (unsigned i = 0; i < 5; i++)
@@ -747,14 +775,20 @@ void adapter_driver_code() {
     const Bytes mine = pattern(77), other = pattern(78);
     std::copy(mine.begin(), mine.end(), c.ram->bytes().begin() + Console::kBuffer);
     std::copy(other.begin(), other.end(), c.ram->bytes().begin() + Console::kBuffer + 512);
-    CHECK(c.call(Console::kWrite, 9, Console::kBuffer, 1) == 0 && sector_of(*c.s.file, 9) == mine && sector_of(*c.s.file, 10) == pattern(10));
-    CHECK(c.call(Console::kWrite, 3, Console::kBuffer, 2) == 0 && sector_of(*c.s.file, 3) == mine && sector_of(*c.s.file, 4) == other);
-    CHECK(c.call(Console::kZero, 5, 3) == 0 && sector_of(*c.s.file, 5) == Bytes(512) && sector_of(*c.s.file, 7) == Bytes(512));
+    CHECK(c.call(Console::kWrite, 9, Console::kBuffer, 1) == 0 && sector_of(*c.s.file, 9) == mine &&
+          sector_of(*c.s.file, 10) == pattern(10));
+    CHECK(c.call(Console::kWrite, 3, Console::kBuffer, 2) == 0 && sector_of(*c.s.file, 3) == mine &&
+          sector_of(*c.s.file, 4) == other);
+    CHECK(c.call(Console::kZero, 5, 3) == 0 && sector_of(*c.s.file, 5) == Bytes(512) &&
+          sector_of(*c.s.file, 7) == Bytes(512));
     CHECK(sector_of(*c.s.file, 2) == pattern(2) && sector_of(*c.s.file, 8) == pattern(8));
-    CHECK(c.call(Console::kRead, 7, Console::kBuffer, 2) == 0 && c.buffer(512) == Bytes(512) && c.buffer(512, Console::kBuffer + 512) == pattern(8));
-    CHECK(c.call(Console::kFormat, 1) == 0 && c.call(Console::kFormat, 2) == error(1) && c.call(Console::kMediaId, Console::kBuffer) == 0);
+    CHECK(c.call(Console::kRead, 7, Console::kBuffer, 2) == 0 && c.buffer(512) == Bytes(512) &&
+          c.buffer(512, Console::kBuffer + 512) == pattern(8));
+    CHECK(c.call(Console::kFormat, 1) == 0 && c.call(Console::kFormat, 2) == error(1) &&
+          c.call(Console::kMediaId, Console::kBuffer) == 0);
     // What it does not do
-    CHECK(c.call(Console::kRead, kSectors, Console::kBuffer, 1) == error(1) && c.call(Console::kWrite, kSectors - 1, Console::kBuffer, 2) == error(1));
+    CHECK(c.call(Console::kRead, kSectors, Console::kBuffer, 1) == error(1) &&
+          c.call(Console::kWrite, kSectors - 1, Console::kBuffer, 2) == error(1));
     CHECK(c.call(Console::kRead, 0, 0, 1) == error(1) && c.call(Console::kRead, 0, Console::kBuffer, 0) == error(1));
     CHECK(c.call(Console::kWrite, 0, Console::kBuffer + 2, 1) == error(2));
     // The console slept: the card lost its supply, and the module's own code says so.
@@ -762,11 +796,14 @@ void adapter_driver_code() {
     c.s.host->set_power(false);
     c.s.host->set_power(true);
     c.put(Console::kData + 8, {0});
-    CHECK(c.call(Console::kThere) == 0 && c.call(Console::kRead, 1, Console::kBuffer, 1) == 0 && c.buffer(512) == pattern(1));
+    CHECK(c.call(Console::kThere) == 0 && c.call(Console::kRead, 1, Console::kBuffer, 1) == 0 &&
+          c.buffer(512) == pattern(1));
     // It is gone
     c.s.host->set_power(false);
-    CHECK(c.call(Console::kRead, 1, Console::kBuffer, 1) == error(0x23) && c.call(Console::kWrite, 1, Console::kBuffer, 1) == error(0x24));
-    CHECK(c.call(Console::kThere) == error(9) && c.call(Console::kStart) == error(0x21) && c.call(Console::kInfoOf, Console::kBuffer) == error(7));
+    CHECK(c.call(Console::kRead, 1, Console::kBuffer, 1) == error(0x23) &&
+          c.call(Console::kWrite, 1, Console::kBuffer, 1) == error(0x24));
+    CHECK(c.call(Console::kThere) == error(9) && c.call(Console::kStart) == error(0x21) &&
+          c.call(Console::kInfoOf, Console::kBuffer) == error(7));
     c.put(Console::kIn, {0});
     CHECK(c.call(Console::kThere) == error(9));
     // Cards that answer sooner and later
@@ -776,7 +813,8 @@ void adapter_driver_code() {
         CHECK(put_adapter_driver(slow.ram->bytes()).size() == 1 && slow.call(Console::kStart) == 0);
         CHECK(slow.call(Console::kInfoOf, Console::kBuffer) == 0 && rd32(slow.buffer(64), 8) == 2048 * 512);
         CHECK(slow.call(Console::kRead, 3, Console::kBuffer, 1) == 0 && slow.buffer(512) == pattern(3));
-        CHECK(slow.call(Console::kWrite, 1000, Console::kBuffer, 1) == 0 && sector_of(*slow.s.file, 1000) == pattern(3));
+        CHECK(slow.call(Console::kWrite, 1000, Console::kBuffer, 1) == 0 &&
+              sector_of(*slow.s.file, 1000) == pattern(3));
     }
 }
 
@@ -792,13 +830,16 @@ void adapter_in_the_machine() {
     CHECK(m.arm_bus.read(0xE3110F40, 4, v) && v == 1);
     CHECK(m.arm_bus.write(0xE31030B0, 4, 0x10000) && m.arm_bus.write(0xE31020B0, 4, 1));
     CHECK(m.arm_bus.write(armmap::msif + 0x3C, 2, 0x60A5) && m.arm_bus.write(armmap::msif + 0x30, 2, 0x7001));
-    CHECK(m.sd_adapter()->report() == "in 34 clocks the card saw 0 commands and 0 spoilt ones, and answered 0; sectors: 0 read, 0 written");
+    CHECK(m.sd_adapter()->report() ==
+          "in 34 clocks the card saw 0 commands and 0 spoilt ones, and answered 0; sectors: 0 read, 0 written");
     CHECK(m.sd_adapter()->report().empty());
     m.scheduler.advance(m.scheduler.until_next_event());
-    CHECK(m.arm_bus.read(armmap::msif + 0x38, 2, v) && v == (kTimeout | 0x2000));  // DATA0 is up: that is a stick's call
+    CHECK(m.arm_bus.read(armmap::msif + 0x38, 2, v) &&
+          v == (kTimeout | 0x2000));  // DATA0 is up: that is a stick's call
     // Out of the slot it has no supply and no clock.
     m.set_memory_stick(false);
-    CHECK(m.arm_bus.write(armmap::msif + 0x30, 2, 0x7001) && m.sd_adapter()->report().empty() && !m.cmep.diag.stopped());
+    CHECK(m.arm_bus.write(armmap::msif + 0x30, 2, 0x7001) && m.sd_adapter()->report().empty() &&
+          !m.cmep.diag.stopped());
 }
 
 }  // namespace

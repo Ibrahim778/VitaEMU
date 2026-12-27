@@ -11,10 +11,10 @@
 #include <span>
 
 #include "common/bytes.h"
-#include "crypto/crypto.h"
-#include "hw/board/card_auth.h"
 #include "core/diagnostics.h"
 #include "core/scheduler.h"
+#include "crypto/crypto.h"
+#include "hw/board/card_auth.h"
 #include "storage/block_device.h"
 
 namespace vitaemu {
@@ -73,10 +73,10 @@ private:
     bool attribute_ = false;  // what is read: that area, or the sectors
     bool writing_ = false;    // the sectors come from the console
     std::uint32_t at_ = 0, left_ = 0;
-    std::optional<CardAuth> auth_;      // of a Vita memory card
-    std::optional<Random> rng_;         // for its challenges: the same in every run
-    unsigned auth_command_ = 0;         // the one of 0x48 to 0x4B whose data are still to pass, or 0
-    bool challenged_ = false;           // the console's challenge came since the supply did
+    std::optional<CardAuth> auth_;  // of a Vita memory card
+    std::optional<Random> rng_;     // for its challenges: the same in every run
+    unsigned auth_command_ = 0;     // the one of 0x48 to 0x4B whose data are still to pass, or 0
+    bool challenged_ = false;       // the console's challenge came since the supply did
 };
 
 }  // namespace vitaemu

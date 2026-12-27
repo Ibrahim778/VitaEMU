@@ -87,7 +87,8 @@ std::string loader_error(std::uint32_t error) {
     case 0x30008: words = "the kit has not enough memory"; break;
     case 0x3000A: words = "there is no such program, or the kit does not start programs from there"; break;
     case 0x3000B: words = "the kit does not accept the program's signature"; break;
-    case 0x3000C: case 0x30028: words = "this is not a program (a SELF)"; break;
+    case 0x3000C:
+    case 0x30028: words = "this is not a program (a SELF)"; break;
     case 0x30012: words = "there is no such process"; break;
     case 0x30018: words = "the program needs a function that the kit does not have"; break;
     case 0x30019: words = "the kit is not activated: it starts no programs made for development"; break;

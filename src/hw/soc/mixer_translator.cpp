@@ -45,14 +45,18 @@ private:
     using Label = Emitter::Label;
 
     static Mem at(const MixerCore& like, const void* member) {
-        return {rbx, static_cast<std::int32_t>(static_cast<const char*>(member) - reinterpret_cast<const char*>(&like))};
+        return {rbx,
+                static_cast<std::int32_t>(static_cast<const char*>(member) - reinterpret_cast<const char*>(&like))};
     }
     Mem at(const void* member) const { return at(like_, member); }
     Mem reg(unsigned n) const { return at(&like_.r_[n]); }
     const Step& step(unsigned pc) const { return like_.steps_[pc & (MixerCore::kMemory - 1)]; }
 
-    static bool plain(const Step& s);     // it goes on behind it, and can be done here
-    static bool wide(const Step& s) { return s.kind == Kind::MoveWide || s.kind == Kind::SetPair || s.kind == Kind::LoadBoth || s.kind == Kind::Change; }
+    static bool plain(const Step& s);  // it goes on behind it, and can be done here
+    static bool wide(const Step& s) {
+        return s.kind == Kind::MoveWide || s.kind == Kind::SetPair || s.kind == Kind::LoadBoth ||
+               s.kind == Kind::Change;
+    }
     static std::int32_t uses(const Step& s);  // flags
     static std::int32_t sets(const Step& s);
 
@@ -64,19 +68,26 @@ private:
 
     // eax: where a pointer points; then it goes on. Changes ecx and edx.
     void access(unsigned pointer_and_how);
-    void load_x(unsigned how) { access(how), e_.load32s(kX02, Mem{kXMemory, 0, rax, 2}); }
-    void load_y(unsigned how) { access(how), e_.load32s(kY03, Mem{kYMemory, 0, rax, 2}); }
+    void load_x(unsigned how) {
+        access(how);
+        e_.load32s(kX02, Mem{kXMemory, 0, rax, 2});
+    }
+    void load_y(unsigned how) {
+        access(how);
+        e_.load32s(kY03, Mem{kYMemory, 0, rax, 2});
+    }
     void pointer_changed(unsigned r, const std::int32_t* value);  // to this one, or to what is in kValue
-    void cut(Reg accumulator, bool tells = false);  // into rax, with its sign; whether it was too much into the flags. Changes rcx.
-    void middle(Reg to, Reg accumulator);           // the word as it is
-    void beside(const Step& s);                     // what a branch does besides
-    void land();                                    // what was multiplied before is there now
+    void cut(Reg accumulator,
+             bool tells = false);  // into rax, with its sign; whether it was too much into the flags. Changes rcx.
+    void middle(Reg to, Reg accumulator);  // the word as it is
+    void beside(const Step& s);            // what a branch does besides
+    void land();                           // what was multiplied before is there now
     template <class F>
     void call(F* function);  // rcx, edx and r8d are its arguments
 
     void later(std::function<void()> f) { stubs_.push_back(std::move(f)); }
     void leave(Out why, unsigned pc, unsigned late);
-    void hand_over(If c, unsigned pc);   // the instruction there, before anything of it is done
+    void hand_over(If c, unsigned pc);  // the instruction there, before anything of it is done
     void go_to(unsigned pc);
     void go_to_eax();
     If holds(unsigned condition);  // not for `always`
@@ -98,8 +109,16 @@ private:
 
 bool MixerWriter::plain(const Step& s) {
     switch (s.kind) {
-    case Kind::Move: case Kind::MoveWide: return s.from != Place::Command;
-    case Kind::Nothing: case Kind::Multiply: case Kind::SumOn: case Kind::Arithmetic: case Kind::SetPair: case Kind::LoadBoth: case Kind::Change: case Kind::Only: return true;
+    case Kind::Move:
+    case Kind::MoveWide: return s.from != Place::Command;
+    case Kind::Nothing:
+    case Kind::Multiply:
+    case Kind::SumOn:
+    case Kind::Arithmetic:
+    case Kind::SetPair:
+    case Kind::LoadBoth:
+    case Kind::Change:
+    case Kind::Only: return true;
     default: return false;
     }
 }
@@ -131,12 +150,15 @@ const std::uint8_t* MixerWriter::write() {
         if (s.ends)
             break;
     }
-    const bool to_end = all.size() < kMostSteps && !(!all.empty() && all.back().second->ends);  // the next one is not plain
+    const bool to_end =
+        all.size() < kMostSteps && !(!all.empty() && all.back().second->ends);  // the next one is not plain
     const Step& behind = step(pc);
     // One of those for the interpreter ends the block before it.
-    const bool also = to_end && (behind.kind == Kind::Repeat || behind.kind == Kind::Filter ||
-                                 (!behind.ends && (behind.kind == Kind::Jump || behind.kind == Kind::Return || behind.kind == Kind::Branch ||
-                                                   (behind.kind == Kind::BranchLate && plain(step(pc + 2))))));
+    const bool also =
+        to_end &&
+        (behind.kind == Kind::Repeat || behind.kind == Kind::Filter ||
+         (!behind.ends && (behind.kind == Kind::Jump || behind.kind == Kind::Return || behind.kind == Kind::Branch ||
+                           (behind.kind == Kind::BranchLate && plain(step(pc + 2))))));
     if (all.empty() && !also)
         return nullptr;
     steps_ = static_cast<unsigned>(all.size()) + also + (also && behind.kind == Kind::BranchLate);
@@ -382,13 +404,16 @@ void MixerWriter::perform(const Step& s, std::int32_t wanted) {
         load_y(s.y);
         break;
     case Kind::Arithmetic: arithmetic(s, wanted); break;
-    case Kind::Move: case Kind::MoveWide: move(s, wanted); break;
+    case Kind::Move:
+    case Kind::MoveWide: move(s, wanted); break;
     case Kind::SetPair: {
         const std::int32_t one = s.to, other = s.value;
         e_.store(reg(s.a), static_cast<std::uint32_t>(one));
         e_.store(reg(s.a + 8u), static_cast<std::uint32_t>(other));
-        if (s.a & 4)
-            pointer_changed(s.a, &one), pointer_changed(s.a + 8u, &other);
+        if (s.a & 4) {
+            pointer_changed(s.a, &one);
+            pointer_changed(s.a + 8u, &other);
+        }
         break;
     }
     case Kind::LoadBoth:
@@ -444,24 +469,71 @@ void MixerWriter::multiply(const Step& s) {
     switch (s.what) {
     case 0x00:
         late = s.side == 4;
-        if (late)
-            e_.mov64(kValue, kX02), e_.shift64(Shift::Shl, kValue, 24);
+        if (late) {
+            e_.mov64(kValue, kX02);
+            e_.shift64(Shift::Shl, kValue, 24);
+        }
         break;
-    case 0x01: product(1), late = 2; break;
+    case 0x01:
+        product(1);
+        late = 2;
+        break;
     case 0x02: product(1); break;
-    case 0x04: product(1), e_.alu64(Alu::Add, kValue, kSum), rounded(); break;
-    case 0x06: product(1), e_.alu64(Alu::Add, kValue, kSum), e_.alu64(Alu::Add, kValue, kValue), rounded(); break;
-    case 0x07: product(2), rounded(); break;
-    case 0x08: product(5), rounded(); break;
+    case 0x04:
+        product(1);
+        e_.alu64(Alu::Add, kValue, kSum);
+        rounded();
+        break;
+    case 0x06:
+        product(1);
+        e_.alu64(Alu::Add, kValue, kSum);
+        e_.alu64(Alu::Add, kValue, kValue);
+        rounded();
+        break;
+    case 0x07:
+        product(2);
+        rounded();
+        break;
+    case 0x08:
+        product(5);
+        rounded();
+        break;
     case 0x0C: e_.mov64(kValue, kSum); break;
-    case 0x0D: e_.mov64(kValue, kFirst), e_.shift64(Shift::Sar, kValue, 1); break;
-    case 0x0E: e_.mov64(kValue, kFirst), e_.shift64(Shift::Shl, kValue, 4); break;
-    case 0x0F: e_.mov64(kValue, kFirst), e_.shift64(Shift::Shl, kValue, 8); break;
-    case 0x10: product(1), e_.mov64(kSum, kValue), late = 0; break;
-    case 0x11: product(1), e_.alu64(Alu::Add, kSum, kValue), late = 0; break;
-    case 0x12: product(1), e_.lea64(kSum, Mem{kFirst, 0, kValue, 0}), late = 0; break;
-    case 0x14: cut_product(kFirst), late = 0; break;
-    default: cut_product(kSecond), late = 0; break;
+    case 0x0D:
+        e_.mov64(kValue, kFirst);
+        e_.shift64(Shift::Sar, kValue, 1);
+        break;
+    case 0x0E:
+        e_.mov64(kValue, kFirst);
+        e_.shift64(Shift::Shl, kValue, 4);
+        break;
+    case 0x0F:
+        e_.mov64(kValue, kFirst);
+        e_.shift64(Shift::Shl, kValue, 8);
+        break;
+    case 0x10:
+        product(1);
+        e_.mov64(kSum, kValue);
+        late = 0;
+        break;
+    case 0x11:
+        product(1);
+        e_.alu64(Alu::Add, kSum, kValue);
+        late = 0;
+        break;
+    case 0x12:
+        product(1);
+        e_.lea64(kSum, Mem{kFirst, 0, kValue, 0});
+        late = 0;
+        break;
+    case 0x14:
+        cut_product(kFirst);
+        late = 0;
+        break;
+    default:
+        cut_product(kSecond);
+        late = 0;
+        break;
     }
     if (s.side < 4) {
         if (s.x && s.side & 1) {
@@ -472,12 +544,14 @@ void MixerWriter::multiply(const Step& s) {
         } else if (s.x) {
             load_x(s.x);
         } else if (s.side) {
-            cut(kFirst), e_.mov64(kX02, rax);
+            cut(kFirst);
+            e_.mov64(kX02, rax);
         }
     } else if (s.side == 7) {
         e_.load32s(kX02, reg(6));
     } else if (s.side > 4) {
-        cut(s.side == 5 ? kSecond : kFirst), e_.mov64(kX02, rax);
+        cut(s.side == 5 ? kSecond : kFirst);
+        e_.mov64(kX02, rax);
     }
     if (s.y == 8)
         e_.load32s(kY03, reg(5));
@@ -495,12 +569,23 @@ void MixerWriter::arithmetic(const Step& s, std::int32_t wanted) {
             e_.mov64(to, std::uint64_t{is_a ? 0x1000000u : 0u});
         else if (which == 1)
             e_.mov64(to, kFirst);
-        else
-            e_.mov64(to, which == 2 ? kX02 : kY03), e_.shift64(Shift::Shl, to, 24);
+        else {
+            e_.mov64(to, which == 2 ? kX02 : kY03);
+            e_.shift64(Shift::Shl, to, 24);
+        }
     };
     switch (s.what >> 1) {
-    case 0x60 >> 1: side(kValue, s.a, true), side(rcx, s.b, false), e_.alu64(Alu::Add, kValue, rcx); break;
-    case 0x62 >> 1: case 0x70 >> 1: side(kValue, s.b, false), side(rcx, s.a, true), e_.alu64(Alu::Sub, kValue, rcx); break;
+    case 0x60 >> 1:
+        side(kValue, s.a, true);
+        side(rcx, s.b, false);
+        e_.alu64(Alu::Add, kValue, rcx);
+        break;
+    case 0x62 >> 1:
+    case 0x70 >> 1:
+        side(kValue, s.b, false);
+        side(rcx, s.a, true);
+        e_.alu64(Alu::Sub, kValue, rcx);
+        break;
     case 0x72 >> 1:
         side(kValue, s.a, true);
         e_.mov64(rcx, kValue);
@@ -509,7 +594,8 @@ void MixerWriter::arithmetic(const Step& s, std::int32_t wanted) {
         e_.alu64(Alu::Sub, kValue, rcx);
         break;
     default:
-        side(kValue, s.a, true), side(rcx, s.b, false);
+        side(kValue, s.a, true);
+        side(rcx, s.b, false);
         e_.alu64(s.what >> 1 == 0x82 >> 1 ? Alu::And : Alu::Or, kValue, rcx);
         e_.alu64(Alu::And, kValue, kWhole);
         break;
@@ -546,19 +632,32 @@ void MixerWriter::move(const Step& s, std::int32_t wanted) {
     case Place::Constant: e_.mov64(kValue, static_cast<std::uint64_t>(std::int64_t{s.value})); break;
     case Place::X: e_.mov64(kValue, kX02); break;
     case Place::Y: e_.mov64(kValue, kY03); break;
-    case Place::Register: case Place::Pointers: e_.load32s(kValue, reg(s.b)); break;
-    case Place::AtXPointer: access(s.b & 0x1F), e_.load32s(kValue, Mem{kXMemory, 0, rax, 2}); break;
-    case Place::AtYPointer: access(s.b & 0x1F), e_.load32s(kValue, Mem{kYMemory, 0, rax, 2}); break;
+    case Place::Register:
+    case Place::Pointers: e_.load32s(kValue, reg(s.b)); break;
+    case Place::AtXPointer:
+        access(s.b & 0x1F);
+        e_.load32s(kValue, Mem{kXMemory, 0, rax, 2});
+        break;
+    case Place::AtYPointer:
+        access(s.b & 0x1F);
+        e_.load32s(kValue, Mem{kYMemory, 0, rax, 2});
+        break;
     case Place::AtX: e_.load32s(kValue, Mem{kXMemory, s.to * 4}); break;
     case Place::AtY: e_.load32s(kValue, Mem{kYMemory, s.to * 4}); break;
-    case Place::Accumulator: cut(from, wanted & kOfCut), e_.mov64(kValue, rax); break;
+    case Place::Accumulator:
+        cut(from, wanted & kOfCut);
+        e_.mov64(kValue, rax);
+        break;
     case Place::Low:
         e_.mov(kValue, from);
         e_.alu(Alu::And, kValue, 0xFFFFFFu);
         e_.shift(Shift::Shr, kValue, 1);
         break;
     case Place::Middle: middle(kValue, from); break;
-    case Place::Top: e_.mov64(kValue, from), e_.shift64(Shift::Sar, kValue, 48); break;
+    case Place::Top:
+        e_.mov64(kValue, from);
+        e_.shift64(Shift::Sar, kValue, 48);
+        break;
     case Place::Flags: e_.sign32(kValue, kFlagBits); break;
     case Place::Port:
         e_.mov(rdx, std::uint32_t{s.b - kInput});
@@ -577,11 +676,20 @@ void MixerWriter::move(const Step& s, std::int32_t wanted) {
         if (s.a & 4)
             pointer_changed(s.a, nullptr);
         break;
-    case Place::AtXPointer: access(s.a & 0x1F), e_.store(Mem{kXMemory, 0, rax, 2}, kValue); break;
-    case Place::AtYPointer: access(s.a & 0x1F), e_.store(Mem{kYMemory, 0, rax, 2}, kValue); break;
+    case Place::AtXPointer:
+        access(s.a & 0x1F);
+        e_.store(Mem{kXMemory, 0, rax, 2}, kValue);
+        break;
+    case Place::AtYPointer:
+        access(s.a & 0x1F);
+        e_.store(Mem{kYMemory, 0, rax, 2}, kValue);
+        break;
     case Place::AtX: e_.store(Mem{kXMemory, s.to * 4}, kValue); break;
     case Place::AtY: e_.store(Mem{kYMemory, s.to * 4}, kValue); break;
-    case Place::Accumulator: e_.shift64(Shift::Shl, kValue, 24), e_.mov64(into, kValue); break;
+    case Place::Accumulator:
+        e_.shift64(Shift::Shl, kValue, 24);
+        e_.mov64(into, kValue);
+        break;
     case Place::Low:
         e_.alu(Alu::Add, kValue, kValue);
         e_.alu(Alu::And, kValue, 0xFFFFFFu);
@@ -615,7 +723,8 @@ void MixerWriter::move(const Step& s, std::int32_t wanted) {
 
 void MixerWriter::last(const Step& s, unsigned pc) {
     switch (s.kind) {
-    case Kind::Repeat: case Kind::Filter: {
+    case Kind::Repeat:
+    case Kind::Filter: {
         if (s.value < 0) {
             e_.load(rax, reg(kTimes));
             e_.test(rax, rax);
@@ -741,8 +850,10 @@ const std::uint8_t* MixerTranslator::translate(const MixerCore& core, unsigned n
         try {
             MixerWriter writer(*this, core, name);
             const std::uint8_t* const code = writer.write();
-            if (code)
-                at_ = writer.end(), blocks_++;
+            if (code) {
+                at_ = writer.end();
+                blocks_++;
+            }
             places_[name] = {code, code ? 0 : kNever};
             return code;
         } catch (const Emitter::OutOfRoom&) {
@@ -753,7 +864,8 @@ const std::uint8_t* MixerTranslator::translate(const MixerCore& core, unsigned n
 }
 
 bool MixerTranslator::run(MixerCore& core) {
-    core.host_.x = core.x_.data(), core.host_.y = core.y_.data();
+    core.host_.x = core.x_.data();
+    core.host_.y = core.y_.data();
     const std::uint32_t before = core.left_;
     const auto done = [&](bool over) {
         ran_ += before - core.left_;

@@ -10,16 +10,16 @@ namespace {
 constexpr std::size_t kEntry = 32, kPerSector = kSectorSize / kEntry;
 constexpr std::size_t kCharacters = 13;  // of a long name in one entry
 constexpr std::size_t kAt[kCharacters] = {1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30};
-constexpr std::uint8_t kHidden = 0x02, kSystem = 0x04, kLabel = 0x08, kIsDirectory = 0x10, kArchive = 0x20, kLongName = 0x0F;
+constexpr std::uint8_t kHidden = 0x02, kSystem = 0x04, kLabel = 0x08, kIsDirectory = 0x10, kArchive = 0x20,
+                       kLongName = 0x0F;
 constexpr std::uint8_t kDeleted = 0xE5, kLast = 0x40;
 constexpr std::uint16_t kEnd = 0xFFFF;
 
 char upper(char c) { return c >= 'a' && c <= 'z' ? static_cast<char>(c - 32) : c; }
 
 bool same_name(std::u16string_view a, std::string_view b) {
-    return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](char16_t x, char y) {
-        return x < 0x80 && upper(static_cast<char>(x)) == upper(y);
-    });
+    return std::equal(a.begin(), a.end(), b.begin(), b.end(),
+                      [](char16_t x, char y) { return x < 0x80 && upper(static_cast<char>(x)) == upper(y); });
 }
 
 std::uint8_t mode_bits(unsigned mode) {
@@ -47,7 +47,8 @@ std::vector<std::string> split(std::string_view path) {
 
 // What a short name may be made of, apart from the dot.
 bool short_character(char c) {
-    return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || std::string_view("$%'-_@~`!(){}^#&").find(c) != std::string_view::npos;
+    return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+           std::string_view("$%'-_@~`!(){}^#&").find(c) != std::string_view::npos;
 }
 
 bool all_short(std::string_view part) { return std::all_of(part.begin(), part.end(), short_character); }
@@ -120,7 +121,8 @@ void set_stamp(Bytes& entries, std::size_t at, std::uint32_t when) {
     wr16(entries, at + 24, date);
 }
 
-Bytes short_entry(std::string_view raw, std::uint8_t attributes, std::uint32_t cluster, std::uint32_t size, std::uint32_t when) {
+Bytes short_entry(std::string_view raw, std::uint8_t attributes, std::uint32_t cluster, std::uint32_t size,
+                  std::uint32_t when) {
     Bytes e(kEntry);
     std::copy(raw.begin(), raw.end(), e.begin());
     e[11] = attributes;
@@ -131,8 +133,8 @@ Bytes short_entry(std::string_view raw, std::uint8_t attributes, std::uint32_t c
 }
 
 // The entries for a new name: the long name's, last part first, and then the short one.
-Bytes entries_for(std::string_view name, const std::set<std::string>& taken, std::uint8_t attributes, std::uint32_t cluster,
-                  std::uint32_t size, std::uint32_t when) {
+Bytes entries_for(std::string_view name, const std::set<std::string>& taken, std::uint8_t attributes,
+                  std::uint32_t cluster, std::uint32_t size, std::uint32_t when) {
     const bool with_long = long_name_needed(name);
     const std::string raw = with_long ? alias(name, taken) : as_short(name);
     Bytes out;
@@ -174,15 +176,17 @@ Fat16Volume::Fat16Volume(BlockDevice& dev, std::uint32_t first, std::uint32_t se
     root_ = fat_at_ + fats_ * fat_sectors_;
     root_sectors_ = roots / kPerSector;
     data_ = root_ + root_sectors_;
-    if (rd16(boot, 0x1FE) != 0xAA55 || rd16(boot, 0x0B) != kSectorSize || per_cluster_ == 0 || (per_cluster_ & (per_cluster_ - 1)) != 0 ||
-        fat_at_ == 0 || fats_ < 1 || fats_ > 2 || roots == 0 || roots % kPerSector != 0 || fat_sectors_ == 0 || total <= data_)
+    if (rd16(boot, 0x1FE) != 0xAA55 || rd16(boot, 0x0B) != kSectorSize || per_cluster_ == 0 ||
+        (per_cluster_ & (per_cluster_ - 1)) != 0 || fat_at_ == 0 || fats_ < 1 || fats_ > 2 || roots == 0 ||
+        roots % kPerSector != 0 || fat_sectors_ == 0 || total <= data_)
         throw FormatError("there is no FAT16 volume here");
     clusters_ = (total - data_) / per_cluster_;
     if (clusters_ < 4085 || clusters_ > 65524 || fat_sectors_ * (kSectorSize / 2) < clusters_ + 2)
         throw FormatError("there is no FAT16 volume here");
     if (total > sectors || std::uint64_t{first} + total > dev.sector_count())
         throw FormatError("the FAT16 volume says it is larger than its partition");
-    fat_ = dev.read_bytes(std::uint64_t{first_ + fat_at_} * kSectorSize, std::uint64_t{fat_sectors_} * kSectorSize, "the FAT");
+    fat_ = dev.read_bytes(std::uint64_t{first_ + fat_at_} * kSectorSize, std::uint64_t{fat_sectors_} * kSectorSize,
+                          "the FAT");
 }
 
 std::uint64_t Fat16Volume::free_bytes() const {
@@ -360,7 +364,9 @@ void Fat16Volume::write_file(std::string_view path, ByteSpan data, unsigned mode
     add(path, false, data, mode, when);
 }
 
-void Fat16Volume::make_directory(std::string_view path, unsigned mode, std::uint32_t when) { add(path, true, {}, mode, when); }
+void Fat16Volume::make_directory(std::string_view path, unsigned mode, std::uint32_t when) {
+    add(path, true, {}, mode, when);
+}
 
 void Fat16Volume::add(std::string_view path, bool directory, ByteSpan data, unsigned mode, std::uint32_t when) {
     const std::vector<std::string> parts = split(path);
@@ -369,7 +375,9 @@ void Fat16Volume::add(std::string_view path, bool directory, ByteSpan data, unsi
     if (data.size() > std::uint64_t{clusters_} * cluster_bytes)
         throw std::runtime_error("vs0 has no room left");
     const std::size_t data_clusters = (data.size() + cluster_bytes - 1) / cluster_bytes;
-    const auto in_the_way = [&] { return std::runtime_error("\"" + std::string(path) + "\": a file and a directory are in each other's way"); };
+    const auto in_the_way = [&] {
+        return std::runtime_error("\"" + std::string(path) + "\": a file and a directory are in each other's way");
+    };
 
     Directory parent = open(0);
     std::size_t depth = 0;
@@ -461,7 +469,8 @@ void Fat16Volume::add(std::string_view path, bool directory, ByteSpan data, unsi
         inside.insert(inside.end(), up.begin(), up.end());
         if (below < parts.size()) {
             const bool is_directory = i + 1 < new_directories;
-            const Bytes entry = entries_for(parts[below], {}, static_cast<std::uint8_t>((is_directory ? kIsDirectory : kArchive) | bits),
+            const Bytes entry = entries_for(parts[below], {},
+                                            static_cast<std::uint8_t>((is_directory ? kIsDirectory : kArchive) | bits),
                                             child, is_directory ? 0 : size, when);
             inside.insert(inside.end(), entry.begin(), entry.end());
         }
@@ -491,8 +500,8 @@ void Fat16Volume::add(std::string_view path, bool directory, ByteSpan data, unsi
     for (std::size_t i = 0; i < to; i += kEntry)
         past_end = past_end || parent.entries[i] == 0;
     if (past_end)
-        std::fill(parent.entries.begin() + to, parent.entries.begin() + (to + kSectorSize - 1) / kSectorSize * kSectorSize,
-                  std::uint8_t{0});
+        std::fill(parent.entries.begin() + to,
+                  parent.entries.begin() + (to + kSectorSize - 1) / kSectorSize * kSectorSize, std::uint8_t{0});
     std::copy(entry.begin(), entry.end(), parent.entries.begin() + from);
     put_entries(parent, from, entry.size());
 }

@@ -173,10 +173,10 @@ std::vector<std::uint32_t> VipBits::parse_sps() {
     bool scaling = false;
     std::uint32_t chroma = 1;
     if (profile == 100) {
-        chroma = ue(1);              // 4:2:0 or none: the units have no 4:2:2
-        ue(0);                       // bit_depth_luma_minus8
-        ue(0);                       // bit_depth_chroma_minus8
-        if (flag())                  // qpprime_y_zero_transform_bypass_flag
+        chroma = ue(1);  // 4:2:0 or none: the units have no 4:2:2
+        ue(0);           // bit_depth_luma_minus8
+        ue(0);           // bit_depth_chroma_minus8
+        if (flag())      // qpprime_y_zero_transform_bypass_flag
             throw BrokenStream{};
         scaling = flag();
     } else if (profile != 66 && profile != 77 && profile != 88) {
@@ -583,9 +583,7 @@ void VipBits::command(std::uint32_t code) {
         throw UnmappedOffset("VipBits: command while off or busy", code);
     streaming_ = false;
     switch (code) {
-    case kLoad:
-        load();
-        return;
+    case kLoad: load(); return;
     case kRead: {
         const std::uint32_t count = length_ ? length_ : 32;
         std::uint32_t left = count;
@@ -612,8 +610,7 @@ void VipBits::command(std::uint32_t code) {
         return;
     case kSps:
     case kPps:
-    case kSliceHeader:
-        break;
+    case kSliceHeader: break;
     case kDecode:
     case kSliceData:
         if (!header_ok_) {
@@ -627,8 +624,7 @@ void VipBits::command(std::uint32_t code) {
         }
         start_data(code == kSliceData);
         break;
-    default:
-        throw UnmappedOffset("VipBits: command", code);
+    default: throw UnmappedOffset("VipBits: command", code);
     }
     pending_ = code;
     advance();
@@ -646,9 +642,7 @@ std::uint32_t VipBits::read(unsigned reg) {
     case 0x7017: return nal_bits_ - 8 * std::min(next_raw_, nal_bits_ / 8);
     case 0x7019: return value_;
     case 0x701a: return golomb_bits_;
-    case 0x701b:
-        streaming_ = false;
-        return more_data();
+    case 0x701b: streaming_ = false; return more_data();
     case 0x7020: {
         const std::size_t byte = at_ / 8;
         const std::uint32_t place = byte < raw_.size() ? raw_[byte] : next_raw_;

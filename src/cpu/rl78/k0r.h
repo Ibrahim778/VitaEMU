@@ -97,7 +97,7 @@ public:
     std::uint64_t cycles() const { return cycles_; }
     bool sleeping() const { return sleeping_; }
     bool holding() const { return hold_; }
-    void state(State& s);  // asleep; without flash and RAM, which are not its own
+    void state(State& s);                                      // asleep; without flash and RAM, which are not its own
     bool reset_requested() const { return reset_requested_; }  // it met FF, which resets the chip
 
 private:
@@ -126,7 +126,9 @@ private:
     // Where the data is: a 16-bit base and what is added to it, in 0xF0000 or behind ES.
     std::uint32_t data_address(std::uint32_t base, std::uint32_t offset);
 
-    std::uint32_t vector(std::uint32_t entry) const { return flash_[entry] | static_cast<std::uint32_t>(flash_[entry + 1]) << 8; }
+    std::uint32_t vector(std::uint32_t entry) const {
+        return flash_[entry] | static_cast<std::uint32_t>(flash_[entry + 1]) << 8;
+    }
 
     void push16(std::uint16_t value);
     std::uint16_t pop16();
@@ -155,10 +157,10 @@ private:
     std::uint64_t instructions_ = 0, cycles_ = 0;
 
     // The instruction being executed.
-    std::uint32_t next_ = 0;    // where the next byte of code is, in the end the next instruction
-    std::uint8_t op_ = 0;       // its opcode, in whichever map
-    bool prefix_ = false;       // behind ES:
-    bool from_flash_ = false;   // read data from flash
+    std::uint32_t next_ = 0;   // where the next byte of code is, in the end the next instruction
+    std::uint8_t op_ = 0;      // its opcode, in whichever map
+    bool prefix_ = false;      // behind ES:
+    bool from_flash_ = false;  // read data from flash
     unsigned extra_clocks_ = 0;
 
     // The run.

@@ -31,7 +31,10 @@ struct AtOnce {  // no place has to be reached twice
 
 struct Pair {
     Rig one, other;  // translated, and interpreted
-    Pair() { one.cpu.translated(true), other.cpu.translated(false); }
+    Pair() {
+        one.cpu.translated(true);
+        other.cpu.translated(false);
+    }
     Rig* begin_[2] = {&one, &other};
     Rig** begin() { return begin_; }
     Rig** end() { return begin_ + 2; }
@@ -40,7 +43,9 @@ struct Pair {
         const CortexM3 &x = one.cpu, &y = other.cpu;
         if (one.diag.stopped() != other.diag.stopped())
             return "only one of them stopped: " + (one.diag.stopped() ? one : other).diag.report().detail;
-        if (one.diag.stopped() && (one.diag.report().kind != other.diag.report().kind || one.diag.report().pc != other.diag.report().pc || one.diag.report().detail != other.diag.report().detail))
+        if (one.diag.stopped() &&
+            (one.diag.report().kind != other.diag.report().kind || one.diag.report().pc != other.diag.report().pc ||
+             one.diag.report().detail != other.diag.report().detail))
             return "they stopped at different things";
         for (unsigned n = 0; n < 16; n++)
             if (x.reg(n) != y.reg(n))
@@ -49,17 +54,22 @@ struct Pair {
             return "xPSR " + std::to_string(x.xpsr()) + ", not " + std::to_string(y.xpsr());
         if (x.instructions() != y.instructions())
             return std::to_string(x.instructions()) + " instructions, not " + std::to_string(y.instructions());
-        if (x.sleeping() != y.sleeping() || x.cycles_to_systick() != y.cycles_to_systick() || x.reset_requested() != y.reset_requested())
+        if (x.sleeping() != y.sleeping() || x.cycles_to_systick() != y.cycles_to_systick() ||
+            x.reset_requested() != y.reset_requested())
             return "sleep, SysTick or a reset";
         if (one.ram != other.ram)
-            return "RAM at " + std::to_string(std::mismatch(one.ram.begin(), one.ram.end(), other.ram.begin()).first - one.ram.begin());
-        if (one.dev->log != other.dev->log || one.dev->words != other.dev->words || one.programmed->seen != other.programmed->seen)
+            return "RAM at " + std::to_string(std::mismatch(one.ram.begin(), one.ram.end(), other.ram.begin()).first -
+                                              one.ram.begin());
+        if (one.dev->log != other.dev->log || one.dev->words != other.dev->words ||
+            one.programmed->seen != other.programmed->seen)
             return "accesses to devices";
         return {};
     }
     std::string run(std::uint64_t cycles) {
         const RunResult x = one.cpu.run(cycles), y = other.cpu.run(cycles);
-        return x.cycles != y.cycles || x.reason != y.reason ? std::to_string(x.cycles) + " cycles, not " + std::to_string(y.cycles) : unlike();
+        return x.cycles != y.cycles || x.reason != y.reason
+                   ? std::to_string(x.cycles) + " cycles, not " + std::to_string(y.cycles)
+                   : unlike();
     }
     std::uint64_t ran() const { return one.cpu.translator() ? one.cpu.translator()->ran() : 0; }
 };
@@ -81,7 +91,8 @@ public:
                 continue;
             }
             // The upper bits of the second half say what it is, as often as not.
-            static constexpr std::uint16_t kSet[] = {0, 0, 0xF000, 0xF0F0, 0xF080, 0x0800, 0x8000, 0xD000}, kClear[] = {0, 0x8000, 0x0F00, 0x00F0, 0x00C0, 0, 0x00F0, 0};
+            static constexpr std::uint16_t kSet[] = {0, 0, 0xF000, 0xF0F0, 0xF080, 0x0800, 0x8000, 0xD000},
+                                           kClear[] = {0, 0x8000, 0x0F00, 0x00F0, 0x00C0, 0, 0x00F0, 0};
             for (unsigned n = 0; n < 8; n++)
                 take(a, static_cast<std::uint16_t>((any(0x10000) & ~kClear[n]) | kSet[n]));
         }
@@ -115,18 +126,22 @@ public:
             const Op op = c.insn.op;
             if ((op == Op::Bkpt || op == Op::Cps || op == Op::Wfi || op == Op::Wfe) && any(6))
                 continue;
-            const bool goes = op == Op::B || op == Op::Bl || op == Op::Bx || op == Op::Blx || (op == Op::Load && c.insn.rd == 15) || (op == Op::Ldm && c.insn.imm >> 15);
+            const bool goes = op == Op::B || op == Op::Bl || op == Op::Bx || op == Op::Blx ||
+                              (op == Op::Load && c.insn.rd == 15) || (op == Op::Ldm && c.insn.imm >> 15);
             if (in_it && any(40) && (c.insn.flags & cm3::kNotInIt || (goes && in_it > 1)))
                 continue;
             if ((op == Op::B || op == Op::Bl || op == Op::Bcond) && any(8)) {  // one that stays near
                 const unsigned to = any(24);
-                out.push_back(static_cast<std::uint16_t>(op == Op::Bcond && !in_it ? 0xD000 | any(14) << 8 | to : 0xE000 | to));
+                out.push_back(
+                    static_cast<std::uint16_t>(op == Op::Bcond && !in_it ? 0xD000 | any(14) << 8 | to : 0xE000 | to));
             } else {
                 out.push_back(c.first);
                 if (c.insn.size == 4)
                     out.push_back(c.second);
             }
-            in_it = op == Op::It && !in_it ? 4 - static_cast<unsigned>(std::countr_zero(c.insn.imm & 15)) : in_it ? in_it - 1 : 0;
+            in_it = op == Op::It && !in_it ? 4 - static_cast<unsigned>(std::countr_zero(c.insn.imm & 15))
+                    : in_it                ? in_it - 1
+                                           : 0;
         }
         return out;
     }
@@ -139,17 +154,31 @@ public:
         regs[13] = any(12) ? kRam + 0x400 + 4 * any(0xF00) : value();
         const std::uint32_t reload = 20 + any(300), enable = any(0x10000);
         std::vector<std::uint8_t> bytes;
-        for (std::uint16_t c : code)
-            bytes.push_back(static_cast<std::uint8_t>(c)), bytes.push_back(static_cast<std::uint8_t>(c >> 8));
+        for (std::uint16_t c : code) {
+            bytes.push_back(static_cast<std::uint8_t>(c));
+            bytes.push_back(static_cast<std::uint8_t>(c >> 8));
+        }
         for (Rig* r : p) {
             std::copy(before_.begin(), before_.end(), r->flash.begin());
             put(r->flash, where - kFlash, bytes);
             Asm a(kMain);
-            const auto set = [&a](std::uint32_t address, std::uint32_t v) { a.movw(0, address & 0xFFFF), a.movt(0, address >> 16), a.movw(1, v & 0xFFFF), a.movt(1, v >> 16), a.str(1, 0); };
+            const auto set = [&a](std::uint32_t address, std::uint32_t v) {
+                a.movw(0, address & 0xFFFF);
+                a.movt(0, address >> 16);
+                a.movw(1, v & 0xFFFF);
+                a.movt(1, v >> 16);
+                a.str(1, 0);
+            };
             if (interrupts) {
-                set(0xE000E014, reload), set(0xE000E018, 0), set(0xE000E010, 7), set(0xE000E100, enable);
+                set(0xE000E014, reload);
+                set(0xE000E018, 0);
+                set(0xE000E010, 7);
+                set(0xE000E100, enable);
             }
-            a.movw(0, x & 0xFFFF), a.movt(0, x >> 16), a.movw(1, y & 0xFFFF), a.movt(1, y >> 16);
+            a.movw(0, x & 0xFFFF);
+            a.movt(0, x >> 16);
+            a.movw(1, y & 0xFFFF);
+            a.movt(1, y >> 16);
             x & 1 ? a.adds(0, 0, 1) : a.subs(0, 0, 1);
             const auto count = static_cast<unsigned>(a.code.size());
             put(r->flash, kMain - kFlash, a.bytes());
@@ -178,8 +207,10 @@ private:
     }
     static Bytes background() {
         Bytes flash(0x10000);
-        for (std::size_t n = 0; n < flash.size(); n += 2)
-            flash[n] = kSpin & 0xFF, flash[n + 1] = kSpin >> 8;
+        for (std::size_t n = 0; n < flash.size(); n += 2) {
+            flash[n] = kSpin & 0xFF;
+            flash[n + 1] = kSpin >> 8;
+        }
         Rig::put32(flash, 0, kStack);
         for (unsigned n = 1; n < 64; n++)
             Rig::put32(flash, 4 * n, (n == 1 ? kMain : kHandlers) | 1);
@@ -218,9 +249,11 @@ void cortexm_translated_programs() {
             p = std::make_unique<Pair>();
             make.fill(*p);
         }
-        std::vector<std::uint16_t> code = make.code(make.any(8) ? 3 + make.any(24) : 40 + make.any(30));  // or more than fit into a block
-        if (make.any(2) && code.size() < 100)  // a loop
-            code.push_back(static_cast<std::uint16_t>(0xE000 | ((0u - static_cast<unsigned>(code.size()) - 2) & 0x7FF)));
+        std::vector<std::uint16_t> code =
+            make.code(make.any(8) ? 3 + make.any(24) : 40 + make.any(30));  // or more than fit into a block
+        if (make.any(2) && code.size() < 100)                               // a loop
+            code.push_back(
+                static_cast<std::uint16_t>(0xE000 | ((0u - static_cast<unsigned>(code.size()) - 2) & 0x7FF)));
         const bool interrupts = make.any(2);
         make.start(*p, code, interrupts);
         const std::uint64_t before = p->ran(), from = p->one.cpu.instructions();
@@ -228,8 +261,10 @@ void cortexm_translated_programs() {
         for (unsigned turn = 0; turn < 12 && difference.empty() && !p->one.diag.stopped(); turn++) {
             if (interrupts && make.any(4) == 0) {
                 const unsigned line = make.any(16);
-                for (Rig* r : *p)
-                    r->cpu.set_irq(line, true), r->cpu.set_irq(line, false);
+                for (Rig* r : *p) {
+                    r->cpu.set_irq(line, true);
+                    r->cpu.set_irq(line, false);
+                }
             }
             difference = p->run(make.any(4) ? 1 + make.any(400) : 1 + make.any(70));
         }
@@ -239,8 +274,8 @@ void cortexm_translated_programs() {
         translated += p->ran() - before;
         whole += !p->one.diag.stopped();
     }
-    std::printf("%llu instructions, %llu of them translated; %u programs did not stop\n", static_cast<unsigned long long>(instructions),
-                static_cast<unsigned long long>(translated), whole);
+    std::printf("%llu instructions, %llu of them translated; %u programs did not stop\n",
+                static_cast<unsigned long long>(instructions), static_cast<unsigned long long>(translated), whole);
     CHECK(whole > 2000);
     CHECK(!CortexM3Translator::possible() || translated > instructions / 2);
 }
@@ -256,7 +291,8 @@ void cortexm_translated_every_instruction() {
     for (const auto& [kind, all] : make.kinds()) {
         unsigned natively = 0;
         const std::size_t step = std::max<std::size_t>(1, all.size() / 600);
-        for (std::size_t n = make.any(static_cast<std::uint32_t>(step)); n < all.size(); n += 1 + make.any(static_cast<std::uint32_t>(2 * step - 1))) {
+        for (std::size_t n = make.any(static_cast<std::uint32_t>(step)); n < all.size();
+             n += 1 + make.any(static_cast<std::uint32_t>(2 * step - 1))) {
             if (!p || p->one.diag.stopped()) {
                 p = std::make_unique<Pair>();
                 make.fill(*p);
@@ -276,7 +312,8 @@ void cortexm_translated_every_instruction() {
                 throw TestFailure(text_of(code) + ": " + difference);
             // The interpreter does the last few of a turn: all that it may have done is the jumps at the end.
             const CortexM3Translator* const t = p->one.cpu.translator();
-            natively += t && !p->one.diag.stopped() && t->translated(where) && p->ran() - before > (p->one.cpu.instructions() - from) / 2;
+            natively += t && !p->one.diag.stopped() && t->translated(where) &&
+                        p->ran() - before > (p->one.cpu.instructions() - from) / 2;
             count++;
         }
         if (!natively)
@@ -299,13 +336,17 @@ void cortexm_translated_whole_it_blocks() {
                         a.adds8(0, 1);
                     a.cmp(1, zero);
                     a.h(0xBF07);  // ITTEE EQ
-                    a.adds8(2, 1), a.adds8(3, 2), a.adds8(4, 3), a.adds8(5, 4);
+                    a.adds8(2, 1);
+                    a.adds8(3, 2);
+                    a.adds8(4, 3);
+                    a.adds8(5, 4);
                     a.adds8(6, 5);
                     a.h(kSpin);
                 });
             for (unsigned turn = 0; turn < 3; turn++)
                 CHECK(p.run(100).empty());
-            CHECK(p.one.r(2) == 1 - zero && p.one.r(3) == 2 * (1 - zero) && p.one.r(4) == 3 * zero && p.one.r(5) == 4 * zero && p.one.r(6) == 5);
+            CHECK(p.one.r(2) == 1 - zero && p.one.r(3) == 2 * (1 - zero) && p.one.r(4) == 3 * zero &&
+                  p.one.r(5) == 4 * zero && p.one.r(6) == 5);
         }
 }
 

@@ -7,10 +7,8 @@
 #include <mutex>
 #include <utility>
 
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
 #include <windows.h>
+
 #include <dbghelp.h>
 #endif
 
@@ -47,13 +45,18 @@ std::string crash_report(void* exception) {
     std::string out;
     add(out, "the emulator itself failed: exception %08lx at %p", e.ExceptionCode, e.ExceptionAddress);
     if (e.ExceptionCode == EXCEPTION_ACCESS_VIOLATION && e.NumberParameters >= 2)
-        add(out, ", %s %p", e.ExceptionInformation[0] == 1 ? "writing" : e.ExceptionInformation[0] == 8 ? "running" : "reading",
+        add(out, ", %s %p",
+            e.ExceptionInformation[0] == 1   ? "writing"
+            : e.ExceptionInformation[0] == 8 ? "running"
+                                             : "reading",
             reinterpret_cast<void*>(e.ExceptionInformation[1]));
     add(out, ", thread %lu. It was in:\n", GetCurrentThreadId());
     const auto registers = [&] {
         const CONTEXT& c = *info.ContextRecord;
-        const std::pair<const char*, DWORD64> all[] = {{"rax", c.Rax}, {"rbx", c.Rbx}, {"rcx", c.Rcx}, {"rdx", c.Rdx}, {"rsi", c.Rsi}, {"rdi", c.Rdi}, {"rbp", c.Rbp}, {"rsp", c.Rsp},
-                                                       {"r8", c.R8},   {"r9", c.R9},   {"r10", c.R10}, {"r11", c.R11}, {"r12", c.R12}, {"r13", c.R13}, {"r14", c.R14}, {"r15", c.R15}};
+        const std::pair<const char*, DWORD64> all[] = {{"rax", c.Rax}, {"rbx", c.Rbx}, {"rcx", c.Rcx}, {"rdx", c.Rdx},
+                                                       {"rsi", c.Rsi}, {"rdi", c.Rdi}, {"rbp", c.Rbp}, {"rsp", c.Rsp},
+                                                       {"r8", c.R8},   {"r9", c.R9},   {"r10", c.R10}, {"r11", c.R11},
+                                                       {"r12", c.R12}, {"r13", c.R13}, {"r14", c.R14}, {"r15", c.R15}};
         for (std::size_t n = 0; n < std::size(all); n++)
             add(out, "%s%s %016llx", n % 4 ? ", " : n ? "\n  " : "  ", all[n].first, all[n].second);
         // An instruction that cannot fail like that means that the processor itself is at fault.
@@ -65,9 +68,13 @@ std::string crash_report(void* exception) {
             add(out, " %02x", code[n]);
         out += '\n';
         MEMORY_BASIC_INFORMATION there{};
-        if (e.ExceptionCode == EXCEPTION_ACCESS_VIOLATION && e.NumberParameters >= 2 && VirtualQuery(reinterpret_cast<void*>(e.ExceptionInformation[1]), &there, sizeof there))
+        if (e.ExceptionCode == EXCEPTION_ACCESS_VIOLATION && e.NumberParameters >= 2 &&
+            VirtualQuery(reinterpret_cast<void*>(e.ExceptionInformation[1]), &there, sizeof there))
             add(out, "  the memory there: %s, protection %lx, %llx bytes from %p, reserved from %p\n",
-                there.State == MEM_COMMIT ? "in use" : there.State == MEM_RESERVE ? "only reserved" : "free", there.Protect, static_cast<unsigned long long>(there.RegionSize), there.BaseAddress,
+                there.State == MEM_COMMIT    ? "in use"
+                : there.State == MEM_RESERVE ? "only reserved"
+                                             : "free",
+                there.Protect, static_cast<unsigned long long>(there.RegionSize), there.BaseAddress,
                 there.AllocationBase);
     };
 
@@ -92,7 +99,8 @@ std::string crash_report(void* exception) {
     frame.AddrStack = {at.Rsp, 0, AddrModeFlat};
     constexpr int kMost = 40;
     for (int n = 0; n < kMost; n++) {
-        if (!StackWalk64(IMAGE_FILE_MACHINE_AMD64, process, GetCurrentThread(), &frame, &at, nullptr, SymFunctionTableAccess64, SymGetModuleBase64, nullptr) ||
+        if (!StackWalk64(IMAGE_FILE_MACHINE_AMD64, process, GetCurrentThread(), &frame, &at, nullptr,
+                         SymFunctionTableAccess64, SymGetModuleBase64, nullptr) ||
             !frame.AddrPC.Offset)
             break;
         // Every address but the first is where a call returns to, which can be the next line or even the next function.

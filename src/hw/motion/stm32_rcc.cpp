@@ -6,7 +6,8 @@ namespace vitaemu {
 namespace {
 
 constexpr std::uint32_t kHsi = 8'000'000, kHse = 24'000'000;
-constexpr std::uint32_t kHsiOn = 1, kHsiReady = 2, kHseOn = 1u << 16, kHseReady = 1u << 17, kPllOn = 1u << 24, kPllReady = 1u << 25;
+constexpr std::uint32_t kHsiOn = 1, kHsiReady = 2, kHseOn = 1u << 16, kHseReady = 1u << 17, kPllOn = 1u << 24,
+                        kPllReady = 1u << 25;
 constexpr std::uint32_t kPllSource = 1u << 16, kPllXtPre = 1u << 17;
 // DMA1, DMA2, SRAM, FLITF
 constexpr std::uint32_t kAhb = 0x17;

@@ -24,7 +24,9 @@ public:
     // A run can go over the end of a step only from where steps of the full length begin.
     bool may_run_on() const { return done_ % kStep == 0; }
     // As far as the first step that begins at or after `count`.
-    std::uint64_t left_until(std::uint64_t count) const { return std::min(left(), (std::min(count, left()) + kStep - 1) / kStep * kStep); }
+    std::uint64_t left_until(std::uint64_t count) const {
+        return std::min(left(), (std::min(count, left()) + kStep - 1) / kStep * kStep);
+    }
 
     // Runs a core. The result is what it did of the last step; the steps before that are done.
     RunResult run(MepCpu& core, std::uint64_t count) {

@@ -19,11 +19,13 @@
 // 16-bit floats: SIMDe goes number by number, and leaves what is not a number as it is.
 inline simde__m256 vitaemu_cvtph_ps(simde__m128i halves) {
     const float16x8_t from = vreinterpretq_f16_s64(simde__m128i_to_neon_i64(halves));
-    return simde_mm256_set_m128(simde__m128_from_neon_f32(vcvt_high_f32_f16(from)), simde__m128_from_neon_f32(vcvt_f32_f16(vget_low_f16(from))));
+    return simde_mm256_set_m128(simde__m128_from_neon_f32(vcvt_high_f32_f16(from)),
+                                simde__m128_from_neon_f32(vcvt_f32_f16(vget_low_f16(from))));
 }
 inline simde__m128i vitaemu_cvtps_ph(simde__m256 floats) {  // to the nearest, as all here want it
     const float16x4_t low = vcvt_f16_f32(simde__m128_to_neon_f32(simde_mm256_castps256_ps128(floats)));
-    return simde__m128i_from_neon_i64(vreinterpretq_s64_f16(vcvt_high_f16_f32(low, simde__m128_to_neon_f32(simde_mm256_extractf128_ps(floats, 1)))));
+    return simde__m128i_from_neon_i64(
+        vreinterpretq_s64_f16(vcvt_high_f16_f32(low, simde__m128_to_neon_f32(simde_mm256_extractf128_ps(floats, 1)))));
 }
 // The smaller and the larger: the second, where either is not a number, and 0 for one too small to be normal while
 // those are flushed (a comparison with 0 tells). The empty asm keeps the compiler from taking an instruction of ARM's
@@ -47,10 +49,12 @@ inline simde__m128 vitaemu_max_ps(simde__m128 a, simde__m128 b) {
     return simde__m128_from_neon_f32(vitaemu_picked(vcgtq_f32(x, y), x, y));
 }
 inline simde__m256 vitaemu_min_ps(simde__m256 a, simde__m256 b) {
-    return simde_mm256_set_m128(vitaemu_min_ps(simde_mm256_extractf128_ps(a, 1), simde_mm256_extractf128_ps(b, 1)), vitaemu_min_ps(simde_mm256_castps256_ps128(a), simde_mm256_castps256_ps128(b)));
+    return simde_mm256_set_m128(vitaemu_min_ps(simde_mm256_extractf128_ps(a, 1), simde_mm256_extractf128_ps(b, 1)),
+                                vitaemu_min_ps(simde_mm256_castps256_ps128(a), simde_mm256_castps256_ps128(b)));
 }
 inline simde__m256 vitaemu_max_ps(simde__m256 a, simde__m256 b) {
-    return simde_mm256_set_m128(vitaemu_max_ps(simde_mm256_extractf128_ps(a, 1), simde_mm256_extractf128_ps(b, 1)), vitaemu_max_ps(simde_mm256_castps256_ps128(a), simde_mm256_castps256_ps128(b)));
+    return simde_mm256_set_m128(vitaemu_max_ps(simde_mm256_extractf128_ps(a, 1), simde_mm256_extractf128_ps(b, 1)),
+                                vitaemu_max_ps(simde_mm256_castps256_ps128(a), simde_mm256_castps256_ps128(b)));
 }
 #undef _mm_min_ps
 #undef _mm_max_ps

@@ -19,39 +19,39 @@
 
 #include "core/bus.h"
 #include "core/scheduler.h"
-#include "cpu/arm/arm_core.h"
 #include "cpu/arm/arm_caches.h"
+#include "cpu/arm/arm_core.h"
 #include "cpu/arm/arm_cost.h"
+#include "host/usb/usb_host.h"
 #include "hw/arm/core_watch.h"
-#include "hw/soc/bus_errors.h"
 #include "hw/arm/gic.h"
-#include "hw/vip/vip.h"
 #include "hw/arm/pl310.h"
 #include "hw/arm/private_timers.h"
 #include "hw/arm/scu.h"
 #include "hw/board/audio_codec.h"
 #include "hw/board/card_auth.h"
-#include "hw/devkit/cp.h"
-#include "hw/devkit/debug_sdio.h"
-#include "hw/psp/kermit.h"
-#include "hw/gpu/sgx.h"
-#include "hw/motion/motion_board.h"
-#include "hw/venezia/venezia.h"
 #include "hw/board/hdmi_transmitter.h"
 #include "hw/board/oled_panel.h"
+#include "hw/devkit/cp.h"
+#include "hw/devkit/debug_sdio.h"
 #include "hw/display/dsi.h"
 #include "hw/display/iftu.h"
+#include "hw/gpu/sgx.h"
+#include "hw/motion/motion_board.h"
+#include "hw/psp/kermit.h"
+#include "hw/soc/bus_errors.h"
 #include "hw/soc/cmep_control.h"
 #include "hw/soc/i2c.h"
-#include "hw/soc/spi_master.h"
 #include "hw/soc/msif.h"
+#include "hw/soc/spi_master.h"
 #include "hw/syscon/ernie_board.h"
 #include "hw/usb/host_ports.h"
 #include "hw/usb/net_adapter.h"
 #include "hw/usb/net_link.h"
 #include "hw/usb/udc.h"
 #include "hw/usb/usb_hub.h"
-#include "host/usb/usb_host.h"
+#include "hw/venezia/venezia.h"
+#include "hw/vip/vip.h"
 #include "machine/audio_path.h"
 #include "machine/cmep_machine.h"
 
@@ -59,30 +59,32 @@ namespace vitaemu {
 
 // The ARM's address space, as far as this stage maps it.
 namespace armmap {
-inline constexpr Addr scratch = 0x00000000, scratch_alias = 0x1F000000;   // secure_ram0, 0x8000 bytes
+inline constexpr Addr scratch = 0x00000000, scratch_alias = 0x1F000000;  // secure_ram0, 0x8000 bytes
 inline constexpr Addr dram = 0x40000000;
 inline constexpr Addr mailbox = 0xE0000000, cmep_control = 0xE0010000;
 inline constexpr Addr gic_cpu = 0x1A000100, gic_distributor = 0x1A001000;
 inline constexpr Addr global_timer = 0x1A000200, private_timers = 0x1A000600;
 inline constexpr Addr scu = 0x1A000000, pl310 = 0x1A002000;
-inline constexpr Addr dram2 = 0x80000000;            // a second bank, on development hardware
+inline constexpr Addr dram2 = 0x80000000;                                  // a second bank, on development hardware
 inline constexpr Addr video_ram = 0x20000000, video_ram_size = 0x8000000;  // 128 MiB, beside the GPU
 inline constexpr Addr ddrc0 = 0xE6000000, ddrc1 = 0xE5880000;
 inline constexpr Addr venezia_ram = 0x1F840000;  // the Cmep's second secure RAM: one memory
-inline constexpr Addr gpio1 = 0xE0100000, spi0 = 0xE0A00000, i2c0 = 0xE0500000, dmac5 = 0xE0410000, iftu0 = 0xE5020000, cif0 = 0xE3020000, csi0 = 0xE3050000, dsi0 = 0xE5050000, gpu = 0xE8400000;
+inline constexpr Addr gpio1 = 0xE0100000, spi0 = 0xE0A00000, i2c0 = 0xE0500000, dmac5 = 0xE0410000, iftu0 = 0xE5020000,
+                      cif0 = 0xE3020000, csi0 = 0xE3050000, dsi0 = 0xE5050000, gpu = 0xE8400000;
 inline constexpr Addr gpio0 = 0xE20A0000, uart0 = 0xE2030000, pervasive = 0xE3100000;
 inline constexpr Addr sdif0 = 0xE0B00000, sdif1 = 0xE0C00000, sdif2 = 0xE0C10000, msif = 0xE0900000;
-inline constexpr Addr long_timer0 = 0xE20B1000, long_timer5 = 0xE20B6000, word_timer0 = 0xE20B7000;  // a page each: 0-5 and 0-7
-inline constexpr Addr vfp_interrupts = 0xE3320000;   // a page for each core
+inline constexpr Addr long_timer0 = 0xE20B1000, long_timer5 = 0xE20B6000,
+                      word_timer0 = 0xE20B7000;     // a page each: 0-5 and 0-7
+inline constexpr Addr vfp_interrupts = 0xE3320000;  // a page for each core
 // The debug SDIO's two functions: a development kit's links to its communication processor.
 inline constexpr Addr debug_sdio0 = 0xE5800000, debug_sdio1 = 0xE5810000;
 inline constexpr Addr compat_ram = 0x1C000000, compat_ram_size = 0x200000;  // the PSP side's, 2 MiB
 // The PSP side's words, its lines and its picture's DMA, and the SRAM it starts from.
 inline constexpr Addr sonyregbus = 0xE8000000, grab = 0xE8300000, psp_lines = 0xE5070000, psp_lcd_dma = 0xE5071000,
                       psp_sram = 0xE8100000,
-                      usb_device = 0xE40D0000;  // of port 2, the one a PC is plugged into
+                      usb_device = 0xE40D0000;                            // of port 2, the one a PC is plugged into
 inline constexpr Addr usb_host[] = {0xE40E0000, 0xE40B0000, 0xE4020000};  // of ports 0 to 2
-}
+}  // namespace armmap
 
 class VitaMachine {
 public:
@@ -91,10 +93,10 @@ public:
     VitaMachine(const VitaMachine&) = delete;
     VitaMachine& operator=(const VitaMachine&) = delete;
 
-    CmepMachine cmep;                 // everything that existed before, unchanged
-    Scheduler scheduler;              // before the bus, whose devices have events in it
+    CmepMachine cmep;     // everything that existed before, unchanged
+    Scheduler scheduler;  // before the bus, whose devices have events in it
     Bus arm_bus;
-    ArmCore& core(unsigned n);        // 0-3; std::out_of_range above
+    ArmCore& core(unsigned n);  // 0-3; std::out_of_range above
     Scu& scu() { return *scu_; }
     Pl310& pl310() { return *pl310_; }
     Gic& gic() { return *gic_; }
@@ -222,7 +224,8 @@ public:
     // the wires. With `driver` the firmware's own driver becomes one for such an adapter, in memory
     // (adapter_driver.h); otherwise the firmware stays as it is. std::invalid_argument for the wiring
     // (slot_adapter.h).
-    void attach_sd_adapter(std::shared_ptr<BlockDevice> storage, const std::string& wiring = SlotAdapter::kWiring, bool driver = false);
+    void attach_sd_adapter(std::shared_ptr<BlockDevice> storage, const std::string& wiring = SlotAdapter::kWiring,
+                           bool driver = false);
     SlotAdapter* sd_adapter() { return sd_adapter_.get(); }  // null: none
     // In or out, which set_controls does too. std::logic_error if it goes in and there is none.
     void set_memory_stick(bool in);
@@ -239,11 +242,11 @@ public:
     // From this time on the two pictures above give the last picture that was sent, as it was then. Before,
     // they give what its memory holds now: between two pictures the firmware may be drawing there.
     Picoseconds keep_pictures_from = std::numeric_limits<Picoseconds>::max();
-    std::function<void(Picoseconds from, ByteSpan samples)> on_sound;  // AudioPath::on_sound
+    std::function<void(Picoseconds from, ByteSpan samples)> on_sound;       // AudioPath::on_sound
     std::function<void(Picoseconds from, ByteSpan samples)> on_hdmi_sound;  // while the monitor shows something
     // How strong the sound at the console's own microphone is at a time; none: silence.
     std::function<std::int16_t(Picoseconds at)> microphone;
-    std::function<void()> on_picture;  // the next one begins, about 60 times a second
+    std::function<void()> on_picture;          // the next one begins, about 60 times a second
     std::function<void()> on_monitor_picture;  // the same for HDMI, which has a beat of its own; or the next field
     // What a run has cost so far, for whoever measures it: turns and instructions of the
     // Cmep, the four cores, Venezia, the VIP and the PSP's, and how often and how long every processor slept.
@@ -267,12 +270,12 @@ public:
     const CpClock& cp_clock() const { return cp_->clock(); }  // as it is set now, for the start of this machine
 
     enum class End {
-        Budget,   // ran the instructions it was given
-        Asleep,   // every processor that could run is asleep and nothing is due on the clock;
-                  // the syscon, between two frames, wakes nobody
-        Stopped,  // diagnostics stopped the run: cmep.diag.report() says why
-        Reached,  // the progress code asked for was shown
-        Ended,    // end_run was called
+        Budget,      // ran the instructions it was given
+        Asleep,      // every processor that could run is asleep and nothing is due on the clock;
+                     // the syscon, between two frames, wakes nobody
+        Stopped,     // diagnostics stopped the run: cmep.diag.report() says why
+        Reached,     // the progress code asked for was shown
+        Ended,       // end_run was called
         PoweredOff,  // the syscon put the SoC into reset; nothing here runs again
     };
     // Runs until: `max_instructions` in total (Cmep + ARM), every processor asleep with
@@ -283,8 +286,8 @@ public:
     // its slice, or for what is left of max_instructions, or until it sleeps or stops.
     // An ARM core's slice is short while another core is awake too, so that
     // cores working together stay as close as they do on hardware (the secure kernel boot
-    // loader's barriers follow each other after 30 instructions, and count on it). When it is the only one its slice is 256 instructions while the Cmep is awake,
-    // so that what it sees of the Cmep does not depend on the options, and
+    // loader's barriers follow each other after 30 instructions, and count on it). When it is the only one its slice is
+    // 256 instructions while the Cmep is awake, so that what it sees of the Cmep does not depend on the options, and
     // options.arm_slice when nothing else is awake at all. These are numbers of average
     // instructions: an ARM core is given so many clocks (ArmCore::run). As an instruction may
     // take only half of one, the total can pass max_instructions by one.
@@ -331,8 +334,18 @@ public:
 
 private:
     // Venezia's eight cores have one turn together, and so have the VIP's two.
-    enum : unsigned { kCmep = 0, kArm0 = 1, kArmEnd = 5, kVenezia = 5, kVip = 6, kPsp = 7, kProcessors = 8, kNobody = kProcessors };
-    static constexpr unsigned kSyscon = 5, kVenezia0 = 6, kVip0 = kVenezia0 + Venezia::kCores, kPsp0 = kVip0 + Vip::kCores,
+    enum : unsigned {
+        kCmep = 0,
+        kArm0 = 1,
+        kArmEnd = 5,
+        kVenezia = 5,
+        kVip = 6,
+        kPsp = 7,
+        kProcessors = 8,
+        kNobody = kProcessors
+    };
+    static constexpr unsigned kSyscon = 5, kVenezia0 = 6, kVip0 = kVenezia0 + Venezia::kCores,
+                              kPsp0 = kVip0 + Vip::kCores,
                               kMotion = kPsp0 + 1;  // for diagnostics, where each core counts
     static_assert(kMotion + 1 == Diagnostics::kProcessors);
     static_assert(std::tuple_size_v<decltype(Work::turns)> == kProcessors);
@@ -358,7 +371,8 @@ private:
     }
     std::uint32_t runnable_ones() const {  // a bit for each, for the loops that ask for all at every turn
         return (cmep_state_ == CmepState::Running ? 1u << kCmep : 0) | (released_ ? 15u << kArm0 : 0) |
-               (venezia_->held() || !venezia_instruction_ ? 0 : 1u << kVenezia) | (vip_->held() || !vip_instruction_ ? 0 : 1u << kVip) |
+               (venezia_->held() || !venezia_instruction_ ? 0 : 1u << kVenezia) |
+               (vip_->held() || !vip_instruction_ ? 0 : 1u << kVip) |
                (psp_started_ && kermit_->running() ? 1u << kPsp : 0);
     }
     bool stays_asleep(unsigned processor) const;  // one that is asleep: nothing can have woken it
@@ -397,9 +411,9 @@ private:
     void advance_clock();
     End run_loop(std::uint64_t max_instructions);
     void power_on_syscon();
-    void run_syscon(Picoseconds until);   // in the machine's time
+    void run_syscon(Picoseconds until);  // in the machine's time
     class MotionLink;
-    void run_motion(Picoseconds until);   // the same, the syscon first
+    void run_motion(Picoseconds until);       // the same, the syscon first
     void catch_up_motion(Picoseconds until);  // in the syscon's
     void finish_frame();
     void on_syscon_request(bool level);
@@ -407,13 +421,13 @@ private:
     struct Verdict {
         bool released = false, held = false;
     };
-    std::optional<Verdict> verdict_;      // from when the ARM first resets the Cmep
+    std::optional<Verdict> verdict_;  // from when the ARM first resets the Cmep
 
     std::unique_ptr<ErnieBoard> ernie_;
-    Picoseconds ernie_start_ = 0;         // its time when the machine's was 0
-    bool ernie_ready_ = false;            // the SoC has been let go
-    bool frame_open_ = false;             // asked for, and not over
-    std::uint64_t ernie_told_ = 0;        // its instructions at the end of the last frame
+    Picoseconds ernie_start_ = 0;   // its time when the machine's was 0
+    bool ernie_ready_ = false;      // the SoC has been let go
+    bool frame_open_ = false;       // asked for, and not over
+    std::uint64_t ernie_told_ = 0;  // its instructions at the end of the last frame
     std::unique_ptr<MotionBoard> motion_;
     std::shared_ptr<SpiMaster> motion_spi_, panel_spi_;
     bool timed_devices_ = false;
@@ -436,7 +450,7 @@ private:
             out.push_back({armmap::dram2, dram2_});
         return out;
     }
-    Random random_;                       // DMA controller 5's
+    Random random_;  // DMA controller 5's
     std::array<std::shared_ptr<I2c>, 2> i2c_;
     std::shared_ptr<OledPanel> oled_;
     std::shared_ptr<AudioCodec> codec_;
@@ -455,17 +469,20 @@ private:
     bool sd_driver_ = false, sd_driver_said_ = false;
     std::shared_ptr<Venezia> venezia_;
     std::shared_ptr<Vip> vip_;
-    Picoseconds vip_instruction_ = 0;     // 0: it has no clock
+    Picoseconds vip_instruction_ = 0;  // 0: it has no clock
     Picoseconds vip_instruction_at_most() const;
     Picoseconds venezia_instruction_ = 0, venezia_since_ = 0;  // the same; since when
-    std::uint64_t venezia_count_ = 0;     // how many of them had passed by then
-    std::uint64_t venezia_count(Picoseconds at) const { return venezia_count_ + (venezia_instruction_ && at > venezia_since_ ? (at - venezia_since_) / venezia_instruction_ : 0); }
+    std::uint64_t venezia_count_ = 0;                          // how many of them had passed by then
+    std::uint64_t venezia_count(Picoseconds at) const {
+        return venezia_count_ +
+               (venezia_instruction_ && at > venezia_since_ ? (at - venezia_since_) / venezia_instruction_ : 0);
+    }
     // Instructions that an ARM core still has to run after an event before it counts as having looked
     // what the event was about. Until all have, they stay close to each other.
     std::array<std::uint64_t, 4> unlooked_{};
     Picoseconds arm_clock_, arm_instruction_;  // these change with the clock the guest selects
     std::unique_ptr<Kermit> kermit_;
-    bool psp_started_ = false;            // its core has been let go at least once
+    bool psp_started_ = false;  // its core has been let go at least once
     std::array<std::shared_ptr<IftuHead>, 2> iftu_;
     void keep(unsigned head, Lines lines);
     bool shown_by(unsigned head, Picture& out);
@@ -478,18 +495,18 @@ private:
 
     Picoseconds time_[kProcessors] = {};  // each processor's own time
     bool asleep_[kProcessors] = {};
-    std::uint32_t woken_ = 0;  // a bit for each that `wake` found and that has had no turn since
-    std::uint64_t cmep_remainder_ = 0;    // of the Cmep's time: see elapsed
-    unsigned running_ = kNobody;          // whose slice it is
-    std::uint64_t slice_start_ = 0;       // that processor's `spent` when the slice began
+    std::uint32_t woken_ = 0;           // a bit for each that `wake` found and that has had no turn since
+    std::uint64_t cmep_remainder_ = 0;  // of the Cmep's time: see elapsed
+    unsigned running_ = kNobody;        // whose slice it is
+    std::uint64_t slice_start_ = 0;     // that processor's `spent` when the slice began
 
     // Held: in reset, or its boot ROM has given up. Waiting: let go, and its boot ROM
     // polls the mailbox for an image's address. In neither does it run an instruction.
     enum class CmepState { Running, Held, Waiting } cmep_state_ = CmepState::Running;
     bool released_ = false;
-    std::uint32_t reset_word_ = 0;        // what the reset register last held
+    std::uint32_t reset_word_ = 0;               // what the reset register last held
     ResetWrite reset_write_ = ResetWrite::None;  // written since it was last acted on
-    bool sev_ = false;                    // the slice that is ending ended with a sev
+    bool sev_ = false;                           // the slice that is ending ended with a sev
     std::optional<unsigned> until_;
     bool reached_ = false;
     bool ended_ = false;

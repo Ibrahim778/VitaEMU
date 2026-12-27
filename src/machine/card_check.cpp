@@ -23,8 +23,11 @@ std::vector<std::size_t> skip_card_check(std::span<std::uint8_t> memory) {
         std::uint8_t* const code = memory.data() + at;
         std::uint32_t word = 0;
         std::memcpy(&word, code + kChallengeAt, 4);
-        const auto has = [&](std::size_t where, const auto& bytes) { return !std::memcmp(code + where, bytes.data(), bytes.size()); };
-        if (word != challenge || !has(kAnswerAt, kAnswer) || !has(kProofAt, kProof) || !(has(0, kEntry) || has(0, kReturn)))
+        const auto has = [&](std::size_t where, const auto& bytes) {
+            return !std::memcmp(code + where, bytes.data(), bytes.size());
+        };
+        if (word != challenge || !has(kAnswerAt, kAnswer) || !has(kProofAt, kProof) ||
+            !(has(0, kEntry) || has(0, kReturn)))
             continue;
         std::memcpy(code, kReturn.data(), kReturn.size());
         found.push_back(at);

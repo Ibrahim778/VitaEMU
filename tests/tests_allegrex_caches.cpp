@@ -34,7 +34,8 @@ struct Rig {
         cpu.take_time(std::make_unique<AllegrexClock>(psp_memory_clocks()));
         cpu.reset();
         cpu.cop0[c0::status] = c0status::cu0;
-        cpu.gpr[s0] = kData, cpu.gpr[s1] = kData + kAround;
+        cpu.gpr[s0] = kData;
+        cpu.gpr[s1] = kData + kAround;
     }
     std::uint32_t memory(std::uint32_t vaddr) {
         std::uint32_t value = 0;
@@ -65,28 +66,49 @@ struct Rig {
 
 void allegrex_caches_data() {
     Rig r;
-    r.poke(kData, 1), r.poke(kData + 4, 2);
+    r.poke(kData, 1);
+    r.poke(kData + 4, 2);
     r.go([](Asm& a) {
-        a.li(t0, 0x11), a.sw(t0, 0, s0);  // through the cache
-        a.lw(t1, 0, s0), a.lw(t2, 0, s1);  // through it, around it
-        a.li(t0, 0x22), a.sw(t0, 4, s1);  // around it
-        a.lw(t3, 4, s0), a.lw(t4, 4, s1);
+        a.li(t0, 0x11);
+        a.sw(t0, 0, s0);  // through the cache
+        a.lw(t1, 0, s0);
+        a.lw(t2, 0, s1);  // through it, around it
+        a.li(t0, 0x22);
+        a.sw(t0, 4, s1);  // around it
+        a.lw(t3, 4, s0);
+        a.lw(t4, 4, s1);
     });
     CHECK(r.cpu.gpr[t1] == 0x11 && r.cpu.gpr[t2] == 1 && r.cpu.gpr[t3] == 2 && r.cpu.gpr[t4] == 0x22);
     CHECK(r.memory(kData) == 1 && r.memory(kData + 4) == 0x22);
     // Written back, the whole line goes; what memory had of it is lost.
-    r.go([](Asm& a) { a.cache(0x1A, 60, s0), a.lw(t1, 4, s0); });
+    r.go([](Asm& a) {
+        a.cache(0x1A, 60, s0);
+        a.lw(t1, 4, s0);
+    });
     CHECK(r.memory(kData) == 0x11 && r.memory(kData + 4) == 2 && r.cpu.gpr[t1] == 2);
     // Still there, and no longer changed.
     r.poke(kData, 0x33);
-    r.go([](Asm& a) { a.cache(0x1B, 0, s0), a.lw(t1, 0, s0); });
+    r.go([](Asm& a) {
+        a.cache(0x1B, 0, s0);
+        a.lw(t1, 0, s0);
+    });
     CHECK(r.memory(kData) == 0x33 && r.cpu.gpr[t1] == 0x33);
     // Dropped with what was changed.
-    r.go([](Asm& a) { a.li(t0, 0x44), a.sb(t0, 1, s0), a.lw(t1, 0, s0), a.cache(0x19, 0, s0), a.lw(t2, 0, s0); });
+    r.go([](Asm& a) {
+        a.li(t0, 0x44);
+        a.sb(t0, 1, s0);
+        a.lw(t1, 0, s0);
+        a.cache(0x19, 0, s0);
+        a.lw(t2, 0, s0);
+    });
     CHECK(r.cpu.gpr[t1] == 0x4433 && r.cpu.gpr[t2] == 0x33 && r.memory(kData) == 0x33);
     // The user's address and the kernel's are the same line.
     r.cpu.gpr[s2] = kData & 0x1FFFFFFF;
-    r.go([](Asm& a) { a.li(t0, 0x55), a.sw(t0, 0, s2), a.lw(t1, 0, s0); });
+    r.go([](Asm& a) {
+        a.li(t0, 0x55);
+        a.sw(t0, 0, s2);
+        a.lw(t1, 0, s0);
+    });
     CHECK(r.cpu.gpr[t1] == 0x55 && r.memory(kData) == 0x33);
     // A reset forgets.
     r.cpu.reset();
@@ -102,8 +124,10 @@ void allegrex_caches_lines() {
         r.poke(kData + n * kWay, 0x100 + n);
     // Two ways: the third line sends away the one that was used longest ago, here the second.
     r.go([](Asm& a) {
-        a.li(t0, 0x200), a.sw(t0, 0, s0);
-        a.li(t0, 0x201), a.sw(t0, 0x2000, s0);
+        a.li(t0, 0x200);
+        a.sw(t0, 0, s0);
+        a.li(t0, 0x201);
+        a.sw(t0, 0x2000, s0);
         a.lw(t1, 0, s0);
         a.lw(t2, 0x4000, s0);
     });
@@ -112,25 +136,50 @@ void allegrex_caches_lines() {
     r.go([](Asm& a) { a.cache(0x14, 0, zero); });
     CHECK(r.memory(kData) == 0x200);
     r.poke(kData + 2 * kWay, 0x302);
-    r.go([](Asm& a) { a.lw(t1, 0x4000, s0), a.cache(0x14, 0, zero), a.lw(t2, 0x4000, s0); });
+    r.go([](Asm& a) {
+        a.lw(t1, 0x4000, s0);
+        a.cache(0x14, 0, zero);
+        a.lw(t2, 0x4000, s0);
+    });
     CHECK(r.cpu.gpr[t1] == 0x102 && r.cpu.gpr[t2] == 0x302);
     // A line that is held stays, whoever comes; until it is let go. It does not hinder what drops it.
     r.go([](Asm& a) {
-        a.cache(0x14, 0, zero), a.cache(0x14, 0, zero);
-        a.cache(0x1F, 0, s0), a.li(t0, 0x400), a.sw(t0, 0, s0);
-        a.lw(t1, 0x2000, s0), a.lw(t1, 0x4000, s0), a.lw(t1, 0x6000, s0), a.lw(t1, 0x2000, s0);
+        a.cache(0x14, 0, zero);
+        a.cache(0x14, 0, zero);
+        a.cache(0x1F, 0, s0);
+        a.li(t0, 0x400);
+        a.sw(t0, 0, s0);
+        a.lw(t1, 0x2000, s0);
+        a.lw(t1, 0x4000, s0);
+        a.lw(t1, 0x6000, s0);
+        a.lw(t1, 0x2000, s0);
     });
     CHECK(r.memory(kData) == 0x200);
-    r.go([](Asm& a) { a.cache(0x16, 0, zero), a.lw(t1, 0x4000, s0), a.lw(t1, 0x6000, s0); });
+    r.go([](Asm& a) {
+        a.cache(0x16, 0, zero);
+        a.lw(t1, 0x4000, s0);
+        a.lw(t1, 0x6000, s0);
+    });
     CHECK(r.memory(kData) == 0x400);
-    r.go([](Asm& a) { a.cache(0x1F, 0, s0), a.li(t0, 0x500), a.sw(t0, 0, s0), a.cache(0x19, 0, s0), a.lw(t1, 0, s0); });
+    r.go([](Asm& a) {
+        a.cache(0x1F, 0, s0);
+        a.li(t0, 0x500);
+        a.sw(t0, 0, s0);
+        a.cache(0x19, 0, s0);
+        a.lw(t1, 0, s0);
+    });
     CHECK(r.cpu.gpr[t1] == 0x400);
     // Claimed without a look at memory: what lay there stays, and all of it is written back.
     r.go([](Asm& a) {
-        a.cache(0x14, 0, zero), a.cache(0x14, 0, zero);
-        a.lw(t1, 0, s0), a.cache(0x19, 0, s0);
-        a.cache(0x18, 0x2000, s0), a.lw(t2, 0x2000, s0);
-        a.li(t0, 0x601), a.sw(t0, 0x2004, s0), a.cache(0x1B, 0x2000, s0);
+        a.cache(0x14, 0, zero);
+        a.cache(0x14, 0, zero);
+        a.lw(t1, 0, s0);
+        a.cache(0x19, 0, s0);
+        a.cache(0x18, 0x2000, s0);
+        a.lw(t2, 0x2000, s0);
+        a.li(t0, 0x601);
+        a.sw(t0, 0x2004, s0);
+        a.cache(0x1B, 0x2000, s0);
     });
     CHECK(r.cpu.gpr[t2] == 0x400 && r.memory(kData + kWay) == 0x400 && r.memory(kData + kWay + 4) == 0x601);
 }
@@ -141,10 +190,15 @@ void allegrex_caches_tags() {
     for (unsigned n = 0; n < 3; n++)
         r.poke(kData + n * 0x40, 0x100 + n);
     r.go([](Asm& a) {
-        a.li(t0, 0x200), a.sw(t0, 0, s0);
+        a.li(t0, 0x200);
+        a.sw(t0, 0, s0);
         a.lw(t1, 0x40, s0);
-        a.cache(0x10, 0, s0), a.mfc0(t2, c0::taglo), a.mfc0(t3, c0::taghi);
-        a.cache(0x10, 0x40, s0), a.mfc0(t4, c0::taglo), a.mfc0(t5, c0::taghi);
+        a.cache(0x10, 0, s0);
+        a.mfc0(t2, c0::taglo);
+        a.mfc0(t3, c0::taghi);
+        a.cache(0x10, 0x40, s0);
+        a.mfc0(t4, c0::taglo);
+        a.mfc0(t5, c0::taghi);
     });
     // The address from bit 13 on, bit 19 there, bit 20 changed.
     const std::uint32_t tag = kData >> 13;
@@ -155,28 +209,43 @@ void allegrex_caches_tags() {
     r.go([](Asm& a) {
         a.addiu(t0, zero, 0);
         a.label("next");
-        a.cache(0x10, 0, t0), a.mfc0(t1, c0::taglo), a.mfc0(t2, c0::taghi);
+        a.cache(0x10, 0, t0);
+        a.mfc0(t1, c0::taglo);
+        a.mfc0(t2, c0::taghi);
         for (const int t : {t1, t2}) {
             const std::string over = "over" + std::to_string(t);
-            a.srl(t3, t, 20), a.andi(t3, t3, 1);
-            a.beq(t3, zero, over), a.sll(t3, t, 13);
-            a.addu(t3, t3, t0), a.cache(0x1A, 0, t3);
+            a.srl(t3, t, 20);
+            a.andi(t3, t3, 1);
+            a.beq(t3, zero, over);
+            a.sll(t3, t, 13);
+            a.addu(t3, t3, t0);
+            a.cache(0x1A, 0, t3);
             a.label(over);
         }
-        a.addiu(t0, t0, 0x40), a.addiu(t3, zero, 0x2000);
-        a.bne(t0, t3, "next"), a.nop();
+        a.addiu(t0, t0, 0x40);
+        a.addiu(t3, zero, 0x2000);
+        a.bne(t0, t3, "next");
+        a.nop();
     });
     CHECK(r.memory(kData) == 0x200);
     // Everything dropped, changed or not.
     r.go([](Asm& a) {
-        a.li(t0, 0x300), a.sw(t0, 0x80, s0);
-        a.mtc0(zero, c0::taglo), a.mtc0(zero, c0::taghi);
+        a.li(t0, 0x300);
+        a.sw(t0, 0x80, s0);
+        a.mtc0(zero, c0::taglo);
+        a.mtc0(zero, c0::taghi);
         a.addiu(t0, zero, 0);
         a.label("next");
-        a.cache(0x11, 0, t0), a.cache(0x13, 0, t0);
-        a.addiu(t0, t0, 0x40), a.addiu(t3, zero, 0x4000);
-        a.bne(t0, t3, "next"), a.nop();
-        a.lw(t1, 0x80, s0), a.cache(0x10, 0xC0, zero), a.mfc0(t2, c0::taglo), a.mfc0(t3, c0::taghi);
+        a.cache(0x11, 0, t0);
+        a.cache(0x13, 0, t0);
+        a.addiu(t0, t0, 0x40);
+        a.addiu(t3, zero, 0x4000);
+        a.bne(t0, t3, "next");
+        a.nop();
+        a.lw(t1, 0x80, s0);
+        a.cache(0x10, 0xC0, zero);
+        a.mfc0(t2, c0::taglo);
+        a.mfc0(t3, c0::taghi);
     });
     CHECK(r.cpu.gpr[t1] == 0x102 && !(r.cpu.gpr[t2] >> 19 & 1) && !(r.cpu.gpr[t3] >> 19 & 1));
 }
@@ -186,37 +255,53 @@ void allegrex_caches_code() {
     const auto run = [](std::uint32_t around, const std::function<void(Asm&)>& step) {
         Rig r;
         Asm f(kData), g(kData);
-        for (const auto& [a, n] : {std::pair{&f, 1}, {&g, 2}})
-            a->jr(ra), a->addiu(v0, zero, n);
+        for (const auto& [a, n] : {std::pair{&f, 1}, {&g, 2}}) {
+            a->jr(ra);
+            a->addiu(v0, zero, n);
+        }
         CHECK(r.bus.write_block(kData & 0x1FFFFFFF, f.bytes()));
         std::uint32_t second = 0;
         std::memcpy(&second, g.bytes().data() + 4, 4);
-        r.cpu.gpr[t0] = second, r.cpu.gpr[s1] = kData + around;
+        r.cpu.gpr[t0] = second;
+        r.cpu.gpr[s1] = kData + around;
         r.go([&](Asm& a) {
-            a.jalr(ra, s0), a.nop(), a.move(s3, v0);
+            a.jalr(ra, s0);
+            a.nop();
+            a.move(s3, v0);
             a.sw(t0, 4, s1);
             step(a);
-            a.jalr(ra, s0), a.nop();
+            a.jalr(ra, s0);
+            a.nop();
         });
         CHECK(r.cpu.gpr[s3] == 1);
         return r.cpu.gpr[v0];
     };
     const auto keep = [](Asm&) {};
     const auto drop = [](Asm& a) { a.cache(0x08, 0, s0); };
-    const auto both = [](Asm& a) { a.cache(0x1A, 0, s0), a.cache(0x08, 0, s0); };
+    const auto both = [](Asm& a) {
+        a.cache(0x1A, 0, s0);
+        a.cache(0x08, 0, s0);
+    };
     CHECK(run(0, keep) == 1 && run(0, drop) == 1 && run(0, both) == 2);
     CHECK(run(kAround, keep) == 1 && run(kAround, drop) == 2);
     CHECK(run(0, [](Asm& a) { a.cache(0x1A, 0, s0); }) == 1);
-    CHECK(run(kAround, [](Asm& a) { a.cache(0x04, 0, zero), a.cache(0x04, 0, zero); }) == 2);
+    CHECK(run(kAround, [](Asm& a) {
+              a.cache(0x04, 0, zero);
+              a.cache(0x04, 0, zero);
+          }) == 2);
     // Around the caches it is run as memory has it.
     Rig r;
     r.cpu.gpr[s2] = 0x24020007;  // addiu v0, zero, 7
-    r.run([](Asm& a) {
-        a.li(t0, kMain + kAround + 0x20), a.sw(s2, 0, t0), a.addiu(v0, zero, 0);
-        while (a.here() < kMain + kAround + 0x20)
+    r.run(
+        [](Asm& a) {
+            a.li(t0, kMain + kAround + 0x20);
+            a.sw(s2, 0, t0);
+            a.addiu(v0, zero, 0);
+            while (a.here() < kMain + kAround + 0x20)
+                a.nop();
             a.nop();
-        a.nop();
-    }, kMain + kAround);
+        },
+        kMain + kAround);
     CHECK(r.cpu.gpr[v0] == 7);
 }
 
@@ -235,10 +320,20 @@ void allegrex_caches_stops() {
     CHECK(stops([](Asm& a) { a.lw(t0, 0, s0); }));
     CHECK(stops([](Asm& a) { a.sb(t0, 0, s0); }));
     CHECK(stops([](Asm& a) { a.cache(0x1E, 0, s0); }));
-    CHECK(stops([](Asm& a) { a.cache(0x18, 0, s0), a.cache(0x1A, 0, s0); }));  // it was claimed, and cannot go back
-    CHECK(stops([](Asm& a) { a.jr(s0), a.nop(); }));
+    CHECK(stops([](Asm& a) {
+        a.cache(0x18, 0, s0);
+        a.cache(0x1A, 0, s0);
+    }));  // it was claimed, and cannot go back
+    CHECK(stops([](Asm& a) {
+        a.jr(s0);
+        a.nop();
+    }));
     CHECK(stops([](Asm& a) { a.cache(0x1D, 0, zero); }));
-    CHECK(!stops([](Asm& a) { a.cache(0x18, 0, s0), a.cache(0x19, 0, s0), a.cache(0x1A, 0, s0); }));
+    CHECK(!stops([](Asm& a) {
+        a.cache(0x18, 0, s0);
+        a.cache(0x19, 0, s0);
+        a.cache(0x1A, 0, s0);
+    }));
 }
 
 }  // namespace

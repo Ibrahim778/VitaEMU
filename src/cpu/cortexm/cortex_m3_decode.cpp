@@ -84,7 +84,9 @@ Insn decode16(std::uint16_t w) {
     const unsigned r0 = field(w, 2, 0), r3 = field(w, 5, 3), r6 = field(w, 8, 6), r8 = field(w, 10, 8);
     const std::uint32_t imm8 = field(w, 7, 0), imm5 = field(w, 10, 6);
     switch (w >> 11) {
-    case 0x00: case 0x01: case 0x02: {  // LSL, LSR, ASR (immediate); LSL #0 is MOVS
+    case 0x00:
+    case 0x01:
+    case 0x02: {  // LSL, LSR, ASR (immediate); LSL #0 is MOVS
         Insn i = make_reg(Op::Mov, r0, 0, r3, kFlagsOutsideIt);
         imm_shift(i, w >> 11, imm5);
         if (w >> 11 == 0 && !imm5)
@@ -132,8 +134,7 @@ Insn decode16(std::uint16_t w) {
             if ((dn < 8 && m < 8) || dn == 15 || m == 15)
                 return unknown();
             return make_reg(Op::Cmp, 0, dn, m, kFlags);
-        case 2:
-            return make_reg(Op::Mov, dn, 0, m, kNoFlags);
+        case 2: return make_reg(Op::Mov, dn, 0, m, kNoFlags);
         default:
             if (r0 || (w & 0x80 && m == 15))
                 return unknown();
@@ -141,7 +142,8 @@ Insn decode16(std::uint16_t w) {
         }
     }
     case 0x09: return memory(Op::Load, r8, 15, 4, imm8 << 2);
-    case 0x0A: case 0x0B: {
+    case 0x0A:
+    case 0x0B: {
         const unsigned kind = field(w, 11, 9);
         static constexpr unsigned kWidth[8] = {4, 2, 1, 1, 4, 2, 1, 2};
         return memory_reg(kind < 3 ? Op::Store : Op::Load, r0, r3, r6, kWidth[kind], 0, kind == 3 || kind == 7);
@@ -160,7 +162,8 @@ Insn decode16(std::uint16_t w) {
         return i;
     }
     case 0x15: return make_imm(Op::Add, r8, 13, imm8 << 2);
-    case 0x16: case 0x17: {
+    case 0x16:
+    case 0x17: {
         if ((w & 0xFF00) == 0xB000)
             return make_imm(w & 0x80 ? Op::Sub : Op::Add, 13, 13, field(w, 6, 0) << 2);
         if ((w & 0x0500) == 0x0100) {  // CBZ, CBNZ
@@ -198,9 +201,12 @@ Insn decode16(std::uint16_t w) {
                 i.flags = kNotInIt;
                 return i;
             }
-            if (first == 0) return make(Op::Nop);
-            if (first == 2) return make(Op::Wfe);
-            if (first == 3) return make(Op::Wfi);
+            if (first == 0)
+                return make(Op::Nop);
+            if (first == 2)
+                return make(Op::Wfe);
+            if (first == 3)
+                return make(Op::Wfi);
         }
         return unknown();
     }
@@ -212,7 +218,8 @@ Insn decode16(std::uint16_t w) {
         if (!imm8)
             return unknown();
         return multiple(Op::Ldm, r8, imm8, true, !(imm8 >> r8 & 1));
-    case 0x1A: case 0x1B: {
+    case 0x1A:
+    case 0x1B: {
         const unsigned cond = field(w, 11, 8);
         if (cond >= 14)  // UDF, SVC
             return unknown();
@@ -343,7 +350,8 @@ Insn data_plain(std::uint16_t a, std::uint16_t b) {
     const std::uint32_t imm12 = field(a, 10, 10) << 11 | field(b, 14, 12) << 8 | field(b, 7, 0);
     Insn i;
     switch (op) {
-    case 0x00: case 0x0A: {  // ADDW, SUBW, and ADR with the PC
+    case 0x00:
+    case 0x0A: {  // ADDW, SUBW, and ADR with the PC
         if (rd == 15 || (rd == 13 && rn != 13))
             return unknown();
         if (rn == 15) {
@@ -354,7 +362,8 @@ Insn data_plain(std::uint16_t a, std::uint16_t b) {
         }
         break;
     }
-    case 0x04: case 0x0C:  // MOVW, MOVT
+    case 0x04:
+    case 0x0C:  // MOVW, MOVT
         if (sp_or_pc(rd))
             return unknown();
         i = make_imm(op == 4 ? Op::Mov : Op::Movt, rd, 0, rn << 12 | imm12);

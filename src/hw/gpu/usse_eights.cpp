@@ -26,9 +26,11 @@ VITAEMU_AVX2 VITAEMU_ALWAYS __m256i words_of(Machine machine, const From& from, 
 VITAEMU_AVX2 VITAEMU_ALWAYS __m256i there_of(Machine machine, std::uint32_t at, std::size_t lane) {
     return _mm256_loadu_si256(reinterpret_cast<const __m256i*>(machine + at + 4 * lane));
 }
-VITAEMU_AVX2 VITAEMU_ALWAYS void put(Machine machine, std::uint32_t at, __m256i words, const std::uint32_t* active, std::size_t lane) {
+VITAEMU_AVX2 VITAEMU_ALWAYS void put(Machine machine, std::uint32_t at, __m256i words, const std::uint32_t* active,
+                                     std::size_t lane) {
     if (active)
-        words = _mm256_blendv_epi8(there_of(machine, at, lane), words, _mm256_loadu_si256(reinterpret_cast<const __m256i*>(active + lane)));
+        words = _mm256_blendv_epi8(there_of(machine, at, lane), words,
+                                   _mm256_loadu_si256(reinterpret_cast<const __m256i*>(active + lane)));
     _mm256_storeu_si256(reinterpret_cast<__m256i*>(machine + at + 4 * lane), words);
 }
 #include "hw/gpu/usse_kernels.inc"
@@ -40,7 +42,8 @@ VITAEMU_AVX2 void arithmetic(std::byte* machine, const UsseEights& op, const std
     _mm256_zeroupper();
 }
 template <Operation kOf>
-VITAEMU_AVX2 void arithmetic_twos(std::byte* machine, const UsseEights& op, const std::uint32_t* active, unsigned lanes) {
+VITAEMU_AVX2 void arithmetic_twos(std::byte* machine, const UsseEights& op, const std::uint32_t* active,
+                                  unsigned lanes) {
     for (std::size_t lane = 0; lane < lanes; lane += 8)
         twos_eight<kOf>(machine, op, active, lane);
     _mm256_zeroupper();
@@ -84,54 +87,33 @@ constexpr Kernels kernels(bool chip) {
 }
 Kernels kernels_of(Operation operation, bool chip) {
     switch (operation) {
-    case Operation::Mul:
-        return kernels<Operation::Mul, true>(chip);
-    case Operation::Add:
-        return kernels<Operation::Add, true>(chip);
-    case Operation::Fraction:
-        return kernels<Operation::Fraction, true>(chip);
-    case Operation::Mad:
-        return kernels<Operation::Mad, true>(chip);
+    case Operation::Mul: return kernels<Operation::Mul, true>(chip);
+    case Operation::Add: return kernels<Operation::Add, true>(chip);
+    case Operation::Fraction: return kernels<Operation::Fraction, true>(chip);
+    case Operation::Mad: return kernels<Operation::Mad, true>(chip);
     case Operation::Min:  // these have nothing to round
         return kernels<Operation::Min, true>(false);
-    case Operation::Max:
-        return kernels<Operation::Max, true>(false);
-    case Operation::Move:
-        return kernels<Operation::Move, true>(false);
-    case Operation::Choose:
-        return kernels<Operation::Choose, true>(false);
-    case Operation::Dot:
-        return kernels<Operation::Dot>(chip);
-    case Operation::Reciprocal:
-        return kernels<Operation::Reciprocal>(chip);
-    case Operation::ReciprocalRoot:
-        return kernels<Operation::ReciprocalRoot>(chip);
-    case Operation::Log2:
-        return kernels<Operation::Log2>(chip);
-    case Operation::Exp2:
-        return kernels<Operation::Exp2>(chip);
-    default:
-        return {};
+    case Operation::Max: return kernels<Operation::Max, true>(false);
+    case Operation::Move: return kernels<Operation::Move, true>(false);
+    case Operation::Choose: return kernels<Operation::Choose, true>(false);
+    case Operation::Dot: return kernels<Operation::Dot>(chip);
+    case Operation::Reciprocal: return kernels<Operation::Reciprocal>(chip);
+    case Operation::ReciprocalRoot: return kernels<Operation::ReciprocalRoot>(chip);
+    case Operation::Log2: return kernels<Operation::Log2>(chip);
+    case Operation::Exp2: return kernels<Operation::Exp2>(chip);
+    default: return {};
     }
 }
 UsseEights::Kernel bitwise_of(Operation operation) {
     switch (operation) {
-    case Operation::And:
-        return bitwise<Operation::And>;
-    case Operation::Or:
-        return bitwise<Operation::Or>;
-    case Operation::Xor:
-        return bitwise<Operation::Xor>;
-    case Operation::ShiftLeft:
-        return bitwise<Operation::ShiftLeft>;
-    case Operation::RotateLeft:
-        return bitwise<Operation::RotateLeft>;
-    case Operation::ShiftRight:
-        return bitwise<Operation::ShiftRight>;
-    case Operation::ShiftRightSigned:
-        return bitwise<Operation::ShiftRightSigned>;
-    default:
-        return nullptr;
+    case Operation::And: return bitwise<Operation::And>;
+    case Operation::Or: return bitwise<Operation::Or>;
+    case Operation::Xor: return bitwise<Operation::Xor>;
+    case Operation::ShiftLeft: return bitwise<Operation::ShiftLeft>;
+    case Operation::RotateLeft: return bitwise<Operation::RotateLeft>;
+    case Operation::ShiftRight: return bitwise<Operation::ShiftRight>;
+    case Operation::ShiftRightSigned: return bitwise<Operation::ShiftRightSigned>;
+    default: return nullptr;
     }
 }
 bool is_float(UsseFormat format) { return format == UsseFormat::F32 || format == UsseFormat::F16; }
@@ -142,22 +124,18 @@ constexpr float kFixed[4] = {0.0f, 1.0f, 2.0f, 0.5f};  // the last four parts of
 bool UsseMachine::look_up(UsseProgram& program, std::size_t number, UsseEights& out) {
     static const UsseMachine measure{};
     const auto place = [&](const auto& member) {
-        return static_cast<std::uint32_t>(reinterpret_cast<const std::byte*>(&member) - reinterpret_cast<const std::byte*>(&measure));
+        return static_cast<std::uint32_t>(reinterpret_cast<const std::byte*>(&member) -
+                                          reinterpret_cast<const std::byte*>(&measure));
     };
     const UsseInstruction& op = program.instructions[number];
     // Where a word of a register is, if every lane has its own.
     const auto own = [&](const UsseOperand& o, unsigned word) -> std::uint32_t {
         switch (o.bank) {
-        case Bank::Temporary:
-            return place(measure.temporary[o.reg + word]);
-        case Bank::Primary:
-            return place(measure.primary[o.reg + word]);
-        case Bank::Output:
-            return place(measure.output[o.reg + word]);
-        case Bank::Internal:
-            return place(measure.internal_[o.reg][word & 3]);
-        default:
-            return ~0u;
+        case Bank::Temporary: return place(measure.temporary[o.reg + word]);
+        case Bank::Primary: return place(measure.primary[o.reg + word]);
+        case Bank::Output: return place(measure.output[o.reg + word]);
+        case Bank::Internal: return place(measure.internal_[o.reg][word & 3]);
+        default: return ~0u;
         }
     };
     const auto same = [&](UsseProgram::Same what, From& f) {
@@ -177,7 +155,9 @@ bool UsseMachine::look_up(UsseProgram& program, std::size_t number, UsseEights& 
         f.step = 4;
         if (f.at != ~0u)
             return true;
-        return same(o.bank == Bank::Secondary ? UsseProgram::Same{true, o.reg + word} : UsseProgram::Same{false, same_word(o, word)}, f);
+        return same(o.bank == Bank::Secondary ? UsseProgram::Same{true, o.reg + word}
+                                              : UsseProgram::Same{false, same_word(o, word)},
+                    f);
     };
     const auto channel_of = [&](const UsseOperand& o, UsseFormat format, unsigned part, From& f) {
         f = {0, 4, 0, o.absolute ? 0x7FFF'FFFFu : ~0u, o.negate ? 0x8000'0000u : 0};
@@ -195,14 +175,17 @@ bool UsseMachine::look_up(UsseProgram& program, std::size_t number, UsseEights& 
             return same({false, to_half(kFixed[first - 4]) | to_half(kFixed[second - 4]) << 16}, f);
         if (first >= 4 || second >= 4 || first / 2 != second / 2 || o.bank == Bank::Internal)
             return false;
-        f.half = first % 2 ? (second % 2 ? UsseEights::kHighTwice : UsseEights::kTurned) : second % 2 ? UsseEights::kAsTheyAre : UsseEights::kLowTwice;
+        f.half = first % 2    ? (second % 2 ? UsseEights::kHighTwice : UsseEights::kTurned)
+                 : second % 2 ? UsseEights::kAsTheyAre
+                              : UsseEights::kLowTwice;
         return word_of(o, first / 2, f);
     };
 
     if (op.operation == Operation::Gather || op.operation == Operation::Scatter)
         return false;
     if (op.operation == Operation::Blend) {
-        if (!op.blends_bytes() || op.repeat != 1 || op.target.bank == Bank::Secondary || op.target.bank == Bank::Internal || !word_of(op.source[0], 0, out.from[0]) ||
+        if (!op.blends_bytes() || op.repeat != 1 || op.target.bank == Bank::Secondary ||
+            op.target.bank == Bank::Internal || !word_of(op.source[0], 0, out.from[0]) ||
             !word_of(op.source[1], 0, out.from[1]))
             return false;
         out.kernel = blend_bytes;
@@ -221,7 +204,8 @@ bool UsseMachine::look_up(UsseProgram& program, std::size_t number, UsseEights& 
         if (op.target.bank == Bank::Secondary || op.repeat > out.to.size() || op.from == UsseFormat::U16)
             return false;
         for (unsigned r = 0; r < op.repeat; r++) {
-            if (!word_of(op.source[0], r, out.from[3 * r]) || !word_of(op.source[1], op.source[1].bank == Bank::Immediate ? 0 : r, out.from[3 * r + 1]))
+            if (!word_of(op.source[0], r, out.from[3 * r]) ||
+                !word_of(op.source[1], op.source[1].bank == Bank::Immediate ? 0 : r, out.from[3 * r + 1]))
                 return false;
             out.from[3 * r + 1].flip = op.source[1].negate ? ~0u : 0;
             out.to[out.stored++] = {own(op.target, r), 0, 0};
@@ -235,7 +219,8 @@ bool UsseMachine::look_up(UsseProgram& program, std::size_t number, UsseEights& 
     }
     if (!is_float(op.from) || op.target.bank == Bank::Secondary)
         return false;
-    const bool packs = op.operation == Operation::Pack, dot = op.operation == Operation::Dot, one = dot || (op.single && !packs);
+    const bool packs = op.operation == Operation::Pack, dot = op.operation == Operation::Dot,
+               one = dot || (op.single && !packs);
     if (op.operation == Operation::Choose)
         return false;
     const Operation operation = packs ? Operation::Move : op.moves_halves() ? Operation::Choose : op.operation;
@@ -248,7 +233,8 @@ bool UsseMachine::look_up(UsseProgram& program, std::size_t number, UsseEights& 
     const bool first = !packs && op.with_next, second = !packs && number && program.instructions[number - 1].with_next;
     out.sources = static_cast<std::uint8_t>(sources);
     out.of = operation;
-    out.chip = op.from == UsseFormat::F32 && operation != Operation::Min && operation != Operation::Max && operation != Operation::Move && operation != Operation::Choose;
+    out.chip = op.from == UsseFormat::F32 && operation != Operation::Min && operation != Operation::Max &&
+               operation != Operation::Move && operation != Operation::Choose;
     if (to_bytes) {
         out.of_bytes = true;
         out.scale = op.normalize ? 255.0f : 1.0f;
@@ -258,7 +244,8 @@ bool UsseMachine::look_up(UsseProgram& program, std::size_t number, UsseEights& 
     }
 
     const auto twos = [&] {
-        if (op.from != UsseFormat::F16 || one || first || second || (!to_bytes && (op.to != UsseFormat::F16 || !kernels.twos || op.target.bank == Bank::Internal)))
+        if (op.from != UsseFormat::F16 || one || first || second ||
+            (!to_bytes && (op.to != UsseFormat::F16 || !kernels.twos || op.target.bank == Bank::Internal)))
             return false;
         for (unsigned p = 0; p < 2; p++) {
             const unsigned written = op.mask >> (2 * p) & 3;
@@ -296,7 +283,8 @@ bool UsseMachine::look_up(UsseProgram& program, std::size_t number, UsseEights& 
             const unsigned part = op.source[n].swizzle[c];
             if (two && part > 3)
                 return false;
-            if (!channel_of(op.source[two ? part >> 1 : n], op.from, two ? part & 1 : part, out.from[3 * out.computed + n]))
+            if (!channel_of(op.source[two ? part >> 1 : n], op.from, two ? part & 1 : part,
+                            out.from[3 * out.computed + n]))
                 return false;
         }
         if (to_bytes)
@@ -348,7 +336,9 @@ void UsseMachine::settle(UsseProgram& program, const Uniforms& uniforms) {
         return;
     const FlushDenormals flush;
     auto* const start = reinterpret_cast<std::byte*>(this);
-    const auto place = [&](unsigned same) { return static_cast<std::uint32_t>(reinterpret_cast<std::byte*>(&same_[same]) - start); };
+    const auto place = [&](unsigned same) {
+        return static_cast<std::uint32_t>(reinterpret_cast<std::byte*>(&same_[same]) - start);
+    };
     std::vector<UsseProgram::Same> sames = program.sames;
     for (std::size_t n = 0; n < sames.size(); n++) {
         if (sames[n].is_register)
@@ -361,7 +351,9 @@ void UsseMachine::settle(UsseProgram& program, const Uniforms& uniforms) {
         unsigned same;
     };
     std::vector<Known> known;
-    const auto find = [&](std::uint32_t at) { return std::find_if(known.begin(), known.end(), [&](const Known& k) { return k.at == at; }); };
+    const auto find = [&](std::uint32_t at) {
+        return std::find_if(known.begin(), known.end(), [&](const Known& k) { return k.at == at; });
+    };
     std::vector<UsseEights> steps;
     const auto put_back = [&](std::vector<Known>::iterator it) {  // into its register, for all lanes
         UsseEights step{};
@@ -415,8 +407,11 @@ void UsseMachine::settle(UsseProgram& program, const Uniforms& uniforms) {
     program.sames = std::move(sames);
     program.steps = std::move(steps);
     for (unsigned o = 0; o < 2; o++)
-        if (const auto it = find(static_cast<std::uint32_t>(reinterpret_cast<std::byte*>(&output[o]) - start)); it != known.end())
-            program.results[o].same = true, program.results[o].value = program.sames[it->same].value;
+        if (const auto it = find(static_cast<std::uint32_t>(reinterpret_cast<std::byte*>(&output[o]) - start));
+            it != known.end()) {
+            program.results[o].same = true;
+            program.results[o].value = program.sames[it->same].value;
+        }
     find_results(program, true);
     program.runs = std::make_shared<UsseRuns>();  // it is another one by now
 }
@@ -430,7 +425,8 @@ void UsseMachine::settle(UsseProgram&, const Uniforms&) {}
 void UsseMachine::find_results(UsseProgram& program, [[maybe_unused]] bool leaves_out) {
     static const UsseMachine measure{};
     const auto place = [&](const auto& member) {
-        return static_cast<std::uint32_t>(reinterpret_cast<const std::byte*>(&member) - reinterpret_cast<const std::byte*>(&measure));
+        return static_cast<std::uint32_t>(reinterpret_cast<const std::byte*>(&member) -
+                                          reinterpret_cast<const std::byte*>(&measure));
     };
     for (unsigned o = 0; o < 2; o++) {
         UsseProgram::Result& result = program.results[o];
@@ -446,8 +442,10 @@ void UsseMachine::find_results(UsseProgram& program, [[maybe_unused]] bool leave
             bool reads = false, writes = false, whole = false;
             each_source(steps[n], [&](const From& f) { reads |= f.step && f.at == own; });
             for (unsigned k = 0; k < steps[n].stored; k++)
-                if (steps[n].to[k].at == own)
-                    writes = true, whole = all_of(steps[n], steps[n].to[k]);
+                if (steps[n].to[k].at == own) {
+                    writes = true;
+                    whole = all_of(steps[n], steps[n].to[k]);
+                }
             if (!touched && (reads || writes)) {
                 touched = true;
                 result.needs_there = reads || !whole;
@@ -468,9 +466,13 @@ void UsseMachine::find_results(UsseProgram& program, [[maybe_unused]] bool leave
         const From &a = copy.from[0], &b = copy.from[1];
         bool stays = leaves_out && copy.stored == 1 && a.step && a.at != own;
         if (copy.kernel == bitwise<Operation::Or>)
-            stays &= !b.step && !b.flip && program.sames[(b.at - place(measure.same_)) / sizeof measure.same_[0]] == UsseProgram::Same{false, 0};
+            stays &=
+                !b.step && !b.flip &&
+                program.sames[(b.at - place(measure.same_)) / sizeof measure.same_[0]] == UsseProgram::Same{false, 0};
         else
-            stays &= (copy.kernel == arithmetic<Operation::Move, false> || copy.kernel == arithmetic<Operation::Choose, false>) && copy.to[0].half == 0 && !a.half && a.keep == ~0u && !a.flip;
+            stays &= (copy.kernel == arithmetic<Operation::Move, false> ||
+                      copy.kernel == arithmetic<Operation::Choose, false>) &&
+                     copy.to[0].half == 0 && !a.half && a.keep == ~0u && !a.flip;
         for (std::size_t n = last + 1; stays && n < steps.size(); n++) {
             each_source(steps[n], [&](const From& f) { stays &= !(f.step && f.at == own); });
             for (unsigned k = 0; k < steps[n].stored; k++)

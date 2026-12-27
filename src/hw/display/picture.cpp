@@ -63,7 +63,10 @@ std::uint16_t ten(std::uint8_t v) { return static_cast<std::uint16_t>(v << 2 | v
 
 // Room for a picture whose colours stand for `across` by `down` pixels.
 void size_planes(Planes& to, unsigned width, unsigned height, unsigned across, unsigned down) {
-    to.width = width, to.height = height, to.across = across, to.down = down;
+    to.width = width;
+    to.height = height;
+    to.across = across;
+    to.down = down;
     for (unsigned i = 0; i < 3; i++)
         to.c[i].assign(std::size_t{to.wide(i)} * to.high(i), 0);
     to.alpha.clear();
@@ -71,7 +74,8 @@ void size_planes(Planes& to, unsigned width, unsigned height, unsigned across, u
 
 // One row of colours out of as many as stand for it, of a picture that has them for every pixel. Across
 // first, and each time what is over is cut off: measured on a dev kit (docs/hardware/display.md).
-void fewer_colours(const Planes& from, unsigned plane, unsigned row, const Chroma& c, Colours colours, std::uint8_t* to, unsigned apart) {
+void fewer_colours(const Planes& from, unsigned plane, unsigned row, const Chroma& c, Colours colours, std::uint8_t* to,
+                   unsigned apart) {
     const std::uint16_t* const first = &from.c[plane][std::size_t{row} * c.down * from.width];
     const std::uint16_t* const last = first + (c.down - 1) * std::size_t{from.width};
     const unsigned next = c.across == 2 && colours == Colours::Between ? 1 : 0;
@@ -122,7 +126,9 @@ bool load_vip_picture(Bus& bus, const Surface& from, Planes& to) {
 
 // A picture macroblock by macroblock, as the codecs of Venezia have it: 256 bytes of luma for
 // each, and in the second plane 64 of Cb and then 64 of Cr. The padding is of whole macroblocks.
-bool macroblocks_fit(const Surface& s) { return !(s.width % 16 || s.height % 16 || s.padding % 16 || s.chroma_padding % 16); }
+bool macroblocks_fit(const Surface& s) {
+    return !(s.width % 16 || s.height % 16 || s.padding % 16 || s.chroma_padding % 16);
+}
 Addr luma_row(const Surface& s, unsigned row) { return s.at[0] + Addr{row} * (s.width + s.padding) * 16; }
 Addr chroma_row(const Surface& s, unsigned row) { return s.at[1] + Addr{row} * (s.width + s.chroma_padding) * 8; }
 
@@ -137,11 +143,13 @@ bool load_macroblocks(Bus& bus, const Surface& from, Planes& to) {
         for (unsigned block = 0; block < from.width / 16; block++) {
             for (unsigned y = 0; y < 16; y++)
                 for (unsigned x = 0; x < 16; x++)
-                    to.c[0][(std::size_t{row} * 16 + y) * from.width + block * 16 + x] = ten(luma[block * 256 + y * 16 + x]);
+                    to.c[0][(std::size_t{row} * 16 + y) * from.width + block * 16 + x] =
+                        ten(luma[block * 256 + y * 16 + x]);
             for (unsigned i = 0; i < 2; i++)
                 for (unsigned y = 0; y < 8; y++)
                     for (unsigned x = 0; x < 8; x++)
-                        to.c[1 + i][(std::size_t{row} * 8 + y) * (from.width / 2) + block * 8 + x] = ten(chroma[block * 128 + i * 64 + y * 8 + x]);
+                        to.c[1 + i][(std::size_t{row} * 8 + y) * (from.width / 2) + block * 8 + x] =
+                            ten(chroma[block * 128 + i * 64 + y * 8 + x]);
         }
     }
     return true;
@@ -154,7 +162,8 @@ bool store_macroblocks(Bus& bus, const Surface& to, const Planes& from, Colours 
     for (unsigned row = 0; row < to.height / 16; row++) {
         for (unsigned y = 0; y < 16; y++)
             for (unsigned x = 0; x < to.width; x++)
-                luma[x / 16 * 256 + y * 16 + x % 16] = static_cast<std::uint8_t>(from.c[0][(std::size_t{row} * 16 + y) * to.width + x] >> 2);
+                luma[x / 16 * 256 + y * 16 + x % 16] =
+                    static_cast<std::uint8_t>(from.c[0][(std::size_t{row} * 16 + y) * to.width + x] >> 2);
         for (unsigned i = 0; i < 2; i++)
             for (unsigned y = 0; y < 8; y++) {
                 fewer_colours(from, 1 + i, row * 8 + y, {2, 2, 1}, colours, line.data(), 1);
@@ -175,7 +184,9 @@ std::vector<Stretch> stretches(const Surface& s) {
     if (!fits(s))
         return {};
     const std::uint64_t width = s.width;
-    const auto rows = [](Addr at, std::uint64_t bytes, unsigned padding, std::uint64_t count) { return Stretch{at, (bytes + padding) * (count - 1) + bytes}; };
+    const auto rows = [](Addr at, std::uint64_t bytes, unsigned padding, std::uint64_t count) {
+        return Stretch{at, (bytes + padding) * (count - 1) + bytes};
+    };
     if (s.format == kVipPicture) {
         Addr first = 0;
         if (!vip_place(s, first))
@@ -183,7 +194,9 @@ std::vector<Stretch> stretches(const Surface& s) {
         return {rows(first, width * 2, 0x2000 - s.width * 2, (s.height + 15) / 16 * 12)};
     }
     if (s.format == kMacroblocks)
-        return macroblocks_fit(s) ? std::vector{rows(s.at[0], width * 16, s.padding * 16, s.height / 16), rows(s.at[1], width * 8, s.chroma_padding * 8, s.height / 16)} : std::vector<Stretch>{};
+        return macroblocks_fit(s) ? std::vector{rows(s.at[0], width * 16, s.padding * 16, s.height / 16),
+                                                rows(s.at[1], width * 8, s.chroma_padding * 8, s.height / 16)}
+                                  : std::vector<Stretch>{};
     if (const Packed* p = packed(s.format))
         return {rows(s.at[0], width * p->bytes, s.padding, s.height)};
     Chroma c;
@@ -191,7 +204,8 @@ std::vector<Stretch> stretches(const Surface& s) {
         return {};
     std::vector<Stretch> out{rows(s.at[0], width, s.padding, s.height)};
     for (unsigned plane = 1; plane <= c.planes; plane++)
-        out.push_back(rows(s.at[plane], width / c.across * (c.planes == 1 ? 2 : 1), s.chroma_padding, s.height / c.down));
+        out.push_back(
+            rows(s.at[plane], width / c.across * (c.planes == 1 ? 2 : 1), s.chroma_padding, s.height / c.down));
     return out;
 }
 
@@ -227,10 +241,13 @@ bool load_surface(Bus& bus, const Surface& from, Planes& to) {
                 continue;
             }
             for (std::size_t x = 0; x < width; x++) {
-                const std::uint32_t v = p->bytes == 4 ? rd32(row, 4 * x) : row[2 * x] | std::uint32_t{row[2 * x + 1]} << 8;
+                const std::uint32_t v =
+                    p->bytes == 4 ? rd32(row, 4 * x) : row[2 * x] | std::uint32_t{row[2 * x + 1]} << 8;
                 for (unsigned i = 0; i < 3; i++)
-                    to.c[i][y * width + x] = static_cast<std::uint16_t>(widen(v >> p->shift[i] & ((1u << p->bits[i]) - 1), p->bits[i], 10));
-                to.alpha[y * width + x] = static_cast<std::uint16_t>(widen(v >> p->alpha_shift & ((1u << p->alpha_bits) - 1), p->alpha_bits, 8));
+                    to.c[i][y * width + x] =
+                        static_cast<std::uint16_t>(widen(v >> p->shift[i] & ((1u << p->bits[i]) - 1), p->bits[i], 10));
+                to.alpha[y * width + x] = static_cast<std::uint16_t>(
+                    widen(v >> p->alpha_shift & ((1u << p->alpha_bits) - 1), p->alpha_bits, 8));
             }
         }
         return true;
@@ -245,7 +262,9 @@ bool load_surface(Bus& bus, const Surface& from, Planes& to) {
         const std::size_t wide = to.wide(plane);
         row.resize(wide * turns);
         for (unsigned y = 0; y < to.high(plane); y++) {
-            if (!bus.read_block(from.at[plane] + static_cast<Addr>(y * (row.size() + (plane ? from.chroma_padding : from.padding))), row))
+            if (!bus.read_block(
+                    from.at[plane] + static_cast<Addr>(y * (row.size() + (plane ? from.chroma_padding : from.padding))),
+                    row))
                 return false;
             for (unsigned i = 0; i < turns; i++)
                 for (std::size_t x = 0; x < wide; x++)
@@ -257,7 +276,8 @@ bool load_surface(Bus& bus, const Surface& from, Planes& to) {
 
 bool rearrange(Bus& bus, const Surface& from, const Surface& to) {
     Addr first = 0;
-    if (from.format != kVipPicture || to.format != kNv12 || from.width != to.width || from.height != to.height || !fits(from) || from.height < 2 || !vip_place(from, first))
+    if (from.format != kVipPicture || to.format != kNv12 || from.width != to.width || from.height != to.height ||
+        !fits(from) || from.height < 2 || !vip_place(from, first))
         return false;
     const unsigned lines = (from.height + 15) / 16 * 12;
     const std::size_t taken = (std::size_t{lines - 1} << 13) + std::size_t{from.width} * 2;
@@ -268,7 +288,8 @@ bool rearrange(Bus& bus, const Surface& from, const Surface& to) {
     for (unsigned i = 0; i < 2; i++) {
         const std::size_t given = step[i] * (high[i] - 1) + to.width;
         target[i] = bus.ram(to.at[i], given);
-        if (!source || !target[i] || (std::less<>()(target[i], source + taken) && std::less<>()(source, target[i] + given)))
+        if (!source || !target[i] ||
+            (std::less<>()(target[i], source + taken) && std::less<>()(source, target[i] + given)))
             return false;  // what is still to be read must not be written yet
     }
     for (unsigned n = 0; n < lines; n++) {
@@ -331,7 +352,8 @@ bool store_surface(Bus& bus, const Surface& to, const Planes& from, Colours colo
         for (unsigned y = first; y < to.height / c.down; y += step) {
             for (unsigned i = 0; i < turns; i++)
                 fewer_colours(from, 1 + plane + i, y, c, colours, row.data() + i, turns);
-            if (!bus.write_block(to.at[1 + plane] + static_cast<Addr>(y / step * (row.size() + to.chroma_padding)), row))
+            if (!bus.write_block(to.at[1 + plane] + static_cast<Addr>(y / step * (row.size() + to.chroma_padding)),
+                                 row))
                 return false;
         }
     return true;

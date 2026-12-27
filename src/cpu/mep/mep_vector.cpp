@@ -12,18 +12,75 @@ using namespace x64;
 namespace {
 // The PC's instructions, all with the prefix 66.
 enum : std::uint32_t {
-    paddb = 0x0FFC, paddw = 0x0FFD, paddd = 0x0FFE, paddq = 0x0FD4, psubb = 0x0FF8, psubw = 0x0FF9, psubd = 0x0FFA, psubq = 0x0FFB,
-    paddsw = 0x0FED, psubsw = 0x0FE9, psubusb = 0x0FD8, pand = 0x0FDB, pandn = 0x0FDF, por = 0x0FEB, pxor = 0x0FEF,
-    pavgb = 0x0FE0, pavgw = 0x0FE3, phaddw = 0x0F3801, phaddd = 0x0F3802, pmaddubsw = 0x0F3804,
-    pmaxub = 0x0FDE, pminub = 0x0FDA, pmaxsw = 0x0FEE, pminsw = 0x0FEA, pmaxsb = 0x0F383C, pminsb = 0x0F3838,
-    pmaxud = 0x0F383F, pminud = 0x0F383B, pmaxsd = 0x0F383D, pminsd = 0x0F3839,
-    pcmpeqb = 0x0F74, pcmpeqw = 0x0F75, pcmpeqd = 0x0F76, pcmpeqq = 0x0F3829, pcmpgtb = 0x0F64, pcmpgtw = 0x0F65, pcmpgtd = 0x0F66,
-    punpcklbw = 0x0F60, punpcklwd = 0x0F61, punpckldq = 0x0F62, punpcklqdq = 0x0F6C, punpckhwd = 0x0F69,
-    packsswb = 0x0F63, packuswb = 0x0F67, packssdw = 0x0F6B, packusdw = 0x0F382B, pshufb = 0x0F3800, pshufd = 0x0F70,
-    pabsb = 0x0F381C, pabsw = 0x0F381D, pabsd = 0x0F381E,
-    pmovsxbw = 0x0F3820, pmovsxwd = 0x0F3823, pmovsxdq = 0x0F3825, pmovzxbw = 0x0F3830, pmovzxwd = 0x0F3833,
-    pmullw = 0x0FD5, pmulhw = 0x0FE5, pmulld = 0x0F3840, pmuldq = 0x0F3828, pmuludq = 0x0FF4,
-    psrlw = 0x0FD1, psrld = 0x0FD2, psrlq = 0x0FD3, psraw = 0x0FE1, psrad = 0x0FE2, psllw = 0x0FF1, pslld = 0x0FF2, psllq = 0x0FF3,
+    paddb = 0x0FFC,
+    paddw = 0x0FFD,
+    paddd = 0x0FFE,
+    paddq = 0x0FD4,
+    psubb = 0x0FF8,
+    psubw = 0x0FF9,
+    psubd = 0x0FFA,
+    psubq = 0x0FFB,
+    paddsw = 0x0FED,
+    psubsw = 0x0FE9,
+    psubusb = 0x0FD8,
+    pand = 0x0FDB,
+    pandn = 0x0FDF,
+    por = 0x0FEB,
+    pxor = 0x0FEF,
+    pavgb = 0x0FE0,
+    pavgw = 0x0FE3,
+    phaddw = 0x0F3801,
+    phaddd = 0x0F3802,
+    pmaddubsw = 0x0F3804,
+    pmaxub = 0x0FDE,
+    pminub = 0x0FDA,
+    pmaxsw = 0x0FEE,
+    pminsw = 0x0FEA,
+    pmaxsb = 0x0F383C,
+    pminsb = 0x0F3838,
+    pmaxud = 0x0F383F,
+    pminud = 0x0F383B,
+    pmaxsd = 0x0F383D,
+    pminsd = 0x0F3839,
+    pcmpeqb = 0x0F74,
+    pcmpeqw = 0x0F75,
+    pcmpeqd = 0x0F76,
+    pcmpeqq = 0x0F3829,
+    pcmpgtb = 0x0F64,
+    pcmpgtw = 0x0F65,
+    pcmpgtd = 0x0F66,
+    punpcklbw = 0x0F60,
+    punpcklwd = 0x0F61,
+    punpckldq = 0x0F62,
+    punpcklqdq = 0x0F6C,
+    punpckhwd = 0x0F69,
+    packsswb = 0x0F63,
+    packuswb = 0x0F67,
+    packssdw = 0x0F6B,
+    packusdw = 0x0F382B,
+    pshufb = 0x0F3800,
+    pshufd = 0x0F70,
+    pabsb = 0x0F381C,
+    pabsw = 0x0F381D,
+    pabsd = 0x0F381E,
+    pmovsxbw = 0x0F3820,
+    pmovsxwd = 0x0F3823,
+    pmovsxdq = 0x0F3825,
+    pmovzxbw = 0x0F3830,
+    pmovzxwd = 0x0F3833,
+    pmullw = 0x0FD5,
+    pmulhw = 0x0FE5,
+    pmulld = 0x0F3840,
+    pmuldq = 0x0F3828,
+    pmuludq = 0x0FF4,
+    psrlw = 0x0FD1,
+    psrld = 0x0FD2,
+    psrlq = 0x0FD3,
+    psraw = 0x0FE1,
+    psrad = 0x0FE2,
+    psllw = 0x0FF1,
+    pslld = 0x0FF2,
+    psllq = 0x0FF3,
 };
 // Shifts by a number: the group, and which of it.
 constexpr std::uint8_t kWords = 0x71, kDoubles = 0x72, kQuads = 0x73;
@@ -516,12 +573,26 @@ bool VectorWriter::compare(unsigned which, unsigned qn, unsigned pn) {
     }
     if (type != 1 && type != 3 && type != 5)
         return false;
-    const std::uint32_t equal = type == 1 ? pcmpeqb : type == 3 ? pcmpeqw : pcmpeqd, above = type == 1 ? pcmpgtb : type == 3 ? pcmpgtw : pcmpgtd;
+    const std::uint32_t equal = type == 1   ? pcmpeqb
+                                : type == 3 ? pcmpeqw
+                                            : pcmpeqd,
+                        above = type == 1   ? pcmpgtb
+                                : type == 3 ? pcmpgtw
+                                            : pcmpgtd;
     switch (kind) {
     case 0:
-    case 1: op(equal, q, p); bits_of(q, kind == 1); return true;
-    case 2: op(above, q, p); bits_of(q, false); return true;
-    default: op(above, p, q); bits_of(p, true); return true;
+    case 1:
+        op(equal, q, p);
+        bits_of(q, kind == 1);
+        return true;
+    case 2:
+        op(above, q, p);
+        bits_of(q, false);
+        return true;
+    default:
+        op(above, p, q);
+        bits_of(p, true);
+        return true;
     }
 }
 
@@ -538,7 +609,10 @@ bool VectorWriter::one_operand(unsigned which, unsigned qn, unsigned o) {
     case 0x02: op(pabsw, q, q); break;
     case 0x03: op(pabsd, q, q); break;
     case 0x08: op(pmaddubsw, q, every(0x01010101)); break;
-    case 0x09: r = every(0x01010101); op(pmaddubsw, r, q); break;
+    case 0x09:
+        r = every(0x01010101);
+        op(pmaddubsw, r, q);
+        break;
     case 0x0A: op(phaddw, q, zero()); break;
     case 0x0B: op(phaddd, q, zero()); break;
     case 0x0D: op(pshufb, q, zero()); break;
@@ -600,7 +674,8 @@ bool VectorWriter::shift_by(unsigned kind, unsigned type, unsigned qn, unsigned 
         result(o, r);
         return true;
     }
-    static constexpr std::uint32_t codes[3][4] = {{psrlw, psrlw, psrld, psrlq}, {psraw, psraw, psrad, 0}, {psllw, psllw, pslld, psllq}};
+    static constexpr std::uint32_t codes[3][4] = {
+        {psrlw, psrlw, psrld, psrlq}, {psraw, psraw, psrad, 0}, {psllw, psllw, pslld, psllq}};
     Xmm q = read(qn);
     const Xmm by = read(pn);
     op(pand, by, constant((8u << type) - 1));
@@ -733,7 +808,10 @@ bool VectorWriter::three_operands(unsigned which, unsigned qn, unsigned pn, unsi
     case 0x22: distance(pmaxsw, pminsw, psubw); break;
     case 0x24: op(pand, q, p); break;
     case 0x25: op(por, q, p); break;
-    case 0x26: op(por, q, p); op(pxor, q, ones()); break;
+    case 0x26:
+        op(por, q, p);
+        op(pxor, q, ones());
+        break;
     case 0x27: op(pxor, q, p); break;
     case 0x28:
     case 0x29:
@@ -800,7 +878,8 @@ bool VectorWriter::with_immediate(unsigned which, unsigned qn, unsigned imm, uns
     }
     if (which == 0x10 || which == 0x11) {
         const unsigned bits = imm & 31;
-        const std::uint32_t top = bits ? (1u << (which & 1 ? bits - 1 : bits)) - 1 : 0, bottom = which & 1 && bits ? ~top : 0;
+        const std::uint32_t top = bits ? (1u << (which & 1 ? bits - 1 : bits)) - 1 : 0,
+                            bottom = which & 1 && bits ? ~top : 0;
         const Xmm q = read(qn);
         op(pminsd, q, every(top));
         op(pmaxsd, q, bottom ? every(bottom) : zero());

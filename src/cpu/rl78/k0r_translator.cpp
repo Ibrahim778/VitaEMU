@@ -22,7 +22,7 @@ constexpr std::uint32_t kRam = K0rCpu::kRamBase, kRamEnd = kRam + K0rCpu::kRamSi
 constexpr std::uint32_t kSpl = 0xFFFF8, kSph = 0xFFFF9, kPsw = 0xFFFFA, kCs = 0xFFFFC, kEs = 0xFFFFD, kPmc = 0xFFFFE;
 constexpr std::uint32_t kCy = 0x01, kAc = 0x10, kZ = 0x40, kFlags = kCy | kAc | kZ;  // lahf has them at the same bits
 // What the PC's registers hold all the time. rbx is the processor.
-constexpr Reg kLeft = r15, kStatus = r14;  // clocks that are left; PSW
+constexpr Reg kLeft = r15, kStatus = r14;   // clocks that are left; PSW
 constexpr Reg kMemory = r12, kFlash = r13;  // where address 0 would be, if RAM were all there is; the flash
 constexpr Reg kDone = rbp;                  // instructions since the way in
 }  // namespace
@@ -68,13 +68,16 @@ private:
     static bool goes_elsewhere(const Insn& i);
     static bool skips(const Insn& i);
 
-    Mem at(const void* member) const { return {rbx, static_cast<std::int32_t>(static_cast<const char*>(member) - reinterpret_cast<const char*>(&like_))}; }
+    Mem at(const void* member) const {
+        return {rbx,
+                static_cast<std::int32_t>(static_cast<const char*>(member) - reinterpret_cast<const char*>(&like_))};
+    }
     Mem reg(unsigned n) const { return {kMemory, static_cast<std::int32_t>(kRamEnd - 0x100 + 0xF8 - 8 * bank_ + n)}; }
     Mem pair(unsigned n) const { return reg(2 * n); }
     static unsigned word(const std::uint8_t* p) { return p[0] | p[1] << 8; }
 
     // ---- memory. An address that is only known later is in eax, and what comes from memory in ecx.
-    Spot find(const Insn& i, At where);       // and makes sure that it is in memory: else hands over
+    Spot find(const Insn& i, At where);  // and makes sure that it is in memory: else hands over
     bool read(const Insn& i, const Spot& s, unsigned size);
     bool write(const Spot& s, unsigned size, Reg value);  // not eax if the address is there
     bool reaches(const Insn& i, At where, unsigned size, bool writes, Spot& s);
@@ -95,13 +98,13 @@ private:
     void flags(std::uint32_t taken, std::uint32_t cleared = 0);
     void carry_from(Reg r, unsigned bit);  // changes r
     void carry(bool on);
-    void arithmetic(unsigned which);  // al = al, cl
+    void arithmetic(unsigned which);    // al = al, cl
     void arithmetic16(unsigned which);  // AX with cx
     void add1(Mem m, bool less);
 
     // ---- ways out
     void later(std::function<void()> f) { stubs_.push_back(std::move(f)); }
-    void hand_over(If c);   // this instruction is for the interpreter
+    void hand_over(If c);  // this instruction is for the interpreter
     void hand_over_now(unsigned done, std::uint32_t used, std::uint32_t pc);
     void leave(Out why);
     void count(unsigned done, std::uint32_t used);
@@ -158,7 +161,8 @@ bool K0rWriter::goes_elsewhere(const Insn& i) {
         return i.op == 0xD7 || (i.op >= 0xEC && i.op <= 0xEF) || (i.op >= 0xFC && i.op <= 0xFE);
     if (i.map != K0rMap::After61)
         return false;
-    return (i.op & 0xCF) == 0xCA || ((i.op & 0x8C) == 0x84) || i.op == 0xCC || i.op == 0xCD || i.op == 0xFC || i.op == 0xEC || i.op == 0xCB || i.op == 0xED || i.op == 0xFD;
+    return (i.op & 0xCF) == 0xCA || ((i.op & 0x8C) == 0x84) || i.op == 0xCC || i.op == 0xCD || i.op == 0xFC ||
+           i.op == 0xEC || i.op == 0xCB || i.op == 0xED || i.op == 0xFD;
 }
 
 void K0rWriter::gather() {
@@ -211,7 +215,8 @@ const std::uint8_t* K0rWriter::attempt() {
     e_.align(16);
     entry_ = e_.here();
     Label too_short;
-    std::uint32_t most = 2;  // a branch that is taken, which is the last; a skipped one never takes longer than one that is not
+    std::uint32_t most =
+        2;  // a branch that is taken, which is the last; a skipped one never takes longer than one that is not
     for (const Insn& i : insns_)
         most += std::max<std::uint32_t>(i.clocks, i.row->flash_clocks + i.prefix + i.wait);
     e_.alu(Alu::Cmp, kLeft, most);
@@ -451,7 +456,8 @@ void K0rWriter::add1(Mem m, bool less) {
 // ---- memory
 
 Mem K0rWriter::place(const Spot& s) const {
-    return s.kind == Spot::Ram ? Mem{kMemory, static_cast<std::int32_t>(s.address)} : Mem{kMemory, static_cast<std::int32_t>(s.address), rax};
+    return s.kind == Spot::Ram ? Mem{kMemory, static_cast<std::int32_t>(s.address)}
+                               : Mem{kMemory, static_cast<std::int32_t>(s.address), rax};
 }
 
 // Where the operand is. For kind Unknown the address is in eax, without what s.address says.
@@ -459,29 +465,49 @@ K0rWriter::Spot K0rWriter::find(const Insn& i, At where) {
     const std::uint8_t* const o = i.operand;
     Spot s;
     if (where == At::Saddr || where == At::Sfr || (where == At::Addr16 && !i.prefix)) {
-        s.address = where == At::Sfr ? 0xFFF00u + o[0] : where == At::Addr16 ? 0xF0000u + word(o) : (o[0] < 0x20 ? 0xFFF00u : 0xFFE00u) + o[0];
-        s.kind = s.address >= kRam && s.address < kRamEnd                         ? Spot::Ram
-                 : s.address >= kMirror && s.address < kRam                       ? Spot::Mirror
+        s.address = where == At::Sfr      ? 0xFFF00u + o[0]
+                    : where == At::Addr16 ? 0xF0000u + word(o)
+                                          : (o[0] < 0x20 ? 0xFFF00u : 0xFFE00u) + o[0];
+        s.kind = s.address >= kRam && s.address < kRamEnd                           ? Spot::Ram
+                 : s.address >= kMirror && s.address < kRam                         ? Spot::Mirror
                  : (s.address >= kSpl && s.address <= kPmc && s.address != 0xFFFFB) ? Spot::Own
-                                                                                  : Spot::Chip;
+                                                                                    : Spot::Chip;
         return s;
     }
     switch (where) {
     case At::Addr16: e_.mov(rax, word(o)); break;
     case At::De: e_.load16(rax, pair(2)); break;
-    case At::DeByte: e_.load16(rax, pair(2)); e_.alu(Alu::Add, rax, o[0]); break;
+    case At::DeByte:
+        e_.load16(rax, pair(2));
+        e_.alu(Alu::Add, rax, o[0]);
+        break;
     case At::Hl: e_.load16(rax, pair(3)); break;
-    case At::HlByte: e_.load16(rax, pair(3)); e_.alu(Alu::Add, rax, o[0]); break;
+    case At::HlByte:
+        e_.load16(rax, pair(3));
+        e_.alu(Alu::Add, rax, o[0]);
+        break;
     case At::HlB:
     case At::HlC:
         e_.load16(rax, pair(3));
         e_.load8(rcx, reg(where == At::HlB ? 3 : 2));
         e_.alu(Alu::Add, rax, rcx);
         break;
-    case At::WordB: e_.load8(rax, reg(3)); e_.alu(Alu::Add, rax, word(o)); break;
-    case At::WordC: e_.load8(rax, reg(2)); e_.alu(Alu::Add, rax, word(o)); break;
-    case At::WordBc: e_.load16(rax, pair(1)); e_.alu(Alu::Add, rax, word(o)); break;
-    default: e_.load16(rax, at(&like_.sp_)); e_.alu(Alu::Add, rax, o[0]); break;
+    case At::WordB:
+        e_.load8(rax, reg(3));
+        e_.alu(Alu::Add, rax, word(o));
+        break;
+    case At::WordC:
+        e_.load8(rax, reg(2));
+        e_.alu(Alu::Add, rax, word(o));
+        break;
+    case At::WordBc:
+        e_.load16(rax, pair(1));
+        e_.alu(Alu::Add, rax, word(o));
+        break;
+    default:
+        e_.load16(rax, at(&like_.sp_));
+        e_.alu(Alu::Add, rax, o[0]);
+        break;
     }
     if (i.prefix) {
         e_.load8(rcx, at(&like_.es_));
@@ -525,8 +551,14 @@ bool K0rWriter::read(const Insn& i, const Spot& s, unsigned size) {
     case Spot::Own:
         switch (s.address) {
         case kSpl: from(at(&like_.sp_)); return true;
-        case kSph: e_.load16(rcx, at(&like_.sp_)); e_.shift(Shift::Shr, rcx, 8); return true;
-        case kPsw: uses(kFlags); e_.mov(rcx, kStatus); return true;
+        case kSph:
+            e_.load16(rcx, at(&like_.sp_));
+            e_.shift(Shift::Shr, rcx, 8);
+            return true;
+        case kPsw:
+            uses(kFlags);
+            e_.mov(rcx, kStatus);
+            return true;
         case kCs: from(at(&like_.cs_)); return true;
         case kEs: from(at(&like_.es_)); return true;
         default: from(at(&like_.pmc_)); return true;
@@ -657,7 +689,9 @@ bool K0rWriter::first_map(const Insn& i) {
     };
     const auto store_a = [&](At where) { return store_from(where, 1, [&] { e_.load8(rcx, reg(1)); }); };
     const auto store_ax = [&](At where) { return store_from(where, 2, [&] { e_.load16(rcx, pair(0)); }); };
-    const auto store_number = [&](At where, unsigned size, std::uint32_t v) { return store_from(where, size, [&] { e_.mov(rcx, v); }); };
+    const auto store_number = [&](At where, unsigned size, std::uint32_t v) {
+        return store_from(where, size, [&] { e_.mov(rcx, v); });
+    };
     const auto with_a = [&](unsigned which) {  // the other one is in ecx
         e_.load8(rax, reg(1));
         arithmetic(which);
@@ -686,7 +720,9 @@ bool K0rWriter::first_map(const Insn& i) {
         went_ = true;
         return true;
     };
-    const auto near = [&] { return (i.next + static_cast<std::uint32_t>(std::int32_t{static_cast<std::int16_t>(word(o))})) & 0xFFFFF; };
+    const auto near = [&] {
+        return (i.next + static_cast<std::uint32_t>(std::int32_t{static_cast<std::int16_t>(word(o))})) & 0xFFFFF;
+    };
     const std::uint32_t far = word(o) | (o[2] & 0x0Fu) << 16;
 
     if (op < 0x80 && (op & 15) >= 0x0B) {  // ADD to XOR
@@ -701,16 +737,31 @@ bool K0rWriter::first_map(const Insn& i) {
     }
     switch (op) {
     case 0x00: return true;
-    case 0x50: case 0x51: case 0x52: case 0x53: case 0x54: case 0x55: case 0x56: case 0x57:
-        e_.store8(reg(low), o[0]);
-        return true;
+    case 0x50:
+    case 0x51:
+    case 0x52:
+    case 0x53:
+    case 0x54:
+    case 0x55:
+    case 0x56:
+    case 0x57: e_.store8(reg(low), o[0]); return true;
     case 0xCD: return store_number(At::Saddr, 1, o[1]);
     case 0xCE: return store_number(At::Sfr, 1, o[1]);
     case 0xCF: return store_number(At::Addr16, 1, o[2]);
     case 0x60: return move(reg(1), reg(0));
-    case 0x62: case 0x63: case 0x64: case 0x65: case 0x66: case 0x67: return move(reg(1), reg(low));
+    case 0x62:
+    case 0x63:
+    case 0x64:
+    case 0x65:
+    case 0x66:
+    case 0x67: return move(reg(1), reg(low));
     case 0x70: return move(reg(0), reg(1));
-    case 0x72: case 0x73: case 0x74: case 0x75: case 0x76: case 0x77: return move(reg(low), reg(1));
+    case 0x72:
+    case 0x73:
+    case 0x74:
+    case 0x75:
+    case 0x76:
+    case 0x77: return move(reg(low), reg(1));
     case 0x8D: return load_a(At::Saddr);
     case 0x9D: return store_a(At::Saddr);
     case 0x8E: return load_a(At::Sfr);
@@ -740,7 +791,12 @@ bool K0rWriter::first_map(const Insn& i) {
     case 0xC8: return store_number(At::SpByte, 1, o[1]);
     case 0x88: return load_a(At::SpByte);
     case 0x98: return store_a(At::SpByte);
-    case 0xD8: case 0xE8: case 0xF8: case 0xD9: case 0xE9: case 0xF9: {
+    case 0xD8:
+    case 0xE8:
+    case 0xF8:
+    case 0xD9:
+    case 0xE9:
+    case 0xF9: {
         static constexpr unsigned kXbc[] = {0, 3, 2};
         if (!load(i, op & 1 ? At::Addr16 : At::Saddr, 1))
             return false;
@@ -753,13 +809,22 @@ bool K0rWriter::first_map(const Insn& i) {
         e_.store8(reg(0), rax);
         e_.store8(reg(1), rcx);
         return true;
-    case 0xE0: case 0xE1: case 0xE2: case 0xE3: e_.store8(reg(low), std::uint8_t{1}); return true;
+    case 0xE0:
+    case 0xE1:
+    case 0xE2:
+    case 0xE3: e_.store8(reg(low), std::uint8_t{1}); return true;
     case 0xE4: return store_number(At::Saddr, 1, 1);
     case 0xE5: return store_number(At::Addr16, 1, 1);
-    case 0xF0: case 0xF1: case 0xF2: case 0xF3: e_.store8(reg(low), std::uint8_t{0}); return true;
+    case 0xF0:
+    case 0xF1:
+    case 0xF2:
+    case 0xF3: e_.store8(reg(low), std::uint8_t{0}); return true;
     case 0xF4: return store_number(At::Saddr, 1, 0);
     case 0xF5: return store_number(At::Addr16, 1, 0);
-    case 0x30: case 0x32: case 0x34: case 0x36:
+    case 0x30:
+    case 0x32:
+    case 0x34:
+    case 0x36:
         e_.mov(rcx, word(o));
         e_.store16(pair(two), rcx);
         return true;
@@ -769,8 +834,12 @@ bool K0rWriter::first_map(const Insn& i) {
     case 0xBD: return store_ax(At::Saddr);
     case 0xAE: return load_ax(At::Sfr);
     case 0xBE: return store_ax(At::Sfr);
-    case 0x13: case 0x15: case 0x17: return move16(pair(0), pair(two));
-    case 0x12: case 0x14: case 0x16: return move16(pair(two), pair(0));
+    case 0x13:
+    case 0x15:
+    case 0x17: return move16(pair(0), pair(two));
+    case 0x12:
+    case 0x14:
+    case 0x16: return move16(pair(two), pair(0));
     case 0xAF: return load_ax(At::Addr16);
     case 0xBF: return store_ax(At::Addr16);
     case 0xA9: return load_ax(At::De);
@@ -789,15 +858,24 @@ bool K0rWriter::first_map(const Insn& i) {
     case 0x78: return store_ax(At::WordBc);
     case 0xA8: return load_ax(At::SpByte);
     case 0xB8: return store_ax(At::SpByte);
-    case 0xDA: case 0xEA: case 0xFA: return load_ax(At::Saddr, row);
-    case 0xDB: case 0xEB: case 0xFB: return load_ax(At::Addr16, row);
-    case 0x33: case 0x35: case 0x37:
+    case 0xDA:
+    case 0xEA:
+    case 0xFA: return load_ax(At::Saddr, row);
+    case 0xDB:
+    case 0xEB:
+    case 0xFB: return load_ax(At::Addr16, row);
+    case 0x33:
+    case 0x35:
+    case 0x37:
         e_.load16(rax, pair(0));
         e_.load16(rcx, pair(two));
         e_.store16(pair(two), rax);
         e_.store16(pair(0), rcx);
         return true;
-    case 0xE6: case 0xE7: case 0xF6: case 0xF7:
+    case 0xE6:
+    case 0xE7:
+    case 0xF6:
+    case 0xF7:
         e_.mov(rcx, op < 0xF0 ? 1u : 0u);
         e_.store16(pair(op & 1), rcx);
         return true;
@@ -808,17 +886,30 @@ bool K0rWriter::first_map(const Insn& i) {
         e_.alu(Alu::And, rax, 0xFFFEu);
         e_.store16(at(&like_.sp_), rax);
         return true;
-    case 0xC1: case 0xC3: case 0xC5: case 0xC7:
+    case 0xC1:
+    case 0xC3:
+    case 0xC5:
+    case 0xC7:
         stack(2, true);
         e_.load16(rcx, pair(two));
         e_.store16(kStack, rcx);
         return true;
-    case 0xC0: case 0xC2: case 0xC4: case 0xC6:
+    case 0xC0:
+    case 0xC2:
+    case 0xC4:
+    case 0xC6:
         stack(2, false);
         e_.load16(rcx, kStack);
         e_.store16(pair(two), rcx);
         return true;
-    case 0x0A: case 0x1A: case 0x2A: case 0x3A: case 0x5A: case 0x6A: case 0x7A: case 0x4A: {
+    case 0x0A:
+    case 0x1A:
+    case 0x2A:
+    case 0x3A:
+    case 0x5A:
+    case 0x6A:
+    case 0x7A:
+    case 0x4A: {
         Spot s;
         if (!reaches(i, At::Saddr, 1, true, s))
             return false;
@@ -836,24 +927,44 @@ bool K0rWriter::first_map(const Insn& i) {
         e_.alu8(Alu::Cmp, rcx, o[2]);
         flags(kFlags);
         return true;
-    case 0xD0: case 0xD1: case 0xD2: case 0xD3: e_.load8(rcx, reg(low)); return compare0();
+    case 0xD0:
+    case 0xD1:
+    case 0xD2:
+    case 0xD3: e_.load8(rcx, reg(low)); return compare0();
     case 0xD4: return load(i, At::Saddr, 1) && compare0();
     case 0xD5: return load(i, At::Addr16, 1) && compare0();
-    case 0x01: e_.load16(rcx, pair(0)); arithmetic16(0); return true;
-    case 0x02: case 0x22: case 0x42:
+    case 0x01:
+        e_.load16(rcx, pair(0));
+        arithmetic16(0);
+        return true;
+    case 0x02:
+    case 0x22:
+    case 0x42:
         if (!load(i, At::Addr16, 2))
             return false;
         arithmetic16(op >> 5);
         return true;
-    case 0x03: case 0x05: case 0x07: case 0x23: case 0x25: case 0x27: case 0x43: case 0x45: case 0x47:
+    case 0x03:
+    case 0x05:
+    case 0x07:
+    case 0x23:
+    case 0x25:
+    case 0x27:
+    case 0x43:
+    case 0x45:
+    case 0x47:
         e_.load16(rcx, pair(two));
         arithmetic16(op >> 5);
         return true;
-    case 0x04: case 0x24: case 0x44:
+    case 0x04:
+    case 0x24:
+    case 0x44:
         e_.mov(rcx, word(o));
         arithmetic16(op >> 5);
         return true;
-    case 0x06: case 0x26: case 0x46:
+    case 0x06:
+    case 0x26:
+    case 0x46:
         if (!load(i, At::Saddr, 2))
             return false;
         arithmetic16(op >> 5);
@@ -864,21 +975,48 @@ bool K0rWriter::first_map(const Insn& i) {
         e_.imul(rax, rcx);
         e_.store16(pair(0), rax);
         return true;
-    case 0x80: case 0x81: case 0x82: case 0x83: case 0x84: case 0x85: case 0x86: case 0x87: add1(reg(low), false); return true;
-    case 0x90: case 0x91: case 0x92: case 0x93: case 0x94: case 0x95: case 0x96: case 0x97: add1(reg(low), true); return true;
-    case 0xA4: case 0xA0: case 0xB4: case 0xB0: {
+    case 0x80:
+    case 0x81:
+    case 0x82:
+    case 0x83:
+    case 0x84:
+    case 0x85:
+    case 0x86:
+    case 0x87: add1(reg(low), false); return true;
+    case 0x90:
+    case 0x91:
+    case 0x92:
+    case 0x93:
+    case 0x94:
+    case 0x95:
+    case 0x96:
+    case 0x97: add1(reg(low), true); return true;
+    case 0xA4:
+    case 0xA0:
+    case 0xB4:
+    case 0xB0: {
         Spot s;
         if (!reaches(i, low == 4 ? At::Saddr : At::Addr16, 1, true, s) || s.kind == Spot::Own)
             return false;
         add1(place(s), op >= 0xB0);
         return true;
     }
-    case 0xA1: case 0xA3: case 0xA5: case 0xA7: case 0xB1: case 0xB3: case 0xB5: case 0xB7:
+    case 0xA1:
+    case 0xA3:
+    case 0xA5:
+    case 0xA7:
+    case 0xB1:
+    case 0xB3:
+    case 0xB5:
+    case 0xB7:
         e_.load16(rax, pair(two));
         e_.alu(op < 0xB0 ? Alu::Add : Alu::Sub, rax, 1u);
         e_.store16(pair(two), rax);
         return true;
-    case 0xA6: case 0xA2: case 0xB6: case 0xB2: {
+    case 0xA6:
+    case 0xA2:
+    case 0xB6:
+    case 0xB2: {
         Spot s;
         if (!reaches(i, low == 6 ? At::Saddr : At::Addr16, 2, true, s) || s.kind == Spot::Own)
             return false;
@@ -900,7 +1038,8 @@ bool K0rWriter::first_map(const Insn& i) {
         go_to_eax();
         went_ = true;
         return true;
-    case 0xEF: return jump((i.next + static_cast<std::uint32_t>(std::int32_t{static_cast<std::int8_t>(o[0])})) & 0xFFFFF);
+    case 0xEF:
+        return jump((i.next + static_cast<std::uint32_t>(std::int32_t{static_cast<std::int8_t>(o[0])})) & 0xFFFFF);
     case 0xEE: return jump(near());
     case 0xED: return jump(word(o));
     case 0xEC: return jump(far);
@@ -1008,12 +1147,15 @@ bool K0rWriter::after_61(const Insn& i) {
         return true;
     }
     switch (op) {
-    case 0x09: case 0x29: case 0x49:
+    case 0x09:
+    case 0x29:
+    case 0x49:
         if (!load(i, At::HlByte, 2))
             return false;
         arithmetic16(op >> 5);
         return true;
-    case 0x59: case 0x69: {
+    case 0x59:
+    case 0x69: {
         Spot s;
         if (!reaches(i, At::HlByte, 1, true, s))
             return false;
@@ -1024,7 +1166,8 @@ bool K0rWriter::after_61(const Insn& i) {
         flags(kZ | kAc);
         return true;
     }
-    case 0x79: case 0x89: {
+    case 0x79:
+    case 0x89: {
         Spot s;
         if (!reaches(i, At::HlByte, 2, true, s))
             return false;
@@ -1039,19 +1182,26 @@ bool K0rWriter::after_61(const Insn& i) {
         e_.alu(Alu::And, rcx, 0x0Fu);
         e_.store8(at(&like_.es_), rcx);
         return true;
-    case 0xC9: case 0xE9:
+    case 0xC9:
+    case 0xE9:
         if (!load(i, op == 0xC9 ? At::HlB : At::HlC, 1))
             return false;
         e_.store8(reg(1), rcx);
         return true;
-    case 0xD9: case 0xF9: {
+    case 0xD9:
+    case 0xF9: {
         Spot s;
         if (!reaches(i, op == 0xD9 ? At::HlB : At::HlC, 1, true, s))
             return false;
         e_.load8(rcx, reg(1));
         return write(s, 1, rcx);
     }
-    case 0x8A: case 0x8B: case 0x8C: case 0x8D: case 0x8E: case 0x8F:
+    case 0x8A:
+    case 0x8B:
+    case 0x8C:
+    case 0x8D:
+    case 0x8E:
+    case 0x8F:
         e_.load8(rax, reg(1));
         e_.load8(rcx, reg(low));
         e_.store8(reg(low), rax);
@@ -1145,7 +1295,10 @@ bool K0rWriter::after_61(const Insn& i) {
         e_.store16(pair(row & 1), rax);
         carry_from(rdx, 15);
         return true;
-    case 0xCA: case 0xDA: case 0xEA: case 0xFA: {
+    case 0xCA:
+    case 0xDA:
+    case 0xEA:
+    case 0xFA: {
         stack(4, true);
         e_.mov(rdx, rax);
         behind_cs(row);  // as it is before the store, which may change it
@@ -1161,7 +1314,10 @@ bool K0rWriter::after_61(const Insn& i) {
         e_.test(kStatus, kCy | kZ);
         branch(op == 0xC3 ? If::Equal : If::NotEqual, i);
         return true;
-    case 0xCF: case 0xDF: case 0xEF: case 0xFF: {
+    case 0xCF:
+    case 0xDF:
+    case 0xEF:
+    case 0xFF: {
         const std::uint32_t bits = (row & 1) << 3 | (row & 2) << 4;
         e_.alu(Alu::And, kStatus, ~0x28u);
         if (bits)
@@ -1270,12 +1426,15 @@ bool K0rWriter::after_31(const Insn& i) {
         static constexpr struct {
             std::uint8_t reg;
             bool wide, left, with_sign;
-        } kinds[] = {{2, false, true, false}, {3, false, true, false}, {1, false, true, false}, {1, false, false, false}, {1, false, false, true},
-                     {1, true, true, false},  {0, true, true, false},  {0, true, false, false}, {0, true, false, true}};
+        } kinds[] = {{2, false, true, false},  {3, false, true, false}, {1, false, true, false},
+                     {1, false, false, false}, {1, false, false, true}, {1, true, true, false},
+                     {0, true, true, false},   {0, true, false, false}, {0, true, false, true}};
         const auto& k = kinds[what - 7];
         const Mem m = k.wide ? pair(k.reg) : reg(k.reg);
         const unsigned size = k.wide ? 16 : 8;
-        k.wide ? (k.with_sign ? e_.load16s(rax, m) : e_.load16(rax, m)) : k.with_sign ? e_.load8s(rax, m) : e_.load8(rax, m);
+        k.wide        ? (k.with_sign ? e_.load16s(rax, m) : e_.load16(rax, m))
+        : k.with_sign ? e_.load8s(rax, m)
+                      : e_.load8(rax, m);
         e_.mov(rcx, rax);
         if (k.left)
             e_.shift(Shift::Shl, rcx, by);
@@ -1297,7 +1456,12 @@ bool K0rWriter::after_31(const Insn& i) {
         }
     } else {
         Spot s;
-        if (!reaches(i, what & 1 ? At::Hl : upper ? At::Sfr : At::Saddr, 1, clears, s) || (clears && s.kind == Spot::Own))
+        if (!reaches(i,
+                     what & 1 ? At::Hl
+                     : upper  ? At::Sfr
+                              : At::Saddr,
+                     1, clears, s) ||
+            (clears && s.kind == Spot::Own))
             return false;
         if (!read(i, s, 1))
             return false;
@@ -1328,12 +1492,18 @@ bool K0rTranslator::possible() {
 }
 
 K0rTranslator::K0rTranslator(const K0rCpu& cpu)
-    : memory_(kRoom), flash_(cpu.flash_), copy_(cpu.flash_.begin(), cpu.flash_.end()), page_is_used_(cpu.flash_.size() / kPage) {
+    : memory_(kRoom),
+      flash_(cpu.flash_),
+      copy_(cpu.flash_.begin(), cpu.flash_.end()),
+      page_is_used_(cpu.flash_.size() / kPage) {
     write_common(cpu);
 }
 
 void K0rTranslator::write_common(const K0rCpu& cpu) {
-    const auto at = [&](const void* member) { return Mem{rbx, static_cast<std::int32_t>(static_cast<const char*>(member) - reinterpret_cast<const char*>(&cpu))}; };
+    const auto at = [&](const void* member) {
+        return Mem{rbx,
+                   static_cast<std::int32_t>(static_cast<const char*>(member) - reinterpret_cast<const char*>(&cpu))};
+    };
     Emitter e(memory_.begin(), memory_.end());
     way_in_ = e.here();
     e.address(kMemory, cpu.ram_.data());
@@ -1386,7 +1556,8 @@ const std::uint8_t* K0rTranslator::translate(const K0rCpu& cpu, std::uint32_t na
     for (int attempt = 0; attempt < 2; attempt++) {
         try {
             K0rWriter writer(*this, cpu, name);
-            made_from(name & 0xFFFFF, std::min<std::uint32_t>(6 * (kMostInsns + 2), K0rCpu::kFlashSize - (name & 0xFFFFF)));
+            made_from(name & 0xFFFFF,
+                      std::min<std::uint32_t>(6 * (kMostInsns + 2), K0rCpu::kFlashSize - (name & 0xFFFFF)));
             const std::uint8_t* const code = writer.write();
             if (code) {
                 at_ = writer.end();

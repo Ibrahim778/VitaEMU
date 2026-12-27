@@ -127,9 +127,10 @@ std::uint32_t Sdif::read(Addr offset, unsigned size) {
     case 0x06: need(2); return block_count_;
     case 0x08: need(4); return argument_;
     case 0x0C: need(2); return transfer_mode_;
-    case 0x10: case 0x14: case 0x18: case 0x1C:
-        need(4);
-        return response_[(offset - 0x10) / 4];
+    case 0x10:
+    case 0x14:
+    case 0x18:
+    case 0x1C: need(4); return response_[(offset - 0x10) / 4];
     case 0x20: {
         // The data port: as many bytes as the access is wide.
         if (event_ || fifo_.size() < size)
@@ -174,12 +175,12 @@ std::uint32_t Sdif::read(Addr offset, unsigned size) {
     case 0x2F: need(1); return 0;  // a reset is over as soon as it is asked for
     case 0x30: need(2); return normal_status_ | (error_status_ ? kErrorSummary : 0);
     case 0x32: need(2); return error_status_;
-    case 0x34: case 0x36: case 0x38: case 0x3A:
-        need(2);
-        return enables_[(offset - 0x34) / 2];
+    case 0x34:
+    case 0x36:
+    case 0x38:
+    case 0x3A: need(2); return enables_[(offset - 0x34) / 2];
     case 0x58: need(4); return adma_address_;
-    default:
-        throw UnmappedOffset(name(), offset);
+    default: throw UnmappedOffset(name(), offset);
     }
 }
 
@@ -194,11 +195,26 @@ void Sdif::access(Addr offset, unsigned size, std::uint32_t value) {
             throw UnmappedOffset(name(), offset);
     };
     switch (offset) {
-    case 0x04: need(2); block_size_ = static_cast<std::uint16_t>(value); break;
-    case 0x06: need(2); block_count_ = static_cast<std::uint16_t>(value); break;
-    case 0x08: need(4); argument_ = value; break;
-    case 0x0C: need(2); transfer_mode_ = static_cast<std::uint16_t>(value); break;
-    case 0x0E: need(2); run_command(static_cast<std::uint16_t>(value)); break;
+    case 0x04:
+        need(2);
+        block_size_ = static_cast<std::uint16_t>(value);
+        break;
+    case 0x06:
+        need(2);
+        block_count_ = static_cast<std::uint16_t>(value);
+        break;
+    case 0x08:
+        need(4);
+        argument_ = value;
+        break;
+    case 0x0C:
+        need(2);
+        transfer_mode_ = static_cast<std::uint16_t>(value);
+        break;
+    case 0x0E:
+        need(2);
+        run_command(static_cast<std::uint16_t>(value));
+        break;
     case 0x20: {
         if (outgoing_.size() + size > outgoing_wanted_)
             throw UnmappedOffset(name(), offset);  // nobody wants it: a guest error
@@ -214,14 +230,23 @@ void Sdif::access(Addr offset, unsigned size, std::uint32_t value) {
         }
         break;
     }
-    case 0x28: need(1); host_control_ = static_cast<std::uint8_t>(value); break;
-    case 0x29: need(1); power_ = static_cast<std::uint8_t>(value); break;
+    case 0x28:
+        need(1);
+        host_control_ = static_cast<std::uint8_t>(value);
+        break;
+    case 0x29:
+        need(1);
+        power_ = static_cast<std::uint8_t>(value);
+        break;
     case 0x2C:
         need(2);
         // The internal clock is stable (bit 1) as soon as it is enabled (bit 0).
         clock_ = static_cast<std::uint16_t>((value & ~2u) | ((value & 1) ? 2 : 0));
         break;
-    case 0x2E: need(1); timeout_ = static_cast<std::uint8_t>(value); break;
+    case 0x2E:
+        need(1);
+        timeout_ = static_cast<std::uint8_t>(value);
+        break;
     case 0x2F:
         need(1);
         if (value & 1) {
@@ -230,15 +255,26 @@ void Sdif::access(Addr offset, unsigned size, std::uint32_t value) {
             give_up_data();  // the command or data line
         }
         break;
-    case 0x30: need(2); normal_status_ &= static_cast<std::uint16_t>(~value); break;
-    case 0x32: need(2); error_status_ &= static_cast<std::uint16_t>(~value); break;
-    case 0x34: case 0x36: case 0x38: case 0x3A:
+    case 0x30:
+        need(2);
+        normal_status_ &= static_cast<std::uint16_t>(~value);
+        break;
+    case 0x32:
+        need(2);
+        error_status_ &= static_cast<std::uint16_t>(~value);
+        break;
+    case 0x34:
+    case 0x36:
+    case 0x38:
+    case 0x3A:
         need(2);
         enables_[(offset - 0x34) / 2] = static_cast<std::uint16_t>(value);
         break;
-    case 0x58: need(4); adma_address_ = value; break;
-    default:
-        throw UnmappedOffset(name(), offset);
+    case 0x58:
+        need(4);
+        adma_address_ = value;
+        break;
+    default: throw UnmappedOffset(name(), offset);
     }
 }
 
@@ -265,10 +301,13 @@ void Sdif::run_command(std::uint16_t command) {
 
     EmmcCard::Reply reply;
     if (!card_ || !card_->command(index, argument_, reply)) {
-        return answer_after(timed ? clocks(kCommandBits + kNoAnswer) : 0, [this] { raise(0, kCommandTimeout); });  // nobody answered
+        return answer_after(timed ? clocks(kCommandBits + kNoAnswer) : 0,
+                            [this] { raise(0, kCommandTimeout); });  // nobody answered
     }
 
-    const unsigned bits = reply.kind == EmmcCard::Kind::None ? 0 : reply.kind == EmmcCard::Kind::R2 ? kLongBits : kCommandBits;
+    const unsigned bits = reply.kind == EmmcCard::Kind::None ? 0
+                          : reply.kind == EmmcCard::Kind::R2 ? kLongBits
+                                                             : kCommandBits;
     const Picoseconds answered = timed ? clocks(kCommandBits + (bits ? kUntilAnswer + bits : 0)) : 0;
     // The response registers. A long response arrives without its checksum byte, so it
     // sits eight bits down from where the card's register has it.
@@ -293,7 +332,8 @@ void Sdif::run_command(std::uint16_t command) {
     const bool to_card = reply.wants != 0;
     const std::size_t size = to_card ? reply.wants : reply.data.size();
     if (data_present != (size != 0)) {
-        diag_.stop("sdif", "CMD" + std::to_string(index) + ": the host and the card disagree about whether data follows");
+        diag_.stop("sdif",
+                   "CMD" + std::to_string(index) + ": the host and the card disagree about whether data follows");
         return;
     }
     std::optional<Picoseconds> time;  // until the data are over
@@ -301,7 +341,8 @@ void Sdif::run_command(std::uint16_t command) {
     std::size_t wanted = 0;  // by PIO
     if (data_present) {
         if (to_card != !(transfer_mode_ & 0x10)) {
-            diag_.stop("sdif", "CMD" + std::to_string(index) + ": the host and the card disagree about the way the data goes");
+            diag_.stop("sdif",
+                       "CMD" + std::to_string(index) + ": the host and the card disagree about the way the data goes");
             return;
         }
         const std::size_t block = block_size_ & 0xFFF;
@@ -389,8 +430,8 @@ bool Sdif::adma_parts(std::size_t size, Parts& parts) {
         parts.emplace_back(target, take);
         covered += take;
         if ((attr & 0x02) && covered < size) {
-            diag_.stop("sdif", "the ADMA2 table is shorter than the transfer: it ends after " + std::to_string(covered) +
-                                   " of " + std::to_string(size) + " bytes");
+            diag_.stop("sdif", "the ADMA2 table is shorter than the transfer: it ends after " +
+                                   std::to_string(covered) + " of " + std::to_string(size) + " bytes");
             return false;
         }
         at += 8;

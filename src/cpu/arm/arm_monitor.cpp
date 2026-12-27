@@ -9,7 +9,8 @@ namespace vitaemu {
 namespace {
 
 // PMCR: implementer ARM, this processor, six counters.
-constexpr std::uint32_t kIdentity = 0x4109'3000, kEnable = 1, kResetEvents = 2, kResetCycles = 4, kDivide = 8, kKept = 0x39;
+constexpr std::uint32_t kIdentity = 0x4109'3000, kEnable = 1, kResetEvents = 2, kResetCycles = 4, kDivide = 8,
+                        kKept = 0x39;
 
 // How often an event has happened, or nothing if it is not modelled. A cycle is one of
 // ArmCore::clocks. What counts misses, wrong predictions and stalls goes by ArmCaches and stays at zero
@@ -52,10 +53,20 @@ std::optional<std::uint64_t> count_of(unsigned event, const ArmCounts& n) {
     case 0xA3: return n.preload_done;
     case 0xA4: return n.preload_refused;
     case 0xA5: return n.preload_programmed;
-    case 0x40: case 0x41: case 0x42:                        // Java byte codes
-    case 0x63: case 0x64: case 0x66: case 0x67:             // strex below, and stalls
-    case 0x80: case 0x82: case 0x83: case 0x84: case 0x86:  // stalls
-    case 0x8A: case 0x8B:                                   // clocks switched off
+    case 0x40:
+    case 0x41:
+    case 0x42:  // Java byte codes
+    case 0x63:
+    case 0x64:
+    case 0x66:
+    case 0x67:  // strex below, and stalls
+    case 0x80:
+    case 0x82:
+    case 0x83:
+    case 0x84:
+    case 0x86:  // stalls
+    case 0x8A:
+    case 0x8B:                               // clocks switched off
         if (event == 0x63 || event == 0x64)  // strex that stored, and that did not
             return std::nullopt;
         return 0;
@@ -65,7 +76,16 @@ std::optional<std::uint64_t> count_of(unsigned event, const ArmCounts& n) {
 
 bool from_code(unsigned event) {
     switch (event) {
-    case 0x04: case 0x06: case 0x07: case 0x0C: case 0x0D: case 0x12: case 0x72: case 0x90: case 0x91: case 0x92: return true;
+    case 0x04:
+    case 0x06:
+    case 0x07:
+    case 0x0C:
+    case 0x0D:
+    case 0x12:
+    case 0x72:
+    case 0x90:
+    case 0x91:
+    case 0x92: return true;
     default: return false;
     }
 }
@@ -101,7 +121,8 @@ void ArmMonitor::check() const {
     for (unsigned n = 0; n < kEvents; n++)
         if ((enabled_ >> n & 1) && !count_of(counters_[n].event, {})) {
             char text[80];
-            std::snprintf(text, sizeof text, "the performance monitor is to count event 0x%02x, which is not modelled", counters_[n].event);
+            std::snprintf(text, sizeof text, "the performance monitor is to count event 0x%02x, which is not modelled",
+                          counters_[n].event);
             throw Refused(text);
         }
 }
@@ -156,7 +177,8 @@ void ArmMonitor::write(unsigned which, std::uint32_t value, const ArmCounts& now
     case 0xC3: overflow_ &= ~value; break;
     case 0xC4:
         for (unsigned n = 0; n < kEvents; n++)
-            if ((value >> n & 1) && counters_[n].event == 0 && (control_ & kEnable) && (enabled_ >> n & 1) && ++counters_[n].value == 0)
+            if ((value >> n & 1) && counters_[n].event == 0 && (control_ & kEnable) && (enabled_ >> n & 1) &&
+                ++counters_[n].value == 0)
                 overflow_ |= 1u << n;
         break;
     case 0xC5: select_ = value & 0x1F; break;

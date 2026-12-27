@@ -22,7 +22,8 @@ struct Neighbours {
 };
 void mix_across(const std::uint16_t* from, const Neighbours& of, std::int32_t* to);
 // Two such rows, with `share` 256ths of the lower one, back to 10 bits.
-void mix_down(const std::int32_t* upper, const std::int32_t* lower, std::int32_t share, std::int32_t* to, std::size_t count);
+void mix_down(const std::int32_t* upper, const std::int32_t* lower, std::int32_t share, std::int32_t* to,
+              std::size_t count);
 
 // Three colours through a matrix, 512 is 1: what is taken off before (of the first, down to nothing),
 // what is added after, and the limits.
@@ -33,6 +34,7 @@ void through_matrix(const ColourMatrix& k, std::int32_t* const (&c)[3], std::siz
 
 void to_words(const std::int32_t* from, std::uint16_t* to, std::size_t count);  // of 16 bits at the most
 // Three colours of 10 bits to a pixel of four bytes, red in the lowest and all of alpha.
-void join_row(const std::uint16_t* red, const std::uint16_t* green, const std::uint16_t* blue, std::uint32_t* to, std::size_t count);
+void join_row(const std::uint16_t* red, const std::uint16_t* green, const std::uint16_t* blue, std::uint32_t* to,
+              std::size_t count);
 
 }  // namespace vitaemu

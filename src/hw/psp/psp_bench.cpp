@@ -43,13 +43,17 @@ PspBench::PspBench()
 void PspBench::load(ByteSpan elf) {
     if (loaded_)
         throw std::logic_error("PspBench::load twice");
-    if (elf.size() < 52 || std::memcmp(elf.data(), "\x7F" "ELF", 4) != 0)
+    if (elf.size() < 52 || std::memcmp(elf.data(),
+                                       "\x7F"
+                                       "ELF",
+                                       4) != 0)
         refuse("no ELF header");
     if (elf[4] != 1 || elf[5] != 1)
         refuse("not 32-bit little-endian");
     if (le(elf, 16, 2) != 2 || le(elf, 18, 2) != 8)
         refuse("not a plain MIPS executable");
-    const std::uint32_t entry = le(elf, 24, 4), table = le(elf, 28, 4), entry_size = le(elf, 42, 2), count = le(elf, 44, 2);
+    const std::uint32_t entry = le(elf, 24, 4), table = le(elf, 28, 4), entry_size = le(elf, 42, 2),
+                        count = le(elf, 44, 2);
     if (entry_size < 32 || !count || std::uint64_t{table} + std::uint64_t{entry_size} * count > elf.size())
         refuse("its program headers are not there");
 
@@ -90,9 +94,9 @@ void PspBench::load(ByteSpan elf) {
     // The ARM's part: the LCD DMA into our buffer, with the values its driver writes.
     Device& dma = *kermit_->lcd_dma();
     const std::pair<Addr, std::uint32_t> writes[] = {
-        {0x24, 0xFF0000}, {0x28, 0},       {0xC0, 0},   {0x34, kWidth}, {0x38, 0}, {0x3C, kHeight}, {0x40, 0},
-        {0x4C, kBuffer},  {0x78, 0},       {0x84, 0},   {0x50, kStride}, {0x94, 2}, {0x98, 1},      {0xC0, 0x1000000},
-        {0x04, 1}};
+        {0x24, 0xFF0000}, {0x28, 0}, {0xC0, 0},       {0x34, kWidth},    {0x38, 0},
+        {0x3C, kHeight},  {0x40, 0}, {0x4C, kBuffer}, {0x78, 0},         {0x84, 0},
+        {0x50, kStride},  {0x94, 2}, {0x98, 1},       {0xC0, 0x1000000}, {0x04, 1}};
     for (const auto& [at, value] : writes)
         arm_write(dma, at, value);
 }

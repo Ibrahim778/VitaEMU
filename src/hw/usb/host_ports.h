@@ -24,7 +24,8 @@ class UsbHostPorts : public Device {
 public:
     static constexpr Addr kSize = 0x1000;
     // memory: where the lists are. now: the time of the processor that asks.
-    UsbHostPorts(std::string name, Bus& memory, Diagnostics& diag, Scheduler& scheduler, std::function<Picoseconds()> now);
+    UsbHostPorts(std::string name, Bus& memory, Diagnostics& diag, Scheduler& scheduler,
+                 std::function<Picoseconds()> now);
     ~UsbHostPorts() override;
     // The one device at the port, or nullptr. It stays there over a reset of the unit, and
     // outlives it or is taken out first. The controller uses its on_change.
@@ -82,9 +83,9 @@ private:
     UsbLink* device_ = nullptr;
     bool was_in_ = false;
     EhciLists lists_;
-    std::uint64_t visit_event_ = 0;  // the next look at the lists, in the scheduler; 0: none
+    std::uint64_t visit_event_ = 0;               // the next look at the lists, in the scheduler; 0: none
     Picoseconds visit_due_ = 0, gone_until_ = 0;  // gone_until_: the lists still run for a device pulled out
-    bool device_changed_ = false;    // its on_change asks for a visit, list or not
+    bool device_changed_ = false;                 // its on_change asks for a visit, list or not
     std::uint32_t periodic_frame_ = ~0u, sof_frame_ = ~0u;
     OhciLists slow_lists_;
     UsbNode slow_;                   // the device while OHCI's port is enabled

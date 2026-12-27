@@ -20,8 +20,8 @@ namespace vitaemu {
 // What becomes of the colours between DSI and the monitor's screen.
 struct HdmiColours {
     std::array<std::uint8_t, 24> converter{};
-    bool limited = false;  // black is 16 and white 235 on the cable
-    std::uint32_t sent(std::uint32_t pixel) const;  // a pixel of DSI's as it goes down the cable
+    bool limited = false;                              // black is 16 and white 235 on the cable
+    std::uint32_t sent(std::uint32_t pixel) const;     // a pixel of DSI's as it goes down the cable
     void show(std::span<std::uint32_t> pixels) const;  // a whole picture, to what the screen has
 };
 
@@ -34,10 +34,10 @@ public:
     HdmiTransmitter(const HdmiTransmitter&) = delete;
     HdmiTransmitter& operator=(const HdmiTransmitter&) = delete;
 
-    void attach(I2c& bus);                 // which it outlives, or is not used after
+    void attach(I2c& bus);                   // which it outlives, or is not used after
     std::function<void(bool)> on_interrupt;  // it asks, or does no longer
-    std::function<void()> on_alarm_set;    // an access has made something due
-    std::function<bool()> stream;          // is there a picture on DSI
+    std::function<void()> on_alarm_set;      // an access has made something due
+    std::function<bool()> stream;            // is there a picture on DSI
 
     void plug(const Edid& monitor);
     void unplug();
@@ -61,7 +61,7 @@ private:
     void unknown(unsigned map, std::uint8_t at, const char* what, int value = -1);
     bool powered() const { return !(main_[0x41] & 0x40); }
     bool locked() const { return powered() && stream && stream(); }
-    void sense();                          // power or plug has changed
+    void sense();  // power or plug has changed
     void read_edid();
     void authenticate();
     void later(std::uint64_t& event, Picoseconds delay, std::function<void()> what);

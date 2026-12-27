@@ -21,8 +21,9 @@ std::uint64_t swapped(std::uint64_t value) {
 constexpr std::uint32_t kStart = 2, kStartCavlc = 3, kStartCabac = 4, kPair = 4;
 constexpr std::uint32_t kPredictionCommand = 0x5001, kSpace = 0x5100, kDivider = 0x6201;
 constexpr std::uint32_t kSlot = 0x601A, kLastSlot = 0x601D;
-constexpr std::uint32_t kParameters = 0x7010, kPosition = 0x7011, kTopOrder = 0x7012, kBottomOrder = 0x7013, kQp = 0x7014, kDataBits = 0x7018,
-                        kReady = 0x7019, kRunning = 0x701D, kFieldMacroblock = 0x7020, kMotion = 0x7040, kMotionEnd = 0x7070;
+constexpr std::uint32_t kParameters = 0x7010, kPosition = 0x7011, kTopOrder = 0x7012, kBottomOrder = 0x7013,
+                        kQp = 0x7014, kDataBits = 0x7018, kReady = 0x7019, kRunning = 0x701D, kFieldMacroblock = 0x7020,
+                        kMotion = 0x7040, kMotionEnd = 0x7070;
 constexpr std::uint32_t kMotionCommand = 0x7301;
 // Measured on a dev kit (docs/hardware/vip.md, "Time").
 constexpr unsigned kClocksOfArea = 216, kClocksOf16Samples = 11;
@@ -31,13 +32,15 @@ constexpr std::uint32_t kLumaDenominator = 0x7314, kChromaDenominator = 0x7315;
 constexpr std::uint32_t kFilterOff = 0x7411, kAlpha = 0x7412, kBeta = 0x7413;
 constexpr std::uint32_t kWidth = 0x7510, kColocated = 0x7520, kPicture = 0x7550;
 enum { kCommand, kMode, kBase, kLayout, kStride, kX, kY, kAddress, kRow };  // of a channel
-constexpr std::uint32_t kLists = 0x7601, kListField = 0x7610, kListType = 0x7611, kModified = 0x7612, kLast = 0x7614, kFrameNumber = 0x7616,
-                        kLog2 = 0x7617, kListTop = 0x7618, kListBottom = 0x7619, kColocatedField = 0x761A;
+constexpr std::uint32_t kLists = 0x7601, kListField = 0x7610, kListType = 0x7611, kModified = 0x7612, kLast = 0x7614,
+                        kFrameNumber = 0x7616, kLog2 = 0x7617, kListTop = 0x7618, kListBottom = 0x7619,
+                        kColocatedField = 0x761A;
 constexpr std::uint32_t kWeights = 0x7701;
 
 // The units' RAM.
-constexpr std::uint32_t kStreamHalf = 512, kChanges = 0x200, kChangesSize = 0x80, kFinalList1 = 0x500, kScaling = 0x2B00, kListP = 0x2C00, kListB = 0x2D80,
-                        kListSize = 0x180, kSlots = 0x3A00, kSlotSize = 0x500, kSamples = 0x140, kViews = 0x6000, kViewsEnd = 0x7760;
+constexpr std::uint32_t kStreamHalf = 512, kChanges = 0x200, kChangesSize = 0x80, kFinalList1 = 0x500,
+                        kScaling = 0x2B00, kListP = 0x2C00, kListB = 0x2D80, kListSize = 0x180, kSlots = 0x3A00,
+                        kSlotSize = 0x500, kSamples = 0x140, kViews = 0x6000, kViewsEnd = 0x7760;
 
 constexpr unsigned kReadStreamInterrupt = 6;
 
@@ -55,18 +58,23 @@ struct View {
     unsigned columns, first;
     int from, to;
 };
-constexpr View kSent[] = {{kFrames, 0x6400, 4, 0, 0, 12},  {kFrames, 0x6A00, 4, 0, -5, 12}, {kFields, 0x6580, 2, 0, 0, 24},   {kFields, 0x6C40, 2, 0, -11, 24},
-                          {kPairs, 0x6400, 4, 0, 0, 12},   {kPairs, 0x6700, 4, 0, 12, 24},  {kPairs, 0x7300, 4, 0, -11, 24},  {kPairs, 0x6580, 2, 0, 0, 24},
-                          {kPairs, 0x6880, 2, 1, 0, 24},   {kPairs, 0x6C40, 2, 0, -11, 24}, {kPairs, 0x70C0, 2, 1, -11, 24}};
-constexpr std::uint32_t kAddressBits = 0x1FFF'FFE0, kFieldCoded = 1u << 30, kBottomEntry = 1u << 29, kLongTerm = 1u << 31;
+constexpr View kSent[] = {
+    {kFrames, 0x6400, 4, 0, 0, 12},   {kFrames, 0x6A00, 4, 0, -5, 12}, {kFields, 0x6580, 2, 0, 0, 24},
+    {kFields, 0x6C40, 2, 0, -11, 24}, {kPairs, 0x6400, 4, 0, 0, 12},   {kPairs, 0x6700, 4, 0, 12, 24},
+    {kPairs, 0x7300, 4, 0, -11, 24},  {kPairs, 0x6580, 2, 0, 0, 24},   {kPairs, 0x6880, 2, 1, 0, 24},
+    {kPairs, 0x6C40, 2, 0, -11, 24},  {kPairs, 0x70C0, 2, 1, -11, 24}};
+constexpr std::uint32_t kAddressBits = 0x1FFF'FFE0, kFieldCoded = 1u << 30, kBottomEntry = 1u << 29,
+                        kLongTerm = 1u << 31;
 
 // Registers that are kept, and nothing more is known of or done with them.
 struct Range {
     std::uint32_t first, count;
 };
-constexpr Range kKept[] = {{0x5000, 1}, {0x5002, 1}, {0x5011, 3}, {kSpace, 1}, {0x6011, 9}, {0x6200, 1}, {0x6210, 2}, {0x7000, 1}, {0x7002, 1}, {0x7010, 5}, {0x7015, 4},
-                           {0x701C, 4}, {0x7100, 1}, {kScalingMatrix, 1}, {0x7200, 1}, {0x7300, 1}, {0x7310, 11}, {0x7400, 1}, {0x7410, 4}, {0x7415, 2}, {0x7500, 1}, {kWidth, 1},
-                           {0x7521, 6}, {0x7528, 1}, {0x7531, 6}, {0x7541, 6}, {0x7551, 6}, {0x7600, 1}, {0x7610, 10}, {0x7700, 1}, {0x7710, 3}};
+constexpr Range kKept[] = {
+    {0x5000, 1},  {0x5002, 1}, {0x5011, 3}, {kSpace, 1}, {0x6011, 9},  {0x6200, 1},         {0x6210, 2}, {0x7000, 1},
+    {0x7002, 1},  {0x7010, 5}, {0x7015, 4}, {0x701C, 4}, {0x7100, 1},  {kScalingMatrix, 1}, {0x7200, 1}, {0x7300, 1},
+    {0x7310, 11}, {0x7400, 1}, {0x7410, 4}, {0x7415, 2}, {0x7500, 1},  {kWidth, 1},         {0x7521, 6}, {0x7528, 1},
+    {0x7531, 6},  {0x7541, 6}, {0x7551, 6}, {0x7600, 1}, {0x7610, 10}, {0x7700, 1},         {0x7710, 3}};
 
 const std::bitset<VipUnits::kEnd - VipUnits::kFirst>& kept() {
     static const auto set = [] {
@@ -97,7 +105,8 @@ struct VipUnits::Frame {
     void resize(unsigned w, unsigned h) {
         if (w == width && h == height)
             return;
-        width = w, height = h;
+        width = w;
+        height = h;
         const std::size_t luma = std::size_t{w} * h * 256;
         samples.assign(luma * 3 / 2, 0);
         raw.clear();
@@ -112,7 +121,12 @@ struct VipUnits::Frame {
 };
 
 VipUnits::VipUnits(Bus& bus, Ram& ram, std::array<Addr, 2> work, Diagnostics& diag, std::function<void(unsigned)> raise)
-    : bus_(bus), ram_(ram.bytes()), work_(work), diag_(diag), raise_(std::move(raise)), unfiltered_(std::make_unique<Frame>()) {}
+    : bus_(bus),
+      ram_(ram.bytes()),
+      work_(work),
+      diag_(diag),
+      raise_(std::move(raise)),
+      unfiltered_(std::make_unique<Frame>()) {}
 
 VipUnits::~VipUnits() = default;
 
@@ -153,11 +167,8 @@ bool VipUnits::read(std::uint32_t n, std::uint32_t& value) {
     case 0x7540:
     case 0x7550:
     case kLists:
-    case kWeights:
-        return true;  // done, and all is well
-    case kMotionCommand:
-        value = clock && clock() < motion_ready_;
-        return true;
+    case kWeights: return true;  // done, and all is well
+    case kMotionCommand: value = clock && clock() < motion_ready_; return true;
     case 0x6212:
     case 0x6213:
     case kEntropyFault:
@@ -171,12 +182,8 @@ bool VipUnits::read(std::uint32_t n, std::uint32_t& value) {
     case 0x7527:
     case 0x7537:
     case 0x7547:
-    case 0x7557:
-        value = reg(n);
-        return true;
-    default:
-        value = reg(n);
-        return kept()[n - kFirst];
+    case 0x7557: value = reg(n); return true;
+    default: value = reg(n); return kept()[n - kFirst];
     }
 }
 
@@ -186,11 +193,8 @@ bool VipUnits::write(std::uint32_t n, std::uint32_t value) {
     if (n >= kMotion && n < kMotionEnd)
         return true;  // the motion of the colocated picture: we have it
     switch (n) {
-    case kPredictionCommand:
-        return value == 1 || value == kStart;
-    case kDivider:
-        divide();
-        return value == kStart;
+    case kPredictionCommand: return value == 1 || value == kStart;
+    case kDivider: divide(); return value == kStart;
     case kMotionCommand:
         // For the macroblock that was decoded last. The firmware has the units work on several at a time, so it is
         // another's turn by one or two: over a picture that is the same.
@@ -199,10 +203,8 @@ bool VipUnits::write(std::uint32_t n, std::uint32_t value) {
             motion_ready_ = clock() + read.areas * kClocksOfArea + read.samples * kClocksOf16Samples / 16;
         }
         return value == kStart;
-    case 0x7101:
-        return value == kStart;
-    case 0x7401:
-        return value == kStart || value == kPair;
+    case 0x7101: return value == kStart;
+    case 0x7401: return value == kStart || value == kPair;
     case kEntropy:
         if (value == kStart) {
             fresh_ = true;
@@ -223,35 +225,28 @@ bool VipUnits::write(std::uint32_t n, std::uint32_t value) {
         if (entropy_)
             take_data();
         return value <= 1;
-    case kLists:
-        make_lists();
-        return value == kStart;
-    case kWeights:
-        take_weights();
-        return value == kStart;
+    case kLists: make_lists(); return value == kStart;
+    case kWeights: take_weights(); return value == kStart;
     case 0x7520:
     case 0x7530:
     case 0x7540:
-    case 0x7550:
-        start_channel(n);
-        return value == kStart;
-    case kLastSlot:
-        return value == 0;
+    case 0x7550: start_channel(n); return value == kStart;
+    case kLastSlot: return value == 0;
     case kSlot:
         reg(n) = value & 3;
         fill_slot();
         return true;
     case 0x7000:
-        if (!(value & 1))
-            entropy_ = 0, fresh_ = false;
+        if (!(value & 1)) {
+            entropy_ = 0;
+            fresh_ = false;
+        }
         break;
     case 0x7200:
         if (!(value & 1))
             reg(kCount) = 0;
         break;
-    case kCount:
-        reg(n) = value;
-        return true;
+    case kCount: reg(n) = value; return true;
     case kPicture + kBase:
         reg(n) = value;
         start_picture();
@@ -298,16 +293,19 @@ void VipUnits::make_lists() {
     lists_ = {};
     for (unsigned list = 0; list < (type == 1 ? 2u : type == 0 ? 1u : 0u); list++) {
         std::array<Entry, 33> entries = {};
-        const std::uint32_t from = type == 0 ? kListP : kListB + list * kListSize, count = std::min(reg(kLast + list) + 1, 32u);
+        const std::uint32_t from = type == 0 ? kListP : kListB + list * kListSize,
+                            count = std::min(reg(kLast + list) + 1, 32u);
         for (std::uint32_t i = 0; i < count; i++) {
             const std::uint32_t at = from + i * (fields ? 12 : 24);
             entries[i] = {word(at), word(at + 4), word(at + 8), fields ? word(at + 4) : word(at + 16)};
         }
         if (reg(kModified + list)) {
-            const std::uint32_t most = 1u << (reg(kLog2) + 4 + fields), number = fields ? 2 * reg(kFrameNumber) + 1 : reg(kFrameNumber);
+            const std::uint32_t most = 1u << (reg(kLog2) + 4 + fields),
+                                number = fields ? 2 * reg(kFrameNumber) + 1 : reg(kFrameNumber);
             std::uint32_t predicted = number;
             for (std::uint32_t i = 0; i < count && 4 * i < kChangesSize; i++) {
-                const std::uint32_t change = word(kChanges + list * kChangesSize + 4 * i), idc = change >> 29, amount = change & 0x1FFF'FFFF;
+                const std::uint32_t change = word(kChanges + list * kChangesSize + 4 * i), idc = change >> 29,
+                                    amount = change & 0x1FFF'FFFF;
                 if (idc > 2)
                     break;
                 std::uint32_t wanted = amount | kLongTerm;
@@ -341,7 +339,10 @@ void VipUnits::make_lists() {
     }
     // Of a frame that was coded as two fields, direct prediction takes the nearer (8.4.1.2.1).
     const Entry& e = lists_[1][0];
-    const auto apart = [&](std::uint32_t order) { return std::abs(static_cast<int>(order - static_cast<std::uint32_t>(std::min(static_cast<int>(top), static_cast<int>(bottom))))); };
+    const auto apart = [&](std::uint32_t order) {
+        return std::abs(static_cast<int>(
+            order - static_cast<std::uint32_t>(std::min(static_cast<int>(top), static_cast<int>(bottom)))));
+    };
     reg(kColocatedField) = !fields && (e.picture & kFieldCoded) && apart(e.order) >= apart(e.second_order);
 }
 
@@ -366,8 +367,10 @@ std::uint64_t VipUnits::pack(const h264::Picture& p, unsigned c, unsigned r) {
     if (r % 3 == 1) {
         const std::ptrdiff_t at = static_cast<std::ptrdiff_t>(r / 3 * 2 + line) * p.chroma_stride + x / 2;
         std::uint8_t b[8];
-        for (unsigned i = 0; i < 4; i++)
-            b[2 * i] = p.cb[at + i], b[2 * i + 1] = p.cr[at + i];
+        for (unsigned i = 0; i < 4; i++) {
+            b[2 * i] = p.cb[at + i];
+            b[2 * i + 1] = p.cr[at + i];
+        }
         bytes = load(b);
     } else {
         bytes = load(p.luma + static_cast<std::ptrdiff_t>((r / 3 * 2 + r % 3 / 2) * 2 + line) * p.stride + x);
@@ -382,8 +385,10 @@ void VipUnits::unpack(h264::Picture& p, unsigned c, unsigned r, std::uint64_t by
         const std::ptrdiff_t at = static_cast<std::ptrdiff_t>(r / 3 * 2 + line) * p.chroma_stride + x / 2;
         std::uint8_t b[8];
         store(b, bytes);
-        for (unsigned i = 0; i < 4; i++)
-            p.cb[at + i] = b[2 * i], p.cr[at + i] = b[2 * i + 1];
+        for (unsigned i = 0; i < 4; i++) {
+            p.cb[at + i] = b[2 * i];
+            p.cr[at + i] = b[2 * i + 1];
+        }
     } else {
         store(p.luma + static_cast<std::ptrdiff_t>((r / 3 * 2 + r % 3 / 2) * 2 + line) * p.stride + x, bytes);
     }
@@ -400,7 +405,8 @@ VipUnits::Frame& VipUnits::reference(const Entry& entry) {
     f.raw.resize(line * rows);
     for (unsigned r = 0; r < rows; r++) {
         const std::uint32_t at = address + kOrigin + r * 8;
-        const std::uint8_t* memory = bus_.ram(work_[at >> 29 & 1] + VipControl::linear(at), static_cast<unsigned>(line));
+        const std::uint8_t* memory =
+            bus_.ram(work_[at >> 29 & 1] + VipControl::linear(at), static_cast<unsigned>(line));
         if (!memory)
             throw std::invalid_argument("a reference picture is not in memory");
         std::uint8_t* kept = f.raw.data() + r * line;
@@ -466,7 +472,9 @@ bool VipUnits::begin_slice() {
     s.direct_spatial = slice >> 12 & 1;
     s.references = {(slice >> 7 & 0x1F) + 1, (slice >> 2 & 0x1F) + 1};
     const std::uint32_t weighting = parameters >> 12 & 3;
-    s.weighting = weighting == 0 ? h264::Weighting::Default : weighting == 1 ? h264::Weighting::Explicit : h264::Weighting::Implicit;
+    s.weighting = weighting == 0   ? h264::Weighting::Default
+                  : weighting == 1 ? h264::Weighting::Explicit
+                                   : h264::Weighting::Implicit;
     s.luma_denom = reg(kLumaDenominator);
     s.chroma_denom = reg(kChromaDenominator);
     for (unsigned list = 0; list < 2; list++) {
@@ -474,7 +482,8 @@ bool VipUnits::begin_slice() {
             const std::size_t at = vip_weight_index(list, i);
             const VipWeights w = vip_unpack_weights(weights_[at], weights_[at + 1]);
             for (unsigned c = 0; c < 3; c++)
-                s.weights[list][i][c] = {static_cast<std::int16_t>(w.weight[c]), static_cast<std::int16_t>(w.offset[c])};
+                s.weights[list][i][c] = {static_cast<std::int16_t>(w.weight[c]),
+                                         static_cast<std::int16_t>(w.offset[c])};
         }
     }
     s.disable_deblocking = reg(kFilterOff);
@@ -495,15 +504,22 @@ bool VipUnits::begin_slice() {
     unfiltered_->picture.id = current_->picture.id;
     unfiltered_->picture.motion = current_->picture.motion;
     s.current = &unfiltered_->picture;
-    for (unsigned list = 0; list < (s.type == h264::SliceType::B ? 2u : s.type == h264::SliceType::P ? 1u : 0u); list++) {
+    for (unsigned list = 0; list < (s.type == h264::SliceType::B   ? 2u
+                                    : s.type == h264::SliceType::P ? 1u
+                                                                   : 0u);
+         list++) {
         for (unsigned i = 0; i < s.references[list]; i++) {
             const Entry& e = lists_[list][i];
             Frame& f = reference(e);
-            if (!s.field)
-                f.picture.top_order = static_cast<std::int32_t>(e.order), f.picture.bottom_order = static_cast<std::int32_t>(e.second_order);
-            else
-                (e.picture & kBottomEntry ? f.picture.bottom_order : f.picture.top_order) = static_cast<std::int32_t>(e.order);
-            s.list[list][i] = {&f.picture, static_cast<std::uint8_t>(!s.field ? h264::kFrame : e.picture & kBottomEntry ? h264::kBottom : h264::kTop)};
+            if (!s.field) {
+                f.picture.top_order = static_cast<std::int32_t>(e.order);
+                f.picture.bottom_order = static_cast<std::int32_t>(e.second_order);
+            } else
+                (e.picture & kBottomEntry ? f.picture.bottom_order : f.picture.top_order) =
+                    static_cast<std::int32_t>(e.order);
+            s.list[list][i] = {&f.picture, static_cast<std::uint8_t>(!s.field                   ? h264::kFrame
+                                                                     : e.picture & kBottomEntry ? h264::kBottom
+                                                                                                : h264::kTop)};
         }
     }
 
@@ -555,7 +571,9 @@ VipUnits::Place VipUnits::place(unsigned x, unsigned y, bool pair_of_fields, uns
 
 unsigned VipUnits::channel_rows() const { return current_->height / (field() || mbaff() ? 2 : 1); }
 
-bool VipUnits::decoded(unsigned number) const { return mbaff() ? decoded_[2 * number] && decoded_[2 * number + 1] : decoded_[number]; }
+bool VipUnits::decoded(unsigned number) const {
+    return mbaff() ? decoded_[2 * number] && decoded_[2 * number + 1] : decoded_[number];
+}
 
 // What the picture channel is at, into the slot the firmware will send it from.
 void VipUnits::fill_slot() {
@@ -585,11 +603,15 @@ void VipUnits::before_sending(std::uint32_t external, std::uint32_t local) {
         current_->raw.clear();
         decoded_.assign(std::size_t{current_->width} * current_->height, false);
     }
-    const std::uint32_t offset = external - reg(kPicture + kBase), x = offset >> 19 >> 2, y = (offset & 0x7'FFFF) / reg(kPicture + kStride);
+    const std::uint32_t offset = external - reg(kPicture + kBase), x = offset >> 19 >> 2,
+                        y = (offset & 0x7'FFFF) / reg(kPicture + kStride);
     if (x >= current_->width || y >= channel_rows())
         return diag_.stop("vip", "a macroblock leaves for a place outside the picture");
-    const std::uint32_t slot = reg(kSlot), samples = kSlots + slot * kSlotSize + kSamples, number = y * current_->width + x;
-    const auto view = std::find_if(std::begin(kSent), std::end(kSent), [&](const View& v) { return v.coding == (field() ? kFields : mbaff() ? kPairs : kFrames) && v.at == local; });
+    const std::uint32_t slot = reg(kSlot), samples = kSlots + slot * kSlotSize + kSamples,
+                        number = y * current_->width + x;
+    const auto view = std::find_if(std::begin(kSent), std::end(kSent), [&](const View& v) {
+        return v.coding == (field() ? kFields : mbaff() ? kPairs : kFrames) && v.at == local;
+    });
     if (view == std::end(kSent))
         return diag_.stop("vip", "a macroblock leaves by a view that is not known");
     if (filled_ != (slot << 16 | number)) {  // the firmware painted this one itself
@@ -601,7 +623,8 @@ void VipUnits::before_sending(std::uint32_t external, std::uint32_t local) {
         decoded_[mbaff() ? 2 * number : number] = false;
         filled_ = slot << 16 | number;
     }
-    const unsigned first = 4 * x + (field() ? reg(kPosition) >> 13 & 1 : view->first), top = y * reg(kPicture + kStride) / 8;
+    const unsigned first = 4 * x + (field() ? reg(kPosition) >> 13 & 1 : view->first),
+                   top = y * reg(kPicture + kStride) / 8;
     std::uint32_t at = local;
     for (unsigned n = 0; n < view->columns; n++)
         for (int k = view->from; k < view->to; k++, at += 8)

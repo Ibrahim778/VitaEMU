@@ -42,16 +42,20 @@ public:
 
     // Whether the program is translated for the PC where that is possible, or interpreted.
     static inline bool translated_by_default = true;
-    void translated(bool on);  // between two runs
+    void translated(bool on);                                          // between two runs
     EventTranslator* translator() const { return translator_.get(); }  // nullptr: nothing has been translated
 
     // Where the code is: the bases that shaders have too, and the instruction, counted from its task's
     // base, at which a task goes on that asks to change what only this routine may.
-    void set_code(const CodeBases& bases, std::uint32_t supervisor) { bases_ = bases, supervisor_ = supervisor; }
+    void set_code(const CodeBases& bases, std::uint32_t supervisor) {
+        bases_ = bases;
+        supervisor_ = supervisor;
+    }
 
     // Something happened: a PDS program with so many rows of data looks at the two words that say what,
     // and starts a task.
-    void event(std::uint32_t program, unsigned rows, std::array<std::uint32_t, 2> events, unsigned pipe = 0, bool shared = false);
+    void event(std::uint32_t program, unsigned rows, std::array<std::uint32_t, 2> events, unsigned pipe = 0,
+               bool shared = false);
     // The tasks go on until each has ended or waits for a lock that nobody will give back; but not for more
     // instructions than these, nor past a write that is timed, unless it comes first. How many instructions
     // that took. Throws GpuUnknown for whatever is not known, and for a task that goes on and on.
@@ -98,7 +102,7 @@ private:
     std::size_t turn_of_ = 0;
     unsigned turn_ = 0;
     bool any_ = false;
-    std::uint64_t done_ = 0, all_ = 0;  // all_: since the last event
+    std::uint64_t done_ = 0, all_ = 0;      // all_: since the last event
     bool stopped_ = false, early_ = false;  // early_: the instruction was not done, for its time has not come
     bool translated_ = translated_by_default;
     std::unique_ptr<EventTranslator> translator_;
@@ -114,6 +118,7 @@ struct EventStart {
     std::uint32_t shader = 0;
     bool starts = false;
 };
-EventStart read_event_program(EventCore::World& world, std::uint32_t at, unsigned rows, std::array<std::uint32_t, 2> events);
+EventStart read_event_program(EventCore::World& world, std::uint32_t at, unsigned rows,
+                              std::array<std::uint32_t, 2> events);
 
 }  // namespace vitaemu

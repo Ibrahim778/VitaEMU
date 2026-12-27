@@ -36,7 +36,9 @@ void Mailbox::write(Addr offset, unsigned size, std::uint32_t value) {
     case 0x44: set_second_to_arm(second_to_arm_ & ~value); break;
     // Seen once, at secure_kernel's start, with all ones (STANDINS 46, 78). Another value
     // is something this model has not seen.
-    case 0x40: case 0x48: case 0x4C:
+    case 0x40:
+    case 0x48:
+    case 0x4C:
         if (value != 0xFFFFFFFF)
             throw UnmappedOffset(name(), offset);
         if (offset == 0x40)
@@ -106,7 +108,10 @@ public:
             break;
         case 0x54: mailbox_.arm_withdraw_second(value); break;
         // The kernel's start on words 2 and 3, and no other value (STANDINS 78).
-        case 0x18: case 0x1C: case 0x58: case 0x5C:
+        case 0x18:
+        case 0x1C:
+        case 0x58:
+        case 0x5C:
             if (value != (offset < 0x40 ? 0u : 0xFFFFFFFFu))
                 throw UnmappedOffset(name(), offset);
             break;

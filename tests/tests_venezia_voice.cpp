@@ -38,7 +38,8 @@ Sound voice(unsigned rate, unsigned samples) {
         double sum = 0;
         const double formants[] = {500 + 200 * std::sin(4 * t), 1400 + 300 * std::sin(3 * t + 1), 2500};
         for (unsigned n = 0; n < 3; n++) {
-            const double r = std::exp(-3.14159265 * 90 / rate), c = 2 * r * std::cos(2 * 3.14159265 * formants[n] / rate);
+            const double r = std::exp(-3.14159265 * 90 / rate),
+                         c = 2 * r * std::cos(2 * 3.14159265 * formants[n] / rate);
             const double y = pulse / (n + 1) + c * state[n][0] - r * r * state[n][1];
             state[n] = {y, state[n][0]};
             sum += y;
@@ -75,13 +76,14 @@ double energy(const Sound& s, std::size_t from) {
     return sum;
 }
 
-// Functions first to first + 3 or so for one codec, all with the same block of words: 1 to 4 what goes in and comes out,
-// 8 and 9 its memory, 12 on what it is asked for.
+// Functions first to first + 3 or so for one codec, all with the same block of words: 1 to 4 what goes in and comes
+// out, 8 and 9 its memory, 12 on what it is asked for.
 struct Coder {
     Console& c;
     unsigned release, work;
     Addr control;
-    Coder(Console& c, unsigned sizes, unsigned init, unsigned release, unsigned work, std::initializer_list<std::uint32_t> what)
+    Coder(Console& c, unsigned sizes, unsigned init, unsigned release, unsigned work,
+          std::initializer_list<std::uint32_t> what)
         : c(c), release(release), work(work), control(c.allocate(192)) {
         c.put(control + 48, what);
         c.ask(sizes, {control});
@@ -99,7 +101,8 @@ struct Coder {
 };
 
 // Through a coder and its decoder, `frame` samples at a time.
-void there_and_back(Console& c, const char* name, Coder& encoder, Coder& decoder, const Sound& sound, unsigned frame, double alike, std::size_t least, std::size_t most, bool late = false) {
+void there_and_back(Console& c, const char* name, Coder& encoder, Coder& decoder, const Sound& sound, unsigned frame,
+                    double alike, std::size_t least, std::size_t most, bool late = false) {
     const Addr pcm = c.allocate(8192), stream = c.allocate(4096), out = c.allocate(16384);
     Sound got;
     std::size_t bytes = 0;
@@ -119,7 +122,8 @@ void there_and_back(Console& c, const char* name, Coder& encoder, Coder& decoder
     unsigned delay = 0;
     const double r = likeness(sound, got, 1000, &delay), loud = energy(got, 0) / energy(sound, 0);
     if (std::getenv("VITAEMU_TEST_PRINT"))
-        std::printf("%s: %zu bytes for %zu samples, %.3f alike, %u later, energy %.2f\n", name, bytes, sound.size(), r, delay, loud);
+        std::printf("%s: %zu bytes for %zu samples, %.3f alike, %u later, energy %.2f\n", name, bytes, sound.size(), r,
+                    delay, loud);
     CHECK(r > alike && loud > 0.6 && loud < 1.4 && bytes >= least && bytes <= most);
     encoder.close();
     decoder.close();
@@ -129,7 +133,8 @@ void celp() {
     Console c;
     const Sound sound = voice(8000, 160 * 50);
     for (const auto& [rate, frame] : {std::pair{6600u, 160u}, {12200u, 80u}}) {
-        Coder encoder(c, 264, 265, 266, 267, {16, 1, 8000, rate}), decoder(c, 256, 257, 258, 259, {20, 1, 8000, rate, 0});
+        Coder encoder(c, 264, 265, 266, 267, {16, 1, 8000, rate}),
+            decoder(c, 256, 257, 258, 259, {20, 1, 8000, rate, 0});
         there_and_back(c, "CELP", encoder, decoder, sound, frame, 0.8, rate / 8 * 9 / 10, rate / 8 * 11 / 10, true);
     }
 }
@@ -139,7 +144,8 @@ void silk() {
     for (const std::uint32_t rate : {8000u, 16000u}) {
         const Sound sound = voice(rate, rate);
         const std::uint32_t bits = rate == 8000 ? 12000 : 24000;
-        Coder encoder(c, 280, 281, 282, 283, {28, rate, rate, bits, 0, 2, 0}), decoder(c, 272, 273, 274, 275, {8, rate});
+        Coder encoder(c, 280, 281, 282, 283, {28, rate, rate, bits, 0, 2, 0}),
+            decoder(c, 272, 273, 274, 275, {8, rate});
         there_and_back(c, "SILK", encoder, decoder, sound, rate / 50, 0.9, bits / 24, bits / 8);
     }
 }
@@ -152,7 +158,8 @@ std::vector<double> spectrum(const Sound& s) {
         for (std::size_t at = 4096; at + 512 <= s.size(); at += 512) {
             double re = 0, im = 0;
             for (std::size_t i = 0; i < 512; i++) {
-                const double angle = 2 * 3.14159265358979 * bin * static_cast<double>(i) / 512, window = 1 - std::cos(2 * 3.14159265358979 * static_cast<double>(i) / 512);
+                const double angle = 2 * 3.14159265358979 * bin * static_cast<double>(i) / 512,
+                             window = 1 - std::cos(2 * 3.14159265358979 * static_cast<double>(i) / 512);
                 re += window * s[at + i] * std::cos(angle);
                 im += window * s[at + i] * std::sin(angle);
             }
@@ -163,8 +170,9 @@ std::vector<double> spectrum(const Sound& s) {
     return all;
 }
 
-// A microphone that hears the loudspeaker: the echo has to go, and a voice without an echo has to stay. It does not come
-// out as the same wave, for what is under the voice is taken away and the loudness is evened, but as the same tones.
+// A microphone that hears the loudspeaker: the echo has to go, and a voice without an echo has to stay. It does not
+// come out as the same wave, for what is under the voice is taken away and the loudness is evened, but as the same
+// tones.
 void echo() {
     Console c;
     const Sound far = voice(16000, 512 * 60);
@@ -202,7 +210,8 @@ void echo() {
     }
     const double alike = both / std::sqrt(one * other);
     if (std::getenv("VITAEMU_TEST_PRINT"))
-        std::printf("an echo %.1f dB weaker; a voice's tones %.3f alike, %.2f times as loud\n", gone, alike, std::sqrt(other / one));
+        std::printf("an echo %.1f dB weaker; a voice's tones %.3f alike, %.2f times as loud\n", gone, alike,
+                    std::sqrt(other / one));
     CHECK(gone > 30 && alike > 0.9 && other > one / 4);
 
     // Without all of that, only its last part is left: louder by 12 dB, and late by the 31 samples it looks ahead to

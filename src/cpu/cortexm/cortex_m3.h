@@ -36,7 +36,7 @@ public:
     std::uint32_t reg(unsigned n) const;
     void set_reg(unsigned n, std::uint32_t value);
     std::uint32_t xpsr() const;  // flags, ITSTATE and the exception being handled
-    void end_run();  // a device wants the board to look: run returns after this instruction
+    void end_run();              // a device wants the board to look: run returns after this instruction
 
     // Whether the program is translated for the PC where that is possible, or interpreted.
     static inline bool translated_by_default = true;

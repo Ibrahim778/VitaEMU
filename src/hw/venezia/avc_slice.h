@@ -14,7 +14,20 @@ namespace vitaemu {
 class AvcSlice {
 public:
     // The tables, each written from its start in every row of macroblocks.
-    enum Table { kMacroblocks, kIntraModes, kChromaModes, kReferences, kVectors, kLuma, kCb, kCr, kPcmLuma, kPcmCb, kPcmCr, kTables };
+    enum Table {
+        kMacroblocks,
+        kIntraModes,
+        kChromaModes,
+        kReferences,
+        kVectors,
+        kLuma,
+        kCb,
+        kCr,
+        kPcmLuma,
+        kPcmCb,
+        kPcmCr,
+        kTables
+    };
     enum Type { kP, kB, kI };
     struct Setup {
         Type type = kI;

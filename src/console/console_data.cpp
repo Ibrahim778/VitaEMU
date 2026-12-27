@@ -64,7 +64,8 @@ Bytes build_leaf_section(ByteSpan first16, const Console& console, const Derived
         throw std::invalid_argument("a leaf section starts with 16 bytes of identity");
     Bytes section(kLeafSectionSize, 0);
     std::copy(first16.begin(), first16.end(), section.begin());
-    const Bytes mac = aes_ecb_encrypt(keys.leaf_mac_key, aes_cmac(console.slot(0x212), ByteSpan(section).first(kMacOffset)));
+    const Bytes mac =
+        aes_ecb_encrypt(keys.leaf_mac_key, aes_cmac(console.slot(0x212), ByteSpan(section).first(kMacOffset)));
     std::copy(mac.begin(), mac.end(), section.begin() + kMacOffset);
     return section;
 }
@@ -80,13 +81,15 @@ bool verify_leaf_section(ByteSpan section, const Console& console, const Derived
 Bytes seal_snvs_sector(std::uint32_t index, ByteSpan plain32, const DerivedConsoleKeys& keys) {
     if (plain32.size() != kSnvsSectorSize)
         throw std::invalid_argument("an SNVS sector is 32 bytes");
-    return aes_xts128_encrypt(ByteSpan(keys.snvs_data).first(16), ByteSpan(keys.snvs_tweak).first(16), xts_tweak(index), plain32);
+    return aes_xts128_encrypt(ByteSpan(keys.snvs_data).first(16), ByteSpan(keys.snvs_tweak).first(16), xts_tweak(index),
+                              plain32);
 }
 
 Bytes open_snvs_sector(std::uint32_t index, ByteSpan stored32, const DerivedConsoleKeys& keys) {
     if (stored32.size() != kSnvsSectorSize)
         throw std::invalid_argument("an SNVS sector is 32 bytes");
-    return aes_xts128_decrypt(ByteSpan(keys.snvs_data).first(16), ByteSpan(keys.snvs_tweak).first(16), xts_tweak(index), stored32);
+    return aes_xts128_decrypt(ByteSpan(keys.snvs_data).first(16), ByteSpan(keys.snvs_tweak).first(16), xts_tweak(index),
+                              stored32);
 }
 
 Bytes seal_snvs_management(std::uint32_t flags, std::uint32_t status, const DerivedConsoleKeys& keys) {
@@ -134,7 +137,8 @@ void seal_console_data(Console& console, const ConsoleSeeds& seeds, std::uint32_
     constexpr std::uint32_t kUnset = 0xDEADBEEF, kLastSector = 20, kBankDigests = 5;
     constexpr struct {
         std::uint32_t package, sector, offset;
-    } kPlaces[] = {{0x0A, 2, 0}, {0x08, 2, 4}, {0x0C, 2, 8}, {0x0B, 2, 12}, {0x17, 3, 8}, {0x18, 3, 12}};  // vs0, syscon, motion, CP, sa0, pd0
+    } kPlaces[] = {{0x0A, 2, 0},  {0x08, 2, 4}, {0x0C, 2, 8},
+                   {0x0B, 2, 12}, {0x17, 3, 8}, {0x18, 3, 12}};  // vs0, syscon, motion, CP, sa0, pd0
     constexpr std::uint32_t kPd0 = 0x18;
     for (std::uint32_t sector = 1; sector <= kLastSector; sector++) {
         Bytes plain(kSnvsSectorSize, 0);

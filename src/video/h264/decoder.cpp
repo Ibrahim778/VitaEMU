@@ -365,7 +365,8 @@ void Decoder::begin_slice(const SliceSetup& setup, const SliceData& data) {
     require(!(setup.field && setup.mbaff), "a field picture has no macroblock pairs");
     require(!(setup.field || setup.mbaff) || !(setup.height & 1), "an interlaced frame of an odd height");
     require(setup.width && setup.height && setup.width <= 1055 && setup.height <= 1055, "no such picture size");
-    require(setup.current && setup.current->luma && setup.current->cb && setup.current->cr, "no picture to decode into");
+    require(setup.current && setup.current->luma && setup.current->cb && setup.current->cr,
+            "no picture to decode into");
     const unsigned rows = setup.field ? setup.height / 2 : setup.height;
     const unsigned first = setup.first_macroblock * (setup.mbaff ? 2 : 1);
     require(first < setup.width * rows, "the first macroblock is outside the picture");
@@ -405,7 +406,9 @@ void Decoder::begin_slice(const SliceSetup& setup, const SliceData& data) {
             const Reference& ref = setup.list[list][i];
             r = {};
             if (i >= setup.references[list] || !ref.picture ||
-                list >= (setup.type == SliceType::B ? 2 : setup.type == SliceType::P ? 1 : 0))
+                list >= (setup.type == SliceType::B   ? 2
+                         : setup.type == SliceType::P ? 1
+                                                      : 0))
                 continue;
             const Picture& p = *ref.picture;
             const std::uint8_t structure = setup.field ? ref.structure : static_cast<std::uint8_t>(kFrame);

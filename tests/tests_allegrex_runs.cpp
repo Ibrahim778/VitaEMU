@@ -64,19 +64,26 @@ struct Machine {
         bus.map_device(kDevice, 0x100, dev);
         bus.set_observer(&diag);
     }
-    void poke(std::uint32_t addr, std::uint32_t v) { std::memcpy(ram->bytes().data() + (addr & (kRamSize - 1)), &v, 4); }
+    void poke(std::uint32_t addr, std::uint32_t v) {
+        std::memcpy(ram->bytes().data() + (addr & (kRamSize - 1)), &v, 4);
+    }
 };
 
 void Gadget::note(std::uint32_t what) {
-    if (log.size() < 4000)
-        log.push_back(what), log.push_back(static_cast<std::uint32_t>(m_.cpu.cycles())), log.push_back(m_.diag.pc()), log.push_back(static_cast<std::uint32_t>(m_.cpu.instructions()));
+    if (log.size() < 4000) {
+        log.push_back(what);
+        log.push_back(static_cast<std::uint32_t>(m_.cpu.cycles()));
+        log.push_back(m_.diag.pc());
+        log.push_back(static_cast<std::uint32_t>(m_.cpu.instructions()));
+    }
 }
 std::uint32_t Gadget::read(Addr offset, unsigned size) {
     note(offset << 8 | size);
     return (offset + 1) * 0x9E3779B9u ^ static_cast<std::uint32_t>(m_.cpu.cycles());
 }
 void Gadget::write(Addr offset, unsigned size, std::uint32_t value) {
-    note(offset << 8 | size | 0x80), note(value);
+    note(offset << 8 | size | 0x80);
+    note(value);
     Allegrex& cpu = m_.cpu;
     switch (offset >> 2 & 15) {
     case 0: cpu.set_irq(value % 6, true); break;
@@ -89,7 +96,10 @@ void Gadget::write(Addr offset, unsigned size, std::uint32_t value) {
             cpu.invalidate_code((kCode & 0x1FFFFFFF) + to, 4);
         break;
     }
-    case 4: m_.turned = value & 1, m_.map(); break;
+    case 4:
+        m_.turned = value & 1;
+        m_.map();
+        break;
     default: break;
     }
 }
@@ -99,7 +109,8 @@ struct Pair {
     explicit Pair(bool exact = false) {
         for (Machine* m : both_)
             m->cpu.exact_vectors(exact);
-        one.cpu.translated(true), other.cpu.translated(false);
+        one.cpu.translated(true);
+        other.cpu.translated(false);
     }
     Machine* both_[2] = {&one, &other};
     Machine** begin() { return both_; }
@@ -118,17 +129,23 @@ struct Pair {
         };
         if (one.diag.stopped() != other.diag.stopped())
             return "only one of them stopped: " + (one.diag.stopped() ? one : other).diag.report().detail;
-        if (one.diag.stopped() && (one.diag.report().kind != other.diag.report().kind || one.diag.report().pc != other.diag.report().pc || one.diag.report().detail != other.diag.report().detail))
+        if (one.diag.stopped() &&
+            (one.diag.report().kind != other.diag.report().kind || one.diag.report().pc != other.diag.report().pc ||
+             one.diag.report().detail != other.diag.report().detail))
             return "they stopped at different things: " + one.diag.report().detail + "; " + other.diag.report().detail;
-        const std::uint32_t a[] = {x.pc(), x.hi, x.lo, x.fcr31, x.sleeping()}, b[] = {y.pc(), y.hi, y.lo, y.fcr31, y.sleeping()};
-        for (const std::string& s : {numbers("pc, hi, lo, fcr31, asleep", a, b, 5), numbers("register", x.gpr, y.gpr, 32), numbers("cop0", x.cop0, y.cop0, 32),
-                                     numbers("ctrl0", x.ctrl0, y.ctrl0, 32), numbers("fpr", x.fpr, y.fpr, 32), numbers("vector register", x.vfpu.v, y.vfpu.v, 128),
-                                     numbers("vector control", x.vfpu.ctrl, y.vfpu.ctrl, vfpuctrl::count)})
+        const std::uint32_t a[] = {x.pc(), x.hi, x.lo, x.fcr31, x.sleeping()},
+                            b[] = {y.pc(), y.hi, y.lo, y.fcr31, y.sleeping()};
+        for (const std::string& s :
+             {numbers("pc, hi, lo, fcr31, asleep", a, b, 5), numbers("register", x.gpr, y.gpr, 32),
+              numbers("cop0", x.cop0, y.cop0, 32), numbers("ctrl0", x.ctrl0, y.ctrl0, 32),
+              numbers("fpr", x.fpr, y.fpr, 32), numbers("vector register", x.vfpu.v, y.vfpu.v, 128),
+              numbers("vector control", x.vfpu.ctrl, y.vfpu.ctrl, vfpuctrl::count)})
             if (!s.empty())
                 return s;
         if (x.instructions() != y.instructions() || x.cycles() != y.cycles())
             return std::to_string(x.instructions()) + " instructions, not " + std::to_string(y.instructions());
-        if (std::memcmp(one.ram->bytes().data(), other.ram->bytes().data(), kRamSize) || std::memcmp(one.second->bytes().data(), other.second->bytes().data(), kRamSize))
+        if (std::memcmp(one.ram->bytes().data(), other.ram->bytes().data(), kRamSize) ||
+            std::memcmp(one.second->bytes().data(), other.second->bytes().data(), kRamSize))
             return "memory";
         if (one.dev->log != other.dev->log)
             return "accesses to the device";
@@ -138,7 +155,9 @@ struct Pair {
     }
     std::string run(std::uint64_t cycles) {
         const RunResult x = one.cpu.run(cycles), y = other.cpu.run(cycles);
-        return x.cycles != y.cycles || x.reason != y.reason ? std::to_string(x.cycles) + " cycles, not " + std::to_string(y.cycles) : unlike();
+        return x.cycles != y.cycles || x.reason != y.reason
+                   ? std::to_string(x.cycles) + " cycles, not " + std::to_string(y.cycles)
+                   : unlike();
     }
     std::uint64_t ran() const { return one.cpu.translator() ? one.cpu.translator()->ran() : 0; }
     std::uint64_t called() const { return one.cpu.translator() ? one.cpu.translator()->called() : 0; }
@@ -157,12 +176,18 @@ public:
             pair_ = std::make_unique<Pair>(exact_);
         return *pair_;
     }
-    void add() { ran += pair_->ran(), called += pair_->called(), all += pair_->other.cpu.instructions(), pair_.reset(); }
+    void add() {
+        ran += pair_->ran();
+        called += pair_->called();
+        all += pair_->other.cpu.instructions();
+        pair_.reset();
+    }
     std::uint64_t all = 0, ran = 0, called = 0;
     void tell() {
         add();
-        std::printf("%llu instructions, %llu translated, %llu of them by the interpreter's functions\n", static_cast<unsigned long long>(all),
-                    static_cast<unsigned long long>(ran), static_cast<unsigned long long>(called));
+        std::printf("%llu instructions, %llu translated, %llu of them by the interpreter's functions\n",
+                    static_cast<unsigned long long>(all), static_cast<unsigned long long>(ran),
+                    static_cast<unsigned long long>(called));
     }
 
 private:
@@ -177,8 +202,9 @@ public:
     std::uint32_t bits() { return static_cast<std::uint32_t>(random_()); }
 
     std::uint32_t single() {  // as an FPU sees it
-        static constexpr std::uint32_t kEdges[] = {0, 0x3F800000, 0x7F800000, 0x7FC00000, 0x7F800001, 1, 0x007FFFFF, 0x00800000, 0x7F7FFFFF,
-                                                   0x4F000000, 0x4EFFFFFF, 0x3F000000, 0x40000000, 0x7FFFFFFF, 0x33800000, 0x5F000000, 0x1F800000, 0x20000000};
+        static constexpr std::uint32_t kEdges[] = {
+            0,          0x3F800000, 0x7F800000, 0x7FC00000, 0x7F800001, 1,          0x007FFFFF, 0x00800000, 0x7F7FFFFF,
+            0x4F000000, 0x4EFFFFFF, 0x3F000000, 0x40000000, 0x7FFFFFFF, 0x33800000, 0x5F000000, 0x1F800000, 0x20000000};
         switch (any(8)) {
         case 0: return kEdges[any(static_cast<std::uint32_t>(std::size(kEdges)))] | any(2) << 31;
         case 1: return bits();
@@ -204,10 +230,14 @@ public:
     std::uint32_t instruction(const AllegrexInsn& row) {
         std::uint32_t op = row.match | (bits() & ~row.mask);
         const std::uint32_t major = op >> 26;
-        const bool branch = (major >= 4 && major <= 7) || (major >= 0x14 && major <= 0x17) || (major == 1 && !(row.match >> 19 & 1)) || row.match >> 24 == 0x45 || row.match >> 24 == 0x49;
+        const bool branch = (major >= 4 && major <= 7) || (major >= 0x14 && major <= 0x17) ||
+                            (major == 1 && !(row.match >> 19 & 1)) || row.match >> 24 == 0x45 ||
+                            row.match >> 24 == 0x49;
         if (branch && any(20))
             op = (op & 0xFFFF0000) | ((any(40) - 20) & 0xFFFF);
-        else if (major >= 0x20 && major != 0x2F && any(8) && (major < 0x34 || major == 0x35 || major == 0x36 || (major >= 0x38 && major < 0x3C) || major >= 0x3D) && major != 0x3C && major != 0x3F)
+        else if (major >= 0x20 && major != 0x2F && any(8) &&
+                 (major < 0x34 || major == 0x35 || major == 0x36 || (major >= 0x38 && major < 0x3C) || major >= 0x3D) &&
+                 major != 0x3C && major != 0x3F)
             op = (op & 0xFFFF0003) | (any(4) ? 16 * any(8) : 4 * any(32));
         else if (major == 2 || major == 3)
             op = (op & 0xFC000000) | ((kCode + 4 * any(80)) >> 2 & 0x03FFFFFF);
@@ -222,10 +252,12 @@ public:
         for (;;) {
             const AllegrexInsn& r = table[any(static_cast<std::uint32_t>(table.size()))];
             // What would end or bend most programs.
-            const bool rare = r.match == 0x70000000 || r.match >> 24 == 0xDC || r.match >> 24 == 0xDD || r.match >> 24 == 0xDE || r.match == 0x40800000 ||
-                              r.match == 0x44C00000 || r.match == 0x0000000C || r.match == 0x0000000D || r.match == 0x42000018 || !std::strcmp(r.name, "vsbn") ||
-                              !std::strcmp(r.name, "vsbz") || !std::strcmp(r.name, "vlgb") || !std::strcmp(r.name, "vwbn") || !std::strcmp(r.name, "vcst") ||
-                              (r.match >> 26 == 0 && (r.match & 63) >= 0x30) || r.match >> 19 == 0x04080000u >> 19;
+            const bool rare =
+                r.match == 0x70000000 || r.match >> 24 == 0xDC || r.match >> 24 == 0xDD || r.match >> 24 == 0xDE ||
+                r.match == 0x40800000 || r.match == 0x44C00000 || r.match == 0x0000000C || r.match == 0x0000000D ||
+                r.match == 0x42000018 || !std::strcmp(r.name, "vsbn") || !std::strcmp(r.name, "vsbz") ||
+                !std::strcmp(r.name, "vlgb") || !std::strcmp(r.name, "vwbn") || !std::strcmp(r.name, "vcst") ||
+                (r.match >> 26 == 0 && (r.match & 63) >= 0x30) || r.match >> 19 == 0x04080000u >> 19;
             if (!rare || !any(8))
                 return r;
         }
@@ -257,7 +289,8 @@ public:
             std::copy(f, f + 32, m->cpu.fpr);
             std::copy(v, v + 128, m->cpu.vfpu.v);
             m->cpu.vfpu.ctrl[vfpuctrl::cc] = cc;
-            m->cpu.hi = hi, m->cpu.lo = lo;
+            m->cpu.hi = hi;
+            m->cpu.lo = lo;
         }
     }
     // The same for both: a program among jumps to themselves, exceptions that go on behind what
@@ -280,9 +313,11 @@ public:
         vector.eret();
         const auto handler = vector.bytes();
         const bool user = any(6) == 0;
-        const std::uint32_t status = (any(12) ? c0status::cu1 : 0) | (any(12) ? c0status::cu2 : 0) | (any(4) ? c0status::cu0 : 0) | (user ? c0status::user : 0) |
+        const std::uint32_t status = (any(12) ? c0status::cu1 : 0) | (any(12) ? c0status::cu2 : 0) |
+                                     (any(4) ? c0status::cu0 : 0) | (user ? c0status::user : 0) |
                                      (any(3) ? c0status::ie | 0xFC00 : 0);
-        const std::uint32_t compare = any(3000), rounding = any(10) ? 0 : any(4) | any(2) << 24, at = !user && any(2) ? 0x80000000 : 0;
+        const std::uint32_t compare = any(3000), rounding = any(10) ? 0 : any(4) | any(2) << 24,
+                            at = !user && any(2) ? 0x80000000 : 0;
         std::vector<std::uint8_t> data(0x3000);
         for (std::uint8_t& b : data)
             b = static_cast<std::uint8_t>(bits());
@@ -293,7 +328,8 @@ public:
             std::memcpy(ram + 0x1000, code.data(), 4 * code.size());
             std::memcpy(ram + (kVector & (kRamSize - 1)), handler.data(), handler.size());
             std::memcpy(ram + 0x4000 + 0x1000 * (compare % 8), data.data(), data.size());
-            m->turned = false, m->map();
+            m->turned = false;
+            m->map();
             m->cpu.reset();
             m->cpu.set_pc(kCode | at);
             m->cpu.write_cop0(c0::ebase, kVector);
@@ -340,7 +376,8 @@ void allegrex_translated_every_instruction() {
                 }
                 const std::string wrong = p.run(100);
                 if (!wrong.empty())
-                    throw TestFailure(std::string(row.name) + ", time " + std::to_string(times) + ": " + wrong + ";" + Programs::words(p.one, static_cast<unsigned>(code.size())));
+                    throw TestFailure(std::string(row.name) + ", time " + std::to_string(times) + ": " + wrong + ";" +
+                                      Programs::words(p.one, static_cast<unsigned>(code.size())));
             }
         }
     }
@@ -353,17 +390,24 @@ void allegrex_translated_every_instruction() {
 void allegrex_translated_corners() {
     if (!AllegrexTranslator::possible())
         throw TestSkip("translated code cannot run here");
-    static constexpr std::uint32_t kWhole[] = {0, 1, 2, 31, 32, 0x7F, 0x80, 0x7FFF, 0x8000, 0x7FFFFFFF, 0x80000000, 0x80000001, 0xFFFF8000, 0xFFFFFFFE, 0xFFFFFFFF};
-    static constexpr std::uint32_t kSingle[] = {0, 1, 0x007FFFFF, 0x00800000, 0x1F800000, 0x3EFFFFFF, 0x3F000000, 0x3F7FFFFF, 0x3F800000, 0x40000000, 0x4B000000,
-                                                0x4EFFFFFF, 0x4F000000, 0x5F000000, 0x7F7FFFFF, 0x7F800000, 0x7F800001, 0x7FC00000, 0x7FFFFFFF};
-    constexpr unsigned kWholes = static_cast<unsigned>(std::size(kWhole)), kSingles = 2 * static_cast<unsigned>(std::size(kSingle));
+    static constexpr std::uint32_t kWhole[] = {0,          1,          2,          31,         32,
+                                               0x7F,       0x80,       0x7FFF,     0x8000,     0x7FFFFFFF,
+                                               0x80000000, 0x80000001, 0xFFFF8000, 0xFFFFFFFE, 0xFFFFFFFF};
+    static constexpr std::uint32_t kSingle[] = {0,          1,          0x007FFFFF, 0x00800000, 0x1F800000,
+                                                0x3EFFFFFF, 0x3F000000, 0x3F7FFFFF, 0x3F800000, 0x40000000,
+                                                0x4B000000, 0x4EFFFFFF, 0x4F000000, 0x5F000000, 0x7F7FFFFF,
+                                                0x7F800000, 0x7F800001, 0x7FC00000, 0x7FFFFFFF};
+    constexpr unsigned kWholes = static_cast<unsigned>(std::size(kWhole)),
+                       kSingles = 2 * static_cast<unsigned>(std::size(kSingle));
     const auto single = [](unsigned n) { return kSingle[n / 2 % std::size(kSingle)] | (n & 1) << 31; };
     const AtOnce at_once;
     Programs make(4);
     Pairs pairs;
     for (const AllegrexInsn& row : allegrex_table()) {
         const std::uint32_t major = row.match >> 26;
-        const bool fpu = major == 0x11, vector = major == 0x18 || major == 0x19 || major == 0x1B || (major >= 0x34 && major != 0x35 && major != 0x36 && major != 0x38 && major < 0x3D);
+        const bool fpu = major == 0x11,
+                   vector = major == 0x18 || major == 0x19 || major == 0x1B ||
+                            (major >= 0x34 && major != 0x35 && major != 0x36 && major != 0x38 && major < 0x3D);
         const bool whole = major == 0 || (major >= 8 && major < 0x10) || major == 0x1C || major == 0x1F;
         if (!(fpu || vector || whole) || row.match >> 24 == 0x45)
             continue;
@@ -373,10 +417,14 @@ void allegrex_translated_corners() {
                 if (!(row.mask >> bit & 1))
                     op = (op & ~(1u << bit)) | (on ? 1u << bit : 0);
             };
-            if (whole)
-                put(21, true), put(16, false);  // an odd register and an even one
-            else if (fpu)
-                put(11, true), put(16, false);
+            if (whole) {
+                put(21, true);
+                put(16, false);
+            }  // an odd register and an even one
+            else if (fpu) {
+                put(11, true);
+                put(16, false);
+            }
             std::vector<std::uint32_t> code = {op, 0, kSpin, 0};
             if (vector && fields % 2)  // with a prefix for the first, the second or the result
                 code.insert(code.begin(), 0xDC000000 | make.any(3) << 24 | (make.bits() & 0x000FFFFF));
@@ -401,12 +449,14 @@ void allegrex_translated_corners() {
                         m->cpu.fpr[i] = single((i & 1 ? n : n / kSingles) % kSingles);
                     std::copy(v, v + 128, m->cpu.vfpu.v);
                     m->cpu.vfpu.ctrl[vfpuctrl::cc] = cc;
-                    m->cpu.hi = kWhole[n % 7], m->cpu.lo = kWhole[n % 11];
+                    m->cpu.hi = kWhole[n % 7];
+                    m->cpu.lo = kWhole[n % 11];
                     m->cpu.set_pc(from);
                 }
                 const std::string wrong = p.run(64);
                 if (!wrong.empty())
-                    throw TestFailure(std::string(row.name) + ", round " + std::to_string(n) + ": " + wrong + ";" + Programs::words(p.one, static_cast<unsigned>(code.size())));
+                    throw TestFailure(std::string(row.name) + ", round " + std::to_string(n) + ": " + wrong + ";" +
+                                      Programs::words(p.one, static_cast<unsigned>(code.size())));
             }
         }
     }
@@ -475,7 +525,10 @@ void run_programs(unsigned seed, unsigned count, bool exact) {
         for (std::uint32_t& op : code)
             op = make.instruction(make.row());
         if (make.any(3))  // and again
-            code.push_back(0x10000000 | ((0u - static_cast<std::uint32_t>(code.size()) - 1) & 0xFFFF)), code.push_back(0);
+        {
+            code.push_back(0x10000000 | ((0u - static_cast<std::uint32_t>(code.size()) - 1) & 0xFFFF));
+            code.push_back(0);
+        }
         make.start(p, code);
         for (unsigned turn = 0; turn < 12 && !p.one.diag.stopped(); turn++) {
             if (turn && !make.any(3))
@@ -487,7 +540,8 @@ void run_programs(unsigned seed, unsigned count, bool exact) {
                     m->cpu.set_irq(line, up);
             }
             if (!make.any(10)) {
-                const std::uint32_t at = 4 * make.any(static_cast<std::uint32_t>(code.size())), op = make.instruction(make.row());
+                const std::uint32_t at = 4 * make.any(static_cast<std::uint32_t>(code.size())),
+                                    op = make.instruction(make.row());
                 const bool told = make.any(2);
                 for (Machine* m : p) {
                     m->poke(kCode + at, op);
@@ -498,7 +552,8 @@ void run_programs(unsigned seed, unsigned count, bool exact) {
             const std::uint64_t cycles = make.any(4) ? 64 + make.any(1000) : 1 + make.any(100);
             const std::string wrong = p.run(cycles);
             if (!wrong.empty())
-                throw TestFailure("program " + std::to_string(n) + ", turn " + std::to_string(turn) + ": " + wrong + ";" + Programs::words(p.one, static_cast<unsigned>(code.size())));
+                throw TestFailure("program " + std::to_string(n) + ", turn " + std::to_string(turn) + ": " + wrong +
+                                  ";" + Programs::words(p.one, static_cast<unsigned>(code.size())));
         }
     }
     pairs.tell();
@@ -542,7 +597,8 @@ void allegrex_translated_left_over() {
                 cpu.set_pc(kCode);
                 cpu.run(64);
             }
-            native = !m->diag.stopped() && !cpu.sleeping() && cpu.translator()->translated(kCode) && cpu.translator()->called() == before;
+            native = !m->diag.stopped() && !cpu.sleeping() && cpu.translator()->translated(kCode) &&
+                     cpu.translator()->called() == before;
         }
         if (!native)
             left.insert(row.name);
@@ -552,10 +608,11 @@ void allegrex_translated_left_over() {
         text += " " + name;
     std::printf("left to the interpreter's functions:%s\n", text.c_str());
     const std::set<std::string> expected = {
-        "break", "ceil.w.s", "cfc0", "ctc0", "ctc1", "eret", "floor.w.s", "halt", "bitrev", "mfc0", "mtc0", "mtic", "sc", "syscall",
-        "lvl.q", "lvr.q", "svl.q", "svr.q", "vasin", "vc2i", "vcos", "vexp2", "vf2h", "vf2id", "vf2iu", "vh2f", "vi2c", "vi2s", "vi2uc", "vi2us",
-        "vlgb", "vlog2", "vnsin", "vrexp2", "vrndf1", "vrndf2", "vrndi", "vrnds", "vrot", "vs2i", "vsbn", "vsbz", "vsin", "vsocp", "vsrt1", "vsrt2",
-        "vsrt3", "vsrt4", "vt4444", "vt5551", "vt5650", "vuc2i", "vus2i", "vwbn"};
+        "break",  "ceil.w.s", "cfc0",    "ctc0",  "ctc1",   "eret",   "floor.w.s", "halt",  "bitrev", "mfc0",  "mtc0",
+        "mtic",   "sc",       "syscall", "lvl.q", "lvr.q",  "svl.q",  "svr.q",     "vasin", "vc2i",   "vcos",  "vexp2",
+        "vf2h",   "vf2id",    "vf2iu",   "vh2f",  "vi2c",   "vi2s",   "vi2uc",     "vi2us", "vlgb",   "vlog2", "vnsin",
+        "vrexp2", "vrndf1",   "vrndf2",  "vrndi", "vrnds",  "vrot",   "vs2i",      "vsbn",  "vsbz",   "vsin",  "vsocp",
+        "vsrt1",  "vsrt2",    "vsrt3",   "vsrt4", "vt4444", "vt5551", "vt5650",    "vuc2i", "vus2i",  "vwbn"};
     CHECK(left == expected);
 }
 

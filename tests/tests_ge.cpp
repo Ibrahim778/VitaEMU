@@ -32,20 +32,20 @@ void ge_lists() {
     // A list that jumps, calls two deep, and returns; each place leaves its mark in a matrix.
     const auto mark = [&](unsigned value) { rig.f(c::worldd, static_cast<float>(value)); };
     const auto at = [&](std::size_t index) { return kList + static_cast<Addr>(index * 4); };
-    rig.cmd(c::worldn, 0);         // 0
-    rig.cmd(c::base, 0x080000);    // 1
-    rig.cmd(c::jump, at(4));       // 2
-    mark(99);                      // 3: jumped over
-    rig.cmd(c::call, at(8));       // 4
-    mark(4);                       // 5
-    rig.cmd(c::finish);            // 6
-    rig.cmd(c::end);               // 7
-    mark(1);                       // 8
-    rig.cmd(c::call, at(12));      // 9
-    mark(3);                       // 10
-    rig.cmd(c::ret);               // 11
-    mark(2);                       // 12
-    rig.cmd(c::ret);               // 13
+    rig.cmd(c::worldn, 0);       // 0
+    rig.cmd(c::base, 0x080000);  // 1
+    rig.cmd(c::jump, at(4));     // 2
+    mark(99);                    // 3: jumped over
+    rig.cmd(c::call, at(8));     // 4
+    mark(4);                     // 5
+    rig.cmd(c::finish);          // 6
+    rig.cmd(c::end);             // 7
+    mark(1);                     // 8
+    rig.cmd(c::call, at(12));    // 9
+    mark(3);                     // 10
+    rig.cmd(c::ret);             // 11
+    mark(2);                     // 12
+    rig.cmd(c::ret);             // 13
     ge.write(0x308, 4, 7);
     rig.start();
     // The work takes time: it still runs, and nothing is raised yet.
@@ -79,9 +79,16 @@ void ge_lists() {
     CHECK(ge.read(0x304, 4) == 6);
 
     // ORIGIN and OFFSET move what addresses are counted from; RET puts the caller's back.
-    rig.list = {c::offset << 24 | (kList >> 8), c::base << 24, c::call << 24 | 0x20,
-                c::finish << 24, c::end << 24, 0, 0, 0,
-                c::origin << 24, c::ret << 24};
+    rig.list = {c::offset << 24 | (kList >> 8),
+                c::base << 24,
+                c::call << 24 | 0x20,
+                c::finish << 24,
+                c::end << 24,
+                0,
+                0,
+                0,
+                c::origin << 24,
+                c::ret << 24};
     ge.write(0x120, 4, 0);
     rig.start();
     rig.wait();
@@ -122,7 +129,8 @@ void ge_branches() {
             const float cx = through ? 100 + x : x, size = through ? 50.0f : 0.5f;
             std::vector<Flat> box;
             for (int n = 0; n < 8; n++)
-                box.push_back({0, cx + (n & 1 ? size : 0), (through ? 100.0f : 0.0f) + (n & 2 ? size : 0), n & 4 ? size : 0});
+                box.push_back(
+                    {0, cx + (n & 1 ? size : 0), (through ? 100.0f : 0.0f) + (n & 2 ? size : 0), n & 4 ? size : 0});
             rig.cmd(c::vtype, kColor | kPosF | (through ? kThrough : 0));
             rig.pointer(c::vadr, rig.store(box));
             rig.cmd(c::bbox, 8);
@@ -158,7 +166,10 @@ void ge_commands() {
     CHECK(stopped == 17 + 6 + 2 + 1 + 1);
     CHECK(stop_of([](Rig& r) { r.cmd(0x29); }).find("command 0x29") != std::string::npos);
     CHECK(stop_of([](Rig& r) { r.cmd(c::ap2); }).find("AP2") != std::string::npos);
-    CHECK(stop_of([](Rig& r) { r.cmd(c::worldn, 12), r.cmd(c::worldd); }).find("matrix") != std::string::npos);
+    CHECK(stop_of([](Rig& r) {
+              r.cmd(c::worldn, 12);
+              r.cmd(c::worldd);
+          }).find("matrix") != std::string::npos);
 
     // Values that are not known.
     const std::vector<Flat> one = {{kWhite, 0, 0, 0}, {kWhite, 8, 8, 0}};
@@ -170,15 +181,27 @@ void ge_commands() {
     };
     CHECK(!with(c::fpf, 4).empty() && !with(c::aae, 1).empty() && !with(c::fbw, 0).empty());
     CHECK(!with(c::fbp, 0x200000).empty() && !with(c::fbw, 0x080200).empty());
-    CHECK(stop_of([&](Rig& r) { r.cmd(c::ste, 1), r.cmd(c::sop, 6), r.flat(kSprites, one); }) != "");
-    CHECK(stop_of([&](Rig& r) { r.cmd(c::abe, 1), r.cmd(c::blend, 11), r.flat(kSprites, one); }) != "");
+    CHECK(stop_of([&](Rig& r) {
+              r.cmd(c::ste, 1);
+              r.cmd(c::sop, 6);
+              r.flat(kSprites, one);
+          }) != "");
+    CHECK(stop_of([&](Rig& r) {
+              r.cmd(c::abe, 1);
+              r.cmd(c::blend, 11);
+              r.flat(kSprites, one);
+          }) != "");
     CHECK(stop_of([&](Rig& r) { r.flat(7, one); }) != "");  // goes on with the one before
     CHECK(stop_of([&](Rig& r) { r.draw(kPosF | 2u << 2 | kThrough, kSprites, one); }) != "");
     CHECK(stop_of([&](Rig& r) { r.draw(kColor | kThrough, kSprites, one); }) != "");  // no position
     CHECK(stop_of([&](Rig& r) { r.draw(kPosF | 3u << 11 | kThrough, kSprites, one); }) != "");
     // Addresses with no memory behind them.
-    CHECK(stop_of([](Rig& r) { r.cmd(c::base, 0x0A0000), r.cmd(c::vadr, 0), r.cmd(c::vtype, kPosF), r.cmd(c::prim, 1); })
-              .find("no memory") != std::string::npos);
+    CHECK(stop_of([](Rig& r) {
+              r.cmd(c::base, 0x0A0000);
+              r.cmd(c::vadr, 0);
+              r.cmd(c::vtype, kPosF);
+              r.cmd(c::prim, 1);
+          }).find("no memory") != std::string::npos);
 }
 
 void ge_shapes() {
@@ -189,8 +212,12 @@ void ge_shapes() {
     rig.rect(5.4f, 0, 7.6f, 1, kRed);  // centres 5.5, 6.5 and 7.5
     // Two triangles that share a side fill a square once: the side's pixels are the lower one's,
     // though the upper one is drawn after it.
-    rig.flat(kTriangles, {{kBlue, 4, 4, 0}, {kBlue, 4, 8, 0}, {kBlue, 0, 8, 0},
-                          {kGreen, 0, 4, 0}, {kGreen, 4, 4, 0}, {kGreen, 0, 8, 0}});
+    rig.flat(kTriangles, {{kBlue, 4, 4, 0},
+                          {kBlue, 4, 8, 0},
+                          {kBlue, 0, 8, 0},
+                          {kGreen, 0, 4, 0},
+                          {kGreen, 4, 4, 0},
+                          {kGreen, 0, 8, 0}});
     rig.flat(kPoints, {{kWhite, 6.5f, 5.5f, 0}});
     rig.flat(kLines, {{kWhite, 5, 7, 0}, {kWhite, 8, 7, 0}});  // the far end is left out
     rig.run();
@@ -269,9 +296,10 @@ void ge_depth_and_formats() {
 
     // The 16-bit frames.
     const std::uint32_t color = 0x80604020;  // a b g r
-    const std::uint16_t expect[3] = {static_cast<std::uint16_t>(0x20 >> 3 | (0x40 >> 2) << 5 | (0x60 >> 3) << 11),
-                                     static_cast<std::uint16_t>(0x20 >> 3 | (0x40 >> 3) << 5 | (0x60 >> 3) << 10 | 1 << 15),
-                                     static_cast<std::uint16_t>(0x2 | 0x4 << 4 | 0x6 << 8 | 0x8 << 12)};
+    const std::uint16_t expect[3] = {
+        static_cast<std::uint16_t>(0x20 >> 3 | (0x40 >> 2) << 5 | (0x60 >> 3) << 11),
+        static_cast<std::uint16_t>(0x20 >> 3 | (0x40 >> 3) << 5 | (0x60 >> 3) << 10 | 1 << 15),
+        static_cast<std::uint16_t>(0x2 | 0x4 << 4 | 0x6 << 8 | 0x8 << 12)};
     for (unsigned format = 0; format < 3; format++) {
         Rig r;
         r.cmd(c::fpf, format);
@@ -288,7 +316,10 @@ void ge_depth_and_formats() {
         r.cmd(c::cmode, 1 | bits << 8);
         r.rect(0, 0, 1, 1, color, 99);
         r.run();
-        CHECK(r.at(0, 0) == (bits == 1 ? 0x00604020u : bits == 2 ? 0x80000000u : 0u) && r.depth(0, 0) == (bits == 4 ? 99 : 0));
+        CHECK(r.at(0, 0) == (bits == 1   ? 0x00604020u
+                             : bits == 2 ? 0x80000000u
+                                         : 0u) &&
+              r.depth(0, 0) == (bits == 4 ? 99 : 0));
     }
 }
 
@@ -314,7 +345,8 @@ void ge_vertex_formats() {
             std::uint16_t color;
             std::int16_t x, y, z;
         };
-        const Addr vertices = rig.store(std::vector<V>{{0, 0, 0, 0}, {0xF00F, -16384, 16384, 0}, {0xF00F, 16384, -16384, 0}});
+        const Addr vertices =
+            rig.store(std::vector<V>{{0, 0, 0, 0}, {0xF00F, -16384, 16384, 0}, {0xF00F, 16384, -16384, 0}});
         rig.cmd(c::vtype, kPosS16 | 6u << 2 | 1u << 11);
         rig.pointer(c::vadr, vertices);
         rig.pointer(c::iadr, rig.store(std::vector<std::uint8_t>{1, 2}));
@@ -336,7 +368,8 @@ void ge_vertex_formats() {
         };
         static_assert(sizeof(V) == 16);
         rig.cmd(c::vtype, kPosF | 5u << 2 | 2u << 11 | 1u << 9);
-        rig.pointer(c::vadr, rig.store(std::vector<V>{{128, 0, 0x801F, -0.5f, 0.5f, 0}, {128, 0, 0x801F, 0.5f, -0.5f, 0}}));
+        rig.pointer(c::vadr,
+                    rig.store(std::vector<V>{{128, 0, 0x801F, -0.5f, 0.5f, 0}, {128, 0, 0x801F, 0.5f, -0.5f, 0}}));
         rig.pointer(c::iadr, rig.store(std::vector<std::uint16_t>{0, 1}));
         rig.cmd(c::prim, kSprites << 16 | 2);
         rig.run();
@@ -438,7 +471,10 @@ void ge_transform() {
         rig.cmd(c::bce, 1);
         rig.cmd(c::cull, 0);
         rig.draw(type, kStrip,
-                 std::vector<Flat>{{kWhite, -0.5f, 0.5f, 0}, {kWhite, 0.5f, 0.5f, 0}, {kWhite, -0.5f, -0.5f, 0}, {kWhite, 0.5f, -0.5f, 0}});
+                 std::vector<Flat>{{kWhite, -0.5f, 0.5f, 0},
+                                   {kWhite, 0.5f, 0.5f, 0},
+                                   {kWhite, -0.5f, -0.5f, 0},
+                                   {kWhite, 0.5f, -0.5f, 0}});
         rig.run();
         CHECK(rig.count(kWhite) == 240 * 136);
     }
@@ -449,7 +485,8 @@ void ge_transform() {
         rig.camera();
         rig.cmd(c::cle, clip);
         rig.matrix(c::projn, c::projd, 0, {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, -1, 0, 0, -0.2f, 0});
-        rig.draw(type, kTriangles, std::vector<Flat>{{kWhite, -0.5f, -0.5f, -1}, {kWhite, 0.5f, -0.5f, -1}, {kWhite, 0, -0.5f, 1}});
+        rig.draw(type, kTriangles,
+                 std::vector<Flat>{{kWhite, -0.5f, -0.5f, -1}, {kWhite, 0.5f, -0.5f, -1}, {kWhite, 0, -0.5f, 1}});
         rig.run();
         CHECK((rig.count(kWhite) > 0) == (clip == 1));
     }
@@ -492,19 +529,29 @@ void ge_lights() {
         return rig.rgb(240, 136);
     };
     // Above the second corner, whose colour a sprite takes.
-    const auto above = [](Rig& r, float height) { r.f(c::lx0, 0.5f), r.f(c::lx0 + 1, -0.5f), r.f(lz(0), height); };
+    const auto above = [](Rig& r, float height) {
+        r.f(c::lx0, 0.5f);
+        r.f(c::lx0 + 1, -0.5f);
+        r.f(lz(0), height);
+    };
     CHECK(lit([](Rig&) {}) == 0);
     CHECK(lit([](Rig& r) { r.cmd(c::mec, 0x102030); }) == 0x102030);
     CHECK(lit([](Rig& r) { r.cmd(c::ac, 0xFFFFFF); }) == 0x404040);
     // A directional light from the front, and one from the side.
-    CHECK(lit([](Rig& r) { r.cmd(c::le0, 1), r.cmd(c::lac0 + 1, 0xFFFFFF); }) == 0x808080);
+    CHECK(lit([](Rig& r) {
+              r.cmd(c::le0, 1);
+              r.cmd(c::lac0 + 1, 0xFFFFFF);
+          }) == 0x808080);
     CHECK(lit([](Rig& r) {
               r.cmd(c::le0 + 1, 1);
               r.cmd(c::lac0 + 4, 0xFFFFFF);
               r.f(c::lx0 + 3, 1);  // 45 degrees
           }) == 0x5B5B5B);
     // Its ambient part, and the specular highlight: the half vector is the normal here.
-    CHECK(lit([](Rig& r) { r.cmd(c::le0 + 2, 1), r.cmd(c::lac0 + 6, 0xFF0000); }) == 0x400000);
+    CHECK(lit([](Rig& r) {
+              r.cmd(c::le0 + 2, 1);
+              r.cmd(c::lac0 + 6, 0xFF0000);
+          }) == 0x400000);
     CHECK(lit([](Rig& r) {
               r.cmd(c::le0 + 3, 1);
               r.cmd(c::ltype0 + 3, 1);
@@ -513,38 +560,59 @@ void ge_lights() {
           }) == 0x0000FF);
     // Powered diffuse: cos 45 to the second power is a half.
     CHECK(lit([](Rig& r) {
-              r.cmd(c::le0, 1), r.cmd(c::ltype0, 2), r.cmd(c::lac0 + 1, 0xFFFFFF);
-              r.f(c::lx0, 1), r.f(c::mk, 2);
+              r.cmd(c::le0, 1);
+              r.cmd(c::ltype0, 2);
+              r.cmd(c::lac0 + 1, 0xFFFFFF);
+              r.f(c::lx0, 1);
+              r.f(c::mk, 2);
           }) == 0x404040);
     // A point light falls off with distance: 1 / (0 + 0 d + 1 d squared), at d = 2.
     CHECK(lit([&](Rig& r) {
-              r.cmd(c::le0, 1), r.cmd(c::ltype0, 1 << 8), r.cmd(c::lac0 + 1, 0xFFFFFF);
-              above(r, 2), r.f(c::lka0, 0), r.f(c::lka0 + 2, 1);
+              r.cmd(c::le0, 1);
+              r.cmd(c::ltype0, 1 << 8);
+              r.cmd(c::lac0 + 1, 0xFFFFFF);
+              above(r, 2);
+              r.f(c::lka0, 0);
+              r.f(c::lka0 + 2, 1);
           }) == 0x202020);
     // A spot: inside its cone, then outside.
     for (const float cutoff : {0.5f, 1.01f})
         CHECK(lit([&](Rig& r) {
-                  r.cmd(c::le0, 1), r.cmd(c::ltype0, 2 << 8), r.cmd(c::lac0 + 1, 0xFFFFFF);
-                  above(r, 1), r.f(c::ldx0 + 2, 1), r.f(c::lks0, 1), r.f(c::lko0, cutoff);
+                  r.cmd(c::le0, 1);
+                  r.cmd(c::ltype0, 2 << 8);
+                  r.cmd(c::lac0 + 1, 0xFFFFFF);
+                  above(r, 1);
+                  r.f(c::ldx0 + 2, 1);
+                  r.f(c::lks0, 1);
+                  r.f(c::lko0, cutoff);
               }) == (cutoff < 1 ? 0x808080u : 0u));
     // A reversed normal turns from the light; the vertex colour takes the place of the material.
-    CHECK(lit([](Rig& r) { r.cmd(c::le0, 1), r.cmd(c::lac0 + 1, 0xFFFFFF), r.cmd(c::nrev, 1); }) == 0);
+    CHECK(lit([](Rig& r) {
+              r.cmd(c::le0, 1);
+              r.cmd(c::lac0 + 1, 0xFFFFFF);
+              r.cmd(c::nrev, 1);
+          }) == 0);
     Rig rig;
     rig.camera();
-    rig.cmd(c::lte, 1), rig.cmd(c::le0, 1), rig.cmd(c::material, 2), rig.cmd(c::lac0 + 1, 0xFFFFFF);
+    rig.cmd(c::lte, 1);
+    rig.cmd(c::le0, 1);
+    rig.cmd(c::material, 2);
+    rig.cmd(c::lac0 + 1, 0xFFFFFF);
     rig.f(lz(0), 1);
     struct V {
         std::uint32_t color;
         float nx, ny, nz, x, y, z;
     };
-    rig.draw(kColor | kNormalF | kPosF, kSprites, std::vector<V>{{kGreen, 0, 0, 1, -0.5f, 0.5f, 0}, {kGreen, 0, 0, 1, 0.5f, -0.5f, 0}});
+    rig.draw(kColor | kNormalF | kPosF, kSprites,
+             std::vector<V>{{kGreen, 0, 0, 1, -0.5f, 0.5f, 0}, {kGreen, 0, 0, 1, 0.5f, -0.5f, 0}});
     rig.run();
     CHECK(rig.rgb(240, 136) == 0x00FF00);
 }
 
 void ge_textures() {
     // Each format, read through a sprite of one texel to the pixel.
-    const auto shown = [](unsigned format, const std::vector<std::uint8_t>& bytes, const std::function<void(Rig&)>& more) {
+    const auto shown = [](unsigned format, const std::vector<std::uint8_t>& bytes,
+                          const std::function<void(Rig&)>& more) {
         Rig rig;
         const Addr at = rig.store(bytes);
         rig.texture(at, 3, 3, 8, format);
@@ -560,8 +628,10 @@ void ge_textures() {
     const auto none = [](Rig&) {};
     const auto fill16 = [](std::uint16_t v) {
         std::vector<std::uint8_t> b;
-        for (int n = 0; n < 64; n++)
-            b.push_back(static_cast<std::uint8_t>(v)), b.push_back(static_cast<std::uint8_t>(v >> 8));
+        for (int n = 0; n < 64; n++) {
+            b.push_back(static_cast<std::uint8_t>(v));
+            b.push_back(static_cast<std::uint8_t>(v >> 8));
+        }
         return b;
     };
     auto got = shown(0, fill16(0xF800), none);
@@ -569,8 +639,10 @@ void ge_textures() {
     CHECK(shown(1, fill16(0x83E0), none)[9] == 0x00FF00);
     CHECK(shown(2, fill16(0xF00F), none)[9] == 0x0000FF);
     std::vector<std::uint8_t> full(8 * 8 * 4);
-    for (int n = 0; n < 64; n++)
-        full[n * 4] = static_cast<std::uint8_t>(n), full[n * 4 + 3] = 255;
+    for (int n = 0; n < 64; n++) {
+        full[n * 4] = static_cast<std::uint8_t>(n);
+        full[n * 4 + 3] = 255;
+    }
     got = shown(3, full, none);
     CHECK(got[0] == 0 && got[10] == 10 && got[63] == 63);
 
@@ -588,7 +660,8 @@ void ge_textures() {
         };
     };
     std::vector<std::uint8_t> index4(8 * 4);
-    index4[0] = 0x21, index4[4] = 0x03;
+    index4[0] = 0x21;
+    index4[4] = 0x03;
     got = shown(4, index4, with_palette(3 | 0xFF << 8 | 2 << 16));
     CHECK(got[0] == 33 << 8 && got[1] == 34 << 8 && got[8] == 35 << 8 && got[9] == 32 << 8);
     std::vector<std::uint8_t> index8(64);
@@ -604,7 +677,8 @@ void ge_textures() {
     {
         Rig rig;
         std::vector<std::uint16_t> table(16);
-        table[0] = 0x001F, table[1] = 0x07E0;
+        table[0] = 0x001F;
+        table[1] = 0x07E0;
         const Addr at = rig.store(table);
         rig.texture(rig.store(std::vector<std::uint8_t>(64, 1)), 3, 3, 8, 5);
         rig.cmd(c::cbp, at);
@@ -633,15 +707,20 @@ void ge_textures() {
         return out;
     };
     for (const unsigned format : {8u, 9u, 10u}) {
-        got = shown(format, blocks(format == 8   ? std::vector<std::uint8_t>{}
-                                   : format == 9 ? std::vector<std::uint8_t>(8, 0xFF)
-                                                 : std::vector<std::uint8_t>{0, 0, 0, 0, 0, 0, 255, 0}),
+        got = shown(format,
+                    blocks(format == 8   ? std::vector<std::uint8_t>{}
+                           : format == 9 ? std::vector<std::uint8_t>(8, 0xFF)
+                                         : std::vector<std::uint8_t>{0, 0, 0, 0, 0, 0, 255, 0}),
                     none);
-        CHECK(got[0] == 0x0000FF && got[8] == 0x00FF00 && got[16] == 0x0055AA && got[24] == 0x00AA55 && got[4] == 0x0000FF);
+        CHECK(got[0] == 0x0000FF && got[8] == 0x00FF00 && got[16] == 0x0055AA && got[24] == 0x00AA55 &&
+              got[4] == 0x0000FF);
     }
     // Alpha of the two with their own: seen by the alpha test.
     const auto alpha_is = [](std::uint32_t value) {
-        return [value](Rig& r) { r.cmd(c::ate, 1), r.cmd(c::atest, 2 | value << 8 | 0xFF << 16); };
+        return [value](Rig& r) {
+            r.cmd(c::ate, 1);
+            r.cmd(c::atest, 2 | value << 8 | 0xFF << 16);
+        };
     };
     CHECK(shown(9, blocks(std::vector<std::uint8_t>(8, 0x88)), alpha_is(0x88))[0] == 0x0000FF);
     CHECK(shown(10, blocks({0, 0, 0, 0, 0, 0, 0x88, 0x20}), alpha_is(0x88))[0] == 0x0000FF);
@@ -651,8 +730,11 @@ void ge_textures() {
     for (int n = 0; n < 4; n++)
         clear_block.insert(clear_block.end(), {0xFF, 0xFF, 0xFF, 0xFF, 0xE0, 0x07, 0x00, 0xF8});
     CHECK(shown(8, clear_block, [](Rig& r) {
-              r.cmd(c::tme, 0), r.rect(0, 0, 8, 8, kRed), r.cmd(c::tme, 1);
-              r.cmd(c::ate, 1), r.cmd(c::atest, 6 | 0xFF << 16);
+              r.cmd(c::tme, 0);
+              r.rect(0, 0, 8, 8, kRed);
+              r.cmd(c::tme, 1);
+              r.cmd(c::ate, 1);
+              r.cmd(c::atest, 6 | 0xFF << 16);
           })[0] == 0x0000FF);
 
     // Swizzled: blocks of 16 bytes by 8 rows. 32 texels of 4 bytes make 8 blocks to the row.
@@ -671,10 +753,23 @@ void ge_textures() {
         for (int x = 0; x < 32; x++)
             CHECK(rig.rgb(x, y) == (straight[y * 32 + x] & 0xFFFFFF));
 
-    CHECK(stop_of([](Rig& r) { r.texture(kData, 3, 3, 8, 11), r.rect(0, 0, 1, 1, 0); }) != "");
-    CHECK(stop_of([](Rig& r) { r.texture(kData, 10, 3, 8), r.rect(0, 0, 1, 1, 0); }) == "");
-    CHECK(stop_of([](Rig& r) { r.texture(kData, 3, 3, 8, 8), r.cmd(c::tmode, 1), r.rect(0, 0, 1, 1, 0); }) != "");
-    CHECK(stop_of([](Rig& r) { r.texture(kData, 3, 3, 0), r.rect(0, 0, 1, 1, 0); }) != "");
+    CHECK(stop_of([](Rig& r) {
+              r.texture(kData, 3, 3, 8, 11);
+              r.rect(0, 0, 1, 1, 0);
+          }) != "");
+    CHECK(stop_of([](Rig& r) {
+              r.texture(kData, 10, 3, 8);
+              r.rect(0, 0, 1, 1, 0);
+          }) == "");
+    CHECK(stop_of([](Rig& r) {
+              r.texture(kData, 3, 3, 8, 8);
+              r.cmd(c::tmode, 1);
+              r.rect(0, 0, 1, 1, 0);
+          }) != "");
+    CHECK(stop_of([](Rig& r) {
+              r.texture(kData, 3, 3, 0);
+              r.rect(0, 0, 1, 1, 0);
+          }) != "");
 }
 
 void ge_sampling() {
@@ -713,8 +808,12 @@ void ge_sampling() {
         const std::vector<std::uint32_t> red(64, kRed), green(16, kGreen), blue(4, kBlue);
         r.texture(r.store(red), 3, 3, 8);
         const Addr g = r.store(green), b = r.store(blue);
-        r.cmd(c::tbp0 + 1, g), r.cmd(c::tbw0 + 1, 0x080004), r.cmd(c::tsize0 + 1, 2 | 2 << 8);
-        r.cmd(c::tbp0 + 2, b), r.cmd(c::tbw0 + 2, 0x080002), r.cmd(c::tsize0 + 2, 1 | 1 << 8);
+        r.cmd(c::tbp0 + 1, g);
+        r.cmd(c::tbw0 + 1, 0x080004);
+        r.cmd(c::tsize0 + 1, 2 | 2 << 8);
+        r.cmd(c::tbp0 + 2, b);
+        r.cmd(c::tbw0 + 2, 0x080002);
+        r.cmd(c::tsize0 + 2, 1 | 1 << 8);
         r.cmd(c::tmode, 2 << 16);
         r.cmd(c::tfilter, filter);
         r.cmd(c::tlevel, tlevel);
@@ -798,9 +897,13 @@ void ge_pixels() {
     CHECK(over(ground, 0x99102030, [](Rig&) {}) == 0x40102030);
     // Blending: source alpha and its complement, fixed colours, the equations.
     const auto blend = [&](std::uint32_t how) {
-        return over(ground, 0x80A0A0A0, [=](Rig& r) {
-                   r.cmd(c::abe, 1), r.cmd(c::blend, how), r.cmd(c::fixa, 0xFFFFFF), r.cmd(c::fixb, 0xFFFFFF);
-               }) &
+        return over(ground, 0x80A0A0A0,
+                    [=](Rig& r) {
+                        r.cmd(c::abe, 1);
+                        r.cmd(c::blend, how);
+                        r.cmd(c::fixa, 0xFFFFFF);
+                        r.cmd(c::fixb, 0xFFFFFF);
+                    }) &
                0xFFFFFF;
     };
     CHECK(blend(2 | 3 << 4) == 0x607080);
@@ -812,19 +915,30 @@ void ge_pixels() {
     CHECK(blend(4 << 8) == 0xA0A0A0);
     CHECK(blend(5 << 8) == 0x806040);
     // Alpha and colour tests.
-    const auto less = [](Rig& r) { r.cmd(c::ate, 1), r.cmd(c::atest, 4 | 0x80 << 8 | 0xFF << 16); };
+    const auto less = [](Rig& r) {
+        r.cmd(c::ate, 1);
+        r.cmd(c::atest, 4 | 0x80 << 8 | 0xFF << 16);
+    };
     CHECK(over(ground, 0x80FFFFFF, less) == ground);
     CHECK(over(ground, 0x7FFFFFFF, less) == 0x40FFFFFF);
     const auto green_is = [](unsigned func) {
-        return [func](Rig& r) { r.cmd(c::cte, 1), r.cmd(c::ctest, func), r.cmd(c::cref, 0x003400), r.cmd(c::cmsk, 0x00FF00); };
+        return [func](Rig& r) {
+            r.cmd(c::cte, 1);
+            r.cmd(c::ctest, func);
+            r.cmd(c::cref, 0x003400);
+            r.cmd(c::cmsk, 0x00FF00);
+        };
     };
     CHECK(over(ground, 0xFF123456, green_is(2)) == 0x40123456);
     CHECK(over(ground, 0xFF123456, green_is(3)) == ground);
     // Stencil: the reference against what is there, and what each outcome does.
     const auto stencil = [&](std::uint32_t test, std::uint32_t ops, unsigned zfunc) {
         return over(ground, 0xFF000000, [=](Rig& r) {
-            r.cmd(c::ste, 1), r.cmd(c::stest, test), r.cmd(c::sop, ops);
-            r.cmd(c::zte, 1), r.cmd(c::ztest, zfunc);
+            r.cmd(c::ste, 1);
+            r.cmd(c::stest, test);
+            r.cmd(c::sop, ops);
+            r.cmd(c::zte, 1);
+            r.cmd(c::ztest, zfunc);
         });
     };
     CHECK(stencil(2 | 0x40 << 8 | 0xFF << 16, 2 << 16, 1) == 0x40000000);  // equal: pass, replace
@@ -833,12 +947,24 @@ void ge_pixels() {
     CHECK(stencil(1, 5 << 16, 1) == 0x3F000000);                           // pass: decrement
     CHECK(stencil(1, 1 << 16, 1) == 0x00000000);
     // Logic, masks, dither.
-    const auto operation = [](unsigned op) { return [op](Rig& r) { r.cmd(c::loe, 1), r.cmd(c::lop, op); }; };
+    const auto operation = [](unsigned op) {
+        return [op](Rig& r) {
+            r.cmd(c::loe, 1);
+            r.cmd(c::lop, op);
+        };
+    };
     CHECK(over(ground, 0xFFFF00FF, operation(6)) == 0x40DF409F);
     CHECK(over(ground, 0xFFFF00FF, operation(10)) == 0x40DFBF9F);
     CHECK(over(ground, 0xFF000000, [](Rig& r) { r.cmd(c::pmsk1, 0x00FF00); }) == 0x40004000);
-    CHECK(over(ground, 0xFF000000, [](Rig& r) { r.cmd(c::pmsk2, 0xFF), r.cmd(c::cmode, 1 | 7 << 8); }) == 0x40000000);
-    CHECK(over(ground, 0xFF101010, [](Rig& r) { r.cmd(c::dte, 1), r.cmd(c::dith1, 0x000D), r.cmd(c::dith1 + 1, 3); }) == 0x400D0D0D);
+    CHECK(over(ground, 0xFF000000, [](Rig& r) {
+              r.cmd(c::pmsk2, 0xFF);
+              r.cmd(c::cmode, 1 | 7 << 8);
+          }) == 0x40000000);
+    CHECK(over(ground, 0xFF101010, [](Rig& r) {
+              r.cmd(c::dte, 1);
+              r.cmd(c::dith1, 0x000D);
+              r.cmd(c::dith1 + 1, 3);
+          }) == 0x400D0D0D);
     for (const float depth : {0.0f, 1.0f}) {
         Rig rig;  // fog by the distance in the view
         rig.camera();
@@ -860,9 +986,12 @@ void ge_transfer() {
     const Addr from = rig.store(source);
     const auto copy = [&](Addr src, unsigned src_stride, unsigned sx, unsigned sy, Addr dst, unsigned dst_stride,
                           unsigned dx, unsigned dy, unsigned w, unsigned h, unsigned size32) {
-        rig.cmd(c::xbp1, src), rig.cmd(c::xbw1, (src >> 24 << 16) | src_stride);
-        rig.cmd(c::xbp2, dst), rig.cmd(c::xbw2, (dst >> 24 << 16) | dst_stride);
-        rig.cmd(c::xpos1, sx | sy << 10), rig.cmd(c::xpos2, dx | dy << 10);
+        rig.cmd(c::xbp1, src);
+        rig.cmd(c::xbw1, (src >> 24 << 16) | src_stride);
+        rig.cmd(c::xbp2, dst);
+        rig.cmd(c::xbw2, (dst >> 24 << 16) | dst_stride);
+        rig.cmd(c::xpos1, sx | sy << 10);
+        rig.cmd(c::xpos2, dx | dy << 10);
         rig.cmd(c::xsize, (w - 1) | (h - 1) << 10);
         rig.cmd(c::xstart, size32);
     };
@@ -919,10 +1048,15 @@ void ge_render_to_texture() {
     std::uint32_t third;
     CHECK(into.bus.read(kVram + 0x80000 + 2 * 2048 + 4, 4, third) && (third & 0xFFFFFF) == 0x0000FF);
     // A texture or a copy through a mirror of the video RAM stops: the order there is not known.
-    CHECK(stop_of([](Rig& r) { r.texture(kVram + 0x600000, 3, 3, 8), r.rect(0, 0, 1, 1, 0); })
-              .find("mirror") != std::string::npos);
     CHECK(stop_of([](Rig& r) {
-              r.cmd(c::xbp1, kData), r.cmd(c::xbw1, 0x080010), r.cmd(c::xbp2, 0x200000), r.cmd(c::xbw2, 0x040010);
+              r.texture(kVram + 0x600000, 3, 3, 8);
+              r.rect(0, 0, 1, 1, 0);
+          }).find("mirror") != std::string::npos);
+    CHECK(stop_of([](Rig& r) {
+              r.cmd(c::xbp1, kData);
+              r.cmd(c::xbw1, 0x080010);
+              r.cmd(c::xbp2, 0x200000);
+              r.cmd(c::xbw2, 0x040010);
               r.cmd(c::xstart, 1);
           }).find("mirror") != std::string::npos);
 }
@@ -933,10 +1067,12 @@ void ge_curves() {
         std::vector<Flat> v;
         for (unsigned y = 0; y < n; y++)
             for (unsigned x = 0; x < n; x++)
-                v.push_back({kWhite, -0.5f + static_cast<float>(x) / (n - 1), 0.5f - static_cast<float>(y) / (n - 1), 0});
+                v.push_back(
+                    {kWhite, -0.5f + static_cast<float>(x) / (n - 1), 0.5f - static_cast<float>(y) / (n - 1), 0});
         return v;
     };
-    const auto patch = [&](unsigned command, std::uint32_t arg, const std::vector<Flat>& v, unsigned kind, unsigned culling) {
+    const auto patch = [&](unsigned command, std::uint32_t arg, const std::vector<Flat>& v, unsigned kind,
+                           unsigned culling) {
         auto rig = std::make_unique<Rig>();
         rig->camera();
         rig->cmd(c::vtype, kColor | kPosF);
@@ -966,7 +1102,10 @@ void ge_curves() {
     // A patch with no normals and no texture coordinates makes its own: lit from the front.
     Rig lit;
     lit.camera();
-    lit.cmd(c::lte, 1), lit.cmd(c::le0, 1), lit.cmd(c::mdc, 0xFFFFFF), lit.cmd(c::lac0 + 1, 0xFFFFFF);
+    lit.cmd(c::lte, 1);
+    lit.cmd(c::le0, 1);
+    lit.cmd(c::mdc, 0xFFFFFF);
+    lit.cmd(c::lac0 + 1, 0xFFFFFF);
     lit.f(lz(0), 1);
     std::vector<Place> v;
     for (int y = 0; y < 4; y++)
@@ -978,7 +1117,10 @@ void ge_curves() {
     lit.cmd(c::bezier, 4 | 4 << 8);
     lit.run();
     CHECK(lit.rgb(240, 136) == 0xFFFFFF);
-    CHECK(stop_of([](Rig& r) { r.cmd(c::vtype, kPosF), r.cmd(c::bezier, 4 | 4 << 8); }) != "");
+    CHECK(stop_of([](Rig& r) {
+              r.cmd(c::vtype, kPosF);
+              r.cmd(c::bezier, 4 | 4 << 8);
+          }) != "");
 }
 
 // A scene of everything at once, from a fixed seed: textured and blended triangles with depth,
@@ -994,16 +1136,23 @@ void scene(Rig& rig, unsigned seed, bool aliased) {
     rig.texture(texture, 6, 6, 64);
     rig.cmd(c::tfilter, 1 | 1 << 8);
     rig.cmd(c::tfunc, 0 | 1 << 8);
-    rig.cmd(c::zte, 1), rig.cmd(c::ztest, 7);
-    rig.cmd(c::abe, 1), rig.cmd(c::blend, 2 | 3 << 4);
-    rig.cmd(c::ste, 1), rig.cmd(c::stest, 1), rig.cmd(c::sop, 4 << 16);
-    rig.cmd(c::dte, 1), rig.cmd(c::dith1, 0x10FE), rig.cmd(c::dith1 + 2, 0xE2F1);
+    rig.cmd(c::zte, 1);
+    rig.cmd(c::ztest, 7);
+    rig.cmd(c::abe, 1);
+    rig.cmd(c::blend, 2 | 3 << 4);
+    rig.cmd(c::ste, 1);
+    rig.cmd(c::stest, 1);
+    rig.cmd(c::sop, 4 << 16);
+    rig.cmd(c::dte, 1);
+    rig.cmd(c::dith1, 0x10FE);
+    rig.cmd(c::dith1 + 2, 0xE2F1);
     if (aliased)
         rig.cmd(c::zbp, 0x4000);  // the depth buffer lies in the frame buffer
     for (int batch = 0; batch < 20; batch++) {
         std::vector<Textured> v;
         for (int n = 0; n < 90; n++)
-            v.push_back({below(128), below(128), static_cast<std::uint32_t>(random()), below(560) - 40, below(350) - 40, below(65000)});
+            v.push_back({below(128), below(128), static_cast<std::uint32_t>(random()), below(560) - 40, below(350) - 40,
+                         below(65000)});
         rig.textured(batch % 4 == 3 ? kLines : batch % 5 == 4 ? kPoints : batch % 7 == 6 ? kSprites : kTriangles, v);
     }
 }
@@ -1055,7 +1204,8 @@ void ge_takes_time() {
             rig.cmd(c::blend, 2 | 3 << 4);
         }
         if (what >= 2) {
-            rig.texture(what == 2 ? kVram + 0x100000 : rig.store(std::vector<std::uint32_t>(256 * 256, 0x123456)), 8, 8, 256);
+            rig.texture(what == 2 ? kVram + 0x100000 : rig.store(std::vector<std::uint32_t>(256 * 256, 0x123456)), 8, 8,
+                        256);
             rig.cmd(c::tfilter, 1 | 1 << 8);
             rig.cmd(c::tflush);
         }
@@ -1150,15 +1300,18 @@ void speed_of(bool exact) {
     for (unsigned n = 0; n < texels.size(); n++)
         texels[n] = 0xFF000000 | n * 2654435761u >> 8;
     const Addr texture = kRam + 0x400000;
-    CHECK(rig.bus.write_block(texture, ByteSpan(reinterpret_cast<const std::uint8_t*>(texels.data()), texels.size() * 4)));
+    CHECK(rig.bus.write_block(texture,
+                              ByteSpan(reinterpret_cast<const std::uint8_t*>(texels.data()), texels.size() * 4)));
     for (const int shape : {0, 1, 2}) {
         // Three layers over the screen: bilinear, modulated, blended, depth tested.
         rig.data = kData;
         rig.texture(texture, 8, 8, 256);
         rig.cmd(c::tfilter, 1 | 1 << 8);
         rig.cmd(c::tfunc, 0 | 1 << 8);
-        rig.cmd(c::zte, 1), rig.cmd(c::ztest, 7);
-        rig.cmd(c::abe, 1), rig.cmd(c::blend, 2 | 3 << 4);
+        rig.cmd(c::zte, 1);
+        rig.cmd(c::ztest, 7);
+        rig.cmd(c::abe, 1);
+        rig.cmd(c::blend, 2 | 3 << 4);
         for (int layer = 0; layer < 3; layer++) {
             // Strips across the screen, or many small squares, one primitive command each.
             const int step = shape == 2 ? 16 : 32, high = shape == 2 ? 16 : 272;
@@ -1192,8 +1345,11 @@ void speed_of(bool exact) {
         const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
         const double drawn = static_cast<double>(rig.ge->pixels() - before);
         std::printf("%s%s: %.0f million textured pixels a second with %u workers (%.0f frames of 3 layers a second)\n",
-                    exact ? "exact " : "", shape == 0 ? "sprites" : shape == 1 ? "triangles" : "small sprites", drawn / seconds / 1e6,
-                    rig.ge->workers(), kFrames / seconds);
+                    exact ? "exact " : "",
+                    shape == 0   ? "sprites"
+                    : shape == 1 ? "triangles"
+                                 : "small sprites",
+                    drawn / seconds / 1e6, rig.ge->workers(), kFrames / seconds);
         rig.list.clear();
     }
 }

@@ -8,20 +8,20 @@
 #include "core/bus.h"
 #include "core/diagnostics.h"
 #include "crypto/crypto.h"
-#include "machine/cmep_machine.h"
-#include "hw/soc/ddrc.h"
 #include "hw/arm/pl310.h"
-#include "hw/register_list.h"
 #include "hw/arm/scu.h"
 #include "hw/cmep/bigmac.h"
 #include "hw/cmep/cmep_io.h"
+#include "hw/cmep/keyring.h"
+#include "hw/register_list.h"
 #include "hw/soc/cmep_control.h"
+#include "hw/soc/ddrc.h"
+#include "hw/soc/dma_keyring.h"
 #include "hw/soc/gpio.h"
 #include "hw/soc/pervasive.h"
 #include "hw/soc/soc_timer.h"
 #include "hw/soc/uart.h"
-#include "hw/cmep/keyring.h"
-#include "hw/soc/dma_keyring.h"
+#include "machine/cmep_machine.h"
 #include "test_util.h"
 
 using namespace vitaemu;
@@ -82,7 +82,7 @@ void keyring_commit() {
     CHECK(span_copy(k.value(0x516)) == ramp(32, 0));  // little-endian words
     CHECK(k.flags(0x516) == 0x18000003);              // it now holds a value
     for (unsigned off = 0; off <= 0x28; off += 4)
-        CHECK(c->read(off, 4) == 0);                  // write-only
+        CHECK(c->read(off, 4) == 0);  // write-only
     // No "write by Cmep", and a slot that does not exist: nothing happens.
     const Bytes fuse = ramp(32, 0x40);
     k.load(0x204, fuse);
@@ -95,7 +95,10 @@ void keyring_commit() {
     c->write(0, 4, 0xAABBCCDD);
     c->write(0x20, 4, 0x512);
     Bytes expect = ramp(32, 0);
-    expect[0] = 0xDD; expect[1] = 0xCC; expect[2] = 0xBB; expect[3] = 0xAA;
+    expect[0] = 0xDD;
+    expect[1] = 0xCC;
+    expect[2] = 0xBB;
+    expect[3] = 0xAA;
     CHECK(span_copy(k.value(0x512)) == expect);
     // Only the slot number's low 16 bits select.
     CHECK(throws<UnmappedOffset>([&] { c->write(0x30, 4, 0); }));
@@ -190,7 +193,6 @@ void keyring_resets() {
     }
 }
 
-
 // ---------------------------------------------------------------- bigmac
 
 constexpr Addr kRam = 0x40000000, kBigmac = 0xE0050000;
@@ -207,9 +209,9 @@ struct BigmacRig {
 
     explicit BigmacRig(bool with_sink = false) {
         if (with_sink)
-            bigmac = std::make_shared<Bigmac>(bus, keyring, diag, random, [this](const std::string& kind, const std::string& text) {
-                refusals.push_back(kind + ": " + text);
-            });
+            bigmac = std::make_shared<Bigmac>(
+                bus, keyring, diag, random,
+                [this](const std::string& kind, const std::string& text) { refusals.push_back(kind + ": " + text); });
         else
             bigmac = std::make_shared<Bigmac>(bus, keyring, diag, random);
         bus.map_ram(kRam, ram, 0, 0x10000, "ram");
@@ -235,7 +237,8 @@ struct BigmacRig {
         for (std::size_t i = 0; i < padded.size(); i += 4)
             w(0x200 + 0x80 * ch + static_cast<Addr>(i), rd32(padded, i));
     }
-    void tag(Addr at, Addr src, Addr dst, std::uint32_t length, std::uint32_t func, Addr next, std::uint32_t keyslot = 0, Addr iv = 0) {
+    void tag(Addr at, Addr src, Addr dst, std::uint32_t length, std::uint32_t func, Addr next,
+             std::uint32_t keyslot = 0, Addr iv = 0) {
         const std::uint32_t words[8] = {src, dst, length, func, keyslot, iv, 0, next};
         for (unsigned n = 0; n < 8; n++)
             CHECK(bus.write(at + 4 * n, 4, words[n]));
@@ -310,8 +313,8 @@ void bigmac_aes_vectors() {
         std::uint32_t enc, dec;
     } ecb[] = {
         {"000102030405060708090a0b0c0d0e0f", "69c4e0d86a7b0430d8cdb78070b4c55a", 0x2181, 0x2182},  // FIPS-197 C.1
-        {"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f", "8ea2b7ca516745bfeafc49904b496089",
-         0x2381, 0x2382},  // C.3
+        {"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f", "8ea2b7ca516745bfeafc49904b496089", 0x2381,
+         0x2382},  // C.3
     };
     for (const auto& v : ecb) {
         BigmacRig rig;
@@ -362,8 +365,9 @@ void bigmac_aes_vectors() {
 }
 
 void bigmac_cmac_vectors() {
-    const Bytes m = hex("6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e51"
-                        "30c81c46a35ce411e5fbc1191a0a52eff69f2445df4f9b17ad2b417be66c3710");
+    const Bytes m =
+        hex("6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e51"
+            "30c81c46a35ce411e5fbc1191a0a52eff69f2445df4f9b17ad2b417be66c3710");
     BigmacRig rig;
     rig.put(kRam, m);
     rig.external_key(hex("2b7e151628aed2a6abf7158809cf4f3c"));
@@ -390,9 +394,11 @@ void bigmac_cmac_vectors() {
     CHECK(rig.get(kRam + 0x100, 16) == hex("9e99a7bf31e710900662f65e617c5184"));
     CHECK(rig.op(0x22BB, kRam, kRam + 0x100, 40) == 0);
     CHECK(rig.get(kRam + 0x100, 16) == hex("8a1de5be2eb31aad089a82e6ee908b0e"));
-    CHECK(rig.op(0x26BB, kRam, kRam + 0x300, 16, 0, kRam + 0x400) == 0 && rig.op(0x2EBB, kRam + 16, kRam + 0x300, 16, 0, kRam + 0x400) == 0);
+    CHECK(rig.op(0x26BB, kRam, kRam + 0x300, 16, 0, kRam + 0x400) == 0 &&
+          rig.op(0x2EBB, kRam + 16, kRam + 0x300, 16, 0, kRam + 0x400) == 0);
     CHECK(rig.get(kRam + 0x300, 16) == Bytes(16, 0));
-    CHECK(rig.op(0x2ABB, kRam + 32, kRam + 0x300, 8, 0, kRam + 0x400) == 0 && rig.get(kRam + 0x300, 16) == rig.get(kRam + 0x100, 16));
+    CHECK(rig.op(0x2ABB, kRam + 32, kRam + 0x300, 8, 0, kRam + 0x400) == 0 &&
+          rig.get(kRam + 0x300, 16) == rig.get(kRam + 0x100, 16));
     CHECK(!rig.diag.stopped());
 }
 
@@ -402,16 +408,23 @@ void bigmac_other_hashes() {
     const auto text = [](const std::string& s) { return Bytes(s.begin(), s.end()); };
     const Addr out = kRam + 0x100;
     rig.put(kRam, text("abc"));
-    CHECK(rig.op(0x2083, kRam, out, 3) == 0 && rig.get(out, 24) == hex("a9993e364706816aba3e25717850c26c9cd0d89d00000000"));
+    CHECK(rig.op(0x2083, kRam, out, 3) == 0 &&
+          rig.get(out, 24) == hex("a9993e364706816aba3e25717850c26c9cd0d89d00000000"));
     rig.put(out, Bytes(32, 0));
-    CHECK(rig.op(0x208B, kRam, out, 3) == 0 && rig.get(out, 32) == hex("23097d223405d8228642a477bda255b32aadbce4bda0b3f7e36c9da700000000"));
-    CHECK(rig.op(0x20CB, kRam, out + 0x20, 3) == 0 && rig.get(out + 0x20, 28) == rig.get(out, 28));  // with a hash the bit for DES says nothing
+    CHECK(rig.op(0x208B, kRam, out, 3) == 0 &&
+          rig.get(out, 32) == hex("23097d223405d8228642a477bda255b32aadbce4bda0b3f7e36c9da700000000"));
+    CHECK(rig.op(0x20CB, kRam, out + 0x20, 3) == 0 &&
+          rig.get(out + 0x20, 28) == rig.get(out, 28));  // with a hash the bit for DES says nothing
     Bytes key(64, 0);
-    key[0] = 'J'; key[1] = 'e'; key[2] = 'f'; key[3] = 'e';
+    key[0] = 'J';
+    key[1] = 'e';
+    key[2] = 'f';
+    key[3] = 'e';
     rig.external_key(key);
     rig.put(kRam, text("what do ya want for nothing?"));
     CHECK(rig.op(0x20A3, kRam, out, 28) == 0 && rig.get(out, 20) == hex("effcdf6ae5eb2fa2d27416d5f184df9c259a7c79"));
-    CHECK(rig.op(0x20AB, kRam, out, 28) == 0 && rig.get(out, 28) == hex("a30e01098bc6dbbf45690f3a7e9e6d0f8bbea2a39e6148008fd05e44"));
+    CHECK(rig.op(0x20AB, kRam, out, 28) == 0 &&
+          rig.get(out, 28) == hex("a30e01098bc6dbbf45690f3a7e9e6d0f8bbea2a39e6148008fd05e44"));
     // In pieces, with the hash so far in the forty bytes that the loaders have for it
     const Bytes message = ramp(150, 7);
     rig.put(kRam + 0x1000, message);
@@ -477,14 +490,16 @@ void bigmac_chains() {
     rig.w(0x20, 0);
     CHECK(rig.get(kRam + 0x100, 16) == Bytes(16, 0));
     rig.w(0x20, kRam + 0x1000);
-    CHECK(rig.r(0x24) == 0 && rig.get(kRam + 0x200, 16) == Bytes(16, 0x5A) && rig.r(0x4C) == kRam + 0x1020 && rig.r(0x28) == 1);
+    CHECK(rig.r(0x24) == 0 && rig.get(kRam + 0x200, 16) == Bytes(16, 0x5A) && rig.r(0x4C) == kRam + 0x1020 &&
+          rig.r(0x28) == 1);
     rig.w(0x28, 1);
     CHECK(rig.r(0x28) == 0 && rig.r(0x0C) == 0);
     // What is refused ends it.
     rig.tag(kRam + 0x1000, kRam, kRam + 0x100, 16, 0x101, kRam + 0x1020, 0x30);
     rig.tag(kRam + 0x1020, kRam, kRam + 0x200, 16, 0, 0xFFFFFFFF);
     rig.w(0x20, kRam + 0x1000);
-    CHECK(rig.r(0x24) == 2 && rig.r(0x4C) == kRam + 0x1000 && rig.get(kRam + 0x200, 16) == Bytes(16, 0x5A) && !rig.diag.stopped());
+    CHECK(rig.r(0x24) == 2 && rig.r(0x4C) == kRam + 0x1000 && rig.get(kRam + 0x200, 16) == Bytes(16, 0x5A) &&
+          !rig.diag.stopped());
     rig.tag(kRam + 0x1000, kRam, kRam + 0x100, 0, 0, kRam + 0x1000);
     rig.w(0x20, kRam + 0x1000);
     CHECK(rig.diag.stopped());
@@ -526,7 +541,10 @@ void bigmac_sha_hmac_vectors() {
     CHECK(rig.op(0x20B3, kRam, kRam + 0x100, 8) == 0);
     CHECK(rig.get(kRam + 0x100, 32) == hex("b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"));
     key.assign(64, 0);
-    key[0] = 'J'; key[1] = 'e'; key[2] = 'f'; key[3] = 'e';
+    key[0] = 'J';
+    key[1] = 'e';
+    key[2] = 'f';
+    key[3] = 'e';
     rig.external_key(key);
     rig.put(kRam, text("what do ya want for nothing?"));
     CHECK(rig.op(0x20B3, kRam, kRam + 0x100, 28) == 0);
@@ -616,8 +634,8 @@ void bigmac_slot_rules() {
 }
 
 void bigmac_unknown_stops() {
-    for (std::uint32_t func : {0x2141u, 0x2191u, 0x201Bu, 0x01002181u, 0x80002181u, 0x00042181u, 0x2085u, 0x2090u, 0x20BBu, 0x2014u,
-                               0x10002080u, 0x1000208Cu, 0x2493u}) {
+    for (std::uint32_t func : {0x2141u, 0x2191u, 0x201Bu, 0x01002181u, 0x80002181u, 0x00042181u, 0x2085u, 0x2090u,
+                               0x20BBu, 0x2014u, 0x10002080u, 0x1000208Cu, 0x2493u}) {
         BigmacRig rig;
         rig.diag.set_pc(0x800123);
         rig.external_key(ramp(32, 1));
@@ -660,10 +678,12 @@ void bigmac_unknown_stops() {
 void bigmac_aes_ctr() {
     const Bytes key = hex("2b7e151628aed2a6abf7158809cf4f3c");
     const Bytes counter = hex("f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff");
-    const Bytes plain = hex("6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e51"
-                            "30c81c46a35ce411e5fbc1191a0a52eff69f2445df4f9b17ad2b417be66c3710");
-    const Bytes cipher = hex("874d6191b620e3261bef6864990db6ce9806f66b7970fdff8617187bb9fffdff"
-                             "5ae4df3edbd5d35e5b4f09020db03eab1e031dda2fbe03d1792170a0f3009cee");
+    const Bytes plain =
+        hex("6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e51"
+            "30c81c46a35ce411e5fbc1191a0a52eff69f2445df4f9b17ad2b417be66c3710");
+    const Bytes cipher =
+        hex("874d6191b620e3261bef6864990db6ce9806f66b7970fdff8617187bb9fffdff"
+            "5ae4df3edbd5d35e5b4f09020db03eab1e031dda2fbe03d1792170a0f3009cee");
     const auto reversed = [](Bytes b) {
         std::reverse(b.begin(), b.end());
         return b;
@@ -758,11 +778,12 @@ void bigmac_review_fixes() {
         rig.keyring.load(0x216, k216);
         rig.external_key(ramp(32, 1));
         rig.put(kRam, ramp(32, 9));
-        CHECK(rig.op(0x10002181, kRam, 8, 16) == 2);            // external key
-        CHECK(rig.op(0x10002093, kRam, 0x20, 32) == 2);         // no key at all
-        CHECK(rig.op(0x10000101, kRam, 0, 16, 0x216) == 2);     // an ordinary slot key
+        CHECK(rig.op(0x10002181, kRam, 8, 16) == 2);         // external key
+        CHECK(rig.op(0x10002093, kRam, 0x20, 32) == 2);      // no key at all
+        CHECK(rig.op(0x10000101, kRam, 0, 16, 0x216) == 2);  // an ordinary slot key
         for (std::uint32_t slot : {0u, 8u, 0x20u})
-            CHECK(span_copy(rig.keyring.value(slot)) == Bytes(32, 0) && !(rig.keyring.flags(slot) & keyflag::has_value));
+            CHECK(span_copy(rig.keyring.value(slot)) == Bytes(32, 0) &&
+                  !(rig.keyring.flags(slot) & keyflag::has_value));
         // A slot in no group takes them.
         CHECK(rig.op(0x10002181, kRam, 0x30, 16) == 0);
         CHECK(rig.op(0x10000101, kRam, 0x31, 16, 0x216) == 0);
@@ -787,7 +808,7 @@ void bigmac_review_fixes() {
     };
     stops("bigmac bus error", 0x0C, 0, 0x50000000, 0x200000);
     stops("bigmac bus error", 0x0C, 0, kRam, 0xFFFFFF);
-    stops("bigmac bus error", 0x04, 0, kRam + 0x8000, 0xF00000);      // random fill running off the end
+    stops("bigmac bus error", 0x04, 0, kRam + 0x8000, 0xF00000);  // random fill running off the end
     stops("bigmac bus error", 0x2080, kRam, kRam + 0xFF00, 0x200);
     stops("bigmac bus error", 0x2080, kRam + 0xFFF0, kRam, 0x20);
     stops("bigmac bus error", 0x2181, kRam + 0xFFF0, kRam, 0x20);
@@ -834,7 +855,6 @@ void bigmac_rng_masked() {
     CHECK(said);
 }
 
-
 // ---------------------------------------------------------------- small devices
 
 struct Events {
@@ -848,11 +868,14 @@ void pervasive_readback() {
     Diagnostics diag;
     Events ev;
     Pervasive p(diag, ev.sink(), 0x42);
-    std::vector<Addr> storage = {0x30, 0x44, 0x50, 0x124, 0x180, 0x194, 0x10A0, 0x1100, 0x1160, 0x1184, 0x1190,
-                                 0x2000, 0x20A0, 0x2100, 0x2160, 0x2180, 0x3000, 0x3050, 0x3090, 0x10C00};
-    for (Addr o = 0x1120; o <= 0x113C; o += 4) storage.push_back(o);
-    for (Addr o = 0x2120; o <= 0x213C; o += 4) storage.push_back(o);
-    for (Addr o = 0x5000; o <= 0x501C; o += 4) storage.push_back(o);
+    std::vector<Addr> storage = {0x30,   0x44,   0x50,   0x124,  0x180,  0x194,  0x10A0, 0x1100, 0x1160, 0x1184,
+                                 0x1190, 0x2000, 0x20A0, 0x2100, 0x2160, 0x2180, 0x3000, 0x3050, 0x3090, 0x10C00};
+    for (Addr o = 0x1120; o <= 0x113C; o += 4)
+        storage.push_back(o);
+    for (Addr o = 0x2120; o <= 0x213C; o += 4)
+        storage.push_back(o);
+    for (Addr o = 0x5000; o <= 0x501C; o += 4)
+        storage.push_back(o);
     for (Addr o : storage) {
         CHECK(p.read(o, 4) == 0);
         p.write(o, 4, 0xA5A50000 | o);
@@ -887,7 +910,8 @@ void pervasive_pulls_resets() {
     p.write(0x2050, 4, 1);  // its clock
     p.write(0x10A0, 4, 0);
     CHECK(said({}));
-    p.write(0x1050, 4, 1), p.write(0x1124, 4, 1);
+    p.write(0x1050, 4, 1);
+    p.write(0x1124, 4, 1);
     CHECK(said({0x1050, 0x1124}));
 }
 
@@ -1021,7 +1045,8 @@ void uart_text() {
     // The loader's init.
     u.write(0x64, 4, 0x101);
     CHECK(u.read(0x64, 4) == 0);
-    const std::pair<Addr, std::uint32_t> init[] = {{0x10, 1}, {0x20, 3}, {0x40, 0}, {0x50, 0x77F}, {0x30, 0}, {0x60, 0}, {0x04, 1}};
+    const std::pair<Addr, std::uint32_t> init[] = {{0x10, 1}, {0x20, 3}, {0x40, 0}, {0x50, 0x77F},
+                                                   {0x30, 0}, {0x60, 0}, {0x04, 1}};
     for (const auto& [o, v] : init) {
         u.write(o, 4, v);
         CHECK(u.read(o, 4) == v);
@@ -1140,14 +1165,14 @@ void mailbox_second_word() {
     CHECK(m.read(0x04, 4) == 0x8001 && arm->read(0x04, 4) == 0x8001 && message == std::vector<bool>{true});
     m.write(0x04, 4, 0x0003);  // the Cmep replaces its word
     CHECK(arm->read(0x04, 4) == 3 && message.size() == 1);
-    arm->write(0x04, 4, 1);    // the ARM clears what it has taken
+    arm->write(0x04, 4, 1);  // the ARM clears what it has taken
     CHECK(m.second_to_arm() == 2 && message.size() == 1);
     arm->write(0x04, 4, 2);
     CHECK(m.second_to_arm() == 0 && message == (std::vector<bool>{true, false}));
     arm->write(0x14, 4, 0x40100000);  // any bit asks, not only bit 0
     CHECK(request == std::vector<bool>{true} && m.read(0x14, 4) == 0x40100000 && posts == 1);
-    arm->write(0x14, 4, 1);           // the ARM's writes add up
-    m.write(0x14, 4, 0x40100000);     // only what the Cmep has read goes
+    arm->write(0x14, 4, 1);        // the ARM's writes add up
+    m.write(0x14, 4, 0x40100000);  // only what the Cmep has read goes
     CHECK(arm->read(0x14, 4) == 1 && request.size() == 1);
     m.write(0x14, 4, 1);
     CHECK(m.second_from_arm() == 0 && request == (std::vector<bool>{true, false}));
@@ -1249,7 +1274,9 @@ struct TimerRig {
     SocTimer t;
     std::vector<std::pair<Picoseconds, bool>> line;
     int alarms = 0;
-    explicit TimerRig(SocTimer::Kind kind) : t(kind == SocTimer::Kind::Long ? "long timer 5" : "word timer 7", kind, diag, scheduler, [this] { return scheduler.now() + ahead; }) {
+    explicit TimerRig(SocTimer::Kind kind)
+        : t(kind == SocTimer::Kind::Long ? "long timer 5" : "word timer 7", kind, diag, scheduler,
+            [this] { return scheduler.now() + ahead; }) {
         t.on_interrupt = [this](bool level) { line.emplace_back(scheduler.now(), level); };
         t.on_alarm_set = [this] { alarms++; };
     }
@@ -1260,7 +1287,8 @@ struct TimerRig {
     }
     std::uint64_t count() { return std::uint64_t{t.read(4, 4)} << 32 | t.read(0, 4); }
 };
-constexpr std::uint32_t kLongStop = 0x2F345008, kLongRun = 0x2F34500D, kWordRun = 0xDD00000D, kFrameStop = 0x00200000, kFrameRun = 0x0020001D;
+constexpr std::uint32_t kLongStop = 0x2F345008, kLongRun = 0x2F34500D, kWordRun = 0xDD00000D, kFrameStop = 0x00200000,
+                        kFrameRun = 0x0020001D;
 
 void soc_timer_counts() {
     TimerRig rig(SocTimer::Kind::Long);
@@ -1298,7 +1326,8 @@ void soc_timer_counts() {
     // What nobody has read, and what it does not have.
     for (Addr o : {0x10u, 0x14u, 0x20u})
         CHECK(throws<UnmappedOffset>([&] { (void)t.read(o, 4); }));
-    CHECK(t.read(0x1C, 4) == kLongRun && t.read(0x08, 4) == 0xFFFFFFFF && t.read(0x0C, 4) == 0xFFFFFFFF && t.read(0x18, 4) == 0);
+    CHECK(t.read(0x1C, 4) == kLongRun && t.read(0x08, 4) == 0xFFFFFFFF && t.read(0x0C, 4) == 0xFFFFFFFF &&
+          t.read(0x18, 4) == 0);
     CHECK(throws<UnmappedOffset>([&] { t.write(0x20, 4, 0); }) && throws<UnmappedOffset>([&] { t.write(0x02, 4, 0); }));
     CHECK(throws<UnmappedOffset>([&] { (void)t.read(0, 2); }) && throws<UnmappedOffset>([&] { t.write(0x1C, 1, 0); }));
     t.reset();
@@ -1383,9 +1412,22 @@ void soc_timer_clocks() {
         std::uint32_t control;
         std::uint32_t counts;
     };
-    for (const Clock& c : {Clock{0x00000001, 222'000}, {0x05000001, 37'000}, {0x00100001, 37'000}, {0x24100001, 1'000}, {0x00200001, 27'000}, {0xFF200001, 105},
-                           {0x00300001, 48'000}, {0x00300701, 48'000}, {0x2F300001, 1'000}, {0x00200101, 0}, {0x00200601, 0}, {0x00200701, 0}, {0x00600001, 0},
-                           {0x00700001, 0}, {0x00A0000D, 0}, {0x00F0001D, 0}}) {
+    for (const Clock& c : {Clock{0x00000001, 222'000},
+                           {0x05000001, 37'000},
+                           {0x00100001, 37'000},
+                           {0x24100001, 1'000},
+                           {0x00200001, 27'000},
+                           {0xFF200001, 105},
+                           {0x00300001, 48'000},
+                           {0x00300701, 48'000},
+                           {0x2F300001, 1'000},
+                           {0x00200101, 0},
+                           {0x00200601, 0},
+                           {0x00200701, 0},
+                           {0x00600001, 0},
+                           {0x00700001, 0},
+                           {0x00A0000D, 0},
+                           {0x00F0001D, 0}}) {
         TimerRig word(SocTimer::Kind::Word), wide(SocTimer::Kind::Long);
         word.w(0x00, 0);
         wide.limit(0);
@@ -1400,7 +1442,8 @@ void soc_timer_clocks() {
         CHECK(!word.diag.stopped() && !wide.diag.stopped() && word.line.empty() && wide.line.empty());
     }
     // The displays' and the audio clock are there and not modelled.
-    for (const std::uint32_t control : {0x00200201u, 0x00200301u, 0x00200401u, 0x00200501u, 0x00400001u, 0x00500001u, 0x00800001u, 0x00900001u}) {
+    for (const std::uint32_t control :
+         {0x00200201u, 0x00200301u, 0x00200401u, 0x00200501u, 0x00400001u, 0x00500001u, 0x00800001u, 0x00900001u}) {
         TimerRig word(SocTimer::Kind::Word);
         word.w(0x08, control & ~1u);
         CHECK(!word.diag.stopped());
@@ -1488,7 +1531,9 @@ void gpio_level_interrupts() {
     Events ev;
     Gpio g(0, ev.sink());
     std::vector<bool> lines;
-    g.on_interrupt = [&](unsigned word, bool level) { word == 0 ? lines.push_back(level) : throw std::runtime_error("another word"); };
+    g.on_interrupt = [&](unsigned word, bool level) {
+        word == 0 ? lines.push_back(level) : throw std::runtime_error("another word");
+    };
     g.write(0x14, 4, 1u << (2 * 14));  // pin 13: high, pin 14: low
     g.set_input(14, true);
     g.write(0x1C, 4, ~(3u << 13));
@@ -1525,23 +1570,38 @@ void soc_timer_unknown_settings() {
     const auto stops = [](SocTimer::Kind kind, const std::function<void(TimerRig&)>& f) {
         TimerRig rig(kind);
         f(rig);
-        return rig.diag.stopped() && rig.diag.report().kind == "unknown timer setting" && rig.diag.report().detail.find(rig.t.name()) == 0;
+        return rig.diag.stopped() && rig.diag.report().kind == "unknown timer setting" &&
+               rig.diag.report().detail.find(rig.t.name()) == 0;
     };
     constexpr auto Long = SocTimer::Kind::Long, Word = SocTimer::Kind::Word;
     CHECK(stops(Long, [](TimerRig& r) { r.w(0x1C, 0x2F34500F); }));
-    CHECK(stops(Long, [](TimerRig& r) { r.w(0x1C, kLongRun); r.w(0x00, 0); }));
+    CHECK(stops(Long, [](TimerRig& r) {
+        r.w(0x1C, kLongRun);
+        r.w(0x00, 0);
+    }));
     CHECK(stops(Long, [](TimerRig& r) { r.w(0x10, 1); }));
     CHECK(stops(Long, [](TimerRig& r) { r.w(0x18, 4); }));
-    CHECK(stops(Word, [](TimerRig& r) { r.w(0x08, 5); }));  // one of the two bits of the limit
+    CHECK(stops(Word, [](TimerRig& r) { r.w(0x08, 5); }));           // one of the two bits of the limit
     CHECK(stops(Word, [](TimerRig& r) { r.w(0x08, 0x00400001); }));  // a clock that is not known
-    CHECK(!stops(Word, [](TimerRig& r) { r.w(0x08, 1); }));  // counts, and never interrupts
-    CHECK(stops(Word, [](TimerRig& r) { r.w(0x08, kWordRun); r.w(0x04, 0); }));
+    CHECK(!stops(Word, [](TimerRig& r) { r.w(0x08, 1); }));          // counts, and never interrupts
+    CHECK(stops(Word, [](TimerRig& r) {
+        r.w(0x08, kWordRun);
+        r.w(0x04, 0);
+    }));
     CHECK(stops(Word, [](TimerRig& r) { r.w(0x0C, 1); }));
     CHECK(stops(Long, [](TimerRig& r) { r.w(0x14, 1); }));
     CHECK(stops(Word, [](TimerRig& r) { r.w(0x08, 0x20); }) && stops(Word, [](TimerRig& r) { r.w(0x08, 0x40); }));
     // What the kernel clears at its start is taken.
-    CHECK(!stops(Long, [](TimerRig& r) { for (Addr o : {0x00, 0x04, 0x08, 0x0C, 0x10, 0x14, 0x1C}) r.w(o, 0); r.w(0x18, 3); }));
-    CHECK(!stops(Word, [](TimerRig& r) { for (Addr o : {0x00, 0x04, 0x08, 0x0C}) r.w(o, 0); r.w(0x14, 3); }));
+    CHECK(!stops(Long, [](TimerRig& r) {
+        for (Addr o : {0x00, 0x04, 0x08, 0x0C, 0x10, 0x14, 0x1C})
+            r.w(o, 0);
+        r.w(0x18, 3);
+    }));
+    CHECK(!stops(Word, [](TimerRig& r) {
+        for (Addr o : {0x00, 0x04, 0x08, 0x0C})
+            r.w(o, 0);
+        r.w(0x14, 3);
+    }));
 }
 
 void cmep_io_words() {
@@ -1600,10 +1660,10 @@ void cmep_io_words() {
 void ddrc_table_readback() {
     Ddrc d;
     // Every register second_loader's tables write (sl/ddrc.c) holds what was written.
-    std::vector<Addr> regs = {0x0000, 0x8030, 0x8038, 0x8040, 0x8048, 0x8050, 0x8058, 0x8060, 0x8068, 0x8070, 0x8088,
-                              0x8090, 0x8098, 0x80B0, 0x80C8, 0x80E0, 0x80E8, 0x80F0, 0x8140, 0x8150, 0x8158, 0x8160,
-                              0x8168, 0x8178, 0x8180, 0x81A0, 0x81A8, 0x81B0, 0x81B8, 0x8200, 0x8208, 0x8210, 0x8218,
-                              0x8220, 0x8228, 0x8230, 0x8238, 0x8260, 0x83B0, 0x83B4};
+    std::vector<Addr> regs = {0x0000, 0x8030, 0x8038, 0x8040, 0x8048, 0x8050, 0x8058, 0x8060, 0x8068, 0x8070,
+                              0x8088, 0x8090, 0x8098, 0x80B0, 0x80C8, 0x80E0, 0x80E8, 0x80F0, 0x8140, 0x8150,
+                              0x8158, 0x8160, 0x8168, 0x8178, 0x8180, 0x81A0, 0x81A8, 0x81B0, 0x81B8, 0x8200,
+                              0x8208, 0x8210, 0x8218, 0x8220, 0x8228, 0x8230, 0x8238, 0x8260, 0x83B0, 0x83B4};
     for (Addr o = 0x20; o <= 0x90; o += 0x10) {
         regs.push_back(o);
         regs.push_back(o + 4);
@@ -1737,7 +1797,6 @@ void emmc_engine_status_reads_zero() {
     CHECK(e.read(0x04, 4) == 0);
 }
 
-
 // The snoop control unit: the five words SKBL's reset code touches, and nothing else.
 void scu_registers() {
     Scu scu;
@@ -1757,8 +1816,10 @@ void scu_registers() {
     scu.write(0x54, 4, scu.read(0x54, 4) | 0xFFF);
     scu.write(0x30, 4, scu.read(0x30, 4) | 1);
     scu.write(0x00, 4, scu.read(0x00, 4) | 0x61);
-    CHECK(scu.read(0x00, 4) == 0x61 && scu.read(0x50, 4) == 0xF && scu.read(0x54, 4) == 0xFFF && scu.read(0x30, 4) == 1);
-    for (Addr o : {Addr{0x04}, Addr{0x08}, Addr{0x10}, Addr{0x2C}, Addr{0x34}, Addr{0x40}, Addr{0x44}, Addr{0x58}, Addr{0xFC}}) {
+    CHECK(scu.read(0x00, 4) == 0x61 && scu.read(0x50, 4) == 0xF && scu.read(0x54, 4) == 0xFFF &&
+          scu.read(0x30, 4) == 1);
+    for (Addr o :
+         {Addr{0x04}, Addr{0x08}, Addr{0x10}, Addr{0x2C}, Addr{0x34}, Addr{0x40}, Addr{0x44}, Addr{0x58}, Addr{0xFC}}) {
         CHECK(throws<UnmappedOffset>([&] { (void)scu.read(o, 4); }));
         CHECK(throws<UnmappedOffset>([&] { scu.write(o, 4, 1); }));
     }
@@ -1787,7 +1848,8 @@ void pl310_registers() {
         l2.write(o, 4, 0xFFFF);
         CHECK(l2.read(o, 4) == 0);
     }
-    for (Addr o : {Addr{0x004}, Addr{0x0FC}, Addr{0x110}, Addr{0x734}, Addr{0x7BC}, Addr{0x7F4}, Addr{0xF40}, Addr{0xFFC}}) {
+    for (Addr o :
+         {Addr{0x004}, Addr{0x0FC}, Addr{0x110}, Addr{0x734}, Addr{0x7BC}, Addr{0x7F4}, Addr{0xF40}, Addr{0xFFC}}) {
         CHECK(throws<UnmappedOffset>([&] { (void)l2.read(o, 4); }));
         CHECK(throws<UnmappedOffset>([&] { l2.write(o, 4, 0); }));
     }
@@ -1808,7 +1870,8 @@ void pl310_registers() {
     CHECK(l2.read(0x200, 4) == 1 && l2.read(0x210, 4) == 0 && l2.read(0x20C, 4) == 8);
     l2.write(0x200, 4, 4);
     CHECK(l2.read(0x200, 4) == 0 && l2.read(0x20C, 4) == 0);
-    CHECK(throws<UnmappedOffset>([&] { l2.write(0x200, 4, 8); }) && throws<UnmappedOffset>([&] { l2.write(0x208, 4, 1); }));
+    CHECK(throws<UnmappedOffset>([&] { l2.write(0x200, 4, 8); }) &&
+          throws<UnmappedOffset>([&] { l2.write(0x208, 4, 1); }));
     l2.reset();
     CHECK(l2.read(0x100, 4) == 0 && l2.read(0x104, 4) == 0 && l2.read(0x208, 4) == 0);
 }
@@ -1845,9 +1908,9 @@ void pervasive_bus_operations() {
     for (const auto& [start, done] : {std::pair<Addr, std::uint32_t>{0x5C, 8}, {0x60, 0x10}}) {
         CHECK(p.read(start, 4) == 0);
         p.write(start, 4, 1);
-        CHECK(p.read(start, 4) == 0);      // finished
+        CHECK(p.read(start, 4) == 0);  // finished
         CHECK(p.read(0xC0, 4) == done);
-        p.write(0xC0, 4, 0x18 & ~done);    // only the bits written with one go
+        p.write(0xC0, 4, 0x18 & ~done);  // only the bits written with one go
         CHECK(p.read(0xC0, 4) == done);
         p.write(0xC0, 4, done);
         CHECK(p.read(0xC0, 4) == 0);
@@ -1870,9 +1933,12 @@ void pervasive_usb_ports() {
     Diagnostics diag;
     Pervasive p(diag, {}, 0x42);
     std::vector<std::string> told;
-    p.on_vbus_interrupt = [&](unsigned port, bool level) { told.push_back("vbus " + std::to_string(port) + (level ? " up" : " down")); };
+    p.on_vbus_interrupt = [&](unsigned port, bool level) {
+        told.push_back("vbus " + std::to_string(port) + (level ? " up" : " down"));
+    };
     p.on_usb_device = [&](unsigned port, bool held, bool clocked) {
-        told.push_back("device " + std::to_string(port) + (held ? " held" : " free") + (clocked ? " clocked" : " still"));
+        told.push_back("device " + std::to_string(port) + (held ? " held" : " free") +
+                       (clocked ? " clocked" : " still"));
     };
     const auto said = [&](std::vector<std::string> what) { return std::exchange(told, {}) == what; };
     CHECK(p.read(0x10F50, 4) == 0 && p.read(0x10F54, 4) == 0);
@@ -1920,7 +1986,8 @@ void pervasive_skbl_registers() {
     }
     std::vector<Addr> storage = {0x3C, 0x40, 0x48, 0xB0, 0xB4, 0x2F8, 0x3010, 0x3094, 0x30C0, 0x30C4, 0x10FC0};
     for (Addr base : {Addr{0x1000}, Addr{0x2000}})
-        for (Addr o : {0x24, 0x28, 0x40, 0x44, 0x48, 0x50, 0x54, 0x58, 0x5C, 0x60, 0x64, 0x68, 0x154, 0x158, 0x164, 0x170, 0x174})
+        for (Addr o : {0x24, 0x28, 0x40, 0x44, 0x48, 0x50, 0x54, 0x58, 0x5C, 0x60, 0x64, 0x68, 0x154, 0x158, 0x164,
+                       0x170, 0x174})
             storage.push_back(base + o);
     CHECK(storage.size() == 45);
     for (Addr o : storage) {
@@ -1938,24 +2005,29 @@ void pervasive_skbl_registers() {
 // the PSP's side included: first and last of each row.
 void pervasive_kept_words() {
     static constexpr std::pair<Addr, Addr> kRows[] = {
-        {0x0020, 0x0020}, {0x0030, 0x0048}, {0x0050, 0x0050}, {0x0084, 0x008C}, {0x00B0, 0x00B4}, {0x0110, 0x0114},
-        {0x0124, 0x0124}, {0x0140, 0x0144}, {0x017C, 0x0180}, {0x0188, 0x0188}, {0x0190, 0x0194}, {0x02F8, 0x02FC},
-        {0x1000, 0x1004}, {0x1010, 0x1010}, {0x1020, 0x1028}, {0x1030, 0x1034}, {0x1040, 0x1048}, {0x1050, 0x1068},
-        {0x1070, 0x1074}, {0x1080, 0x1098}, {0x10A0, 0x10B0}, {0x10C0, 0x10E8}, {0x10F0, 0x10F0}, {0x1100, 0x1114},
-        {0x1120, 0x113C}, {0x1154, 0x1158}, {0x1160, 0x1164}, {0x1170, 0x1184}, {0x1190, 0x1190}, {0x2000, 0x2004},
-        {0x2010, 0x2010}, {0x2020, 0x2028}, {0x2030, 0x2034}, {0x2040, 0x2048}, {0x2050, 0x2068}, {0x2070, 0x2074},
-        {0x2080, 0x2098}, {0x20A0, 0x20B0}, {0x20C0, 0x20E8}, {0x20F0, 0x20F0}, {0x2100, 0x2114}, {0x2120, 0x213C},
-        {0x2154, 0x2158}, {0x2160, 0x2164}, {0x2170, 0x2180}, {0x3000, 0x3004}, {0x3010, 0x3010}, {0x3020, 0x3020},
-        {0x3030, 0x3030}, {0x3040, 0x3044}, {0x3050, 0x3050}, {0x3060, 0x3068}, {0x3070, 0x3070}, {0x3090, 0x3094},
-        {0x30A0, 0x30A4}, {0x30B0, 0x30B0}, {0x30C0, 0x30C4}, {0x3100, 0x31C8}, {0x31D0, 0x31D0}, {0x31E0, 0x31E0},
-        {0x31F0, 0x31F0}, {0x3210, 0x3214}, {0x5000, 0x501C}, {0x10100, 0x10100}, {0x10110, 0x10120}, {0x10200, 0x10210},
-        {0x10248, 0x10268}, {0x10300, 0x10310}, {0x10380, 0x10380}, {0x10390, 0x103BC}, {0x10400, 0x10400}, {0x10C00, 0x10C00},
-        {0x10E08, 0x10E08}, {0x10E44, 0x10E44}, {0x10F58, 0x10F58}, {0x10F60, 0x10F70}, {0x10FC0, 0x10FC0},
+        {0x0020, 0x0020},   {0x0030, 0x0048},   {0x0050, 0x0050},   {0x0084, 0x008C},   {0x00B0, 0x00B4},
+        {0x0110, 0x0114},   {0x0124, 0x0124},   {0x0140, 0x0144},   {0x017C, 0x0180},   {0x0188, 0x0188},
+        {0x0190, 0x0194},   {0x02F8, 0x02FC},   {0x1000, 0x1004},   {0x1010, 0x1010},   {0x1020, 0x1028},
+        {0x1030, 0x1034},   {0x1040, 0x1048},   {0x1050, 0x1068},   {0x1070, 0x1074},   {0x1080, 0x1098},
+        {0x10A0, 0x10B0},   {0x10C0, 0x10E8},   {0x10F0, 0x10F0},   {0x1100, 0x1114},   {0x1120, 0x113C},
+        {0x1154, 0x1158},   {0x1160, 0x1164},   {0x1170, 0x1184},   {0x1190, 0x1190},   {0x2000, 0x2004},
+        {0x2010, 0x2010},   {0x2020, 0x2028},   {0x2030, 0x2034},   {0x2040, 0x2048},   {0x2050, 0x2068},
+        {0x2070, 0x2074},   {0x2080, 0x2098},   {0x20A0, 0x20B0},   {0x20C0, 0x20E8},   {0x20F0, 0x20F0},
+        {0x2100, 0x2114},   {0x2120, 0x213C},   {0x2154, 0x2158},   {0x2160, 0x2164},   {0x2170, 0x2180},
+        {0x3000, 0x3004},   {0x3010, 0x3010},   {0x3020, 0x3020},   {0x3030, 0x3030},   {0x3040, 0x3044},
+        {0x3050, 0x3050},   {0x3060, 0x3068},   {0x3070, 0x3070},   {0x3090, 0x3094},   {0x30A0, 0x30A4},
+        {0x30B0, 0x30B0},   {0x30C0, 0x30C4},   {0x3100, 0x31C8},   {0x31D0, 0x31D0},   {0x31E0, 0x31E0},
+        {0x31F0, 0x31F0},   {0x3210, 0x3214},   {0x5000, 0x501C},   {0x10100, 0x10100}, {0x10110, 0x10120},
+        {0x10200, 0x10210}, {0x10248, 0x10268}, {0x10300, 0x10310}, {0x10380, 0x10380}, {0x10390, 0x103BC},
+        {0x10400, 0x10400}, {0x10C00, 0x10C00}, {0x10E08, 0x10E08}, {0x10E44, 0x10E44}, {0x10F58, 0x10F58},
+        {0x10F60, 0x10F70}, {0x10FC0, 0x10FC0},
     };
     Diagnostics diag;
     Pervasive p(diag, {}, 0x42);
     // The Cmep's clock and the VIP's take only what is known. The PSP is held from the start.
-    const auto value = [](Addr o) { return o == 0x3040 ? 0x10004u : o == 0x3030 || o == 0x3020 ? 6u : 0xA5A0'0000u | static_cast<std::uint32_t>(o); };
+    const auto value = [](Addr o) {
+        return o == 0x3040 ? 0x10004u : o == 0x3030 || o == 0x3020 ? 6u : 0xA5A0'0000u | static_cast<std::uint32_t>(o);
+    };
     const auto each = [](auto&& what) {
         for (const auto& [first, last] : kRows)
             for (Addr o = first; o <= last; o += 4)
@@ -2008,21 +2080,28 @@ void pervasive_told() {
     p.on_gpu_clock = [&](unsigned mhz) { note("gpu", mhz); };
     p.on_psp = [&] { told.push_back("psp"); };
     const auto said = [&](std::vector<std::string> what) { return std::exchange(told, {}) == what; };
-    p.write(0x1034, 4, 1), p.write(0x1034, 4, 2);
+    p.write(0x1034, 4, 1);
+    p.write(0x1034, 4, 2);
     CHECK(said({"vip reset 1", "vip reset 0"}));
-    p.write(0x3030, 4, 6), p.write(0x3030, 4, 0);
+    p.write(0x3030, 4, 6);
+    p.write(0x3030, 4, 0);
     CHECK(said({"vip clock 6", "vip clock 0"}));
     for (const auto& [level, mhz] : {std::pair{0u, 41}, {1u, 55}, {2u, 83}, {3u, 111}, {5u, 166}, {7u, 222}}) {
         p.write(0x3010, 4, level * 0x10001);
         CHECK(said({"gpu " + std::to_string(mhz)}) && p.read(0x3010, 4) == level * 0x10001);
     }
-    for (const auto& [level, mhz] : {std::pair{1u, 41}, {2u, 55}, {3u, 83}, {4u, 111}, {5u, 166}, {6u, 222}, {7u, 333}, {0u, 0}}) {
+    for (const auto& [level, mhz] :
+         {std::pair{1u, 41}, {2u, 55}, {3u, 83}, {4u, 111}, {5u, 166}, {6u, 222}, {7u, 333}, {0u, 0}}) {
         p.write(0x3020, 4, level);
         CHECK(said({"venezia " + std::to_string(mhz)}) && p.read(0x3020, 4) == level);
     }
-    p.write(0x1030, 4, 1), p.write(0x1030, 4, 0xFE);
+    p.write(0x1030, 4, 1);
+    p.write(0x1030, 4, 0xFE);
     CHECK(said({"venezia reset 1", "venezia reset 0"}));
-    p.write(0x1090, 4, 1), p.write(0x1094, 4, 2), p.write(0x1098, 4, 3), p.write(0x2098, 4, 1);
+    p.write(0x1090, 4, 1);
+    p.write(0x1094, 4, 2);
+    p.write(0x1098, 4, 3);
+    p.write(0x2098, 4, 1);
     CHECK(said({"usb host 0 1", "usb host 1 0", "usb host 2 1", "usb host 2 1"}));
     // A port is ready once its clock runs.
     CHECK(p.read(0x10F30, 4) == 4);
@@ -2036,22 +2115,27 @@ void pervasive_told() {
     p.write(0x2024, 4, 1);
     CHECK(said({}));
     // The ARM's clock: a frequency for each number, and sixteenths of it.
-    const std::pair<unsigned, unsigned> clocks[] = {{1, 41},  {3, 83},  {4, 111},  {5, 166},  {6, 222},  {7, 333},  {8, 444},
-                                                    {9, 500}, {10, 333}, {12, 125}, {13, 250}, {14, 444}, {15, 500}};
+    const std::pair<unsigned, unsigned> clocks[] = {{1, 41},   {3, 83},   {4, 111}, {5, 166},  {6, 222},
+                                                    {7, 333},  {8, 444},  {9, 500}, {10, 333}, {12, 125},
+                                                    {13, 250}, {14, 444}, {15, 500}};
     for (const auto& [number, mhz] : clocks) {
         p.write(0x3000, 4, number);
         CHECK(said({"arm " + std::to_string(mhz * 1'000'000)}));
     }
-    p.write(0x3004, 4, 8), p.write(0x3004, 4, 15);
+    p.write(0x3004, 4, 8);
+    p.write(0x3004, 4, 15);
     CHECK(said({"arm 250000000", "arm 31250000"}) && !diag.stopped());
     p.reset();
     CHECK(said({"psp"}));
-    const std::pair<Addr, std::uint32_t> unknown[] = {{0x3000, 0}, {0x3000, 2}, {0x3000, 11}, {0x3000, 16}, {0x3004, 1}, {0x3030, 7}, {0x3010, 0x40004}, {0x3010, 0x60006}, {0x3010, 0x80008}, {0x3010, 0x30002}, {0x3020, 8}, {0x3020, 0x10005}};
+    const std::pair<Addr, std::uint32_t> unknown[] = {
+        {0x3000, 0},       {0x3000, 2},       {0x3000, 11},      {0x3000, 16},      {0x3004, 1}, {0x3030, 7},
+        {0x3010, 0x40004}, {0x3010, 0x60006}, {0x3010, 0x80008}, {0x3010, 0x30002}, {0x3020, 8}, {0x3020, 0x10005}};
     for (const auto& [at, value] : unknown) {  // the divider: with no clock chosen
         Diagnostics own;
         Pervasive other(own, {}, 0x42);
         bool heard = false;
-        other.on_arm_clock = other.on_vip_clock = other.on_gpu_clock = other.on_venezia_clock = [&](unsigned) { heard = true; };
+        other.on_arm_clock = other.on_vip_clock = other.on_gpu_clock =
+            other.on_venezia_clock = [&](unsigned) { heard = true; };
         other.write(at, 4, value);
         CHECK(own.stopped() && own.report().kind == "unknown clock setting" && !heard && other.read(at, 4) == 0);
     }
@@ -2154,8 +2238,8 @@ void uart_idle_status() {
     Uart u(1, ev.sink());
     CHECK(u.read(0x28, 4) == 0x300);
     // The ARM boot loader's set-up, in its order.
-    const std::pair<Addr, std::uint32_t> init[] = {{0x04, 0}, {0x20, 3}, {0x10, 1}, {0x30, 0}, {0x60, 0x300},
-                                                   {0x40, 0},  {0x50, 0x77E}, {0x04, 1}};
+    const std::pair<Addr, std::uint32_t> init[] = {{0x04, 0},     {0x20, 3}, {0x10, 1},     {0x30, 0},
+                                                   {0x60, 0x300}, {0x40, 0}, {0x50, 0x77E}, {0x04, 1}};
     for (const auto& [o, v] : init) {
         u.write(o, 4, v);
         CHECK(u.read(o, 4) == v);
@@ -2171,8 +2255,8 @@ void uart_idle_status() {
     }
     CHECK(u.text() == "Hi\r\n" && u.read(0x28, 4) == 0x300);
     CHECK(ev.list.size() == 1 && ev.list[0].first == "uart" && ev.list[0].second == "Hi");
-    for (Addr o : {Addr{0x00}, Addr{0x08}, Addr{0x0C}, Addr{0x14}, Addr{0x24}, Addr{0x2C}, Addr{0x44}, Addr{0x54}, Addr{0x58},
-                   Addr{0x5C}, Addr{0x68}, Addr{0x6C}, Addr{0x74}, Addr{0x78}}) {
+    for (Addr o : {Addr{0x00}, Addr{0x08}, Addr{0x0C}, Addr{0x14}, Addr{0x24}, Addr{0x2C}, Addr{0x44}, Addr{0x54},
+                   Addr{0x58}, Addr{0x5C}, Addr{0x68}, Addr{0x6C}, Addr{0x74}, Addr{0x78}}) {
         CHECK(throws<UnmappedOffset>([&] { (void)u.read(o, 4); }));
         CHECK(throws<UnmappedOffset>([&] { u.write(o, 4, 0); }));
     }

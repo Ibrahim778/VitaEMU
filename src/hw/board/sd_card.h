@@ -22,7 +22,8 @@ class SdCard {
 public:
     static constexpr unsigned kDat0 = 0, kDat1 = 1, kDat2 = 2, kDat3 = 3, kCmd = 4, kPins = 5;  // the bits
     // From a read command to its data, from one sector to the next, to write one, to begin.
-    static constexpr Picoseconds kAccess = 200'000'000, kGap = 3'000'000, kProgram = 250'000'000, kStart = 50'000'000'000;
+    static constexpr Picoseconds kAccess = 200'000'000, kGap = 3'000'000, kProgram = 250'000'000,
+                                 kStart = 50'000'000'000;
     static constexpr std::uint16_t kAddress = 0x1234;  // the first it gives itself (RCA)
 
     // FormatError for a size that such a card cannot state: whole 512 KB, 2 TB at most.
@@ -80,13 +81,13 @@ private:
     std::size_t answer_at_ = 0;
     unsigned answer_wait_ = 0;
 
-    Bits send_;             // a block, or what the card says of one that came
+    Bits send_;  // a block, or what the card says of one that came
     std::size_t send_at_ = 0;
     unsigned send_wait_ = 0;
     Picoseconds send_from_ = 0, busy_until_ = 0;
     bool more_ = false, busy_ = false, armed_ = false;
     std::uint64_t sector_ = 0;
-    Bits block_;            // one that comes in
+    Bits block_;  // one that comes in
 };
 
 }  // namespace vitaemu

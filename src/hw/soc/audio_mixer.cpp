@@ -9,7 +9,8 @@
 namespace vitaemu {
 
 namespace {
-constexpr Addr kWords = 0x00, kPacket = 0x80, kBusy = 0x84, kEnable = 0x90;  // from kEnable: inputs 0 and 1, the output, a second one
+constexpr Addr kWords = 0x00, kPacket = 0x80, kBusy = 0x84,
+               kEnable = 0x90;  // from kEnable: inputs 0 and 1, the output, a second one
 constexpr std::uint32_t kGiveUp = 0x100, kOn = 0x10001;
 
 // What waits at an input for so many frames is lost, and a time without a transfer that is
@@ -20,17 +21,20 @@ constexpr std::uint64_t kLongestWait = 4096, kLongestGap = 3072;
 constexpr std::uint32_t kRestart = 0x20, kStart = 0x00, kLoad = 0x60, kGive = 0x200000;
 
 // Where the program keeps what the driver gives it.
-constexpr unsigned kFirstWord = 0x10, kRateCode = 0x10, kSecondOff = 0x11, kVolume = 0x12, kMaster = 0x16, kRun = 0x19, kGain = 0x1A, kOut = 0x1C, kLast = 0x28;
+constexpr unsigned kFirstWord = 0x10, kRateCode = 0x10, kSecondOff = 0x11, kVolume = 0x12, kMaster = 0x16, kRun = 0x19,
+                   kGain = 0x1A, kOut = 0x1C, kLast = 0x28;
 constexpr std::uint32_t k48000 = 1, kMasterUnity = 0x80000, kLastUnity = 0x7FFFFF;
 
-std::int64_t scaled(std::int64_t sample, std::uint32_t gain, std::uint32_t one = AudioMixer::kUnity) { return sample * gain / one; }
+std::int64_t scaled(std::int64_t sample, std::uint32_t gain, std::uint32_t one = AudioMixer::kUnity) {
+    return sample * gain / one;
+}
 std::int16_t clamped(std::int64_t v) { return static_cast<std::int16_t>(std::clamp<std::int64_t>(v, -32768, 32767)); }
 }  // namespace
 
 const Bytes& AudioMixer::driver_program() {
-    static const Bytes digest = {
-        0x1C, 0xED, 0x1A, 0xA6, 0x6E, 0x36, 0x88, 0xD6, 0x59, 0x3A, 0xEF, 0xCD, 0xC6, 0xEB, 0xF0, 0x98,
-        0xC1, 0xF3, 0x5C, 0x9E, 0x9F, 0xB7, 0x93, 0x3A, 0x12, 0x92, 0xED, 0x97, 0x57, 0x2D, 0x9E, 0x91};
+    static const Bytes digest = {0x1C, 0xED, 0x1A, 0xA6, 0x6E, 0x36, 0x88, 0xD6, 0x59, 0x3A, 0xEF,
+                                 0xCD, 0xC6, 0xEB, 0xF0, 0x98, 0xC1, 0xF3, 0x5C, 0x9E, 0x9F, 0xB7,
+                                 0x93, 0x3A, 0x12, 0x92, 0xED, 0x97, 0x57, 0x2D, 0x9E, 0x91};
     return digest;
 }
 
@@ -88,7 +92,8 @@ void AudioMixer::packet() {
         return stop("an empty packet");
     const std::uint32_t what = words_[0];
     char text[64];
-    std::snprintf(text, sizeof text, "a packet 0x%08x of %u words", static_cast<unsigned>(what), static_cast<unsigned>(words_.size()));
+    std::snprintf(text, sizeof text, "a packet 0x%08x of %u words", static_cast<unsigned>(what),
+                  static_cast<unsigned>(words_.size()));
     if (what == kRestart && words_.size() == 1) {
         state_ = State::Loading;
         program_.clear();
@@ -145,12 +150,16 @@ void AudioMixer::parameters(unsigned first) {
             stop("a gain above one was not seen before");
 }
 
-void AudioMixer::put(unsigned input, std::uint64_t at, SoundRate rate, bool goes_on, const std::vector<SoundFrame>& frames) {
+void AudioMixer::put(unsigned input, std::uint64_t at, SoundRate rate, bool goes_on,
+                     const std::vector<SoundFrame>& frames) {
     if (!runs_)
         return input_.at(input).put(at, rate, goes_on, frames);
     Coming& in = coming_.at(input);
-    if (!goes_on || in.rate != rate)
-        in.rate = rate, in.began = at, in.count = 0;
+    if (!goes_on || in.rate != rate) {
+        in.rate = rate;
+        in.began = at;
+        in.count = 0;
+    }
     for (const SoundFrame& frame : frames) {
         in.count++;
         in.frames.push_back({in.began + (in.count * rate.of + rate.frames - 1) / rate.frames - 1, frame});
@@ -196,9 +205,13 @@ std::vector<SoundFrame> AudioMixer::take(std::uint64_t at, std::size_t count, co
     for (SoundFrame& frame : out) {
         const SoundFrame a = input_[0].take(at), b = input_[1].take(at);
         at++;
-        const auto input = [this](bool is_on, std::int16_t sample, unsigned n) { return is_on ? scaled(scaled(sample, given_[kGain + n]), given_[kVolume + n]) : 0; };
+        const auto input = [this](bool is_on, std::int16_t sample, unsigned n) {
+            return is_on ? scaled(scaled(sample, given_[kGain + n]), given_[kVolume + n]) : 0;
+        };
         for (unsigned side = 0; side < 2; side++)
-            frame[side] = clamped(scaled(scaled(input(first, a[side], 0) + input(second, b[side], 1), given_[kMaster], kMasterUnity), given_[kLast], kLastUnity));
+            frame[side] = clamped(
+                scaled(scaled(input(first, a[side], 0) + input(second, b[side], 1), given_[kMaster], kMasterUnity),
+                       given_[kLast], kLastUnity));
     }
     return out;
 }

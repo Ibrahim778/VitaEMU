@@ -29,7 +29,7 @@ public:
     unsigned patience = patience_by_default;
 
     std::uint64_t blocks() const { return blocks_; }
-    std::uint64_t ran() const { return ran_; }  // instructions in translated code
+    std::uint64_t ran() const { return ran_; }                  // instructions in translated code
     std::uint64_t handed_over() const { return handed_over_; }  // to the interpreter
 
 private:

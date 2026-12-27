@@ -16,10 +16,10 @@
 
 namespace vitaemu {
 
-// The file: the magic and the version, then records. A record is the moment (8 bytes, picoseconds since the cable went in),
-// the kind (1), the events (2), the length (4) and that many bytes of a frame. All little-endian. The events: for a frame
-// of the console's, how many frames to it the network set while it took that one; for one of those, 1 if it was set at
-// another time, in one of the router's ticks.
+// The file: the magic and the version, then records. A record is the moment (8 bytes, picoseconds since the cable went
+// in), the kind (1), the events (2), the length (4) and that many bytes of a frame. All little-endian. The events: for
+// a frame of the console's, how many frames to it the network set while it took that one; for one of those, 1 if it was
+// set at another time, in one of the router's ticks.
 namespace {
 
 constexpr std::array<std::uint8_t, 12> kHead = {'V', 'i', 't', 'a', 'N', 'e', 't', 0, 1, 0, 0, 0};
@@ -37,7 +37,8 @@ public:
     Recorder(std::unique_ptr<NetLink> inside, const std::filesystem::path& file) : inside_(std::move(inside)) {
         file_ = make(file);
         if (!file_)
-            throw std::runtime_error("the network's recording cannot be made: the file exists already, or cannot be written");
+            throw std::runtime_error(
+                "the network's recording cannot be made: the file exists already, or cannot be written");
         write(kHead);
         inside_->on_frame = [this](ByteSpan frame) {
             if (!scheduler_)
@@ -163,7 +164,8 @@ std::vector<Record> read(const std::filesystem::path& file) {
         at += kRecordHead;
         if (length > all.size() - at)
             refuse("cut off");
-        if (kind < kAttached || kind > kToConsole || moment > kLatest || (set && kind != kFromConsole && (kind != kToConsole || set != 1)))
+        if (kind < kAttached || kind > kToConsole || moment > kLatest ||
+            (set && kind != kFromConsole && (kind != kToConsole || set != 1)))
             refuse("broken");
         // In, frames, out, and so on; the last need not have come out.
         if ((kind == kAttached) == in_cable || ((kind == kAttached || kind == kDetached) && length))
@@ -177,7 +179,8 @@ std::vector<Record> read(const std::filesystem::path& file) {
 
 class Replay : public NetLink {
 public:
-    Replay(std::vector<Record> records, std::function<void(const std::string&)> stop, std::function<void(const std::string&)> trace)
+    Replay(std::vector<Record> records, std::function<void(const std::string&)> stop,
+           std::function<void(const std::string&)> trace)
         : records_(std::move(records)), stop_(std::move(stop)), trace_(std::move(trace)) {}
 
     ~Replay() override { cancel(); }
@@ -224,14 +227,16 @@ public:
         if (!scheduler_ || stopped_)
             return;
         const Picoseconds at = now();
-        const std::string what = "the console sent a frame of " + std::to_string(frame.size()) + " bytes at " + moment(at);
+        const std::string what =
+            "the console sent a frame of " + std::to_string(frame.size()) + " bytes at " + moment(at);
         if (sent_ == outs_.size())
             return differ(what + (end_ < records_.size() ? " where the recording has none before " + describe(end_)
                                                          : " and the recording has no more"));
         const Record& expected = records_[outs_[sent_]];
         const bool same = std::equal(frame.begin(), frame.end(), expected.data.begin(), expected.data.end());
         if (at != expected.at || !same)
-            return differ(what + (same ? "" : ", with other contents,") + " where the recording has " + describe(outs_[sent_]));
+            return differ(what + (same ? "" : ", with other contents,") + " where the recording has " +
+                          describe(outs_[sent_]));
         if (trace_)
             trace_("net: out frame, " + std::to_string(frame.size()) + " bytes, as recorded");
         ++sent_;
@@ -335,7 +340,7 @@ private:
     // Of this time with the cable in: the records of each way, how far they are, and the record behind them.
     std::vector<std::size_t> outs_, ins_;
     std::size_t sent_ = 0, delivered_ = 0, end_ = 0;
-    std::size_t answers_ = 0, ticks_ = 0;  // in ins_: how far those of each kind have been set
+    std::size_t answers_ = 0, ticks_ = 0;          // in ins_: how far those of each kind have been set
     std::map<std::size_t, std::uint64_t> events_;  // by record
     std::uint64_t tick_ = 0;
 };
@@ -346,7 +351,8 @@ std::unique_ptr<NetLink> make_net_recorder(std::unique_ptr<NetLink> inside, cons
     return std::make_unique<Recorder>(std::move(inside), file);
 }
 
-std::unique_ptr<NetLink> make_net_replay(const std::filesystem::path& file, std::function<void(const std::string& why)> stop,
+std::unique_ptr<NetLink> make_net_replay(const std::filesystem::path& file,
+                                         std::function<void(const std::string& why)> stop,
                                          std::function<void(const std::string& line)> trace) {
     return std::make_unique<Replay>(read(file), std::move(stop), std::move(trace));
 }

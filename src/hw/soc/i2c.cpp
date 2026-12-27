@@ -86,17 +86,19 @@ void I2c::command(std::uint32_t value) {
     const auto transfer = [&](std::function<void()> bytes) {
         const bool somebody = goes_on ? talking_ != nullptr : devices_.contains(address_);
         const Picoseconds begins = goes_on ? 0 : kByte + (std::exchange(restarted_, false) ? 0 : kEdge);
-        after(begins + (somebody ? count * kByte : 0), [this, goes_on, read = (what & 1) != 0, bytes = std::move(bytes)] {
-            if (goes_on ? !talking_ : !address(read)) {
-                count_ = 0;
-                return finish(kNobody);
-            }
-            bytes();
-            finish(kDone);
-        });
+        after(begins + (somebody ? count * kByte : 0),
+              [this, goes_on, read = (what & 1) != 0, bytes = std::move(bytes)] {
+                  if (goes_on ? !talking_ : !address(read)) {
+                      count_ = 0;
+                      return finish(kNobody);
+                  }
+                  bytes();
+                  finish(kDone);
+              });
     };
     switch (what) {
-    case 0x02: case 0x0A:  // write; the second goes on with the same transfer
+    case 0x02:
+    case 0x0A:  // write; the second goes on with the same transfer
         if (count == 0 || count > tx_.size())
             return unknown("with fewer bytes in the FIFO");
         return transfer([this, count] {
@@ -106,7 +108,10 @@ void I2c::command(std::uint32_t value) {
             }
             count_ = count;
         });
-    case 0x03: case 0x0B: case 0x13: case 0x1B:  // read; bit 3 goes on, bit 4 ends it
+    case 0x03:
+    case 0x0B:
+    case 0x13:
+    case 0x1B:  // read; bit 3 goes on, bit 4 ends it
         if (count == 0 || count + rx_.size() > kFifo)
             return unknown("which does not fit the FIFO");
         return transfer([this, count] {
@@ -120,9 +125,7 @@ void I2c::command(std::uint32_t value) {
                 std::exchange(talking_, nullptr)->stop();
             finish(kStopped);
         });
-    case 0x05:
-        restarted_ = true;
-        return after(kEdge, [this] { finish(kRestarted); });
+    case 0x05: restarted_ = true; return after(kEdge, [this] { finish(kRestarted); });
     case 0x07:
         give_up();
         talking_ = nullptr;

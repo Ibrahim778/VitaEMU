@@ -11,15 +11,15 @@
 #include "core/bus.h"
 #include "core/diagnostics.h"
 #include "core/scheduler.h"
+#include "host/kit/kit_port.h"
+#include "host/kit/kit_text.h"
 #include "hw/arm/global_timer.h"
 #include "hw/arm/private_timers.h"
 #include "hw/devkit/cp.h"
 #include "hw/devkit/debug_sdio.h"
+#include "hw/devkit/pc_controller.h"
 #include "hw/soc/dmac.h"
 #include "hw/soc/perf_monitor.h"
-#include "host/kit/kit_port.h"
-#include "hw/devkit/pc_controller.h"
-#include "host/kit/kit_text.h"
 #include "test_util.h"
 
 using namespace vitaemu;
@@ -63,7 +63,10 @@ struct Card {
     }
     void descriptor(unsigned n, std::uint32_t offset, std::uint32_t size, std::uint32_t flags) {
         const Addr at = from_kit(n);
-        write(at, offset), write(at + 4, size), write(at + 8, flags), write(at + 12, 0x100);
+        write(at, offset);
+        write(at + 4, size);
+        write(at + 8, flags);
+        write(at + 12, 0x100);
     }
     // The driver of function 0's write, all of it.
     void kit_sends(unsigned n, const Bytes& message) {
@@ -99,7 +102,10 @@ struct Card {
             return message;
         }
         const Addr reply = to_kit(n) + 0x10;
-        write(reply, to_kit(n)), write(reply + 4, size), write(reply + 8, 0), write(reply + 12, 0x100);
+        write(reply, to_kit(n));
+        write(reply + 4, size);
+        write(reply + 8, 0);
+        write(reply + 12, 0x100);
         write(control(n), 0x20000);
         Bytes message;
         for (std::size_t at = 0; at < size; at += 0x100) {
@@ -194,17 +200,21 @@ void debug_sdio_interrupts() {
     c.kit_sends(0, packet(0x20));
     CHECK(c.line.empty());
     c.sdio.reset();
-    CHECK((c.line == std::vector<std::pair<unsigned, bool>>{{2, false}}) && c.read(kPending) == 0 && c.read(status(2)) == 0);
+    CHECK((c.line == std::vector<std::pair<unsigned, bool>>{{2, false}}) && c.read(kPending) == 0 &&
+          c.read(status(2)) == 0);
 }
 
 void debug_sdio_unknown_stops() {
     Card c;
     // Storage: the valid flag, the card's information and the windows.
     c.write(0x040, 1);
-    c.sdio.write(0x400, 1, 0x20), c.sdio.write(0x480, 2, 0x0304);
+    c.sdio.write(0x400, 1, 0x20);
+    c.sdio.write(0x480, 2, 0x0304);
     c.write(from_kit(3) + 0xFC, 5);
-    CHECK(c.read(0x040) == 1 && c.sdio.read(0x400, 1) == 0x20 && c.sdio.read(0x481, 1) == 3 && c.read(from_kit(3) + 0xFC) == 5);
-    for (Addr at : {Addr{0}, Addr{0x44}, Addr{0x104}, Addr{0x144}, Addr{0x3FC}, Addr{0x1000}, Addr{0xFFE8}, Addr{0xFFF4}}) {
+    CHECK(c.read(0x040) == 1 && c.sdio.read(0x400, 1) == 0x20 && c.sdio.read(0x481, 1) == 3 &&
+          c.read(from_kit(3) + 0xFC) == 5);
+    for (Addr at :
+         {Addr{0}, Addr{0x44}, Addr{0x104}, Addr{0x144}, Addr{0x3FC}, Addr{0x1000}, Addr{0xFFE8}, Addr{0xFFF4}}) {
         CHECK(throws<UnmappedOffset>([&] { c.read(at); }));
         CHECK(throws<UnmappedOffset>([&] { c.write(at, 0); }));
     }
@@ -226,13 +236,23 @@ void debug_sdio_unknown_stops() {
     CHECK(stops([](Card& k) { k.write(control(0), 4); }));        // data, and no descriptor
     CHECK(stops([](Card& k) { k.write(control(0), 0x40000); }));  // taken, and nothing sent
     CHECK(stops([](Card& k) { k.write(control(0), 0x20000); }));  // a reply, and nothing offered
-    CHECK(stops([](Card& k) { k.descriptor(0, from_kit(0), 0x11001, 0), k.write(control(0), 2); }));
-    CHECK(stops([](Card& k) { k.descriptor(0, from_kit(0) + 0x20, 0xE1, 2), k.write(control(0), 2); }));
-    CHECK(stops([](Card& k) { k.descriptor(0, from_kit(0), 0x300, 4), k.write(control(0), 2); }));
+    CHECK(stops([](Card& k) {
+        k.descriptor(0, from_kit(0), 0x11001, 0);
+        k.write(control(0), 2);
+    }));
+    CHECK(stops([](Card& k) {
+        k.descriptor(0, from_kit(0) + 0x20, 0xE1, 2);
+        k.write(control(0), 2);
+    }));
+    CHECK(stops([](Card& k) {
+        k.descriptor(0, from_kit(0), 0x300, 4);
+        k.write(control(0), 2);
+    }));
     // A reply that asks for DMA towards the kit.
     CHECK(stops([](Card& k) {
         k.sdio.send(0, packet(0x200));
-        k.write(to_kit(0) + 0x18, 1), k.write(control(0), 0x20000);
+        k.write(to_kit(0) + 0x18, 1);
+        k.write(control(0), 0x20000);
     }));
 }
 
@@ -295,11 +315,14 @@ struct Kit {
     void wait() { scheduler.advance(100 * kMicrosecond); }
 };
 
-Bytes words(std::uint32_t protocol, std::initializer_list<std::uint32_t> list, std::uint16_t from = 0xA000, std::uint16_t to = 0) {
+Bytes words(std::uint32_t protocol, std::initializer_list<std::uint32_t> list, std::uint16_t from = 0xA000,
+            std::uint16_t to = 0) {
     Bytes p = deci4p::packet(deci4p::kHeader + 4 * list.size(), from, to, protocol);
     std::size_t at = deci4p::kHeader;
-    for (std::uint32_t w : list)
-        wr32(p, at, w), at += 4;
+    for (std::uint32_t w : list) {
+        wr32(p, at, w);
+        at += 4;
+    }
     return p;
 }
 // DCMP's word of type and code, then the data.
@@ -307,7 +330,7 @@ Bytes power(unsigned kind, unsigned state) { return words(0x100, {2 | 4 << 8, ki
 
 void cp_says_down() {
     Kit k;
-    k.give(0, 1, power(0xF, 1));  // it starts
+    k.give(0, 1, power(0xF, 1));                                // it starts
     k.give(0, 1, power(0, 2));                                  // another state of its power
     k.give(0, 1, words(0x100, {2 | 1 << 8, 0x2000, 1, 0, 0}));  // a protocol it takes
     k.wait();
@@ -329,7 +352,8 @@ void cp_says_down() {
 void cp_echoes() {
     Kit k;
     Bytes echo = deci4p::packet(deci4p::kHeader + 8 + 32, 0xA000, 0x6000, 0x100);
-    wr32(echo, 16, 1), wr32(echo, 20, 0x00050007);
+    wr32(echo, 16, 1);
+    wr32(echo, 20, 0x00050007);
     for (std::size_t i = 24; i < echo.size(); i++)
         echo[i] = static_cast<std::uint8_t>(i);
     k.give(1, 0, echo);
@@ -347,10 +371,12 @@ void cp_answers_cpup() {
     k.wait();
     CHECK(k.sent.size() == 1);
     Bytes p = k.sent[0].packet;
-    CHECK(p.size() == 52 && deci4p::protocol(p) == 0x3000 && deci4p::source(p) == 0 && deci4p::destination(p) == 0xA000);
+    CHECK(p.size() == 52 && deci4p::protocol(p) == 0x3000 && deci4p::source(p) == 0 &&
+          deci4p::destination(p) == 0xA000);
     // code, the sequence number, no error; protocol, firmware 1.3.0.1, board 4, recovery and its flag
     CHECK(rd32(p, 16) == 1 && rd32(p, 20) == 0 && rd32(p, 24) == 41 && rd32(p, 28) == 0);
-    CHECK(rd32(p, 32) == 0x01000700 && rd32(p, 36) == 0x01030001 && rd32(p, 40) == 4 && rd32(p, 44) == 0x01030001 && rd32(p, 48) == 0);
+    CHECK(rd32(p, 32) == 0x01000700 && rd32(p, 36) == 0x01030001 && rd32(p, 40) == 4 && rd32(p, 44) == 0x01030001 &&
+          rd32(p, 48) == 0);
     // The clock, with and without the difference, which is 0: it runs with the machine.
     for (std::uint32_t raw : {0u, 1u}) {
         k.scheduler.advance(2'000'000 * kMicrosecond);
@@ -379,7 +405,7 @@ void cp_clock_set() {
     CHECK(p.size() == 32 && rd32(p, 16) == 0x13 && rd32(p, 24) == 7 && rd32(p, 28) == 0);
     with_and_without(kClock + 105, kClock + 5);
     CHECK(k.cp.clock().seconds == kClock && k.cp.clock().difference == 100);  // as they were when the machine began
-    ask({0x12, 0, 8, 0, 0, 0});                                                // no time: nothing is set
+    ask({0x12, 0, 8, 0, 0, 0});                                               // no time: nothing is set
     with_and_without(kClock + 105, kClock + 5);
     k.scheduler.advance(1'000'000 * kMicrosecond);
     ask({0x12, 0, 9, 1, kClock - 50, 0});  // the clock itself: the difference goes
@@ -412,7 +438,9 @@ void cp_switches_power() {
     CHECK(k.cp.holds_power());
     order(1);
     CHECK(!k.cp.holds_power());
-    order(0), order(6), order(5);
+    order(0);
+    order(6);
+    order(5);
     CHECK(went.empty() && k.sent.size() == 5);
     order(4);  // it goes although the power is held: the updater does not let go of it first
     CHECK(went == std::vector<bool>{true} && !k.cp.holds_power());
@@ -498,11 +526,14 @@ void cp_takes_its_update() {
         what(other);
         return other.diag.stopped() && other.diag.report().kind == "unknown cp message";
     };
-    CHECK(stops([&](Updated& u) { u.piece(sub(program, 0, 16), 16); }));                      // a hole
-    CHECK(stops([&](Updated& u) { u.ask({0x08, 0, 1, u.context}); }));                        // not all of it
-    CHECK(stops([&](Updated& u) { u.ask({0x0C, 0, 1, u.context}); }));                        // nor asked to look at it
-    CHECK(stops([&](Updated& u) { u.context++, u.piece(sub(program, 0, 16), 0); }));          // another one's
-    CHECK(stops([&](Updated& u) { u.ask({0x04, 0, 1, u.context, 0, 16}); }));                 // no data in it
+    CHECK(stops([&](Updated& u) { u.piece(sub(program, 0, 16), 16); }));  // a hole
+    CHECK(stops([&](Updated& u) { u.ask({0x08, 0, 1, u.context}); }));    // not all of it
+    CHECK(stops([&](Updated& u) { u.ask({0x0C, 0, 1, u.context}); }));    // nor asked to look at it
+    CHECK(stops([&](Updated& u) {
+        u.context++;
+        u.piece(sub(program, 0, 16), 0);
+    }));                                                                       // another one's
+    CHECK(stops([&](Updated& u) { u.ask({0x04, 0, 1, u.context, 0, 16}); }));  // no data in it
 }
 
 void cp_unknown_cpup_stops() {
@@ -538,7 +569,9 @@ void cp_takes_notices() {
 // ---------------------------------------------------------------- the CP with a PC
 
 // DCMP's notice about a protocol: its number, two versions, the port, and whether it is there.
-Bytes notice(std::uint32_t protocol, bool there) { return words(0x100, {2 | 1 << 8, protocol, 0x01000004, 0x00020001, 0xA000, there ? 3u : 0u}, 0xA000, 0x4000); }
+Bytes notice(std::uint32_t protocol, bool there) {
+    return words(0x100, {2 | 1 << 8, protocol, 0x01000004, 0x00020001, 0xA000, there ? 3u : 0u}, 0xA000, 0x4000);
+}
 Bytes start(std::uint32_t protocol) { return words(0x100, {0 | 4 << 8, protocol}, 0x4000, 0x8000); }
 Bytes connection(bool up) { return words(0x100, {up ? 0u : 1u << 8}, 0x6000, 0xA000); }
 
@@ -568,7 +601,8 @@ void cp_kit_sleeps() {
             k.give(0, 0, power(kind, 0));
             k.give(1, 0, power(kind, 0));
             k.wait();
-            CHECK(k.sent.size() == 2 && k.sent[0].link == 0 && k.sent[1].link == 1 && k.sent[1].packet == connection(false));
+            CHECK(k.sent.size() == 2 && k.sent[0].link == 0 && k.sent[1].link == 1 &&
+                  k.sent[1].packet == connection(false));
             CHECK(k.sent[0].packet == connection(false));
             // A PC that comes or goes meanwhile is nothing a sleeping kit hears of.
             k.sent.clear();
@@ -579,7 +613,8 @@ void cp_kit_sleeps() {
             // It wakes: link by link it says so.
             k.give(0, 0, power(0xE, 1));
             k.wait();
-            CHECK(k.sent.size() == 1 && k.sent[0].link == 0 && k.sent[0].packet == connection(true));  // the kernel's always is
+            CHECK(k.sent.size() == 1 && k.sent[0].link == 0 &&
+                  k.sent[0].packet == connection(true));  // the kernel's always is
             k.give(1, 0, power(0xE, 1));
             k.wait();
             CHECK(k.sent.size() == 2 && k.sent[1].link == 1 && k.sent[1].packet == connection(pc));
@@ -653,8 +688,10 @@ void cp_passes_packets() {
     k.give(1, 0, words(0x3000, {0x10, 0, 0, 0}));  // for the CP itself, still
     k.wait();
     CHECK(k.at_pc.size() == 4 && k.at_pc[1] == notice(0x11100, true) && k.at_pc[3] == words(0x80030000, {7, 8}));
-    CHECK(k.sent.size() == 3 && k.sent[0].packet == connection(false) && k.sent[1].packet == connection(true) && deci4p::protocol(k.sent[2].packet) == 0x3000);
-    k.sent.clear(), k.at_pc.clear();
+    CHECK(k.sent.size() == 3 && k.sent[0].packet == connection(false) && k.sent[1].packet == connection(true) &&
+          deci4p::protocol(k.sent[2].packet) == 0x3000);
+    k.sent.clear();
+    k.at_pc.clear();
     // From the PC, by protocol; a start goes to the protocol it names.
     const Bytes load = words(0x24000, {1, 2, 3}, 0x4000, 0x8000), file = words(0x11000, {4}, 0x4000, 0x8000);
     for (const Bytes& p : {load, file, start(0x11100)})
@@ -668,7 +705,8 @@ void cp_passes_packets() {
     k.sent.clear();
     // An echo is the CP's to answer.
     Bytes echo = deci4p::packet(56, 0x4000, 0x6000, 0x100);
-    wr32(echo, 16, 1), wr32(echo, 20, 0x00050007);
+    wr32(echo, 16, 1);
+    wr32(echo, 20, 0x00050007);
     k.cp.from_pc(echo);
     CHECK(k.at_pc.size() == 1 && k.at_pc[0].size() == 56 && k.at_pc[0][17] == 1 && rd32(k.at_pc[0], 20) == 0x00050007);
     k.at_pc.clear();
@@ -682,7 +720,8 @@ void cp_passes_packets() {
     k.wait();
     CHECK(k.sent.empty() && k.at_pc.size() == 3 && !k.diag.stopped());
     const Bytes& error = k.at_pc[0];
-    CHECK(error.size() == 20 + load.size() && deci4p::size_of(error) == error.size() && deci4p::protocol(error) == 0x100);
+    CHECK(error.size() == 20 + load.size() && deci4p::size_of(error) == error.size() &&
+          deci4p::protocol(error) == 0x100);
     CHECK(deci4p::source(error) == 0x8000 && deci4p::destination(error) == 0x4000 && error[16] == 3 && error[17] == 2);
     CHECK(Bytes(error.begin() + 20, error.end()) == load);
     Bytes longest = deci4p::packet(deci4p::kLargest, 0x4000, 0x8000, 0x24000);
@@ -732,7 +771,8 @@ struct KitWithController : Kit {
         tells();
     }
     // What has gone to the controller's protocol in the time that follows. As the kit does, it
-    // starts on the order to, repeats its notice when the connection comes up, and has an answer for each request, with the request's number.
+    // starts on the order to, repeats its notice when the connection comes up, and has an answer for each request, with
+    // the request's number.
     std::vector<Bytes> presses(unsigned ms = 40) {
         std::vector<Bytes> out;
         for (unsigned i = 0; i < ms; i++) {
@@ -757,8 +797,9 @@ struct KitWithController : Kit {
 
 // A press: length and code, a number, port 0, 16 bytes with the buttons and the sticks, these twice.
 bool is_press(const Bytes& p, std::uint32_t buttons, std::uint32_t sticks) {
-    return p.size() == 44 && deci4p::size_of(p) == 44 && deci4p::source(p) == 0x4000 && deci4p::destination(p) == 0x8000 && rd32(p, 16) == (28u | 0x10u << 16) &&
-           rd32(p, 24) == 0 && rd32(p, 28) == 16 && rd32(p, 32) == buttons && rd32(p, 36) == sticks && rd32(p, 40) == sticks;
+    return p.size() == 44 && deci4p::size_of(p) == 44 && deci4p::source(p) == 0x4000 &&
+           deci4p::destination(p) == 0x8000 && rd32(p, 16) == (28u | 0x10u << 16) && rd32(p, 24) == 0 &&
+           rd32(p, 28) == 16 && rd32(p, 32) == buttons && rd32(p, 36) == sticks && rd32(p, 40) == sticks;
 }
 Controls holding(std::uint32_t buttons) {
     Controls c;
@@ -936,12 +977,18 @@ struct PortWorld {
     }
     Bytes read(NetStream& pc, std::size_t size) {
         Bytes in;
-        until([&] { return pc.receive(in, size - in.size()), in.size() == size; });
+        until([&] {
+            pc.receive(in, size - in.size());
+            return in.size() == size;
+        });
         return in;
     }
     bool ends(NetStream& pc) {
         Bytes rest;
-        until([&] { return pc.receive(rest, 65536), pc.state() == NetStream::State::Closed; });
+        until([&] {
+            pc.receive(rest, 65536);
+            return pc.state() == NetStream::State::Closed;
+        });
         return true;
     }
 };
@@ -1035,7 +1082,8 @@ void kit_port_bad_packet() {
 }
 
 // A text packet: port, kind, process, thread, tag, time, length, text.
-Bytes text_packet(std::uint32_t protocol, std::uint16_t port, std::uint8_t kind, std::uint32_t process, const std::string& text) {
+Bytes text_packet(std::uint32_t protocol, std::uint16_t port, std::uint8_t kind, std::uint32_t process,
+                  const std::string& text) {
     Bytes p = deci4p::packet(44 + text.size(), 0xA000, 0x4000, protocol);
     wr32(p, 16, port | std::uint32_t{kind} << 16);
     wr32(p, 20, process);
@@ -1056,7 +1104,8 @@ void kit_tool_text() {
     text.packet(text_packet(0x80030002, 0x1000, 0, 0x10005, "error\n"));
     text.packet(text_packet(0x80030000, 0x8000, 0, 0x10005, "driver\n"));
     text.packet(text_packet(0x900300C0, 0x8000, 0, 0, "secure\n"));
-    CHECK((lines == std::vector<std::string>{"[process 10005] hello", "[process 10005 tty2] error", "[kernel] driver", "[secure] secure"}));
+    CHECK((lines == std::vector<std::string>{"[process 10005] hello", "[process 10005 tty2] error", "[kernel] driver",
+                                             "[secure] secure"}));
     lines.clear();
     // Nothing that could command a terminal; the end of a process gives out what it has left.
     text.packet(text_packet(0x80030000, 0x1000, 0, 0x10005, "a\x1b[2J\tb\x07"));
@@ -1069,7 +1118,8 @@ void kit_tool_text() {
     text.flush();
     CHECK((lines == std::vector<std::string>{"[process 10007] prompt> "}));
     lines.clear();
-    text.packet(text_packet(0x80030000, 0x1000, 0, 0x10007, std::string(5000, 'x')));  // no end of line: it does not wait for ever
+    text.packet(text_packet(0x80030000, 0x1000, 0, 0x10007,
+                            std::string(5000, 'x')));  // no end of line: it does not wait for ever
     CHECK(!lines.empty());
     lines.clear();
     text.flush();
@@ -1091,9 +1141,12 @@ void kit_tool_starts_text() {
         p[36] = static_cast<std::uint8_t>(bits);
         return p;
     };
-    CHECK(start_text(state(0x80030000, 1)) == start(0x80030000) && start_text(state(0x80030007, 1)) == start(0x80030007));
-    CHECK(start_text(state(0x90030081, 5)) == start(0x90030081) && start_text(state(0x900300C0, 1)) == start(0x900300C0));
-    for (const Bytes& p : {state(0x80030000, 3), state(0x80030000, 0), state(0x80030008, 1), state(0x24000, 1), power(0, 1), text_packet(0x80030000, 0x1000, 0, 1, "text")})
+    CHECK(start_text(state(0x80030000, 1)) == start(0x80030000) &&
+          start_text(state(0x80030007, 1)) == start(0x80030007));
+    CHECK(start_text(state(0x90030081, 5)) == start(0x90030081) &&
+          start_text(state(0x900300C0, 1)) == start(0x900300C0));
+    for (const Bytes& p : {state(0x80030000, 3), state(0x80030000, 0), state(0x80030008, 1), state(0x24000, 1),
+                           power(0, 1), text_packet(0x80030000, 0x1000, 0, 1, "text")})
         CHECK(!start_text(p));
 }
 
@@ -1127,7 +1180,8 @@ void dmac_to_debug_sdio() {
     tag(0x1000'8020, 0x1000'1000, 0x40, kCommand | 0x1000, 0xFFFF'FFFF);
     dmac.write(0x20, 4, 0x1000'8000);
     CHECK(c.got.size() == 1 && c.got[0].second == message && c.read(control(0)) == 0);
-    CHECK(dmac.read(0x28, 4) == 1 && dmac.read(0x24, 4) == 0 && c.read(status(0)) == 0 && !diag.stopped() && !c.diag.stopped());
+    CHECK(dmac.read(0x28, 4) == 1 && dmac.read(0x24, 4) == 0 && c.read(status(0)) == 0 && !diag.stopped() &&
+          !c.diag.stopped());
     // The FIFO with nothing expected of it.
     dmac.write(0x20, 4, 0x1000'8000);
     CHECK(c.diag.stopped() && c.got.size() == 1);
@@ -1136,7 +1190,12 @@ void dmac_to_debug_sdio() {
         Diagnostics other;
         Dmac d(6, bus, other, scheduler, [] { return Picoseconds{0}; });
         d.on_fifo_write = [](Addr at, ByteSpan) { return at == 0xE581'0000; };
-        for (const auto& [at, value] : {std::pair{0x00u, 0x1000'0000u}, {0x04u, dst}, {0x08u, length | kFixed}, {0x0Cu, kCommand}, {0x18u, block}, {0x1Cu, 1u}})
+        for (const auto& [at, value] : {std::pair{0x00u, 0x1000'0000u},
+                                        {0x04u, dst},
+                                        {0x08u, length | kFixed},
+                                        {0x0Cu, kCommand},
+                                        {0x18u, block},
+                                        {0x1Cu, 1u}})
             d.write(at, 4, value);
         return other.stopped();
     };
@@ -1145,7 +1204,12 @@ void dmac_to_debug_sdio() {
     // A controller with no device's FIFO.
     Diagnostics none;
     Dmac d(2, bus, none, scheduler, [] { return Picoseconds{0}; });
-    for (const auto& [at, value] : {std::pair{0x00u, 0x1000'0000u}, {0x04u, 0xE581'0000u}, {0x08u, 0x40u | kFixed}, {0x0Cu, kCommand}, {0x18u, kBlock}, {0x1Cu, 1u}})
+    for (const auto& [at, value] : {std::pair{0x00u, 0x1000'0000u},
+                                    {0x04u, 0xE581'0000u},
+                                    {0x08u, 0x40u | kFixed},
+                                    {0x0Cu, kCommand},
+                                    {0x18u, kBlock},
+                                    {0x1Cu, 1u}})
         d.write(at, 4, value);
     CHECK(none.stopped());
 }
@@ -1159,7 +1223,9 @@ void dmac_from_debug_sdio() {
     bus.map_ram(0x1000'0000, ram, 0, 0x40000, "ram");
     Dmac dmac(6, bus, diag, scheduler, [] { return Picoseconds{0}; });
     Card c(1, 2);
-    dmac.on_fifo_read = [&c](Addr at, std::size_t size) { return at == 0xE581'0000 ? c.sdio.fifo_read(size) : std::nullopt; };
+    dmac.on_fifo_read = [&c](Addr at, std::size_t size) {
+        return at == 0xE581'0000 ? c.sdio.fifo_read(size) : std::nullopt;
+    };
     constexpr std::uint32_t kFixed = 0x0400'0000, kCommand = 0xA000;
     for (const std::size_t size : {0xE1u, 0x1000u, 0x1001u, 0x11000u}) {
         const auto length = static_cast<std::uint32_t>(size), whole = length & ~63u;
@@ -1168,17 +1234,22 @@ void dmac_from_debug_sdio() {
         c.take_status(0, 3);
         CHECK(c.read(to_kit(0)) == size && !(c.read(to_kit(0) + 4) & 2));
         const Addr reply = to_kit(0) + 0x10;
-        c.write(reply, 0), c.write(reply + 4, length), c.write(reply + 8, 1), c.write(reply + 12, length);
+        c.write(reply, 0);
+        c.write(reply + 4, length);
+        c.write(reply + 8, 1);
+        c.write(reply + 12, length);
         c.write(control(0), 0x20000);
         CHECK(c.read(status(0)) == 4);
         c.take_status(0, 4);
-        const auto tag = [&](Addr at, std::uint32_t dst, std::uint32_t bytes, std::uint32_t command, std::uint32_t next) {
+        const auto tag = [&](Addr at, std::uint32_t dst, std::uint32_t bytes, std::uint32_t command,
+                             std::uint32_t next) {
             const std::uint32_t all[8] = {0xE581'0000, dst, bytes | kFixed, command, 0, 0, 64, next};
             for (unsigned n = 0; n < 8; n++)
                 CHECK(bus.write(at + 4 * n, 4, all[n]));
         };
         const bool rest = length != whole;
-        tag(0x1003'0000, 0x1000'0000, whole, kCommand | 0x0800'0000 | (rest ? 0 : 0x1000), rest ? 0x1003'0020 : 0xFFFF'FFFF);
+        tag(0x1003'0000, 0x1000'0000, whole, kCommand | 0x0800'0000 | (rest ? 0 : 0x1000),
+            rest ? 0x1003'0020 : 0xFFFF'FFFF);
         tag(0x1003'0020, 0x1002'0000, 64, kCommand | 0x1000, 0xFFFF'FFFF);
         dmac.write(0x80 + 0x20, 4, 0x1003'0000);
         Bytes got(whole), tail(64);
@@ -1192,7 +1263,12 @@ void dmac_from_debug_sdio() {
     CHECK(c.diag.stopped());
     Diagnostics none;
     Dmac d(2, bus, none, scheduler, [] { return Picoseconds{0}; });
-    for (const auto& [at, value] : {std::pair{0x00u, 0xE581'0000u}, {0x04u, 0x1000'0000u}, {0x08u, 0x40u | kFixed}, {0x0Cu, kCommand}, {0x18u, 64u}, {0x1Cu, 1u}})
+    for (const auto& [at, value] : {std::pair{0x00u, 0xE581'0000u},
+                                    {0x04u, 0x1000'0000u},
+                                    {0x08u, 0x40u | kFixed},
+                                    {0x0Cu, kCommand},
+                                    {0x18u, 64u},
+                                    {0x1Cu, 1u}})
         d.write(at, 4, value);
     CHECK(none.stopped());
     // Function 0 has no FIFO.
@@ -1255,7 +1331,8 @@ void private_timer_counts() {
     p.scheduler.advance(4'000'000);
     CHECK(p.r(4) == 1 && p.r(0xC) == 0 && p.asked.empty());
     p.scheduler.advance(6'007);  // a tick is 6006.006 ps
-    CHECK(p.r(4) == 0 && p.r(0xC) == 1 && p.asked.size() == 1 && p.asked[0] == std::make_tuple(Picoseconds{10'006'007}, 0u, 29u));
+    CHECK(p.r(4) == 0 && p.r(0xC) == 1 && p.asked.size() == 1 &&
+          p.asked[0] == std::make_tuple(Picoseconds{10'006'007}, 0u, 29u));
     p.scheduler.advance(10'000'000);
     CHECK(p.r(4) == 0 && p.asked.size() == 1);
     p.core = 3;
@@ -1281,7 +1358,8 @@ void private_timer_counts() {
     CHECK(left == 333 - 166 && p.r(4) == left && p.r(0xC) == 0);
     for (const std::uint32_t control : {0x8u, 0x10u, 0x80u, 0x10000u})
         CHECK(throws<UnmappedOffset>([&] { p.w(8, control); }));
-    CHECK(throws<UnmappedOffset>([&] { (void)p.r(0x10); }) && throws<UnmappedOffset>([&] { p.w(0x38, 0); }) && throws<UnmappedOffset>([&] { (void)p.r(0x34); }) &&
+    CHECK(throws<UnmappedOffset>([&] { (void)p.r(0x10); }) && throws<UnmappedOffset>([&] { p.w(0x38, 0); }) &&
+          throws<UnmappedOffset>([&] { (void)p.r(0x34); }) &&
           throws<UnmappedOffset>([&] { (void)p.timers.read(0, 1); }));
     p.w(8, 5);
     p.timers.reset();
@@ -1333,7 +1411,8 @@ void private_watchdog() {
     p.w(0x20, 333);
     p.w(0x28, 7);
     p.scheduler.advance(2'000'000);
-    CHECK(p.r(0x2C) == 1 && p.r(0xC) == 0 && p.asked.size() == 1 && p.asked[0] == std::make_tuple(Picoseconds{2'000'000}, 2u, 30u));
+    CHECK(p.r(0x2C) == 1 && p.r(0xC) == 0 && p.asked.size() == 1 &&
+          p.asked[0] == std::make_tuple(Picoseconds{2'000'000}, 2u, 30u));
     p.w(0x2C, 1);
     p.w(0x28, 9);
     p.w(0x20, 666);
@@ -1402,7 +1481,8 @@ void global_timer_counts() {
     CHECK(g.r(0) == 665 + 222 + 333 && g.r(4) == 3);
     for (const std::uint32_t control : {0x10u, 0x80u, 0x10000u, 0x80000000u})
         CHECK(throws<UnmappedOffset>([&] { g.w(8, control); }));
-    CHECK(throws<UnmappedOffset>([&] { g.w(0xC, 2); }) && throws<UnmappedOffset>([&] { g.w(0x1C, 0); }) && throws<UnmappedOffset>([&] { (void)g.r(0x1C); }));
+    CHECK(throws<UnmappedOffset>([&] { g.w(0xC, 2); }) && throws<UnmappedOffset>([&] { g.w(0x1C, 0); }) &&
+          throws<UnmappedOffset>([&] { (void)g.r(0x1C); }));
     CHECK(throws<UnmappedOffset>([&] { (void)g.timer.read(0, 2); }) && throws<UnmappedOffset>([&] { (void)g.r(2); }));
     g.timer.reset();
     CHECK(g.r(0) == 0 && g.r(4) == 0 && g.r(8) == 0);

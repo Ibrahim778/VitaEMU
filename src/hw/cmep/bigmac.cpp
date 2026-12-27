@@ -116,7 +116,8 @@ void Bigmac::write(Addr offset, unsigned size, std::uint32_t value) {
         // A bit for each channel, before and after secure_kernel uses them: what a write
         // does is not known, and it does nothing here (docs/STANDINS.md, 75).
         if (value > 3)
-            diag_.stop("unknown bigmac setting", "+0x104 written with " + hex32(value) + ": it has a bit for each of two channels");
+            diag_.stop("unknown bigmac setting",
+                       "+0x104 written with " + hex32(value) + ": it has a bit for each of two channels");
         return;
     }
     if (offset == 0x11C) {
@@ -148,16 +149,17 @@ bool Bigmac::refuse(Chan& ch, const Tag& tag, const std::string& why) {
 
 bool Bigmac::unknown(Chan& ch, const Tag& tag, const char* what) {
     ch.status = kStatusRefused;
-    diag_.stop("unknown bigmac function",
-               "function " + hex32(tag.func) + " on channel " + std::to_string(&ch - channels_.data()) +
-                   (what ? std::string(": ") + what : std::string()));
+    diag_.stop("unknown bigmac function", "function " + hex32(tag.func) + " on channel " +
+                                              std::to_string(&ch - channels_.data()) +
+                                              (what ? std::string(": ") + what : std::string()));
     return false;
 }
 
-// What the bus did not take. Where nothing at all is that is an error the guest can see; anything else is what this model lacks.
+// What the bus did not take. Where nothing at all is that is an error the guest can see; anything else is what this
+// model lacks.
 bool Bigmac::lost(Chan& ch, const Tag& tag, Addr addr, std::size_t size, bool write, std::uint32_t how) {
-    const std::string text = std::string(write ? "write of " : "read of ") + std::to_string(size) + " bytes at " + hex32(addr) +
-                             ", function " + hex32(tag.func);
+    const std::string text = std::string(write ? "write of " : "read of ") + std::to_string(size) + " bytes at " +
+                             hex32(addr) + ", function " + hex32(tag.func);
     const std::optional<Addr> hole = reports_ ? bus_.hole(addr, size) : std::nullopt;
     if (!hole) {
         ch.status = kStatusRefused;
@@ -195,7 +197,8 @@ bool Bigmac::store(Chan& ch, const Tag& tag, Addr addr, ByteSpan data) {
     return lost(ch, tag, addr, data.size(), true, kWriteError);
 }
 
-bool Bigmac::key_for(Chan& ch, const Tag& tag, std::uint32_t needed_flag, std::size_t bytes, Bytes& key, std::uint32_t& key_flags) {
+bool Bigmac::key_for(Chan& ch, const Tag& tag, std::uint32_t needed_flag, std::size_t bytes, Bytes& key,
+                     std::uint32_t& key_flags) {
     if (tag.func & kExternalKey) {
         key.assign(ch.external_key.begin(), ch.external_key.begin() + bytes);
         key_flags = 0;
@@ -258,7 +261,8 @@ void Bigmac::chain(Chan& ch, Addr first) {
             lost(ch, tag, place, kTagSize, false, kTagError);
             return;
         }
-        tag = Tag{rd32(raw, 0), rd32(raw, 4), rd32(raw, 8), rd32(raw, 12), rd32(raw, 16), rd32(raw, 20), rd32(raw, 24), rd32(raw, 28)};
+        tag = Tag{rd32(raw, 0),  rd32(raw, 4),  rd32(raw, 8),  rd32(raw, 12),
+                  rd32(raw, 16), rd32(raw, 20), rd32(raw, 24), rd32(raw, 28)};
         if (!run(ch, tag))
             return;
         at = tag.next;
@@ -269,7 +273,8 @@ bool Bigmac::run(Chan& ch, const Tag& tag) {
     const std::uint32_t fn = tag.func & kFn;
     if (tag.length & ~kLength)
         return unknown(ch, tag, "addresses that wrap are not modelled");
-    if ((tag.func & kNotModelled) || fn > 4 || (fn != 3 && (tag.func & kDes)))  // a hash does not look at the bit for DES
+    if ((tag.func & kNotModelled) || fn > 4 ||
+        (fn != 3 && (tag.func & kDes)))  // a hash does not look at the bit for DES
         return unknown(ch, tag);
     const bool good = fn == 0 || fn == 4 ? plain(ch, tag) : fn == 3 ? hash(ch, tag) : cipher(ch, tag);
     if (good && (tag.func & kInterrupts))
@@ -362,8 +367,8 @@ bool Bigmac::cmac(Chan& ch, const Tag& tag) {
         return unknown(ch, tag, "a piece that is not whole blocks");
     Bytes key, data, chain(16);
     std::uint32_t key_flags = 0;
-    if (!key_for(ch, tag, keyflag::cmac, kSizes[size_index], key, key_flags) || !fetch(ch, tag, tag.src, tag.length, data) ||
-        (!begins && !fetch(ch, tag, tag.iv, 16, chain)))
+    if (!key_for(ch, tag, keyflag::cmac, kSizes[size_index], key, key_flags) ||
+        !fetch(ch, tag, tag.src, tag.length, data) || (!begins && !fetch(ch, tag, tag.iv, 16, chain)))
         return false;
     const Bytes made = goes_on ? aes_cbc_encrypt(key, chain, data) : aes_cmac_end(key, chain, data);
     std::copy(made.end() - 16, made.end(), last_.begin());
@@ -380,7 +385,8 @@ bool Bigmac::hash(Chan& ch, const Tag& tag) {
     if (mode == 0x18)
         return unknown(ch, tag);
     const HashKind kind = mode & 0x10 ? HashKind::Sha256 : mode & 0x08 ? HashKind::Sha224 : HashKind::Sha1;
-    const bool keyed = mode & 0x20, begins = !chunk || chunk == kChunkFirst, goes_on = chunk == kChunkFirst || chunk == kChunkMiddle;
+    const bool keyed = mode & 0x20, begins = !chunk || chunk == kChunkFirst,
+               goes_on = chunk == kChunkFirst || chunk == kChunkMiddle;
     if (goes_on && (!tag.length || tag.length % 64))
         return unknown(ch, tag, "a piece that is not whole blocks");
     Bytes key, data, kept;

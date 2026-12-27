@@ -11,10 +11,10 @@ namespace vitaemu {
 
 // What the sensors do and what the calibration blocks say of them: one set of numbers.
 struct SensorScale {
-    double gyro_zero = 1975, gyro_per_dps = 1.5;     // counts; counts per degree a second
-    double accel_zero = 2048, accel_per_g = 600;     // counts; counts per g
-    double ut_per_count = 0.3;                       // the compass: microtesla
-    unsigned temperature = 2092;                     // about 25 degrees
+    double gyro_zero = 1975, gyro_per_dps = 1.5;  // counts; counts per degree a second
+    double accel_zero = 2048, accel_per_g = 600;  // counts; counts per g
+    double ut_per_count = 0.3;                    // the compass: microtesla
+    unsigned temperature = 2092;                  // about 25 degrees
 };
 
 class MotionSensors {

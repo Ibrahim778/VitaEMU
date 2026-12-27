@@ -9,11 +9,11 @@ namespace vitaemu {
 namespace {
 
 constexpr std::uint32_t kPhysical = 0x1FFF'FFFF;
-constexpr std::uint32_t kRow = 1024;            // bytes of main memory that are reached one after the other
-constexpr unsigned kOtherRow = 16;              // clocks more for another
-constexpr unsigned kWriteBack = 48;             // more for a line that has to go first
-constexpr unsigned kRestOfLine = 9;             // a line that has just come is wholly there so much later
-constexpr unsigned kWaiting = 4;                // stores that can wait for memory while the program goes on
+constexpr std::uint32_t kRow = 1024;  // bytes of main memory that are reached one after the other
+constexpr unsigned kOtherRow = 16;    // clocks more for another
+constexpr unsigned kWriteBack = 48;   // more for a line that has to go first
+constexpr unsigned kRestOfLine = 9;   // a line that has just come is wholly there so much later
+constexpr unsigned kWaiting = 4;      // stores that can wait for memory while the program goes on
 constexpr unsigned kDivide = 34, kShortDivide = 18;
 constexpr unsigned kFpr = 32, kVector = 128;
 
@@ -42,19 +42,26 @@ AllegrexUses vector_uses(std::uint32_t op, std::uint32_t match) {
             for (unsigned i = 0; i < size; i++)
                 set.add(kVector + regs[j][i]);
     };
-    const auto pace = [&](Pace p) { u.busy = static_cast<std::uint8_t>(p.busy), u.late = static_cast<std::uint8_t>(p.late); };
+    const auto pace = [&](Pace p) {
+        u.busy = static_cast<std::uint8_t>(p.busy);
+        u.late = static_cast<std::uint8_t>(p.late);
+    };
     constexpr Pace kArithmetic{1, 5}, kSum{1, 7}, kMove{1, 3};
     const Pace of_each{n, n + 6};
 
     switch (op >> 26) {
-    case 0x18: case 0x19: case 0x1B:  // two operands
+    case 0x18:
+    case 0x19:
+    case 0x1B:  // two operands
         vector(u.needs, s, n);
         if (match == 0x65000000)  // vscl
             vector(u.needs, t, 1);
         else
             vector(u.needs, t, n);
         switch (match) {
-        case 0x64800000: case 0x66000000: case 0x67000000:  // vdot, vhdp, vdet
+        case 0x64800000:
+        case 0x66000000:
+        case 0x67000000:  // vdot, vhdp, vdet
             pace(kSum);
             vector(u.gives, d, 1);
             return u;
@@ -63,11 +70,11 @@ AllegrexUses vector_uses(std::uint32_t op, std::uint32_t match) {
             break;
         case 0x6C000000:  // vcmp
             u.gives.add(AllegrexSet::vector_condition);
-            u.late = 8, u.sooner = 4;
+            u.late = 8;
+            u.sooner = 4;
             u.computes = false;
             return u;
-        default:
-            pace(kArithmetic);
+        default: pace(kArithmetic);
         }
         vector(u.gives, d, n);
         return u;
@@ -81,25 +88,36 @@ AllegrexUses vector_uses(std::uint32_t op, std::uint32_t match) {
     case 0x3C:
         switch (match) {
         case 0xF0000000:  // vmmul
-            matrix(u.needs, s, n), matrix(u.needs, t, n), matrix(u.gives, d, n);
+            matrix(u.needs, s, n);
+            matrix(u.needs, t, n);
+            matrix(u.gives, d, n);
             pace({n * n, n * n + 6});
             return u;
-        case 0xF0800000: case 0xF1000000: case 0xF1800000: {  // vtfm, whose size is in its name
+        case 0xF0800000:
+        case 0xF1000000:
+        case 0xF1800000: {  // vtfm, whose size is in its name
             const unsigned size = (match >> 23 & 3) + 1;
-            matrix(u.needs, s, size), vector(u.needs, t, size), vector(u.gives, d, size);
+            matrix(u.needs, s, size);
+            vector(u.needs, t, size);
+            vector(u.gives, d, size);
             pace({size, size + 6});
             return u;
         }
         case 0xF2000000:  // vmscl
-            matrix(u.needs, s, n), vector(u.needs, t, 1), matrix(u.gives, d, n);
+            matrix(u.needs, s, n);
+            vector(u.needs, t, 1);
+            matrix(u.gives, d, n);
             pace({n, n + 4});
             return u;
         case 0xF2800000:  // vcrsp, vqmul
-            vector(u.needs, s, n), vector(u.needs, t, n), vector(u.gives, d, n);
+            vector(u.needs, s, n);
+            vector(u.needs, t, n);
+            vector(u.gives, d, n);
             pace(of_each);
             return u;
         case 0xF3A00000:  // vrot
-            vector(u.needs, s, 1), vector(u.gives, d, n);
+            vector(u.needs, s, 1);
+            vector(u.gives, d, n);
             pace({2, 8});
             return u;
         default:  // a matrix that is moved, or made
@@ -130,24 +148,40 @@ AllegrexUses vector_uses(std::uint32_t op, std::uint32_t match) {
         pace({3 * n, 3 * n + 2});
         if (kind != 0x20)
             from = 0;
-    } else if (kind < 0x08 || (kind >= 0x38 && kind <= 0x3F) || (kind >= 0x59 && kind <= 0x5B) || (kind >= 0x60 && kind < 0x80)) {
+    } else if (kind < 0x08 || (kind >= 0x38 && kind <= 0x3F) || (kind >= 0x59 && kind <= 0x5B) ||
+               (kind >= 0x60 && kind < 0x80)) {
         pace(kMove);
     } else {
         pace(kind == 0x46 || kind == 0x47 ? kSum : kArithmetic);
     }
     switch (kind) {
-    case 0x03: case 0x06: case 0x07: from = 0; break;                                     // vidt, vzero, vone
-    case 0x20: to = 0; break;                                                             // vrnds
-    case 0x32: case 0x3E: case 0x3F: to = std::max(n / 2, 1u); break;                     // vf2h, vi2us, vi2s
-    case 0x33: case 0x3A: case 0x3B: case 0x45: to = std::min(2 * n, 4u); break;          // vh2f, vus2i, vs2i, vsocp
-    case 0x38: case 0x39: to = 4; break;                                                  // vuc2i, vc2i
-    case 0x3C: case 0x3D: case 0x46: case 0x47: to = 1; break;                            // vi2uc, vi2c, vfad, vavg
-    case 0x59: case 0x5A: case 0x5B: to = 2; break;                                       // vt4444, vt5551, vt5650
+    case 0x03:
+    case 0x06:
+    case 0x07: from = 0; break;  // vidt, vzero, vone
+    case 0x20: to = 0; break;    // vrnds
+    case 0x32:
+    case 0x3E:
+    case 0x3F: to = std::max(n / 2, 1u); break;  // vf2h, vi2us, vi2s
+    case 0x33:
+    case 0x3A:
+    case 0x3B:
+    case 0x45: to = std::min(2 * n, 4u); break;  // vh2f, vus2i, vs2i, vsocp
+    case 0x38:
+    case 0x39: to = 4; break;  // vuc2i, vc2i
+    case 0x3C:
+    case 0x3D:
+    case 0x46:
+    case 0x47: to = 1; break;  // vi2uc, vi2c, vfad, vavg
+    case 0x59:
+    case 0x5A:
+    case 0x5B: to = 2; break;  // vt4444, vt5551, vt5650
     default:
         if (kind >= 0x60 && kind < 0x80)
-            from = 0;                                                                     // vcst
-        else if (kind >= 0x2A0 && kind < 0x2B0)
-            u.moves.add(AllegrexSet::vector_condition), vector(u.needs, d, n);            // vcmov
+            from = 0;  // vcst
+        else if (kind >= 0x2A0 && kind < 0x2B0) {
+            u.moves.add(AllegrexSet::vector_condition);
+            vector(u.needs, d, n);
+        }  // vcmov
     }
     if (from)
         vector(u.needs, s, from);
@@ -166,17 +200,20 @@ AllegrexUses allegrex_uses(std::uint32_t op) {
         return u;
     const auto gives = [&](unsigned reg, unsigned late, unsigned sooner = 0) {
         u.gives.add(reg);
-        u.late = static_cast<std::uint8_t>(late), u.sooner = static_cast<std::uint8_t>(sooner);
+        u.late = static_cast<std::uint8_t>(late);
+        u.sooner = static_cast<std::uint8_t>(sooner);
     };
     const auto loads = [&](unsigned late, unsigned sooner) {
         u.needs.add(rs);
         u.unit = Unit::Load;
-        u.late = static_cast<std::uint8_t>(late), u.sooner = static_cast<std::uint8_t>(sooner);
+        u.late = static_cast<std::uint8_t>(late);
+        u.sooner = static_cast<std::uint8_t>(sooner);
     };
     const auto stores = [&](unsigned busy, unsigned before_load) {
         u.needs.add(rs);
         u.unit = Unit::Store;
-        u.busy = static_cast<std::uint8_t>(busy), u.before_load = static_cast<std::uint8_t>(before_load);
+        u.busy = static_cast<std::uint8_t>(busy);
+        u.before_load = static_cast<std::uint8_t>(before_load);
     };
     const auto quad = [&](AllegrexSet& set) {
         unsigned regs[4];
@@ -187,25 +224,65 @@ AllegrexUses allegrex_uses(std::uint32_t op) {
     switch (major) {
     case 0x00:
         switch (op & 63) {
-        case 0x08: u.needs.add(rs), u.jumps = true; break;
-        case 0x09: u.needs.add(rs), gives(rd, 1), u.jumps = true; break;
-        case 0x0A: case 0x0B: u.needs.add(rs), u.needs.add(rt), u.needs.add(rd), gives(rd, 1); break;  // movz, movn
-        case 0x10: case 0x12: u.moves.add(AllegrexSet::product), gives(rd, 1); break;
-        case 0x11: case 0x13: u.needs.add(rs), u.moves.add(AllegrexSet::product), gives(AllegrexSet::product, 3, 1); break;
-        case 0x1C: case 0x1D: case 0x2E: case 0x2F:  // madd and its kin go on from what is there
+        case 0x08:
+            u.needs.add(rs);
+            u.jumps = true;
+            break;
+        case 0x09:
+            u.needs.add(rs);
+            gives(rd, 1);
+            u.jumps = true;
+            break;
+        case 0x0A:
+        case 0x0B:
+            u.needs.add(rs);
+            u.needs.add(rt);
+            u.needs.add(rd);
+            gives(rd, 1);
+            break;  // movz, movn
+        case 0x10:
+        case 0x12:
+            u.moves.add(AllegrexSet::product);
+            gives(rd, 1);
+            break;
+        case 0x11:
+        case 0x13:
+            u.needs.add(rs);
+            u.moves.add(AllegrexSet::product);
+            gives(AllegrexSet::product, 3, 1);
+            break;
+        case 0x1C:
+        case 0x1D:
+        case 0x2E:
+        case 0x2F:  // madd and its kin go on from what is there
             u.needs.add(AllegrexSet::product);
             [[fallthrough]];
-        case 0x18: case 0x19:
-            u.needs.add(rs), u.needs.add(rt), gives(AllegrexSet::product, 4, 1);
+        case 0x18:
+        case 0x19:
+            u.needs.add(rs);
+            u.needs.add(rt);
+            gives(AllegrexSet::product, 4, 1);
             break;
-        case 0x1A: case 0x1B:
-            u.needs.add(rs), u.needs.add(rt), gives(AllegrexSet::product, kDivide);
-            u.divides = true, u.with_sign = !(op & 1);
+        case 0x1A:
+        case 0x1B:
+            u.needs.add(rs);
+            u.needs.add(rt);
+            gives(AllegrexSet::product, kDivide);
+            u.divides = true;
+            u.with_sign = !(op & 1);
             break;
-        case 0x0C: case 0x0D: case 0x0F: break;
-        case 0x00: case 0x02: case 0x03: u.needs.add(rt), gives(rd, 1); break;
+        case 0x0C:
+        case 0x0D:
+        case 0x0F: break;
+        case 0x00:
+        case 0x02:
+        case 0x03:
+            u.needs.add(rt);
+            gives(rd, 1);
+            break;
         default:
-            u.needs.add(rs), u.needs.add(rt);
+            u.needs.add(rs);
+            u.needs.add(rt);
             if ((op & 63) < 0x30)
                 gives(rd, 1);
         }
@@ -216,10 +293,32 @@ AllegrexUses allegrex_uses(std::uint32_t op) {
             gives(31, 1);
         break;
     case 0x02: u.jumps = true; break;
-    case 0x03: u.jumps = true, gives(31, 1); break;
-    case 0x04: case 0x05: case 0x14: case 0x15: u.needs.add(rs), u.needs.add(rt); break;
-    case 0x06: case 0x07: case 0x16: case 0x17: u.needs.add(rs); break;
-    case 0x08: case 0x09: case 0x0A: case 0x0B: case 0x0C: case 0x0D: case 0x0E: case 0x0F: u.needs.add(rs), gives(rt, 1); break;
+    case 0x03:
+        u.jumps = true;
+        gives(31, 1);
+        break;
+    case 0x04:
+    case 0x05:
+    case 0x14:
+    case 0x15:
+        u.needs.add(rs);
+        u.needs.add(rt);
+        break;
+    case 0x06:
+    case 0x07:
+    case 0x16:
+    case 0x17: u.needs.add(rs); break;
+    case 0x08:
+    case 0x09:
+    case 0x0A:
+    case 0x0B:
+    case 0x0C:
+    case 0x0D:
+    case 0x0E:
+    case 0x0F:
+        u.needs.add(rs);
+        gives(rt, 1);
+        break;
     case 0x10:
         if (rs == 0 || rs == 2)
             gives(rt, 1);
@@ -228,10 +327,22 @@ AllegrexUses allegrex_uses(std::uint32_t op) {
         break;
     case 0x11:
         switch (rs) {
-        case 0: u.moves.add(kFpr + rd), gives(rt, 3); break;
-        case 2: u.needs.add(AllegrexSet::fpu_condition), gives(rt, 3); break;
-        case 4: u.needs.add(rt), gives(kFpr + rd, 4, 1); break;
-        case 6: u.needs.add(rt), gives(AllegrexSet::fpu_condition, 1); break;
+        case 0:
+            u.moves.add(kFpr + rd);
+            gives(rt, 3);
+            break;
+        case 2:
+            u.needs.add(AllegrexSet::fpu_condition);
+            gives(rt, 3);
+            break;
+        case 4:
+            u.needs.add(rt);
+            gives(kFpr + rd, 4, 1);
+            break;
+        case 6:
+            u.needs.add(rt);
+            gives(AllegrexSet::fpu_condition, 1);
+            break;
         case 8: u.needs.add(AllegrexSet::fpu_condition); break;
         default:
             u.unit = Unit::Fpu;
@@ -242,10 +353,13 @@ AllegrexUses allegrex_uses(std::uint32_t op) {
                 gives(AllegrexSet::fpu_condition, 1);
             } else {
                 gives(kFpr + sa, 5);
-                if (rs == 16 && (op & 63) == 3)
-                    u.late = 31, u.busy = 29;
-                else if (rs == 16 && (op & 63) == 4)
-                    u.late = 29, u.busy = 28;
+                if (rs == 16 && (op & 63) == 3) {
+                    u.late = 31;
+                    u.busy = 29;
+                } else if (rs == 16 && (op & 63) == 4) {
+                    u.late = 29;
+                    u.busy = 28;
+                }
             }
         }
         break;
@@ -254,10 +368,14 @@ AllegrexUses allegrex_uses(std::uint32_t op) {
             u.needs.add(AllegrexSet::vector_condition);
         } else {
             const unsigned reg = op & 0x80 ? unsigned{AllegrexSet::vector_control} : kVector + (op & 127);
-            if (rs == 3)
-                u.moves.add(reg), gives(rt, 8, 2), u.hold = 6;
-            else
-                u.moves.add(rt), gives(reg, 5, 2);
+            if (rs == 3) {
+                u.moves.add(reg);
+                gives(rt, 8, 2);
+                u.hold = 6;
+            } else {
+                u.moves.add(rt);
+                gives(reg, 5, 2);
+            }
         }
         break;
     case 0x1C:
@@ -270,25 +388,77 @@ AllegrexUses allegrex_uses(std::uint32_t op) {
         break;
     case 0x1F:
         if ((op & 63) < 0x20) {
-            u.needs.add(rs), gives(rt, 1);
+            u.needs.add(rs);
+            gives(rt, 1);
             if (op & 4)
                 u.needs.add(rt);  // ins
         } else {
-            u.needs.add(rt), gives(rd, 1);
+            u.needs.add(rt);
+            gives(rd, 1);
         }
         break;
-    case 0x22: case 0x26: loads(3, 2), u.moves.add(rt), u.gives.add(rt); break;  // lwl, lwr
-    case 0x20: case 0x21: case 0x23: case 0x24: case 0x25: case 0x30: loads(3, 2), u.gives.add(rt); break;
-    case 0x28: case 0x29: case 0x2A: case 0x2B: case 0x2E: stores(3, 3), u.moves.add(rt); break;
-    case 0x2F: u.needs.add(rs), u.command = static_cast<std::uint8_t>(rt); break;
-    case 0x31: loads(4, 0), u.gives.add(kFpr + rt); break;
-    case 0x32: loads(5, 2), u.gives.add(kVector + (rt | (op & 3) << 5)); break;
-    case 0x35: loads(5, 2), quad(u.moves), quad(u.gives); break;  // lvl.q, lvr.q
-    case 0x36: loads(5, 2), quad(u.gives); break;
-    case 0x38: stores(3, 3), u.moves.add(rt), u.gives.add(rt); break;  // sc
-    case 0x39: stores(3, 3), u.moves.add(kFpr + rt); break;
-    case 0x3A: stores(7, 5), u.moves.add(kVector + (rt | (op & 3) << 5)); break;
-    case 0x3D: case 0x3E: stores(7, 5), quad(u.moves); break;
+    case 0x22:
+    case 0x26:
+        loads(3, 2);
+        u.moves.add(rt);
+        u.gives.add(rt);
+        break;  // lwl, lwr
+    case 0x20:
+    case 0x21:
+    case 0x23:
+    case 0x24:
+    case 0x25:
+    case 0x30:
+        loads(3, 2);
+        u.gives.add(rt);
+        break;
+    case 0x28:
+    case 0x29:
+    case 0x2A:
+    case 0x2B:
+    case 0x2E:
+        stores(3, 3);
+        u.moves.add(rt);
+        break;
+    case 0x2F:
+        u.needs.add(rs);
+        u.command = static_cast<std::uint8_t>(rt);
+        break;
+    case 0x31:
+        loads(4, 0);
+        u.gives.add(kFpr + rt);
+        break;
+    case 0x32:
+        loads(5, 2);
+        u.gives.add(kVector + (rt | (op & 3) << 5));
+        break;
+    case 0x35:
+        loads(5, 2);
+        quad(u.moves);
+        quad(u.gives);
+        break;  // lvl.q, lvr.q
+    case 0x36:
+        loads(5, 2);
+        quad(u.gives);
+        break;
+    case 0x38:
+        stores(3, 3);
+        u.moves.add(rt);
+        u.gives.add(rt);
+        break;  // sc
+    case 0x39:
+        stores(3, 3);
+        u.moves.add(kFpr + rt);
+        break;
+    case 0x3A:
+        stores(7, 5);
+        u.moves.add(kVector + (rt | (op & 3) << 5));
+        break;
+    case 0x3D:
+    case 0x3E:
+        stores(7, 5);
+        quad(u.moves);
+        break;
     default: u = vector_uses(op, insn->match);
     }
     for (AllegrexSet* set : {&u.needs, &u.moves, &u.gives})
@@ -333,7 +503,8 @@ std::uint64_t AllegrexClock::reach(std::uint64_t now, const Reached& what) {
             return line == filled_ ? std::max(now, filled_at_) : now;
         now = std::max(now, written_at_);
         now += bring(what);
-        filled_ = line, filled_at_ = now + kRestOfLine;
+        filled_ = line;
+        filled_at_ = now + kRestOfLine;
         return now;
     }
     const Memory& memory = at(phys);
@@ -350,11 +521,15 @@ unsigned AllegrexClock::obey(unsigned command, Fate fate) {
     switch (command) {
     case 0x04: return 13;
     case 0x08: return 11;
-    case 0x0A: case 0x0B: return fate.came ? 64 : 8;
+    case 0x0A:
+    case 0x0B: return fate.came ? 64 : 8;
     case 0x14: return fate.went ? 21 : 6;
-    case 0x18: case 0x1C: return fate.went ? 6 + kWriteBack : 6;
-    case 0x1A: case 0x1B: return fate.went ? 19 : 6;
-    case 0x1E: case 0x1F: return !fate.came ? 8 : fate.went ? 60 + kWriteBack : 60;
+    case 0x18:
+    case 0x1C: return fate.went ? 6 + kWriteBack : 6;
+    case 0x1A:
+    case 0x1B: return fate.went ? 19 : 6;
+    case 0x1E:
+    case 0x1F: return !fate.came ? 8 : fate.went ? 60 + kWriteBack : 60;
     default: return 6;  // 0x19 does; the others, tags and locks, nobody has timed
     }
 }

@@ -10,8 +10,8 @@ namespace vitaemu {
 namespace {
 
 constexpr unsigned kType = 0x04, kParameters = 0x10, kCount = 0x11, kAddress = 0x13;
-constexpr std::uint8_t kTypePro = 1;           // the class beside it, 0: a Memory Stick PRO
-constexpr std::uint8_t kSerial = 0x80;         // of the first parameter; 0: four bits
+constexpr std::uint8_t kTypePro = 1;    // the class beside it, 0: a Memory Stick PRO
+constexpr std::uint8_t kSerial = 0x80;  // of the first parameter; 0: four bits
 constexpr std::size_t kInfoAt = 0x1A0, kInfoSize = 96, kIdAt = 64;
 constexpr std::uint64_t kMostSectors = 1ull << 26;  // 32 GB
 constexpr std::uint32_t kMostBlocks = 0xF800;
@@ -39,7 +39,8 @@ Bytes attributes_for(std::uint64_t sectors) {
     while (sectors / block > kMostBlocks)
         block *= 2;
     if (!sectors || sectors % block)
-        throw FormatError("the memory stick's file must be a whole number of " + std::to_string(block / 2) + " KB blocks");
+        throw FormatError("the memory stick's file must be a whole number of " + std::to_string(block / 2) +
+                          " KB blocks");
     const auto blocks = static_cast<std::uint32_t>(sectors / block);
     Bytes a(kSectorSize);
     put16(a, 0, 0xA5C3);
@@ -96,11 +97,12 @@ Bytes card_attributes_for(std::uint64_t sectors, unsigned exponent) {
     // The driver's own rule: no more than the card's identity says, and at least half of it.
     const std::uint64_t most = exponent >= 10 && exponent <= 40 ? (1ull << exponent) / kSectorSize : 0;
     if (!most)
-        throw FormatError("a memory card cannot hold 2^" + std::to_string(exponent) + " bytes, as this one's identity says");
+        throw FormatError("a memory card cannot hold 2^" + std::to_string(exponent) +
+                          " bytes, as this one's identity says");
     if (sectors > most || sectors < most / 2 || sectors % kCardBlock)
-        throw FormatError("this memory card's identity says 2^" + std::to_string(exponent) + " bytes: its file must have " +
-                          std::to_string(most / 2) + " to " + std::to_string(most) + " sectors of 512 bytes, in blocks of " +
-                          std::to_string(kCardBlock));
+        throw FormatError("this memory card's identity says 2^" + std::to_string(exponent) +
+                          " bytes: its file must have " + std::to_string(most / 2) + " to " + std::to_string(most) +
+                          " sectors of 512 bytes, in blocks of " + std::to_string(kCardBlock));
     return extended_attributes_for(sectors);
 }
 
@@ -242,7 +244,8 @@ void MemoryStick::run(unsigned command, std::uint32_t count, std::uint32_t addre
         writing_ = command == 0x21;
         return later(kData, kAccess);
     }
-    case 0x25: return later(kDone, kThink);  // STOP
+    case 0x25:
+        return later(kDone, kThink);  // STOP
     // SET_POWER_CLASS, an extended command a mounted Vita card is sent: it takes the
     // performance mode the console picked from what the card advertised, and reports done.
     // It reads and writes nothing; the value is not checked here (docs/STANDINS.md).
@@ -257,7 +260,10 @@ void MemoryStick::run(unsigned command, std::uint32_t count, std::uint32_t addre
     case 0x10: return later(kDone, kThink);
     // What a Vita memory card proves itself with. These are not among a Memory Stick's commands.
     // The last is for its certificate, which a card may lack here.
-    case 0x48: case 0x49: case 0x4A: case 0x4B:
+    case 0x48:
+    case 0x49:
+    case 0x4A:
+    case 0x4B:
         if (!auth_ || (command == 0x4B && !auth_->certificate()))
             return later(kRefused, kThink);
         auth_command_ = command;

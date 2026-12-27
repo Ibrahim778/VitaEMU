@@ -35,7 +35,7 @@ private:
 class PictureTime {
 public:
     struct Draw {
-        double pixels = 0;               // that its shapes have in the picture
+        double pixels = 0;  // that its shapes have in the picture
         std::uint32_t shapes = 0;
         std::uint32_t instructions = 0;  // of the program of each pixel
         std::uint32_t textures = 0;      // read for each
@@ -47,7 +47,7 @@ public:
     void draw(const Draw& draw);
     struct Picture {
         unsigned width = 0, height = 0, samples = 1;
-        bool wide = false;                 // 64 bits a pixel
+        bool wide = false;                   // 64 bits a pixel
         bool loads = false, stores = false;  // depth from memory, to memory
     };
     std::uint64_t clocks(const Picture& picture) const;

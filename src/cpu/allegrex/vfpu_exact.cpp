@@ -45,7 +45,8 @@ std::int32_t square(std::uint32_t x) {
 std::int32_t table_at(const Piece (&table)[128], std::uint32_t place) {
     const Piece& p = table[place >> 16 & 127];
     const std::uint32_t x = place & 0xFFFF;
-    return p.start + static_cast<std::int32_t>(static_cast<std::int64_t>(p.slope) * x >> 17) + (p.bend * square(x) >> 9);
+    return p.start + static_cast<std::int32_t>(static_cast<std::int64_t>(p.slope) * x >> 17) +
+           (p.bend * square(x) >> 9);
 }
 
 // A number with `point` bits after the point, cut to a single.
@@ -71,7 +72,13 @@ std::uint32_t sine_of(std::uint32_t a) {
     if (a == kHidden)
         return 1u << 28;
     const std::uint32_t place = kHidden - a, piece = place >> 16;
-    const int less = piece < 86 ? 0 : piece < 108 ? 1 : piece < 118 ? 2 : piece < 123 ? 3 : piece < 126 ? 4 : piece < 127 ? 5 : 6;
+    const int less = piece < 86    ? 0
+                     : piece < 108 ? 1
+                     : piece < 118 ? 2
+                     : piece < 123 ? 3
+                     : piece < 126 ? 4
+                     : piece < 127 ? 5
+                                   : 6;
     const std::uint32_t v = static_cast<std::uint32_t>(table_at(k_sin, place)) & ~3u;
     return less < 5 ? v << (4 - less) : v >> (less - 4);
 }
@@ -124,7 +131,8 @@ std::uint32_t dot(const std::uint32_t (&a)[4], const std::uint32_t (&b)[4]) {
             endless = sign | kInfinity;
         } else if (ea && eb) {
             const std::uint64_t product = std::uint64_t{significand(a[i])} * significand(b[i]);
-            terms[i] = {static_cast<std::uint32_t>(product >> 21) | ((product & 0x1FFFFF) != 0), static_cast<int>(ea + eb)};
+            terms[i] = {static_cast<std::uint32_t>(product >> 21) | ((product & 0x1FFFFF) != 0),
+                        static_cast<int>(ea + eb)};
             largest = std::max(largest, terms[i].exponent);
         }
     }
@@ -144,8 +152,10 @@ std::uint32_t dot(const std::uint32_t (&a)[4], const std::uint32_t (&b)[4]) {
         const std::uint32_t rest = m & ((1u << more) - 1), half = 1u << (more - 1);
         m >>= more;
         m += rest > half || (rest == half && (m & 1));
-        if (m == 1u << 24)
-            m >>= 1, more++;
+        if (m == 1u << 24) {
+            m >>= 1;
+            more++;
+        }
     } else {
         m <<= -more;
     }
@@ -190,7 +200,8 @@ std::uint32_t power(std::uint32_t x) {
     if (a >= (negative ? 0x42FC0000u : 0x43000000u))  // 126 and 128
         return negative ? 0 : kInfinity;
     const std::uint32_t v = negative ? ~fixed(x) : fixed(x), rest = v & 0x7FFFFF;
-    const std::uint32_t more = rest ? ((0x3F000000 + static_cast<std::uint32_t>(table_at(k_exp2, rest))) & ~3u) - kOne : 0;
+    const std::uint32_t more =
+        rest ? ((0x3F000000 + static_cast<std::uint32_t>(table_at(k_exp2, rest))) & ~3u) - kOne : 0;
     return kOne + (v & 0xFF800000) + more;
 }
 
@@ -207,7 +218,8 @@ std::uint32_t logarithm(std::uint32_t x) {
     const std::int32_t bend = p.bend < 0 ? -(-p.bend & ~low) : p.bend & ~low;
     const std::int32_t first = (p.start + 2 * (p.bend - bend)) & ~low, bent = (bend * square(x & 0xFFFF) >> 9) & ~low;
     const std::int32_t slope = p.slope & ~(4 * low + 3);
-    const std::int64_t v = (static_cast<std::int64_t>(first) + bent) * (1 << 17) + static_cast<std::int64_t>(slope) * (x & 0xFFFF);
+    const std::int64_t v =
+        (static_cast<std::int64_t>(first) + bent) * (1 << 17) + static_cast<std::int64_t>(slope) * (x & 0xFFFF);
     const std::int64_t cut = ~((std::int64_t{1} << (19 + fewer)) - 1);
     const std::int64_t sum = whole * (std::int64_t{1} << 41) + (whole < 0 ? -(-v & cut) : v & cut);
     return single(static_cast<std::uint64_t>(std::abs(sum)), 41, whole < 0);
@@ -235,7 +247,14 @@ std::uint32_t arcsine(std::uint32_t x) {
     std::uint32_t v = place ? 1u << 30 : 0;
     if (place && place != kHidden) {
         v = static_cast<std::uint32_t>(table_at(k_asin, place)) & (piece ? ~3u : ~1u);
-        const int e = piece < 2 ? 0 : piece < 4 ? 1 : piece < 7 ? 2 : piece < 13 ? 3 : piece < 25 ? 4 : piece < 49 ? 5 : piece < 91 ? 6 : 7;
+        const int e = piece < 2    ? 0
+                      : piece < 4  ? 1
+                      : piece < 7  ? 2
+                      : piece < 13 ? 3
+                      : piece < 25 ? 4
+                      : piece < 49 ? 5
+                      : piece < 91 ? 6
+                                   : 7;
         v = e ? v << (e - 1) : v >> 1;
     }
     return single(v, 30, (x & kSign) != 0);
@@ -259,10 +278,13 @@ std::uint32_t draw(Random& state) {
         carried |= (state[i] >> 16 & 15) << (4 * i);
     auto& [a, b, c, d] = word;
     a = 69069 * a + 1;
-    b ^= b << 13, b ^= b >> 17, b ^= b << 5;
+    b ^= b << 13;
+    b ^= b >> 17;
+    b ^= b << 5;
     const std::uint32_t next = 2 * d + c + carried;
     carried = static_cast<std::uint32_t>((std::uint64_t{c} + (d >> 1) + carried) >> 32);
-    c = d, d = next;
+    c = d;
+    d = next;
     for (int i = 0; i < 8; i++)
         state[i] = kOne | (word[i & 3] >> (i < 4 ? 0 : 16) & 0xFFFF) | (carried >> (4 * i) & 15) << 16;
     return a + b + d;

@@ -44,13 +44,14 @@ u64 widen(u64 q, u64 p, bool upper, F f) {
     const int first = upper ? kLanes<To> : 0;
     u64 r = 0;
     for (int i = 0; i < kLanes<To>; i++)
-        r |= place<To>(static_cast<s64>(f(static_cast<s64>(lane<From>(q, first + i)),
-                                          static_cast<s64>(lane<From>(p, first + i)))), i);
+        r |= place<To>(
+            static_cast<s64>(f(static_cast<s64>(lane<From>(q, first + i)), static_cast<s64>(lane<From>(p, first + i)))),
+            i);
     return r;
 }
 template <class T>
 constexpr s64 clamp_to(s64 v) {
-    return v > std::numeric_limits<T>::max() ? s64{std::numeric_limits<T>::max()}
+    return v > std::numeric_limits<T>::max()   ? s64{std::numeric_limits<T>::max()}
            : v < std::numeric_limits<T>::min() ? s64{std::numeric_limits<T>::min()}
                                                : v;
 }
@@ -140,9 +141,9 @@ struct Work {
     const Ivc2& unit;
     Ivc2::Writes& out;
     unsigned o;
-    bool first;            // the first slot: accumulator set 0 and its flags
-    u32 overflow = 0;      // accumulators that overflowed
-    u32 saturation = 0;    // elements of the result that were limited, a bit for each byte
+    bool first;          // the first slot: accumulator set 0 and its flags
+    u32 overflow = 0;    // accumulators that overflowed
+    u32 saturation = 0;  // elements of the result that were limited, a bit for each byte
 
     u32 acc(int i) const { return unit.control[(first ? Ivc2::kAcc0 : Ivc2::kAcc1) + static_cast<unsigned>(i)]; }
     s64 acc64(int i) const { return static_cast<s64>(static_cast<u64>(acc(i + 1)) << 32 | acc(i)); }
@@ -222,9 +223,10 @@ u64 shift_by(unsigned kind, u64 q, u64 amounts, bool own) {  // kind: 0 right, 1
         const unsigned n = static_cast<unsigned>(own ? lane<T>(amounts, i) : static_cast<T>(amounts)) & (kBits<T> - 1);
         const T v = lane<T>(q, i);
         const u64 bits = static_cast<std::make_unsigned_t<T>>(v);
-        r |= place<T>(static_cast<s64>(kind == 0   ? bits >> n
-                                       : kind == 1 ? static_cast<u64>(static_cast<s64>(static_cast<std::make_signed_t<T>>(v)) >> n)
-                                                   : bits << n),
+        r |= place<T>(static_cast<s64>(
+                          kind == 0   ? bits >> n
+                          : kind == 1 ? static_cast<u64>(static_cast<s64>(static_cast<std::make_signed_t<T>>(v)) >> n)
+                                      : bits << n),
                       i);
     }
     return r;
@@ -516,7 +518,8 @@ bool products(Work& w, unsigned kind, u64 q, u64 p) {
         if (kind == 3 && (which & 0x16) == 0x12) {
             for (int i = 0; i < 4; i++) {
                 const int at = type == 2 ? i + 4 : i;
-                const s64 v = clamp_to<s32>(2 * s64{lane<s16>(q, i)} * lane<s16>(p, i)), before = static_cast<s32>(w.acc(at));
+                const s64 v = clamp_to<s32>(2 * s64{lane<s16>(q, i)} * lane<s16>(p, i)),
+                          before = static_cast<s32>(w.acc(at));
                 const s64 after = which & 8 ? before - v : before + v;
                 if (clamp_to<s32>(after) != after)
                     w.overflow |= 1u << at;
@@ -620,7 +623,8 @@ bool Ivc2::work_out(Slot slot, std::uint32_t insn, const std::uint32_t* gpr, Wri
     }
 
     // Which slot has which operations.
-    const bool long_only = op == 0x08 || op == 0x13 || op == 0x14 || op == 0x15 || op == 0x17 || (op == 0x16 && pn >> 3);
+    const bool long_only =
+        op == 0x08 || op == 0x13 || op == 0x14 || op == 0x15 || op == 0x17 || (op == 0x16 && pn >> 3);
     if (slot == Slot::P0Short && (long_only || imm))
         return false;
     if (slot == Slot::P0 && !long_only)
@@ -631,9 +635,18 @@ bool Ivc2::work_out(Slot slot, std::uint32_t insn, const std::uint32_t* gpr, Wri
     const auto add = [](s64 a, s64 b) { return a + b; };
     bool known = true;
     switch (op) {
-    case 0x01: known = !imm; w.result(each<s8>(q, p, add)); break;
-    case 0x02: known = !imm; w.result(each<s16>(q, p, add)); break;
-    case 0x03: known = !imm; w.result(each<s32>(q, p, add)); break;
+    case 0x01:
+        known = !imm;
+        w.result(each<s8>(q, p, add));
+        break;
+    case 0x02:
+        known = !imm;
+        w.result(each<s16>(q, p, add));
+        break;
+    case 0x03:
+        known = !imm;
+        w.result(each<s32>(q, p, add));
+        break;
     case 0x04: {
         known = !imm;
         u64 r = 0;
@@ -642,15 +655,39 @@ bool Ivc2::work_out(Slot slot, std::uint32_t insn, const std::uint32_t* gpr, Wri
         w.result(r);
         break;
     }
-    case 0x05: known = !imm; w.result(interleave<u8>(q, p, true)); break;
-    case 0x06: known = !imm; w.result(interleave<u16>(q, p, true)); break;
-    case 0x07: known = !imm; w.result(interleave<u32>(q, p, true)); break;
+    case 0x05:
+        known = !imm;
+        w.result(interleave<u8>(q, p, true));
+        break;
+    case 0x06:
+        known = !imm;
+        w.result(interleave<u16>(q, p, true));
+        break;
+    case 0x07:
+        known = !imm;
+        w.result(interleave<u32>(q, p, true));
+        break;
     case 0x08: w.result(funnel(q, p, imm)); break;
-    case 0x09: known = !imm; w.result(interleave<u8>(q, p, false)); break;
-    case 0x0A: known = !imm; w.result(interleave<u16>(q, p, false)); break;
-    case 0x0B: known = !imm; w.result(interleave<u32>(q, p, false)); break;
-    case 0x0C: known = !imm; w.result(funnel(q, p, control[kCsar0])); break;
-    case 0x0D: known = !imm; w.result(funnel(q, p, control[kCsar1])); break;
+    case 0x09:
+        known = !imm;
+        w.result(interleave<u8>(q, p, false));
+        break;
+    case 0x0A:
+        known = !imm;
+        w.result(interleave<u16>(q, p, false));
+        break;
+    case 0x0B:
+        known = !imm;
+        w.result(interleave<u32>(q, p, false));
+        break;
+    case 0x0C:
+        known = !imm;
+        w.result(funnel(q, p, control[kCsar0]));
+        break;
+    case 0x0D:
+        known = !imm;
+        w.result(funnel(q, p, control[kCsar1]));
+        break;
     case 0x10: {
         u64 r = 0;
         if (pn == 0x0C) {
@@ -703,14 +740,15 @@ bool Ivc2::work_out(Slot slot, std::uint32_t insn, const std::uint32_t* gpr, Wri
             known = how < 2 && (how || !imm);
             w.result(how ? broadcast<u16>(value) : broadcast<u8>(value));
         } else {
-            w.result(how == 0 ? broadcast<u32>(value) : how == 1 ? broadcast<u32>(with_sign) : how == 2 ? value : with_sign);
+            w.result(how == 0   ? broadcast<u32>(value)
+                     : how == 1 ? broadcast<u32>(with_sign)
+                     : how == 2 ? value
+                                : with_sign);
         }
         break;
     }
     case 0x18: known = !imm && into_accumulators(w, q, p); break;
-    case 0x19:
-        known = !imm && from_accumulators(w, qn, pn, q);
-        break;
+    case 0x19: known = !imm && from_accumulators(w, qn, pn, q); break;
     case 0x1C:
     case 0x1D:
         known = !first;
@@ -744,8 +782,7 @@ void Ivc2::commit(const Writes& writes, std::uint32_t* gpr) {
         control[writes.control[i].number] = writes.control[i].value;
 }
 
-bool Ivc2::from_core_form(std::uint32_t first, std::uint32_t second, Slot& slot,
-                          std::uint32_t& insn) {
+bool Ivc2::from_core_form(std::uint32_t first, std::uint32_t second, Slot& slot, std::uint32_t& insn) {
     // 1111 xxxooooo 0111 fffffqqqqqppppp e
     const unsigned top = first >> 4 & 0xFF, x = top >> 5, o = top & 31;
     const unsigned f = second >> 11, q = second >> 6 & 31, p = second >> 1 & 31;
@@ -816,7 +853,8 @@ bool Ivc2::from_core_form(std::uint32_t first, std::uint32_t second, Slot& slot,
         if (p == 0)
             insn = 0x16u << 15 | q << 10 | top;
         else if (p >= 2 && p < 8)
-            insn = value >> 8 << 20 | (p < 4 ? 0x16u : 0x17u) << 15 | q << 10 | (p < 4 ? 1 : p - 4) << 8 | (value & 0xFF);
+            insn =
+                value >> 8 << 20 | (p < 4 ? 0x16u : 0x17u) << 15 | q << 10 | (p < 4 ? 1 : p - 4) << 8 | (value & 0xFF);
         else
             return false;
         return true;

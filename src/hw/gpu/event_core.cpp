@@ -15,7 +15,9 @@ constexpr unsigned kTurn = 4096;             // that a task has before others ge
 // Constants that tell where a task runs: its place among those of its core, its pipe and its core
 constexpr std::uint32_t kPlace = 64 + 22, kPipe = 64 + 17, kCore = 64 + 45;
 
-std::uint32_t field(std::uint32_t v, unsigned top, unsigned bottom) { return v >> bottom & ((2u << (top - bottom)) - 1); }
+std::uint32_t field(std::uint32_t v, unsigned top, unsigned bottom) {
+    return v >> bottom & ((2u << (top - bottom)) - 1);
+}
 
 std::string hex(std::uint32_t v) {
     char text[16];
@@ -45,10 +47,12 @@ void EventCore::reset() {
 }
 
 void EventCore::unknown(const Task& task, std::uint32_t high, std::uint32_t low, const char* what) const {
-    throw GpuUnknown("microkernel instruction " + hex(high) + "'" + hex(low).substr(2) + " at " + hex(task.at - 1) + (*what ? std::string(": ") + what : ""));
+    throw GpuUnknown("microkernel instruction " + hex(high) + "'" + hex(low).substr(2) + " at " + hex(task.at - 1) +
+                     (*what ? std::string(": ") + what : ""));
 }
 
-void EventCore::event(std::uint32_t program, unsigned rows, std::array<std::uint32_t, 2> events, unsigned pipe, bool shared) {
+void EventCore::event(std::uint32_t program, unsigned rows, std::array<std::uint32_t, 2> events, unsigned pipe,
+                      bool shared) {
     const EventStart start = read_event_program(world_, program, rows, events);
     Task& task = tasks_.emplace_back();
     task.pipe = pipe;
@@ -78,7 +82,8 @@ std::uint64_t EventCore::run(std::uint64_t most) {
             for (; turn_ < kTurn; turn_++) {
                 if (translator_ && done_ < most) {
                     Task& task = tasks_[turn_of_];
-                    if (const std::uint64_t did = translator_->run(task, std::min({most - done_, std::uint64_t{kTurn - turn_}, kMost - all_}))) {
+                    if (const std::uint64_t did = translator_->run(
+                            task, std::min({most - done_, std::uint64_t{kTurn - turn_}, kMost - all_}))) {
                         task.waits = false;
                         any_ = true;
                         all_ += did;
@@ -117,20 +122,21 @@ std::uint64_t EventCore::run(std::uint64_t most) {
 
 std::uint32_t& EventCore::reg(Task& task, const Operand& o, int more) {
     const std::uint32_t n = (o.n + static_cast<std::uint32_t>(more)) & 127;
-    const Bank bank = !task.shares ? o.bank : o.bank == Bank::Primary ? Bank::Shared : o.bank == Bank::Shared ? Bank::Primary : o.bank;
+    const Bank bank = !task.shares              ? o.bank
+                      : o.bank == Bank::Primary ? Bank::Shared
+                      : o.bank == Bank::Shared  ? Bank::Primary
+                                                : o.bank;
     switch (bank) {
-    case Bank::Temporary:
-        return task.temporary[n];
-    case Bank::Primary:
-        return task.primary[n];
-    case Bank::Shared:
-        return shared_[task.pipe][n];
-    default:
-        throw GpuUnknown("a register that the microkernel does not have, at " + hex(task.at));
+    case Bank::Temporary: return task.temporary[n];
+    case Bank::Primary: return task.primary[n];
+    case Bank::Shared: return shared_[task.pipe][n];
+    default: throw GpuUnknown("a register that the microkernel does not have, at " + hex(task.at));
     }
 }
 
-std::uint32_t EventCore::value(Task& task, const Operand& o, int more) { return o.bank == Bank::Number ? o.n : reg(task, o, more); }
+std::uint32_t EventCore::value(Task& task, const Operand& o, int more) {
+    return o.bank == Bank::Number ? o.n : reg(task, o, more);
+}
 
 bool EventCore::step(Task& task) {
     const std::uint64_t both = world_.instruction(task.base + 8 * task.at);
@@ -160,7 +166,10 @@ bool EventCore::step(Task& task) {
             fail("a constant");
         return Operand{Bank::Number, n == kPipe ? task.pipe : 0};
     };
-    const auto first = [&](bool extended) { return extended ? Operand{bit(2) ? Bank::Shared : Bank::Output, l(20, 14)} : Operand{bit(2) ? Bank::Primary : Bank::Temporary, l(20, 14)}; };
+    const auto first = [&](bool extended) {
+        return extended ? Operand{bit(2) ? Bank::Shared : Bank::Output, l(20, 14)}
+                        : Operand{bit(2) ? Bank::Primary : Bank::Temporary, l(20, 14)};
+    };
     const auto second = [&] { return source(bit(17), l(31, 30), l(13, 7)); };
     const auto third = [&] { return source(bit(16), l(29, 28), l(6, 0)); };
     // Where a result goes; more: which one of those of an instruction that repeats
@@ -175,7 +184,11 @@ bool EventCore::step(Task& task) {
         } else if (bit(19) ? bank != 0 : bank == 1) {
             fail("its target");
         } else {
-            reg(task, bit(19) ? Operand{Bank::Shared, n} : bank == 3 ? indexed(n, 0) : Operand{bank ? Bank::Primary : Bank::Temporary, n}, more) = v;
+            reg(task,
+                bit(19)     ? Operand{Bank::Shared, n}
+                : bank == 3 ? indexed(n, 0)
+                            : Operand{bank ? Bank::Primary : Bank::Temporary, n},
+                more) = v;
         }
     };
     // Whether a predicate lets it be done: written in three bits, or in two
@@ -219,7 +232,9 @@ bool EventCore::step(Task& task) {
         else if (group == 0x0C)
             v = bit(3) ? std::rotl(a, static_cast<int>(b & 31)) : b > 31 ? 0 : a << b;
         else if (group == 0x0D)
-            v = bit(3) ? static_cast<std::uint32_t>(static_cast<std::int32_t>(a) >> std::min(b, 31u)) : b > 31 ? 0 : a >> b;
+            v = bit(3)   ? static_cast<std::uint32_t>(static_cast<std::int32_t>(a) >> std::min(b, 31u))
+                : b > 31 ? 0
+                         : a >> b;
         else
             fail();
         put(v);
@@ -233,11 +248,17 @@ bool EventCore::step(Task& task) {
         std::uint32_t v;
         std::int64_t seen;  // what is looked at: a difference is exact
         if (unit == 3 && what <= 4) {
-            v = what == 0 ? a & b : what == 1 ? a | b : what == 2 ? a ^ b : what == 3 ? (b > 31 ? 0 : a << b) : (b > 31 ? 0 : a >> b);
+            v = what == 0   ? a & b
+                : what == 1 ? a | b
+                : what == 2 ? a ^ b
+                : what == 3 ? (b > 31 ? 0 : a << b)
+                            : (b > 31 ? 0 : a >> b);
             seen = static_cast<std::int32_t>(v);
-        } else if (unit == 1 && (what == 7 || what == 10)) {  // of 16 bits: each half by itself, and the lower one is looked at
+        } else if (unit == 1 &&
+                   (what == 7 || what == 10)) {  // of 16 bits: each half by itself, and the lower one is looked at
             v = ((a - b) & 0xFFFF) | ((a >> 16) - (b >> 16)) << 16;
-            seen = what == 7 ? std::int64_t{static_cast<std::int16_t>(a)} - static_cast<std::int16_t>(b) : std::int64_t{a & 0xFFFF} - (b & 0xFFFF);
+            seen = what == 7 ? std::int64_t{static_cast<std::int16_t>(a)} - static_cast<std::int16_t>(b)
+                             : std::int64_t{a & 0xFFFF} - (b & 0xFFFF);
         } else {
             fail("what it tests");
         }
@@ -253,8 +274,11 @@ bool EventCore::step(Task& task) {
         only(0xAF6F'0887);
         if (!when(h(26, 25), 2))
             return end();
-        const auto take = [&](const Operand& o) { return bit(11) && o.bank == Bank::Number ? (o.n ^ 0x40) - 0x40 : value(task, o); };
-        std::uint32_t a = take(first(false)) >> (bit(24) ? 16 : 0) & 0xFFFF, b = take(second()) >> (bit(21) ? 16 : 0) & 0xFFFF;
+        const auto take = [&](const Operand& o) {
+            return bit(11) && o.bank == Bank::Number ? (o.n ^ 0x40) - 0x40 : value(task, o);
+        };
+        std::uint32_t a = take(first(false)) >> (bit(24) ? 16 : 0) & 0xFFFF,
+                      b = take(second()) >> (bit(21) ? 16 : 0) & 0xFFFF;
         if (bit(11)) {
             a = static_cast<std::uint32_t>(static_cast<std::int16_t>(a));
             b = static_cast<std::uint32_t>(static_cast<std::int16_t>(b));
@@ -274,10 +298,13 @@ bool EventCore::step(Task& task) {
     case 0x14: {  // the same with both halves, each by itself
         only(0xA66F'7947);
         for (int n = 0; when(h(26, 25), 2) && n <= static_cast<int>(h(14, 12)); n++) {
-            const std::uint32_t a = value(task, first(false), n * task.step[1]), b = value(task, second(), n * task.step[2]), c = value(task, third(), n * task.step[3]);
+            const std::uint32_t a = value(task, first(false), n * task.step[1]),
+                                b = value(task, second(), n * task.step[2]), c = value(task, third(), n * task.step[3]);
             const auto half = [&](unsigned shift) {
                 const std::uint32_t more = c >> shift & (bit(8) ? 0xFF : 0xFFFF);
-                return ((a >> shift & 0xFFFF) * (b >> shift & (bit(6) ? 0xFF : 0xFFFF)) + (bit(21) ? 0u - more : more)) & 0xFFFF;
+                return ((a >> shift & 0xFFFF) * (b >> shift & (bit(6) ? 0xFF : 0xFFFF)) +
+                        (bit(21) ? 0u - more : more)) &
+                       0xFFFF;
             };
             put(half(0) | half(16) << 16, n * task.step[0]);
         }
@@ -300,7 +327,8 @@ bool EventCore::step(Task& task) {
             fail("an address that moves on");
         std::uint32_t at = value(task, base), next = at, step = bytes;
         if (!moves) {
-            const std::uint32_t v = value(task, more), by = more.bank == Bank::Number ? v * bytes : (v & 0xFFFF) * (v >> 16);
+            const std::uint32_t v = value(task, more),
+                                by = more.bank == Bank::Number ? v * bytes : (v & 0xFFFF) * (v >> 16);
             at += (bit(3) ? 0u - by : by) + (one ? 0 : 4);
         } else {
             if (more.bank != Bank::Number)
@@ -327,10 +355,8 @@ bool EventCore::step(Task& task) {
             reg(task, base) = next;
         return true;
     }
-    case 0x1F:
-        break;
-    default:
-        fail();
+    case 0x1F: break;
+    default: fail();
     }
 
     const unsigned what = h(26, 24);
@@ -371,10 +397,8 @@ bool EventCore::step(Task& task) {
             if (now)
                 put(task.link);
             return true;
-        case 5:
-            return end();
-        default:
-            fail();
+        case 5: return end();
+        default: fail();
         }
         break;
     }
@@ -396,7 +420,8 @@ bool EventCore::step(Task& task) {
             const auto pair = [&](unsigned n) { return Operand{Bank::Temporary, 2 * n}; };
             if ((high & 0xFB20'B008) != 0xFB20'B008 || (low & 0xFFE0'0000) != 0x00C0'0000)
                 fail("how it starts a task");
-            const std::uint32_t size = value(task, pair(l(20, 14))), program = value(task, pair(l(13, 7))), events = value(task, pair(l(6, 0)));
+            const std::uint32_t size = value(task, pair(l(20, 14))), program = value(task, pair(l(13, 7))),
+                                events = value(task, pair(l(6, 0)));
             const unsigned pipes = (bit(8) ? 1 : 0) | (bit(22) ? 2 : 0);
             if (!pipes)
                 fail("a task without a pipe");
@@ -427,7 +452,8 @@ bool EventCore::step(Task& task) {
             only(0xFE2B'0E01);  // the last bit: which of the two counters of what is awaited
             if (!now)
                 return true;
-            const std::uint32_t number = bit(16) && l(29, 28) == 2 ? l(20, 14) << 7 | l(6, 0) : value(task, third()) + l(20, 14);
+            const std::uint32_t number =
+                bit(16) && l(29, 28) == 2 ? l(20, 14) << 7 | l(6, 0) : value(task, third()) + l(20, 14);
             if (!bit(19)) {
                 task.temporary[l(27, 21)] = world_.read_register(4 * number);
             } else if (l(27, 21)) {
@@ -440,18 +466,17 @@ bool EventCore::step(Task& task) {
             }
             return true;
         }
-        default:
-            fail();
+        default: fail();
         }
         break;
     }
-    default:
-        fail();
+    default: fail();
     }
     return true;
 }
 
-EventStart read_event_program(EventCore::World& world, std::uint32_t at, unsigned rows, std::array<std::uint32_t, 2> events) {
+EventStart read_event_program(EventCore::World& world, std::uint32_t at, unsigned rows,
+                              std::array<std::uint32_t, 2> events) {
     constexpr unsigned kLoad = 3, kShader = 5, kGive = 6;  // where a move sends its words
     // The data are two banks: words 0 and 1 of every row, and words 2 and 3. Behind them, free places.
     std::array<std::array<std::uint32_t, 64>, 2> data{};
@@ -472,12 +497,17 @@ EventStart read_event_program(EventCore::World& world, std::uint32_t at, unsigne
             fail();
         const bool now = when == 7 || predicate;
         // A word of the first bank, or one of the events
-        const auto first = [&]() -> std::uint32_t { return !(code >> 23 & 1) ? data[0][code >> 17 & 63] : (code >> 17 & 63) < 2 ? events[code >> 17 & 1] : (fail(), 0); };
+        const auto first = [&]() -> std::uint32_t {
+            return !(code >> 23 & 1)       ? data[0][code >> 17 & 63]
+                   : (code >> 17 & 63) < 2 ? events[code >> 17 & 1]
+                                           : (fail(), 0);
+        };
         switch (group) {
         case 0x00: {
             // Two words of each bank are at hand; of the second one's, numbers from 32 on are the events
             const auto moved = [&](unsigned word) -> std::uint32_t {
-                const std::uint32_t which = code >> (10 - 2 * word) & 3, number = which & 2 ? code >> 12 & 63 : code >> 18 & 63;
+                const std::uint32_t which = code >> (10 - 2 * word) & 3,
+                                    number = which & 2 ? code >> 12 & 63 : code >> 18 & 63;
                 if (which & 2 && number >= 32)
                     return number < 34 ? events[number - 32] : (fail(), 0);
                 return number < 32 ? data[which >> 1][2 * number + (which & 1)] : (fail(), 0);
@@ -489,9 +519,10 @@ EventStart read_event_program(EventCore::World& world, std::uint32_t at, unsigne
                 start.given.push_back({b >> 8, a});
             else if ((code & 15) == kLoad && !(b >> 16))
                 start.loads.push_back({a, (b & 0xFF) + 1, b >> 8 & 0xFF});
-            else if ((code & 15) == kShader)
-                start.shader = a, start.starts = true;
-            else
+            else if ((code & 15) == kShader) {
+                start.shader = a;
+                start.starts = true;
+            } else
                 fail();
             break;
         }
@@ -503,8 +534,7 @@ EventStart read_event_program(EventCore::World& world, std::uint32_t at, unsigne
             if (now)
                 next = code & 0xFFFF;
             break;
-        case 0x15:
-            return start;
+        case 0x15: return start;
         case 0x19:
         case 0x1A: {
             if (code & 0x0001'8180)
@@ -514,8 +544,7 @@ EventStart read_event_program(EventCore::World& world, std::uint32_t at, unsigne
                 data[code >> 6 & 1][code & 63] = group == 0x19 ? a & b : a ^ b;
             break;
         }
-        default:
-            fail();
+        default: fail();
         }
     }
     throw GpuUnknown("a PDS program of an event that does not end");

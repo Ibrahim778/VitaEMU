@@ -25,9 +25,12 @@ std::optional<Bytes> parse_hex(std::string_view s) {
     Bytes out;
     out.reserve(s.size() / 2);
     auto nibble = [](char c) -> int {
-        if (c >= '0' && c <= '9') return c - '0';
-        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        if (c >= '0' && c <= '9')
+            return c - '0';
+        if (c >= 'a' && c <= 'f')
+            return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F')
+            return c - 'A' + 10;
         return -1;
     };
     for (std::size_t i = 0; i < s.size(); i += 2) {
@@ -80,7 +83,8 @@ std::optional<E> parse_enum(const std::string& s, std::string_view prefix, const
 }
 
 const std::map<std::string, KeyType> kKeyTypes = {{"METADATA", KeyType::Metadata}, {"NPDRM", KeyType::Npdrm}};
-const std::map<std::string, SceType> kSceTypes = {{"SELF", SceType::Self}, {"SRVK", SceType::Srvk}, {"SPKG", SceType::Spkg}};
+const std::map<std::string, SceType> kSceTypes = {
+    {"SELF", SceType::Self}, {"SRVK", SceType::Srvk}, {"SPKG", SceType::Spkg}};
 const std::map<std::string, SelfType> kSelfTypes = {{"NONE", SelfType::None},     {"KERNEL", SelfType::Kernel},
                                                     {"APP", SelfType::App},       {"BOOT", SelfType::Boot},
                                                     {"SECURE", SelfType::Secure}, {"USER", SelfType::User}};
@@ -165,8 +169,8 @@ void KeyStore::load_sceutils_text(std::string_view text, std::vector<std::string
         auto iv = parse_quoted_hex(args[4]);
         const auto minver = args.size() > 5 ? parse_int(args[5]) : std::optional<std::uint64_t>(0);
         const auto maxver = args.size() > 6 ? parse_int(args[6]) : std::optional<std::uint64_t>(~0ull);
-        const auto self_type = args.size() > 7 ? parse_enum(args[7], "SelfType.", kSelfTypes)
-                                               : std::optional<SelfType>(SelfType::None);
+        const auto self_type =
+            args.size() > 7 ? parse_enum(args[7], "SelfType.", kSelfTypes) : std::optional<SelfType>(SelfType::None);
         if (!key_type || !sce_type || !keyrev || !key || !iv || !minver || !maxver || !self_type) {
             warn(warnings, label + " skipped: an argument is not in the expected form");
             continue;
@@ -198,8 +202,9 @@ KeyStore KeyStore::load_sceutils_dir(const std::filesystem::path& dir, std::vect
         found++;
     }
     if (found == 0)
-        throw std::runtime_error("no sceutils key files (keys.py, keys_internal.py, keys_external.py, keys_proto.py, keys_psp.py) in " +
-                                 dir.string());
+        throw std::runtime_error(
+            "no sceutils key files (keys.py, keys_internal.py, keys_external.py, keys_proto.py, keys_psp.py) in " +
+            dir.string());
     if (store.entries_.empty() && store.loader_keys_.empty() && store.named_.empty())
         throw std::runtime_error("the key files in " + dir.string() + " hold no keys this tool can read");
     return store;

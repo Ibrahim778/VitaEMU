@@ -20,12 +20,17 @@ public:
     // waits for commit(). Uses eax, ecx, edx and vector registers. False: it is not one of these,
     // and what was written is to be forgotten. Not for moves from and to the core's registers.
     bool work_out(Ivc2::Slot slot, std::uint32_t insn);
-    void commit();   // all that wait, in turn; uses eax
-    void forget() { waiting_count_ = 0, busy_ = 0; }
+    void commit();  // all that wait, in turn; uses eax
+    void forget() {
+        waiting_count_ = 0;
+        busy_ = 0;
+    }
     bool changes_flags() const;  // whether kCc is among what waits
 
     x64::Mem reg(unsigned n) const { return {x64::rbx, unit_ + static_cast<std::int32_t>(8 * n)}; }
-    x64::Mem control(unsigned n) const { return {x64::rbx, unit_ + static_cast<std::int32_t>(sizeof Ivc2::reg + 4 * n)}; }
+    x64::Mem control(unsigned n) const {
+        return {x64::rbx, unit_ + static_cast<std::int32_t>(sizeof Ivc2::reg + 4 * n)};
+    }
 
 private:
     using Xmm = x64::Xmm;
@@ -47,12 +52,14 @@ private:
     Xmm every(std::uint32_t v);     // in each of the four words
     Xmm constant(std::uint64_t v);  // in the lower half
     void result(unsigned n, Xmm x) { wait(What::Register, n, x); }
-    void wait(What what, unsigned number, Xmm x) { waiting_[waiting_count_++] = {what, static_cast<std::uint8_t>(number), x}; }
+    void wait(What what, unsigned number, Xmm x) {
+        waiting_[waiting_count_++] = {what, static_cast<std::uint8_t>(number), x};
+    }
 
     Xmm wide(std::uint32_t code, Xmm x, bool upper);  // widens the lower or the upper half of the register
     void choose(Xmm to, Xmm other, Xmm mask);         // to = mask ? other : to
     Xmm funnel_by(unsigned q, unsigned p, unsigned control);
-    Xmm flag_mask();  // kCc's bits as bytes of ones
+    Xmm flag_mask();                        // kCc's bits as bytes of ones
     void bits_of(Xmm mask, bool inverted);  // eax = a bit for each byte
     bool compare(unsigned which, unsigned q, unsigned p);
     void limited(Xmm unlike_mask, bool inverted);  // elements of the result that were limited, by bytes
@@ -68,8 +75,8 @@ private:
     bool scaled(unsigned type, Xmm q, std::int32_t by, bool accumulate);
 
     unsigned acc() const { return first_ ? Ivc2::kAcc0 : Ivc2::kAcc1; }
-    Xmm acc(unsigned four);                                  // 0: the lower four, 1: the upper
-    void put(unsigned four, Xmm v, bool accumulate);         // words into four accumulators, which may overflow
+    Xmm acc(unsigned four);                           // 0: the lower four, 1: the upper
+    void put(unsigned four, Xmm v, bool accumulate);  // words into four accumulators, which may overflow
     void put_words(unsigned type, Xmm words, bool with_sign, bool accumulate);  // eight or four halfwords
     void overflowed(unsigned four, Xmm mask);
 

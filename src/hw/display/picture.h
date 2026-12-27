@@ -12,8 +12,8 @@ namespace vitaemu {
 
 struct Planes {
     unsigned width = 0, height = 0;
-    unsigned across = 1, down = 1;  // how many pixels one sample of the second and third plane stands for
-    std::vector<std::uint16_t> c[3];  // red, green, blue; or Y, Cb, Cr
+    unsigned across = 1, down = 1;     // how many pixels one sample of the second and third plane stands for
+    std::vector<std::uint16_t> c[3];   // red, green, blue; or Y, Cb, Cr
     std::vector<std::uint16_t> alpha;  // 0-255. Empty: the format has none, all is opaque
     unsigned wide(unsigned plane) const { return plane ? width / across : width; }
     unsigned high(unsigned plane) const { return plane ? height / down : height; }

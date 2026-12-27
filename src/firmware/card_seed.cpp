@@ -10,7 +10,8 @@ namespace vitaemu {
 
 std::array<std::uint8_t, 32> rmauth_media_seed(ByteSpan module) {
     if (module.size() != kRmauthSize)
-        throw FormatError("this firmware's rmauth_sm is not the one of 3.65: where it keeps the memory cards' seed is not known");
+        throw FormatError(
+            "this firmware's rmauth_sm is not the one of 3.65: where it keeps the memory cards' seed is not known");
     std::array<std::uint8_t, 32> seed{};
     std::copy(module.begin() + kRmauthSeedOffset, module.begin() + kRmauthSeedOffset + 32, seed.begin());
     return seed;

@@ -35,7 +35,8 @@ void SoundLine::put(std::uint64_t at, SoundRate rate, bool goes_on, const std::v
             std::array<double, 2 * kReach> w;
             double sum = 0;
             for (std::size_t n = 0; n < w.size(); n++) {
-                const double x = static_cast<double>(n) + 1 - kReach - static_cast<double>(place) / rate.of, turn = std::numbers::pi * x;
+                const double x = static_cast<double>(n) + 1 - kReach - static_cast<double>(place) / rate.of,
+                             turn = std::numbers::pi * x;
                 w[n] = (x == 0 ? 1 : std::sin(turn) / turn) * (0.5 + 0.5 * std::cos(turn / kReach));
                 sum += w[n];
             }
@@ -72,7 +73,8 @@ SoundFrame SoundLine::Piece::at_place(std::uint64_t place) const {
             continue;
         const SoundFrame& f = frames[static_cast<std::size_t>(which - kReach - first)];
         const std::int64_t weight = weights[static_cast<std::size_t>(part * 2 * kReach + n)];
-        sum[0] += weight * f[0], sum[1] += weight * f[1];
+        sum[0] += weight * f[0];
+        sum[1] += weight * f[1];
     }
     return {clamped((sum[0] + kUnity / 2) / kUnity), clamped((sum[1] + kUnity / 2) / kUnity)};
 }
@@ -90,8 +92,11 @@ SoundFrame SoundLine::take(std::uint64_t at) {
     if (piece.next >= piece.length())
         return {};
     const SoundFrame out = piece.at_place(piece.next++);
-    for (const std::uint64_t whole = piece.next * piece.rate.frames / piece.rate.of; !piece.frames.empty() && piece.first + (piece.rate.of == 1 ? 0 : kReach) < whole;)
-        piece.frames.pop_front(), piece.first++;
+    for (const std::uint64_t whole = piece.next * piece.rate.frames / piece.rate.of;
+         !piece.frames.empty() && piece.first + (piece.rate.of == 1 ? 0 : kReach) < whole;) {
+        piece.frames.pop_front();
+        piece.first++;
+    }
     return out;
 }
 

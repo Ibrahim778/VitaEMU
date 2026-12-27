@@ -52,7 +52,8 @@ Bytes png_file(unsigned width, unsigned height, std::span<const std::uint32_t> p
             data.push_back(static_cast<std::uint8_t>(v));
             data.push_back(static_cast<std::uint8_t>(v >> 8));
         }
-        data.insert(data.end(), rows.begin() + static_cast<std::ptrdiff_t>(at), rows.begin() + static_cast<std::ptrdiff_t>(at + n));
+        data.insert(data.end(), rows.begin() + static_cast<std::ptrdiff_t>(at),
+                    rows.begin() + static_cast<std::ptrdiff_t>(at + n));
         at += n;
     }
     put32(data, b << 16 | a);

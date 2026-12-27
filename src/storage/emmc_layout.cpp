@@ -18,7 +18,7 @@ std::uint64_t align_up(std::uint64_t v, std::uint64_t a) { return (v + a - 1) / 
 }  // namespace
 
 const char* part_name(PartCode code) {
-    static const char* const names[] = {"empty", "idstorage", "slb2", "os0", "vs0", "vd0", "tm0", "ur0",
+    static const char* const names[] = {"empty", "idstorage", "slb2", "os0", "vs0", "vd0",     "tm0", "ur0",
                                         "ux0",   "gro0",      "grw0", "ud0", "sa0", "mediaid", "pd0"};
     const auto i = static_cast<std::size_t>(code);
     return i < std::size(names) ? names[i] : "unknown";

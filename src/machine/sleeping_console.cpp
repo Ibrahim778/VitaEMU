@@ -14,7 +14,8 @@ namespace {
 constexpr char kMagic[16] = "VitaEMU sleeps\n";
 constexpr std::uint32_t kVersion = 1;
 constexpr std::size_t kPage = 0x1000;
-constexpr std::uint64_t kMostMemory = 0x40000000, kMostState = 0x1000000;  // what any console has, and more than a syscon
+constexpr std::uint64_t kMostMemory = 0x40000000,
+                        kMostState = 0x1000000;  // what any console has, and more than a syscon
 
 bool empty(ByteSpan page) {
     std::uint64_t any = 0, word;
@@ -78,7 +79,8 @@ struct In {
         const std::uint64_t size = number();
         if (size % kPage || size > kMostMemory)
             throw FormatError("the sleeping console's file has a memory that no console has");
-        std::shared_ptr<Ram> ram = size ? std::make_shared<Ram>(static_cast<std::size_t>(size), Ram::Kind::Gated) : nullptr;
+        std::shared_ptr<Ram> ram =
+            size ? std::make_shared<Ram>(static_cast<std::size_t>(size), Ram::Kind::Gated) : nullptr;
         for (;;) {
             const std::uint64_t at = number(), length = number();
             if (!length)
@@ -132,7 +134,9 @@ SleepingConsole read_sleeping_console(const std::filesystem::path& path, const S
     SleepsOver its;
     in.bytes(its);
     if (its != over)
-        throw FormatError("the sleeping console does not go with this storage as it is now, or with this console or what is plugged in");
+        throw FormatError(
+            "the sleeping console does not go with this storage as it is now, or with this console or what is plugged "
+            "in");
     SleepingConsole console;
     console.cp_clock.seconds = static_cast<std::uint32_t>(in.number());
     console.cp_clock.difference = static_cast<std::uint32_t>(in.number());

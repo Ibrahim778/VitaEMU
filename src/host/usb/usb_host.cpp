@@ -35,18 +35,20 @@ bool find_mtp(const Bytes& config, MtpEndpoints& out) {
         const std::uint8_t type = config[at + 1];
         if (length < 2 || length > config.size() - at)
             return false;
-        if (type == 4 && length >= 9) {  // interface
+        if (type == 4 && length >= 9) {    // interface
             usable = config[at + 3] == 0;  // alternate setting 0
             found = {};
             found.interface_number = config[at + 2];
         } else if (type == 5 && length >= 7 && usable) {  // endpoint
             const unsigned address = config[at + 2], number = address & 0xF, kind = config[at + 3] & 3;
             const unsigned size = rd16(config, at + 4) & 0x7FF;
-            if (number && size && kind == 2 && (address & 0x80))
-                found.in = number, found.in_size = size;
-            else if (number && size && kind == 2)
-                found.out = number, found.out_size = size;
-            else if (number && kind == 3 && (address & 0x80))
+            if (number && size && kind == 2 && (address & 0x80)) {
+                found.in = number;
+                found.in_size = size;
+            } else if (number && size && kind == 2) {
+                found.out = number;
+                found.out_size = size;
+            } else if (number && kind == 3 && (address & 0x80))
                 found.interrupt = number;
             if (found.in && found.out && found.interrupt) {
                 out = found;

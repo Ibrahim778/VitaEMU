@@ -12,39 +12,112 @@ using namespace x64;
 namespace {
 // The PC's instructions, with the prefix each is used with.
 enum : std::uint32_t {
-    movss = 0x0F10, movss_store = 0x0F11,                                            // F3
-    movaps = 0x0F28, high_to_low = 0x0F12, low_to_high = 0x0F16, unpcklps = 0x0F14,  // none
-    andps = 0x0F54, andnps = 0x0F55, orps = 0x0F56, xorps = 0x0F57, cmpps = 0x0FC2, shufps = 0x0FC6,
-    sqrtps = 0x0F51, addps = 0x0F58, mulps = 0x0F59, subps = 0x0F5C, minps = 0x0F5D, divps = 0x0F5E, maxps = 0x0F5F,
-    from_words = 0x0F5B,                         // none; as an integer to the nearest with 66, towards zero with F3
-    singles_to_doubles = 0x0F5A,                 // none; one with F3; back with 66, one with F2
-    sqrt_wide = 0x0F51, add_wide = 0x0F58, mul_wide = 0x0F59, sub_wide = 0x0F5C, div_wide = 0x0F5E,  // 66, one with F2
-    pshufd = 0x0F70, same_words = 0x0F76,        // 66
+    movss = 0x0F10,
+    movss_store = 0x0F11,  // F3
+    movaps = 0x0F28,
+    high_to_low = 0x0F12,
+    low_to_high = 0x0F16,
+    unpcklps = 0x0F14,  // none
+    andps = 0x0F54,
+    andnps = 0x0F55,
+    orps = 0x0F56,
+    xorps = 0x0F57,
+    cmpps = 0x0FC2,
+    shufps = 0x0FC6,
+    sqrtps = 0x0F51,
+    addps = 0x0F58,
+    mulps = 0x0F59,
+    subps = 0x0F5C,
+    minps = 0x0F5D,
+    divps = 0x0F5E,
+    maxps = 0x0F5F,
+    from_words = 0x0F5B,          // none; as an integer to the nearest with 66, towards zero with F3
+    singles_to_doubles = 0x0F5A,  // none; one with F3; back with 66, one with F2
+    sqrt_wide = 0x0F51,
+    add_wide = 0x0F58,
+    mul_wide = 0x0F59,
+    sub_wide = 0x0F5C,
+    div_wide = 0x0F5E,  // 66, one with F2
+    pshufd = 0x0F70,
+    same_words = 0x0F76,  // 66
 };
 // cmpps's comparisons; the last four are true when there is a NaN.
 constexpr std::uint8_t kEqual = 0, kLess = 1, kNotGreater = 2, kNan = 3, kNotEqual = 4, kNotLess = 5, kNoNan = 7;
 
 // The rows of vfpu_table that are written here, by what they match.
 enum : std::uint32_t {
-    v_add = 0x60000000, v_sub = 0x60800000, v_div = 0x63800000, v_mul = 0x64000000, v_dot = 0x64800000, v_scl = 0x65000000,
-    v_hdp = 0x66000000, v_crs = 0x66800000, v_det = 0x67000000, v_cmp = 0x6C000000, v_min = 0x6D000000, v_max = 0x6D800000,
-    v_scmp = 0x6E800000, v_sge = 0x6F000000, v_slt = 0x6F800000,
-    v_mov = 0xD0000000, v_abs = 0xD0010000, v_neg = 0xD0020000, v_idt = 0xD0030000, v_sat0 = 0xD0040000, v_sat1 = 0xD0050000,
-    v_zero = 0xD0060000, v_one = 0xD0070000, v_rcp = 0xD0100000, v_rsq = 0xD0110000, v_sqrt = 0xD0160000, v_nrcp = 0xD0180000,
-    v_bfy1 = 0xD0420000, v_bfy2 = 0xD0430000, v_ocp = 0xD0440000, v_fad = 0xD0460000, v_avg = 0xD0470000, v_sgn = 0xD04A0000,
-    v_mfvc = 0xD0500000, v_mtvc = 0xD0510000, v_cst = 0xD0600000, v_f2in = 0xD2000000, v_f2iz = 0xD2200000, v_i2f = 0xD2800000,
-    v_cmovt = 0xD2A00000, v_cmovf = 0xD2A80000,
-    v_pfxs = 0xDC000000, v_pfxt = 0xDD000000, v_pfxd = 0xDE000000, v_iim = 0xDF000000, v_fim = 0xDF800000,
-    v_mmul = 0xF0000000, v_tfm2 = 0xF0800000, v_tfm3 = 0xF1000000, v_tfm4 = 0xF1800000, v_mscl = 0xF2000000, v_crsp = 0xF2800000,
-    v_mmov = 0xF3800000, v_midt = 0xF3830000, v_mzero = 0xF3860000, v_mone = 0xF3870000,
-    v_nop = 0xFFFF0000, v_sync = 0xFFFF0320, v_flush = 0xFFFF040D,
-    v_mfv = 0x48600000, v_mtv = 0x48E00000, v_lvs = 0xC8000000, v_svs = 0xE8000000, v_lvq = 0xD8000000, v_svq = 0xF8000000,
+    v_add = 0x60000000,
+    v_sub = 0x60800000,
+    v_div = 0x63800000,
+    v_mul = 0x64000000,
+    v_dot = 0x64800000,
+    v_scl = 0x65000000,
+    v_hdp = 0x66000000,
+    v_crs = 0x66800000,
+    v_det = 0x67000000,
+    v_cmp = 0x6C000000,
+    v_min = 0x6D000000,
+    v_max = 0x6D800000,
+    v_scmp = 0x6E800000,
+    v_sge = 0x6F000000,
+    v_slt = 0x6F800000,
+    v_mov = 0xD0000000,
+    v_abs = 0xD0010000,
+    v_neg = 0xD0020000,
+    v_idt = 0xD0030000,
+    v_sat0 = 0xD0040000,
+    v_sat1 = 0xD0050000,
+    v_zero = 0xD0060000,
+    v_one = 0xD0070000,
+    v_rcp = 0xD0100000,
+    v_rsq = 0xD0110000,
+    v_sqrt = 0xD0160000,
+    v_nrcp = 0xD0180000,
+    v_bfy1 = 0xD0420000,
+    v_bfy2 = 0xD0430000,
+    v_ocp = 0xD0440000,
+    v_fad = 0xD0460000,
+    v_avg = 0xD0470000,
+    v_sgn = 0xD04A0000,
+    v_mfvc = 0xD0500000,
+    v_mtvc = 0xD0510000,
+    v_cst = 0xD0600000,
+    v_f2in = 0xD2000000,
+    v_f2iz = 0xD2200000,
+    v_i2f = 0xD2800000,
+    v_cmovt = 0xD2A00000,
+    v_cmovf = 0xD2A80000,
+    v_pfxs = 0xDC000000,
+    v_pfxt = 0xDD000000,
+    v_pfxd = 0xDE000000,
+    v_iim = 0xDF000000,
+    v_fim = 0xDF800000,
+    v_mmul = 0xF0000000,
+    v_tfm2 = 0xF0800000,
+    v_tfm3 = 0xF1000000,
+    v_tfm4 = 0xF1800000,
+    v_mscl = 0xF2000000,
+    v_crsp = 0xF2800000,
+    v_mmov = 0xF3800000,
+    v_midt = 0xF3830000,
+    v_mzero = 0xF3860000,
+    v_mone = 0xF3870000,
+    v_nop = 0xFFFF0000,
+    v_sync = 0xFFFF0320,
+    v_flush = 0xFFFF040D,
+    v_mfv = 0x48600000,
+    v_mtv = 0x48E00000,
+    v_lvs = 0xC8000000,
+    v_svs = 0xE8000000,
+    v_lvq = 0xD8000000,
+    v_svq = 0xF8000000,
 };
 constexpr std::uint32_t kOne = 0x3F800000, kSign = 0x80000000;
 
 Mem constant(const void* member) {
     return {AllegrexWriter::kNumbers,
-            static_cast<std::int32_t>(static_cast<const char*>(member) - reinterpret_cast<const char*>(&AllegrexWriter::numbers))};
+            static_cast<std::int32_t>(static_cast<const char*>(member) -
+                                      reinterpret_cast<const char*>(&AllegrexWriter::numbers))};
 }
 #define NUMBER(name) constant(AllegrexWriter::numbers.name)
 Xmm wide_column(unsigned k, bool high) { return static_cast<Xmm>(8 + 2 * k + high); }
@@ -53,9 +126,30 @@ Xmm wide_column(unsigned k, bool high) { return static_cast<Xmm>(8 + 2 * k + hig
 // Whether a PSP's results are other ones than those written here. With exact_vectors the interpreter has them.
 static bool calculates(std::uint32_t kind) {
     switch (kind) {
-    case v_add: case v_sub: case v_mul: case v_div: case v_dot: case v_hdp: case v_scl: case v_det: case v_crs: case v_crsp:
-    case v_ocp: case v_rcp: case v_nrcp: case v_sqrt: case v_rsq: case v_bfy1: case v_bfy2: case v_fad: case v_avg:
-    case v_mmul: case v_mscl: case v_tfm2: case v_tfm3: case v_tfm4: return true;
+    case v_add:
+    case v_sub:
+    case v_mul:
+    case v_div:
+    case v_dot:
+    case v_hdp:
+    case v_scl:
+    case v_det:
+    case v_crs:
+    case v_crsp:
+    case v_ocp:
+    case v_rcp:
+    case v_nrcp:
+    case v_sqrt:
+    case v_rsq:
+    case v_bfy1:
+    case v_bfy2:
+    case v_fad:
+    case v_avg:
+    case v_mmul:
+    case v_mscl:
+    case v_tfm2:
+    case v_tfm3:
+    case v_tfm4: return true;
     default: return false;
     }
 }
@@ -322,12 +416,23 @@ void AllegrexWriter::compare_vectors(unsigned s, unsigned t, unsigned n) {
             e_.vector(0, andps, xmm0, NUMBER(magnitudes));
         Xmm result = xmm0;
         switch (condition) {
-        case 1: case 8: case 10: compare(xmm0, xmm1, kEqual); break;
-        case 2: case 15: compare(xmm0, xmm1, kLess); break;
+        case 1:
+        case 8:
+        case 10: compare(xmm0, xmm1, kEqual); break;
+        case 2:
+        case 15: compare(xmm0, xmm1, kLess); break;
         case 3: compare(xmm0, xmm1, kNotGreater); break;
-        case 5: case 12: case 14: compare(xmm0, xmm1, kNotEqual); break;
-        case 6: compare(xmm1, xmm0, kNotGreater), result = xmm1; break;
-        case 7: compare(xmm1, xmm0, kLess), result = xmm1; break;
+        case 5:
+        case 12:
+        case 14: compare(xmm0, xmm1, kNotEqual); break;
+        case 6:
+            compare(xmm1, xmm0, kNotGreater);
+            result = xmm1;
+            break;
+        case 7:
+            compare(xmm1, xmm0, kLess);
+            result = xmm1;
+            break;
         case 9: compare(xmm0, xmm0, kNan); break;
         case 11: compare(xmm0, xmm1, kNotLess); break;
         default: compare(xmm0, xmm0, kNoNan); break;
@@ -361,10 +466,22 @@ bool AllegrexWriter::vector_memory() {
     address(simm() & ~3u);
     reach(quad ? 16 : 4);
     switch (kind_) {
-    case v_lvs: e_.load(rdx, kThere), e_.store(single(regs[0]), rdx); break;
-    case v_svs: e_.load(rdx, single(regs[0])), e_.store(kThere, rdx); break;
-    case v_lvq: e_.load128(xmm0, kThere), scatter(regs, 4, xmm0); break;
-    default: collect(xmm0, regs, 4), e_.store128(kThere, xmm0); break;
+    case v_lvs:
+        e_.load(rdx, kThere);
+        e_.store(single(regs[0]), rdx);
+        break;
+    case v_svs:
+        e_.load(rdx, single(regs[0]));
+        e_.store(kThere, rdx);
+        break;
+    case v_lvq:
+        e_.load128(xmm0, kThere);
+        scatter(regs, 4, xmm0);
+        break;
+    default:
+        collect(xmm0, regs, 4);
+        e_.store128(kThere, xmm0);
+        break;
     }
     return true;
 }
@@ -374,8 +491,10 @@ bool AllegrexWriter::vector_moves() {
     const auto to_control = [&](unsigned number) {  // from eax
         if (number < 4)
             e_.alu(Alu::And, rax, kKept[number]);
-        else if (number >= vfpuctrl::rcx0 && cpu_.exact_vectors_)
-            e_.alu(Alu::And, rax, 0xFFFFF), e_.alu(Alu::Or, rax, kOne);
+        else if (number >= vfpuctrl::rcx0 && cpu_.exact_vectors_) {
+            e_.alu(Alu::And, rax, 0xFFFFF);
+            e_.alu(Alu::Or, rax, kOne);
+        }
         e_.store(control(number), rax);
         if (number < 3)
             known_.prefixes = Prefixes::Unknown;
@@ -423,15 +542,20 @@ bool AllegrexWriter::native_vector() {
     const unsigned n = (op_ >> 7 & 1) + (op_ >> 15 & 1) * 2 + 1;
     const unsigned d = op_ & 127, s = op_ >> 8 & 127, t = op_ >> 16 & 127;
     switch (kind_) {
-    case v_mfv: case v_mtv: case v_mfvc: case v_mtvc: case v_pfxs: case v_pfxt: case v_pfxd:
-        need_vfpu();
-        return vector_moves();
-    case v_lvs: case v_svs: case v_lvq: case v_svq:
-        need_vfpu();
-        return vector_memory();
-    case v_nop: case v_sync: case v_flush:
-        need_vfpu();
-        return true;
+    case v_mfv:
+    case v_mtv:
+    case v_mfvc:
+    case v_mtvc:
+    case v_pfxs:
+    case v_pfxt:
+    case v_pfxd: need_vfpu(); return vector_moves();
+    case v_lvs:
+    case v_svs:
+    case v_lvq:
+    case v_svq: need_vfpu(); return vector_memory();
+    case v_nop:
+    case v_sync:
+    case v_flush: need_vfpu(); return true;
     }
     need_vfpu();
     if (cpu_.exact_vectors_ && calculates(kind_))
@@ -566,7 +690,10 @@ bool AllegrexWriter::native_vector() {
     }
     case v_cmp: compare_vectors(s, t, n); return true;
 
-    case v_mov: get_vector(xmm0, s, n), put_vector(d, n, xmm0); return true;
+    case v_mov:
+        get_vector(xmm0, s, n);
+        put_vector(d, n, xmm0);
+        return true;
     case v_abs: return with_number(andps, NUMBER(magnitudes));
     case v_neg: return with_number(xorps, NUMBER(signs));
     case v_sat0:
@@ -697,9 +824,15 @@ bool AllegrexWriter::native_vector() {
         return true;
     }
 
-    case v_mmul: case v_mscl: case v_mmov: case v_midt: case v_mzero: case v_mone:
-        return matrices(d, s, t, n);
-    case v_tfm2: case v_tfm3: case v_tfm4: {
+    case v_mmul:
+    case v_mscl:
+    case v_mmov:
+    case v_midt:
+    case v_mzero:
+    case v_mone: return matrices(d, s, t, n);
+    case v_tfm2:
+    case v_tfm3:
+    case v_tfm4: {
         const unsigned side = (op_ >> 23 & 3) + 1;
         if (n != side && n + 1 != side)
             return false;

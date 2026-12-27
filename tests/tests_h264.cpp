@@ -4,11 +4,11 @@
 #include <random>
 #include <vector>
 
+#include "hw/venezia/avc_codes.h"
 #include "test_util.h"
 #include "video/h264/cabac.h"
 #include "video/h264/cavlc.h"
 #include "video/h264/internal.h"
-#include "hw/venezia/avc_codes.h"
 
 namespace {
 
@@ -101,7 +101,8 @@ void transforms() {
     levels[1] = 4;
     h::add_residual4(block, 8, levels, scale, 24, nullptr);
     for (int row = 0; row < 4; row++)
-        CHECK(block[row * 8] == 110 && block[row * 8 + 1] == 105 && block[row * 8 + 2] == 95 && block[row * 8 + 3] == 90);
+        CHECK(block[row * 8] == 110 && block[row * 8 + 1] == 105 && block[row * 8 + 2] == 95 &&
+              block[row * 8 + 3] == 90);
     // 8x8: LevelScale 16 * 20, qP 36: d = 320, (320 + 32) >> 6 = 5; clipped at 255.
     for (auto& v : scale)
         v = 320;
@@ -349,12 +350,12 @@ void entropy_macroblocks() {
         e.decision(7, 0);         // no chroma
         e.decision(9, 1);         // Intra16x16PredMode 2
         e.decision(10, 0);
-        e.decision(64, 0);                      // chroma DC
-        e.decision(60, 0);                      // mb_qp_delta 0
-        e.decision(85 + (left ? 3 : 3), 1);     // coded_block_flag: A coded or not available, B not available
-        e.decision(105, 1);                     // the first coefficient
-        e.decision(166, 1);                     // and the last
-        const int more = std::abs(level) - 1;   // coeff_abs_level_minus1
+        e.decision(64, 0);                     // chroma DC
+        e.decision(60, 0);                     // mb_qp_delta 0
+        e.decision(85 + (left ? 3 : 3), 1);    // coded_block_flag: A coded or not available, B not available
+        e.decision(105, 1);                    // the first coefficient
+        e.decision(166, 1);                    // and the last
+        const int more = std::abs(level) - 1;  // coeff_abs_level_minus1
         e.decision(227 + 1, more > 0);
         for (int i = 1; i <= std::min(more, 13); i++)
             e.decision(227 + 5, i < more);
@@ -463,7 +464,8 @@ void intra_modes() {
                         w.u(1, 1);
                     // The first block has PCM neighbours, which predict DC (2); the rest follow it.
                     for (int i = 0; i < (eight ? 4 : 16); i++) {
-                        const int x = eight ? i & 1 : (i & 1) | (i >> 1 & 2), y = eight ? i >> 1 : (i >> 1 & 1) | (i >> 2 & 2);
+                        const int x = eight ? i & 1 : (i & 1) | (i >> 1 & 2),
+                                  y = eight ? i >> 1 : (i >> 1 & 1) | (i >> 2 & 2);
                         const unsigned predicted = x == 0 || y == 0 ? 2 : mode;
                         if (mode == predicted) {
                             w.u(1, 1);

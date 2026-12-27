@@ -35,7 +35,8 @@ std::string unlike(const MixerCore& a, const MixerCore& b) {
         return "what was multiplied last";
     for (unsigned r = 0; r < 0x80; r++)
         if (a.value(r) != b.value(r))
-            return "register " + std::to_string(r) + ": " + std::to_string(a.value(r)) + ", not " + std::to_string(b.value(r));
+            return "register " + std::to_string(r) + ": " + std::to_string(a.value(r)) + ", not " +
+                   std::to_string(b.value(r));
     for (unsigned at = 0; at < MixerCore::kMemory; at++)
         if (a.x(at) != b.x(at) || a.y(at) != b.y(at))
             return "memory at " + std::to_string(at);
@@ -56,7 +57,8 @@ public:
     void begin() {
         code_ = branch(kAlways, 0) + branch(kAlways, 0) + branch(kAlways, 0) + branch(kAlways, 0);  // see handlers()
         code_[1] = kBegin;
-        add(set(r12, 0) + set(r1a, 0) + set(r16, 0xfff) + set(r1e, 0xfff) + set(times, 0x1000));  // all of y memory to x memory
+        add(set(r12, 0) + set(r1a, 0) + set(r16, 0xfff) + set(r1e, 0xfff) +
+            set(times, 0x1000));  // all of y memory to x memory
         add(Code{0xed00, static_cast<std::uint16_t>(here() + 2)} + move(at(r12, kUp), at(r1a, kUp)));
         wait_ = here();
         add(branch(kNoCommand, wait_));
@@ -74,7 +76,10 @@ public:
     Code plain() {
         for (;;) {
             const unsigned family = any(20);
-            auto h = static_cast<std::uint16_t>(family < 8 ? any(0x6000) : family < 12 ? 0x6000 + any(0x4000) : family < 17 ? 0xa000 + any(0x4000) : 0xf000 + any(0xf00));
+            auto h = static_cast<std::uint16_t>(family < 8    ? any(0x6000)
+                                                : family < 12 ? 0x6000 + any(0x4000)
+                                                : family < 17 ? 0xa000 + any(0x4000)
+                                                              : 0xf000 + any(0xf00));
             if (h >> 8 == 0xf1)
                 h = static_cast<std::uint16_t>((h & 0xff80) | (any(2) ? enables : flags));
             if (const Code c = whole(h); !c.empty())
@@ -84,7 +89,8 @@ public:
     // Empty: nobody knows it, or it reads a command.
     Code whole(std::uint16_t h) {
         const std::uint16_t w = half();
-        if (!MixerCore::knows(h, w) || (h >= 0xa000 && h < 0xe000 && ((h & 0x7f) == command || (h & 0x7f) == port)) || (h >> 8 == 0xf3 && ((h & 0x7f) == command || (h & 0x7f) == port)))
+        if (!MixerCore::knows(h, w) || (h >= 0xa000 && h < 0xe000 && ((h & 0x7f) == command || (h & 0x7f) == port)) ||
+            (h >> 8 == 0xf3 && ((h & 0x7f) == command || (h & 0x7f) == port)))
             return {};
         return h < 0xf000 ? Code{h} : Code{h, w};
     }
@@ -101,7 +107,9 @@ public:
             const std::size_t from = code_.size();
             add({static_cast<std::uint16_t>(opcode | condition() | beside()), 0});
             if (late)
-                add(any(12) ? plain() : any(2) ? Code{static_cast<std::uint16_t>(0xef00 | condition() | beside())} : branch(kAlways, here() + 2));
+                add(any(12)  ? plain()
+                    : any(2) ? Code{static_cast<std::uint16_t>(0xef00 | condition() | beside())}
+                             : branch(kAlways, here() + 2));
             for (unsigned n = any(4); n > 0; n--)
                 add(plain());
             code_[from + 1] = static_cast<std::uint16_t>(here());
@@ -126,13 +134,19 @@ public:
             add(any(4) ? repeat(1 + any(6), 0) : Code{0xed00, 0});
             for (unsigned n = any(5); n > 0; n--) {
                 depth < 2 && any(3) == 0 ? piece(depth + 1) : add(plain());
-                if (any(8) == 0)
-                    to_last.push_back(here() + 1), add(repeat(1 + any(6), 0));
-                if (any(8) == 0)
-                    out.push_back(here() + 1), add(branch(condition(), 0));
+                if (any(8) == 0) {
+                    to_last.push_back(here() + 1);
+                    add(repeat(1 + any(6), 0));
+                }
+                if (any(8) == 0) {
+                    out.push_back(here() + 1);
+                    add(branch(condition(), 0));
+                }
             }
             const unsigned last = here();
-            add(any(8) ? plain() : any(2) ? Code{static_cast<std::uint16_t>(0xef00 | condition() | beside())} : branch(condition(), last + 2));
+            add(any(8)   ? plain()
+                : any(2) ? Code{static_cast<std::uint16_t>(0xef00 | condition() | beside())}
+                         : branch(condition(), last + 2));
             for (const unsigned n : to_last)
                 code_[n] = static_cast<std::uint16_t>(last);
             for (const unsigned n : out)
@@ -154,7 +168,8 @@ public:
             code_[3 + 2 * n] = static_cast<std::uint16_t>(here());
             for (unsigned k = 0; k < 4; k++) {
                 piece();
-                add(n < 2 ? move(any(2) ? r02 : r04 + any(4), any(8) ? input0 + n : input1 - n) : move(out, r02 + any(14)));
+                add(n < 2 ? move(any(2) ? r02 : r04 + any(4), any(8) ? input0 + n : input1 - n)
+                          : move(out, r02 + any(14)));
             }
             add({0xea00});
         }
@@ -163,7 +178,11 @@ public:
     std::int32_t word() {
         const unsigned kind = any(8);
         const auto v = static_cast<std::int32_t>(random_()) >> 8;
-        return kind < 3 ? v : kind < 5 ? v >> any(24) : kind == 5 ? 1 << any(23) : kind == 6 ? 0x7fffff : -0x800000;  // products of powers of two are halves, too
+        return kind < 3    ? v
+               : kind < 5  ? v >> any(24)
+               : kind == 5 ? 1 << any(23)
+               : kind == 6 ? 0x7fffff
+                           : -0x800000;  // products of powers of two are halves, too
     }
     // New words from somewhere on in y memory.
     std::vector<std::uint32_t> memory(unsigned count) {
@@ -198,15 +217,17 @@ public:
     static constexpr unsigned kTable = 0xc00;
 
 private:
-    static constexpr unsigned kFromTable[] = {r02, r03, r04, r05, r06, r07, r08, r09, r0a, r0b, r0c, r0d, r0e, r0f, r12, r13, r14, r15,
-                                              r16, r17, r1a, r1b, r1c, r1d, r1e, r1f, enables, times, mode, flags};
+    static constexpr unsigned kFromTable[] = {r02, r03, r04, r05, r06, r07, r08,     r09,   r0a,  r0b,
+                                              r0c, r0d, r0e, r0f, r12, r13, r14,     r15,   r16,  r17,
+                                              r1a, r1b, r1c, r1d, r1e, r1f, enables, times, mode, flags};
     std::mt19937 random_;
     Code code_;
     unsigned wait_ = 0;
 };
 
 // Every one of `bodies` some times on both, compared each time. What the interpreter had to do for the translated one.
-std::uint64_t both(Programs& make, const std::vector<unsigned>& bodies, unsigned rounds, bool handlers, const std::function<std::string(unsigned)>& name) {
+std::uint64_t both(Programs& make, const std::vector<unsigned>& bodies, unsigned rounds, bool handlers,
+                   const std::function<std::string(unsigned)>& name) {
     MixerCore interpreted, translated;
     interpreted.translated(false);
     const auto start = [&] {
@@ -226,7 +247,8 @@ std::uint64_t both(Programs& make, const std::vector<unsigned>& bodies, unsigned
         for (unsigned round = 0; round < rounds; round++) {
             const auto registers = make.registers(), y = make.memory(64);
             const unsigned there = make.any(MixerCore::kMemory - 64);
-            const SoundFrame left{static_cast<std::int16_t>(make.half()), static_cast<std::int16_t>(make.half())}, right{static_cast<std::int16_t>(make.half()), 5};
+            const SoundFrame left{static_cast<std::int16_t>(make.half()), static_cast<std::int16_t>(make.half())},
+                right{static_cast<std::int16_t>(make.half()), 5};
             const bool comes = make.any(4);
             std::array<SoundFrame, 2> heard[2]{};
             const std::uint64_t before = translated.translator()->handed_over();
@@ -235,8 +257,10 @@ std::uint64_t both(Programs& make, const std::vector<unsigned>& bodies, unsigned
                 core->load_y(Programs::kTable, registers);
                 core->command({bodies[n]});
                 if (handlers) {
-                    if (comes)
-                        core->give(0, left), core->give(1, right);
+                    if (comes) {
+                        core->give(0, left);
+                        core->give(1, right);
+                    }
                     core->tick(0);
                     core->tick(1);
                     heard[core == &translated] = core->frame();
@@ -275,7 +299,8 @@ void mixer_translated_every_instruction() {
         const std::uint64_t others = both(make, bodies, 3, false, [&](unsigned n) { return hex(which[n]); });
         CHECK(!MixerTranslator::possible() || others == 3 * bodies.size());  // that which reads the command
         all += bodies.size();
-        bodies.clear(), which.clear();
+        bodies.clear();
+        which.clear();
         make.begin();
     };
     make.begin();
@@ -311,10 +336,13 @@ void mixer_translated_programs() {
                 make.piece();
             make.end_body();
         }
-        others += both(make, bodies, 3, true, [&](unsigned n) { return "program " + std::to_string(program) + ", at " + std::to_string(bodies[n]); });
+        others += both(make, bodies, 3, true, [&](unsigned n) {
+            return "program " + std::to_string(program) + ", at " + std::to_string(bodies[n]);
+        });
         all += bodies.size();
     }
-    std::printf("%llu programs, three times each; %llu instructions left to the interpreter\n", static_cast<unsigned long long>(all), static_cast<unsigned long long>(others));
+    std::printf("%llu programs, three times each; %llu instructions left to the interpreter\n",
+                static_cast<unsigned long long>(all), static_cast<unsigned long long>(others));
     CHECK(all > 2000);
 }
 
@@ -324,11 +352,14 @@ void mixer_translated_never_ends() {
         Code body;
         for (unsigned n = 0; n < length; n++)
             body = body + alu(n % 2 ? kAdd : kTakeAway, kUnit, n % 3 ? kP : kX);
-        const Code code = branch(kAlways, kBegin) + Code{0xea00, 0, 0xea00, 0, 0xea00, 0} + body + branch(kAlways, kBegin);
+        const Code code =
+            branch(kAlways, kBegin) + Code{0xea00, 0, 0xea00, 0, 0xea00, 0} + body + branch(kAlways, kBegin);
         MixerCore interpreted, translated;
         interpreted.translated(false);
-        interpreted.load(0, words(code)), translated.load(0, words(code));
-        interpreted.start(), translated.start();
+        interpreted.load(0, words(code));
+        translated.load(0, words(code));
+        interpreted.start();
+        translated.start();
         CHECK(!interpreted.trouble().empty() && unlike(interpreted, translated).empty());
         CHECK(!MixerTranslator::possible() || translated.translator()->ran() > 900'000);
     }
@@ -340,7 +371,8 @@ void mixer_translated_other_program() {
     MixerCore core;
     for (const unsigned value : {5u, 6u}) {
         const Code body = set(r04, value);
-        core.load(0, words(branch(kAlways, kBegin) + Code{0xea00, 0, 0xea00, 0, 0xea00, 0} + body + branch(kNoCommand, kBegin + 2)));
+        core.load(0, words(branch(kAlways, kBegin) + Code{0xea00, 0, 0xea00, 0, 0xea00, 0} + body +
+                           branch(kNoCommand, kBegin + 2)));
         core.start();
         CHECK(core.trouble().empty() && core.value(r04) == static_cast<std::int32_t>(value));
         core.reset();

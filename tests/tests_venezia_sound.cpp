@@ -65,26 +65,37 @@ void compare(const std::vector<std::int16_t>& got, const std::vector<double>& wa
 
 // ---- MP3 ----
 
-constexpr unsigned kLongBands[23] = {0, 4, 8, 12, 16, 20, 24, 30, 36, 42, 50, 60, 72, 88, 106, 128, 156, 190, 230, 276, 330, 384, 576};  // 48 kHz
+constexpr unsigned kLongBands[23] = {0,  4,  8,   12,  16,  20,  24,  30,  36,  42,  50, 60,
+                                     72, 88, 106, 128, 156, 190, 230, 276, 330, 384, 576};  // 48 kHz
 constexpr unsigned kShortBands[14] = {0, 4, 8, 12, 16, 22, 28, 38, 50, 64, 80, 100, 126, 192};
 constexpr unsigned kPreemphasis[22] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 3, 3, 3, 2, 0};
 
 // The first half of the synthesis window D of 11172-3's table 3-B.3, times 65536. Behind the middle one it is
 // turned round, with the other sign except at multiples of 64.
 constexpr int kWindow[257] = {
-    0, -1, -1, -1, -1, -1, -1, -2, -2, -2, -2, -3, -3, -4, -4, -5, -5, -6, -7, -7, -8, -9, -10, -11, -13, -14, -16, -17, -19, -21, -24, -26,
-    -29, -31, -35, -38, -41, -45, -49, -53, -58, -63, -68, -73, -79, -85, -91, -97, -104, -111, -117, -125, -132, -139, -147, -154, -161, -169, -176, -183, -190, -196, -202, -208,
-    213, 218, 222, 225, 227, 228, 228, 227, 224, 221, 215, 208, 200, 189, 177, 163, 146, 127, 106, 83, 57, 29, -2, -36, -72, -111, -153, -197, -244, -294, -347, -401,
-    -459, -519, -581, -645, -711, -779, -848, -919, -991, -1064, -1137, -1210, -1283, -1356, -1428, -1498, -1567, -1634, -1698, -1759, -1817, -1870, -1919, -1962, -2001, -2032, -2057, -2075, -2085, -2087, -2080, -2063,
-    2037, 2000, 1952, 1893, 1822, 1739, 1644, 1535, 1414, 1280, 1131, 970, 794, 605, 402, 185, -45, -288, -545, -814, -1095, -1388, -1692, -2006, -2330, -2663, -3004, -3351, -3705, -4063, -4425, -4788,
-    -5153, -5517, -5879, -6237, -6589, -6935, -7271, -7597, -7910, -8209, -8491, -8755, -8998, -9219, -9416, -9585, -9727, -9838, -9916, -9959, -9966, -9935, -9863, -9750, -9592, -9389, -9139, -8840, -8492, -8092, -7640, -7134,
-    6574, 5959, 5288, 4561, 3776, 2935, 2037, 1082, 70, -998, -2122, -3300, -4533, -5818, -7154, -8540, -9975, -11455, -12980, -14548, -16155, -17799, -19478, -21189, -22929, -24694, -26482, -28289, -30112, -31947, -33791, -35640,
-    -37489, -39336, -41176, -43006, -44821, -46617, -48390, -50137, -51853, -53534, -55178, -56778, -58333, -59838, -61289, -62684, -64019, -65290, -66494, -67629, -68692, -69679, -70590, -71420, -72169, -72835, -73415, -73908, -74313, -74630, -74856, -74992,
-    75038};
+    0,      -1,     -1,     -1,     -1,     -1,     -1,     -2,     -2,     -2,     -2,     -3,     -3,     -4,
+    -4,     -5,     -5,     -6,     -7,     -7,     -8,     -9,     -10,    -11,    -13,    -14,    -16,    -17,
+    -19,    -21,    -24,    -26,    -29,    -31,    -35,    -38,    -41,    -45,    -49,    -53,    -58,    -63,
+    -68,    -73,    -79,    -85,    -91,    -97,    -104,   -111,   -117,   -125,   -132,   -139,   -147,   -154,
+    -161,   -169,   -176,   -183,   -190,   -196,   -202,   -208,   213,    218,    222,    225,    227,    228,
+    228,    227,    224,    221,    215,    208,    200,    189,    177,    163,    146,    127,    106,    83,
+    57,     29,     -2,     -36,    -72,    -111,   -153,   -197,   -244,   -294,   -347,   -401,   -459,   -519,
+    -581,   -645,   -711,   -779,   -848,   -919,   -991,   -1064,  -1137,  -1210,  -1283,  -1356,  -1428,  -1498,
+    -1567,  -1634,  -1698,  -1759,  -1817,  -1870,  -1919,  -1962,  -2001,  -2032,  -2057,  -2075,  -2085,  -2087,
+    -2080,  -2063,  2037,   2000,   1952,   1893,   1822,   1739,   1644,   1535,   1414,   1280,   1131,   970,
+    794,    605,    402,    185,    -45,    -288,   -545,   -814,   -1095,  -1388,  -1692,  -2006,  -2330,  -2663,
+    -3004,  -3351,  -3705,  -4063,  -4425,  -4788,  -5153,  -5517,  -5879,  -6237,  -6589,  -6935,  -7271,  -7597,
+    -7910,  -8209,  -8491,  -8755,  -8998,  -9219,  -9416,  -9585,  -9727,  -9838,  -9916,  -9959,  -9966,  -9935,
+    -9863,  -9750,  -9592,  -9389,  -9139,  -8840,  -8492,  -8092,  -7640,  -7134,  6574,   5959,   5288,   4561,
+    3776,   2935,   2037,   1082,   70,     -998,   -2122,  -3300,  -4533,  -5818,  -7154,  -8540,  -9975,  -11455,
+    -12980, -14548, -16155, -17799, -19478, -21189, -22929, -24694, -26482, -28289, -30112, -31947, -33791, -35640,
+    -37489, -39336, -41176, -43006, -44821, -46617, -48390, -50137, -51853, -53534, -55178, -56778, -58333, -59838,
+    -61289, -62684, -64019, -65290, -66494, -67629, -68692, -69679, -70590, -71420, -72169, -72835, -73415, -73908,
+    -74313, -74630, -74856, -74992, 75038};
 
 // One channel of one granule: what is sent, and what follows from it by the standard.
 struct Granule {
-    unsigned block = 0;   // 0 long, 1 start, 2 short, 3 stop
+    unsigned block = 0;  // 0 long, 1 start, 2 short, 3 stop
     bool mixed = false;
     unsigned gain = 0, subblock_gain[3] = {}, scale = 0, preemphasis = 0, compress = 0;
     unsigned pairs = 0, quads = 0;
@@ -112,9 +123,11 @@ struct Granule {
     }
 
     Bits data(std::mt19937& random) {
-        static constexpr unsigned kFirst[16] = {0, 0, 0, 0, 3, 1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4}, kSecond[16] = {0, 1, 2, 3, 0, 1, 2, 3, 1, 2, 3, 1, 2, 3, 2, 3};
+        static constexpr unsigned kFirst[16] = {0, 0, 0, 0, 3, 1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4},
+                                  kSecond[16] = {0, 1, 2, 3, 0, 1, 2, 3, 1, 2, 3, 1, 2, 3, 2, 3};
         static constexpr const char* kSmall[4] = {"1", "001", "01", "000"};
-        static constexpr const char* kThree[9] = {"1", "010", "000001", "011", "001", "00001", "00011", "00010", "000000"};
+        static constexpr const char* kThree[9] = {"1",     "010",   "000001", "011",   "001",
+                                                  "00001", "00011", "00010",  "000000"};
         Bits b;
         const unsigned total = !is_short() ? 21 : mixed ? 8 + 27 : 36, first = !is_short() ? 11 : mixed ? 8 + 9 : 18;
         for (unsigned i = 0; i < total; i++) {
@@ -172,16 +185,21 @@ struct Granule {
     std::array<double, 576> spectrum() const {
         std::array<double, 576> out = {};
         const double step = scale ? 1 : 0.5;
-        const auto exact = [&](unsigned i, double exponent) { return std::copysign(std::pow(std::abs(value[i]), 4.0 / 3), value[i]) * std::pow(2, exponent); };
+        const auto exact = [&](unsigned i, double exponent) {
+            return std::copysign(std::pow(std::abs(value[i]), 4.0 / 3), value[i]) * std::pow(2, exponent);
+        };
         for (unsigned band = 0; band < long_bands(); band++)
             for (unsigned i = kLongBands[band]; i < kLongBands[band + 1]; i++)
-                out[i] = exact(i, (static_cast<int>(gain) - 210) / 4.0 - step * ((band < 21 ? factor[band] : 0) + preemphasis * kPreemphasis[band]));
+                out[i] = exact(i, (static_cast<int>(gain) - 210) / 4.0 -
+                                      step * ((band < 21 ? factor[band] : 0) + preemphasis * kPreemphasis[band]));
         if (is_short()) {
             unsigned i = mixed ? 36 : 0, n = mixed ? 8 : 0;
             for (unsigned band = mixed ? 3 : 0; band < 13; band++)
                 for (unsigned window = 0; window < 3; window++, n++)
                     for (unsigned f = kShortBands[band]; f < kShortBands[band + 1]; f++, i++)
-                        out[3 * f + window] = exact(i, (static_cast<int>(gain) - 210) / 4.0 - 2.0 * subblock_gain[window] - step * (band < 12 ? factor[n] : 0));
+                        out[3 * f + window] =
+                            exact(i, (static_cast<int>(gain) - 210) / 4.0 - 2.0 * subblock_gain[window] -
+                                         step * (band < 12 ? factor[n] : 0));
         }
         return out;
     }
@@ -197,7 +215,8 @@ struct Synthesis {
         const unsigned edges = !g.is_short() ? 32 : g.mixed ? 2 : 1;
         for (unsigned sb = 1; sb < edges; sb++)
             for (unsigned i = 0; i < 8; i++) {
-                const double cs = 1 / std::sqrt(1 + kAlias[i] * kAlias[i]), ca = kAlias[i] * cs, up = x[18 * sb - 1 - i], down = x[18 * sb + i];
+                const double cs = 1 / std::sqrt(1 + kAlias[i] * kAlias[i]), ca = kAlias[i] * cs,
+                             up = x[18 * sb - 1 - i], down = x[18 * sb + i];
                 x[18 * sb - 1 - i] = up * cs - down * ca;
                 x[18 * sb + i] = down * cs + up * ca;
             }
@@ -319,7 +338,10 @@ void mp3() {
 
 // ---- AAC, low complexity ----
 
-constexpr std::array<unsigned, 50> kAacLong = {0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 48, 56, 64, 72, 80, 88, 96, 108, 120, 132, 144, 160, 176, 196, 216, 240, 264, 292, 320, 352, 384, 416, 448, 480, 512, 544, 576, 608, 640, 672, 704, 736, 768, 800, 832, 864, 896, 928, 1024};  // 48 kHz
+constexpr std::array<unsigned, 50> kAacLong = {0,   4,   8,   12,  16,  20,  24,  28,  32,  36,  40,  48,  56,
+                                               64,  72,  80,  88,  96,  108, 120, 132, 144, 160, 176, 196, 216,
+                                               240, 264, 292, 320, 352, 384, 416, 448, 480, 512, 544, 576, 608,
+                                               640, 672, 704, 736, 768, 800, 832, 864, 896, 928, 1024};  // 48 kHz
 constexpr std::array<unsigned, 15> kAacShort = {0, 4, 8, 12, 16, 20, 28, 36, 44, 56, 68, 80, 96, 112, 128};
 
 struct AacShape {
@@ -400,13 +422,15 @@ struct AacChannel {
                         int x[2];
                         pair(random, book[g][band], x, b);
                         for (unsigned n = 0; n < 2; n++)
-                            spectrum[w][i + n] = std::copysign(std::pow(std::abs(x[n]), 4.0 / 3), x[n]) * std::pow(2, (factor[g][band] - 100) / 4.0) / 32768;
+                            spectrum[w][i + n] = std::copysign(std::pow(std::abs(x[n]), 4.0 / 3), x[n]) *
+                                                 std::pow(2, (factor[g][band] - 100) / 4.0) / 32768;
                     }
     }
 
     static void pair(std::mt19937& random, unsigned book, int (&x)[2], Bits& b) {
         if (book == 5) {
-            static constexpr const char* kCodes[9] = {"11010", "1000", "11001", "1011", "0", "1010", "11000", "1001", "11011"};  // from -1, -1 to 1, 1
+            static constexpr const char* kCodes[9] = {"11010", "1000",  "11001", "1011", "0",
+                                                      "1010",  "11000", "1001",  "11011"};  // from -1, -1 to 1, 1
             static constexpr const char* kTwo[4] = {"1110000", "1110011", "1110001", "1110010"};
             static constexpr int kTwoAre[4][2] = {{-2, 0}, {0, -2}, {0, 2}, {2, 0}};
             unsigned n = random() % 13;
@@ -422,7 +446,8 @@ struct AacChannel {
             x[1] = static_cast<int>(n % 3) - 1;
             return;
         }
-        static constexpr const char* kCodes[5] = {"0000", "00110", "00101", "0001", "00100"};  // 0 0, 0 1, 1 0, 1 1, and two escapes
+        static constexpr const char* kCodes[5] = {"0000", "00110", "00101", "0001",
+                                                  "00100"};  // 0 0, 0 1, 1 0, 1 1, and two escapes
         const unsigned n = random() % 8 ? random() % 4 : 4;
         b.code(kCodes[n]);
         x[0] = n == 4 ? 16 + static_cast<int>(random() % 40) : n >> 1;
@@ -511,8 +536,14 @@ struct AacSynthesis {
         } else {
             const auto whole = transform(c.spectrum[0].data(), 1024);
             for (unsigned i = 0; i < 1024; i++) {
-                const double up = shape.sequence != 3 ? long_before[i] : i < 448 ? 0 : i < 576 ? short_before[i - 448] : 1;
-                const double down = shape.sequence != 1 ? long_now[1023 - i] : i < 448 ? 1 : i < 576 ? short_now[575 - i] : 0;
+                const double up = shape.sequence != 3 ? long_before[i]
+                                  : i < 448           ? 0
+                                  : i < 576           ? short_before[i - 448]
+                                                      : 1;
+                const double down = shape.sequence != 1 ? long_now[1023 - i]
+                                    : i < 448           ? 1
+                                    : i < 576           ? short_now[575 - i]
+                                                        : 0;
                 y[i] = whole[i] * up;
                 y[1024 + i] = whole[1024 + i] * down;
             }
@@ -628,7 +659,8 @@ void aac() {
 // precision + 1 bits; above 15 the rest of the bits come behind all of the channel's lines as a second, finer
 // number. Below 7 they are in codebooks, which are not repeated here: venezia_atrac9_books.
 
-constexpr unsigned kAt9Units[31] = {0, 2, 4, 6, 8, 10, 12, 14, 16, 20, 24, 28, 32, 40, 48, 56, 64, 72, 80, 88, 96, 112, 128, 144, 160, 176, 192, 208, 224, 240, 256};
+constexpr unsigned kAt9Units[31] = {0,  2,  4,  6,  8,  10,  12,  14,  16,  20,  24,  28,  32,  40,  48, 56,
+                                    64, 72, 80, 88, 96, 112, 128, 144, 160, 176, 192, 208, 224, 240, 256};
 constexpr unsigned kAt9Bands[16] = {10, 12, 13, 14, 15, 16, 18, 20, 21, 22, 23, 24, 25, 26, 28, 30};
 
 struct At9Kind {
@@ -647,10 +679,14 @@ struct At9Synthesis {
         std::vector<double> y(2 * size);
         for (std::size_t n = 0; n < 2 * size; n++)
             for (std::size_t k = 0; k < size; k++)
-                y[n] += x[k] * std::cos(kPi / static_cast<double>(size) * (static_cast<double>(n) + 0.5 + static_cast<double>(size) / 2) * (static_cast<double>(k) + 0.5));
+                y[n] += x[k] * std::cos(kPi / static_cast<double>(size) *
+                                        (static_cast<double>(n) + 0.5 + static_cast<double>(size) / 2) *
+                                        (static_cast<double>(k) + 0.5));
         // The encoder's window is a raised cosine; the decoder's makes the two of them whole.
         const auto window = [&](std::size_t i) {
-            const auto one = [&](std::size_t n) { return (std::sin(((static_cast<double>(n) + 0.5) / static_cast<double>(size) - 0.5) * kPi) + 1) / 2; };
+            const auto one = [&](std::size_t n) {
+                return (std::sin(((static_cast<double>(n) + 0.5) / static_cast<double>(size) - 0.5) * kPi) + 1) / 2;
+            };
             const double w = one(i), other = one(size - 1 - i);
             return w / (w * w + other * other);
         };
@@ -663,7 +699,8 @@ struct At9Synthesis {
 
 // One block of a frame: what it says is added to `b`, and its lines are in `lines`. How loud
 // a scale factor is was measured with this test.
-void at9_block(std::mt19937& random, const At9Kind& kind, bool pair, bool first, Bits& b, std::vector<double> (&lines)[2]) {
+void at9_block(std::mt19937& random, const At9Kind& kind, bool pair, bool first, Bits& b,
+               std::vector<double> (&lines)[2]) {
     const unsigned units = kAt9Bands[kind.bands], both = pair ? kAt9Bands[kind.both] : units;
     b.u(1, !first);
     b.u(1, !first);  // later frames have the same bands
@@ -695,7 +732,8 @@ void at9_block(std::mt19937& random, const At9Kind& kind, bool pair, bool first,
         if (channel == 0) {
             b.u(2, 3);  // plain numbers of 5 bits
             for (unsigned u = 0; u < units; u++)
-                b.u(5, static_cast<unsigned>(factor[u] = static_cast<int>(gradient + (u < 6 ? 15 + random() % 4 : 7 + random() % 3))));
+                b.u(5, static_cast<unsigned>(
+                           factor[u] = static_cast<int>(gradient + (u < 6 ? 15 + random() % 4 : 7 + random() % 3))));
         } else {
             b.u(2, 0);  // against the first channel: 0, -1 or 1
             for (unsigned u = 0; u < units; u++) {
@@ -719,9 +757,12 @@ void at9_block(std::mt19937& random, const At9Kind& kind, bool pair, bool first,
                 const int precision = factor[u] - static_cast<int>(gradient), more = precision - 15;
                 if (fine && more < 1)
                     continue;
-                const double loud = std::pow(2, factor[u] - 29), step = 1.0 / ((1 << (std::min(precision, 15) + 1)) - 1);
+                const double loud = std::pow(2, factor[u] - 29),
+                             step = 1.0 / ((1 << (std::min(precision, 15) + 1)) - 1);
                 for (unsigned i = kAt9Units[u]; i < kAt9Units[u + 1]; i++)
-                    lines[channel][i] += loud * (fine ? number(static_cast<unsigned>(more) + 1) * step / ((2 << more) - 1) : number(static_cast<unsigned>(std::min(precision, 15)) + 1) * step);
+                    lines[channel][i] +=
+                        loud * (fine ? number(static_cast<unsigned>(more) + 1) * step / ((2 << more) - 1)
+                                     : number(static_cast<unsigned>(std::min(precision, 15)) + 1) * step);
             }
     }
     if (pair)
@@ -800,7 +841,8 @@ void at9_play(const At9Kind& kind, const std::vector<Bytes>& superframes, const 
     const Source source(c, all.data(), all.size());
     Words user = {testngs::kind(kAtrac9), 96, Source::kProgram, source.size, 0xFFFF'0000, 0};
     user.resize(18);
-    user.insert(user.end(), {f(kRate), f(1), 0, 0, kind.channels() | (kind.channels() == 2 ? 0x1'0000u : 0), at9_config(kind)});
+    user.insert(user.end(),
+                {f(kRate), f(1), 0, 0, kind.channels() | (kind.channels() == 2 ? 0x1'0000u : 0), at9_config(kind)});
     const Voice v = s.make({{kAtrac9, {}, {0}, user}, {kOutput, {0}, {}}});
     source.open(c, v, 96);
     const std::size_t each = wanted.size() / kind.channels();
@@ -809,14 +851,16 @@ void at9_play(const At9Kind& kind, const std::vector<Bytes>& superframes, const 
     std::size_t wrong = 0;
     for (std::size_t i = 0; i < each; i++)
         for (unsigned channel = 0; channel < 2; channel++)
-            wrong += got.of[channel][i] * 32768 != wanted[i * kind.channels() + (channel < kind.channels() ? channel : 0)];
+            wrong +=
+                got.of[channel][i] * 32768 != wanted[i * kind.channels() + (channel < kind.channels() ? channel : 0)];
     if (std::getenv("VITAEMU_TEST_PRINT"))
         std::printf("through the synthesizer: %zu of %zu samples differ\n", wrong, 2 * each);
     CHECK(wrong == 0);
 }
 
 void atrac9() {
-    static constexpr At9Kind kKinds[] = {{7, 256, 7, 3, 2, 4, 256}, {4, 128, 3, 3, 1, 2, 256}, {1, 64, 5, 5, 0, 1, 200}};
+    static constexpr At9Kind kKinds[] = {
+        {7, 256, 7, 3, 2, 4, 256}, {4, 128, 3, 3, 1, 2, 256}, {1, 64, 5, 5, 0, 1, 200}};
     for (const At9Kind& kind : kKinds) {
         std::mt19937 random(kind.rate);
         At9Synthesis synthesis[2];

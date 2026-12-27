@@ -18,8 +18,8 @@
 namespace vitaemu {
 
 namespace pspirq {
-inline constexpr unsigned timer0 = 15, system_time = 19, dmacplus = 21, dmac0 = 22, dmac1 = 23, kirk = 24, ge = 25, vblank = 30,
-                          lines = 31;
+inline constexpr unsigned timer0 = 15, system_time = 19, dmacplus = 21, dmac0 = 22, dmac1 = 23, kirk = 24, ge = 25,
+                          vblank = 30, lines = 31;
 }
 
 // 0xBC300000. Sources are numbered 0 to 63; three words of pending and enable bits.
@@ -67,8 +67,8 @@ private:
         bool interrupt = false, running = false;
         std::uint32_t rounds = 0;  // since the control word was last read, up to 255
         std::uint32_t num = ~0u, den = ~0u;
-        Picoseconds base = 0;      // when `counted` was 0
-        std::uint64_t counted = 0;  // ticks since base that are in left and rounds
+        Picoseconds base = 0;        // when `counted` was 0
+        std::uint64_t counted = 0;   // ticks since base that are in left and rounds
         std::uint64_t p = 0, q = 1;  // a tick is p/q picoseconds
         std::uint64_t event = 0;
     };

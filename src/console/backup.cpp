@@ -14,7 +14,8 @@ namespace vitaemu {
 namespace {
 
 constexpr std::size_t kUdiSize = 0x200, kUdiOpenPsId = 0x100;
-constexpr std::size_t kTokenAt = 0x400, kTokenSize = 0x80, kTokenFlag = 0x480, kSignatureAt = 0x5A0, kSignatureSize = 0x100;
+constexpr std::size_t kTokenAt = 0x400, kTokenSize = 0x80, kTokenFlag = 0x480, kSignatureAt = 0x5A0,
+                      kSignatureSize = 0x100;
 constexpr std::uint16_t kDevelopmentKit = 0x0101, kBoard = 0x0010;  // product code and sub code
 
 [[noreturn]] void refuse(const std::string& why) { throw FormatError("the backup: " + why); }
@@ -59,7 +60,8 @@ int digit(char c) {
 // 16 bytes, as 32 digits.
 Bytes identity(const std::map<std::string, std::string>& from, const char* tag) {
     const auto it = from.find(tag);
-    if (it == from.end() || it->second.size() != 32 || std::any_of(it->second.begin(), it->second.end(), [](char c) { return digit(c) < 0; }))
+    if (it == from.end() || it->second.size() != 32 ||
+        std::any_of(it->second.begin(), it->second.end(), [](char c) { return digit(c) < 0; }))
         refuse(std::string("output.cfg has no usable ") + tag);
     Bytes out(16);
     for (std::size_t i = 0; i < 16; i++)
@@ -120,7 +122,9 @@ ConsoleBackup read_psp2etoi_backup(const std::filesystem::path& dir) {
         refuse("the kit has another board than the one this emulator has (a PDEL-1000's)");
 
     if (!(nvs[kTokenFlag] & 1)) {
-        const auto take = [&](std::size_t at, std::size_t size) { return Bytes(nvs.begin() + at, nvs.begin() + at + size); };
+        const auto take = [&](std::size_t at, std::size_t size) {
+            return Bytes(nvs.begin() + at, nvs.begin() + at + size);
+        };
         out.qa = ConsoleBackup::QaToken{take(kTokenAt, kTokenSize), take(kSignatureAt, kSignatureSize),
                                         take(kQaRecordSector * kSnvsSectorSize, kSnvsSectorSize)};
     }

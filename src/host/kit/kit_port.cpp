@@ -13,7 +13,8 @@ constexpr std::size_t kMostUnread = 64 << 20;  // of what a PC does not read
 
 KitPort::KitPort(std::uint16_t port, std::function<void(const std::string&)> say) : say_(std::move(say)) {
     if (!listener_.listen_loopback(port))
-        throw std::runtime_error("port " + std::to_string(port) + " of 127.0.0.1 cannot be opened: something else has it");
+        throw std::runtime_error("port " + std::to_string(port) +
+                                 " of 127.0.0.1 cannot be opened: something else has it");
 }
 
 void KitPort::attached(Cp& cp, Scheduler& scheduler) {

@@ -150,8 +150,7 @@ void Allegrex::pass(std::uint64_t cycles) {
 
 std::uint32_t Allegrex::read_cop0(unsigned reg) {
     switch (reg) {
-    case c0::count:
-        return static_cast<std::uint32_t>(time_) + count_offset_;
+    case c0::count: return static_cast<std::uint32_t>(time_) + count_offset_;
     case c0::badvaddr:
     case c0::compare:
     case c0::status:
@@ -165,11 +164,8 @@ std::uint32_t Allegrex::read_cop0(unsigned reg) {
     case c0::ebase:
     case c0::taglo:
     case c0::taghi:
-    case c0::errorepc:
-        return cop0[reg];
-    default:
-        stop("unknown register", "read of coprocessor 0 register " + std::to_string(reg));
-        return 0;
+    case c0::errorepc: return cop0[reg];
+    default: stop("unknown register", "read of coprocessor 0 register " + std::to_string(reg)); return 0;
     }
 }
 
@@ -189,26 +185,19 @@ void Allegrex::write_cop0(unsigned reg, std::uint32_t value) {
         cop0[reg] = value;
         update_mode();
         break;
-    case c0::cause:
-        cop0[reg] = (cop0[reg] & ~c0cause::software) | (value & c0cause::software);
-        break;
+    case c0::cause: cop0[reg] = (cop0[reg] & ~c0cause::software) | (value & c0cause::software); break;
     case c0::epc:
     case c0::syscall:
     case c0::debug24:
     case c0::ebase:
     case c0::taglo:
     case c0::taghi:
-    case c0::errorepc:
-        cop0[reg] = value;
-        break;
+    case c0::errorepc: cop0[reg] = value; break;
     case c0::badvaddr:  // these only report
     case c0::prid:
     case c0::config:
-    case c0::cpuid:
-        break;
-    default:
-        stop("unknown register", "write of coprocessor 0 register " + std::to_string(reg));
-        return;
+    case c0::cpuid: break;
+    default: stop("unknown register", "write of coprocessor 0 register " + std::to_string(reg)); return;
     }
     attention_ = true;
 }
@@ -263,8 +252,8 @@ void Allegrex::reserved(std::uint32_t op) {
 
 void Allegrex::fault(const BusFault& f) {
     const char* what = f.access == Access::Read ? "read" : f.access == Access::Write ? "write" : "fetch";
-    stop("unmapped access", std::string(what) + " of " + std::to_string(f.size) + " bytes at " + hex8(f.addr) +
-                                " (" + bus_.region_name(f.addr) + ")");
+    stop("unmapped access", std::string(what) + " of " + std::to_string(f.size) + " bytes at " + hex8(f.addr) + " (" +
+                                bus_.region_name(f.addr) + ")");
 }
 
 // ---------------------------------------------------------------- memory
@@ -493,7 +482,9 @@ bool Allegrex::service(std::uint64_t end, StopReason& reason) {
 
 unsigned Allegrex::clocks_of(std::uint32_t op) {
     using Went = AllegrexClock::Went;
-    const Went went = branch_ ? (next_pc_ != cur_ + 8 ? Went::Away : Went::On) : pc_ == cur_ + 8 && !delay_ ? Went::OverTheSlot : Went::On;
+    const Went went = branch_                      ? (next_pc_ != cur_ + 8 ? Went::Away : Went::On)
+                      : pc_ == cur_ + 8 && !delay_ ? Went::OverTheSlot
+                                                   : Went::On;
     return clock_->ran(op, gpr, went);
 }
 

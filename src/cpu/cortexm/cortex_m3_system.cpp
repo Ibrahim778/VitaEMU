@@ -100,8 +100,7 @@ void CortexM3::State::service() {
 void CortexM3::State::stack_and_enter(unsigned number) {
     const std::uint32_t sp = r[13];
     const std::uint32_t frame = (sp - 0x20) & ~7u;  // CCR.STKALIGN
-    const std::uint32_t words[8] = {r[0], r[1], r[2], r[3], r[12], r[14], pc,
-                                    xpsr() | (sp & 4 ? kPadded : 0)};
+    const std::uint32_t words[8] = {r[0], r[1], r[2], r[3], r[12], r[14], pc, xpsr() | (sp & 4 ? kPadded : 0)};
     for (unsigned k = 0; k < 8; k++)
         if (!write(frame + 4 * k, 4, words[k]))
             return;
@@ -234,12 +233,12 @@ bool CortexM3::State::system_read(std::uint32_t address, unsigned size, std::uin
             return true;
         case kTickReload: value = tick_reload; return true;
         case kTickCurrent: value = tick_count(); return true;
-        case kSetEnable: case kSetEnable + 4: case kClearEnable: case kClearEnable + 4:
-            value = static_cast<std::uint32_t>((enabled & kAllLines) >> high);
-            return true;
-        case kClearPending: case kClearPending + 4:
-            value = static_cast<std::uint32_t>((pending & kAllLines) >> high);
-            return true;
+        case kSetEnable:
+        case kSetEnable + 4:
+        case kClearEnable:
+        case kClearEnable + 4: value = static_cast<std::uint32_t>((enabled & kAllLines) >> high); return true;
+        case kClearPending:
+        case kClearPending + 4: value = static_cast<std::uint32_t>((pending & kAllLines) >> high); return true;
         case kVtor: value = vtor; return true;
         case kAircr: value = 0xFA050000u | prigroup << 8; return true;
         case kScr: value = std::uint32_t{sleepdeep} << 2; return true;
@@ -308,7 +307,11 @@ bool CortexM3::State::system_write(std::uint32_t address, unsigned size, std::ui
         if (tick_on)
             tick_arm(0);
         return true;
-    case kSetEnable: case kSetEnable + 4: case kClearEnable: case kClearEnable + 4: case kClearPending:
+    case kSetEnable:
+    case kSetEnable + 4:
+    case kClearEnable:
+    case kClearEnable + 4:
+    case kClearPending:
     case kClearPending + 4:
         if (second && value >> (State::kLines - 32))
             return unknown("an unknown bit written to");
@@ -340,8 +343,7 @@ bool CortexM3::State::system_write(std::uint32_t address, unsigned size, std::ui
             return unknown("an unknown bit written to");
         sleepdeep = value & 4;
         return true;
-    default:
-        return unknown("write to");
+    default: return unknown("write to");
     }
 }
 

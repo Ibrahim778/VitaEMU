@@ -22,16 +22,17 @@ class Msif : public Device {  // 0xE0900000, size 0x1000
 public:
     // `now` is where the machine is inside its slice, which `scheduler` learns at the end;
     // `alarm_set`: an event was scheduled.
-    Msif(Bus& bus, Diagnostics& diag, Scheduler& scheduler, std::function<Picoseconds()> now, std::function<void()> alarm_set);
+    Msif(Bus& bus, Diagnostics& diag, Scheduler& scheduler, std::function<Picoseconds()> now,
+         std::function<void()> alarm_set);
     std::function<void(bool level)> on_interrupt;
     std::function<unsigned()> card_clock;  // in Hz; 0: it stands still
     // What pervasive's clock register for this block selects, in Hz.
     static unsigned clock_of(std::uint32_t select);
 
-    void plug(MemoryStick* stick);         // null: the slot is empty. The stick outlives its stay.
+    void plug(MemoryStick* stick);  // null: the slot is empty. The stick outlives its stay.
     // An SD card on a passive adapter instead of a stick; null: none. What passes goes over the lines.
     void plug_adapter(SlotAdapter* adapter);
-    void set_power(bool on);               // the slot's supply, which the stick gets
+    void set_power(bool on);  // the slot's supply, which the stick gets
 
     const char* name() const override { return "msif"; }
     std::uint32_t read(Addr offset, unsigned size) override;
@@ -57,7 +58,7 @@ private:
     void fifo_write(std::uint32_t value);
     void line();
     unsigned width() const;
-    std::uint8_t calls() const;            // what the lines say between packets, as an interrupt register
+    std::uint8_t calls() const;  // what the lines say between packets, as an interrupt register
     Picoseconds on_the_bus(std::size_t size) const;
     void after(std::uint64_t& event, Picoseconds time, std::function<void()> then);
     void drop(std::uint64_t& event);
@@ -65,16 +66,16 @@ private:
 
     void start_packet(std::uint32_t word, bool by_program);
     void send();
-    bool exchange();              // with the stick
-    PacketResult pass_lines();    // with whatever is on the adapter
-    Picoseconds period() const;   // of the card's clock
+    bool exchange();             // with the stick
+    PacketResult pass_lines();   // with whatever is on the adapter
+    Picoseconds period() const;  // of the card's clock
     void packet_over(bool answered);
     void stick_works();
 
     void reset_program();
     void reset_host();
     void run_program();
-    bool instruction();           // false: it waits, or is over
+    bool instruction();  // false: it waits, or is over
     void run_packet(unsigned words, std::function<void()> then);
     void end_program(std::uint16_t result);
     // DMA channel 1's memory for that many bytes, piece by piece: where, how far it is, how much.

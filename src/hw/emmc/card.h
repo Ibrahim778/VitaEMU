@@ -20,10 +20,10 @@ public:
     enum class Kind { None, R1, R1b, R2, R3 };
     struct Reply {
         Kind kind = Kind::None;
-        std::uint32_t word = 0;                // R1, R1b: card status. R3: the OCR
-        std::array<std::uint8_t, 16> wide{};   // R2: the 128-bit register, byte k = bits 8k+7..8k
-        Bytes data;                            // what the card then sends on the data lines
-        std::size_t wants = 0;                 // or the bytes it waits for: give them to `take`
+        std::uint32_t word = 0;               // R1, R1b: card status. R3: the OCR
+        std::array<std::uint8_t, 16> wide{};  // R2: the 128-bit register, byte k = bits 8k+7..8k
+        Bytes data;                           // what the card then sends on the data lines
+        std::size_t wants = 0;                // or the bytes it waits for: give them to `take`
         // What the card needs until its data begin, and then for all of them, or for writing all it gets.
         Picoseconds access = 0, reading = 0, writing = 0;
     };
@@ -58,7 +58,7 @@ private:
     State state_ = State::Idle;
     bool slow_ = false;
     std::uint16_t rca_ = 0;
-    std::uint32_t block_count_ = 0;  // set by CMD23 for the next CMD18 or CMD25
+    std::uint32_t block_count_ = 0;                 // set by CMD23 for the next CMD18 or CMD25
     std::uint32_t write_at_ = 0, write_count_ = 0;  // sectors still to come
     std::array<std::uint8_t, 16> cid_{}, csd_{};
     std::array<std::uint8_t, 512> ext_csd_{};

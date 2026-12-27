@@ -48,7 +48,8 @@ private:
     bool refuse(Chan& ch, const Tag& tag, const std::string& why);
     bool unknown(Chan& ch, const Tag& tag, const char* what = nullptr);
     bool lost(Chan& ch, const Tag& tag, Addr addr, std::size_t size, bool write, std::uint32_t how);
-    bool key_for(Chan& ch, const Tag& tag, std::uint32_t needed_flag, std::size_t bytes, Bytes& key, std::uint32_t& key_flags);
+    bool key_for(Chan& ch, const Tag& tag, std::uint32_t needed_flag, std::size_t bytes, Bytes& key,
+                 std::uint32_t& key_flags);
     bool fetch(Chan& ch, const Tag& tag, Addr addr, std::size_t size, Bytes& out);
     bool store(Chan& ch, const Tag& tag, Addr addr, ByteSpan data);
     bool deliver(Chan& ch, const Tag& tag, std::uint32_t key_flags, ByteSpan result);

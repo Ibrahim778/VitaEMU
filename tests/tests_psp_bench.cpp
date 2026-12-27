@@ -93,7 +93,8 @@ void psp_bench_elf() {
     {
         PspBench bench;
         Bytes bytes(32, 0);
-        bytes[0] = 1, bytes[20] = 2;
+        bytes[0] = 1;
+        bytes[20] = 2;
         bench.load(elf_file(bytes, 0x88FFFFF0, 0x88FFFFF0));
         std::uint32_t v = 0;
         CHECK(bench.kermit().bus().bus().read(0x08FFFFF0, 4, v) && v == 1);
@@ -105,14 +106,14 @@ void psp_bench_elf() {
         return elf;
     };
     CHECK(refused({}));
-    CHECK(refused(changed(1, 'X')));                // not an ELF file
-    CHECK(refused(changed(0, '~')));                // an encrypted module begins so
-    CHECK(refused(changed(4, 2)));                  // 64 bits
-    CHECK(refused(changed(5, 2)));                  // big-endian
-    CHECK(refused(changed(16, 0xA0)));              // not an executable
-    CHECK(refused(changed(18, 40)));                // for an ARM
-    CHECK(refused(changed(44, 0)));                 // no program headers
-    CHECK(refused(changed(29, 0x40)));              // they are past the end
+    CHECK(refused(changed(1, 'X')));    // not an ELF file
+    CHECK(refused(changed(0, '~')));    // an encrypted module begins so
+    CHECK(refused(changed(4, 2)));      // 64 bits
+    CHECK(refused(changed(5, 2)));      // big-endian
+    CHECK(refused(changed(16, 0xA0)));  // not an executable
+    CHECK(refused(changed(18, 40)));    // for an ARM
+    CHECK(refused(changed(44, 0)));     // no program headers
+    CHECK(refused(changed(29, 0x40)));  // they are past the end
     CHECK(refused(Bytes(good.begin(), good.end() - 1)));
     CHECK(refused(elf_file(a.bytes(), 0x84000000, 0x84000000)));  // the video RAM
     CHECK(refused(elf_file(a.bytes(), 0x8BFFFFF8, 0x8BFFFFF8)));  // past the end of memory
@@ -182,13 +183,16 @@ void psp_bench_cube_both_ways() {
     for (const bool vfpu : {false, true}) {
         const auto one = start(cube(vfpu)), other = start(cube(vfpu));
         Allegrex &x = one->kermit().cpu(), &y = other->kermit().cpu();
-        x.translated(true), y.translated(false);
+        x.translated(true);
+        y.translated(false);
         for (unsigned n = 1; n <= 20; n++) {
             to_picture(*one, n);
             to_picture(*other, n);
             CHECK(one->picture().pixels == other->picture().pixels);
-            CHECK(x.pc() == y.pc() && x.cycles() == y.cycles() && x.instructions() == y.instructions() && x.hi == y.hi && x.lo == y.lo && x.fcr31 == y.fcr31);
-            CHECK(std::ranges::equal(x.gpr, y.gpr) && std::ranges::equal(x.fpr, y.fpr) && std::ranges::equal(x.cop0, y.cop0));
+            CHECK(x.pc() == y.pc() && x.cycles() == y.cycles() && x.instructions() == y.instructions() &&
+                  x.hi == y.hi && x.lo == y.lo && x.fcr31 == y.fcr31);
+            CHECK(std::ranges::equal(x.gpr, y.gpr) && std::ranges::equal(x.fpr, y.fpr) &&
+                  std::ranges::equal(x.cop0, y.cop0));
             CHECK(std::ranges::equal(x.vfpu.v, y.vfpu.v) && std::ranges::equal(x.vfpu.ctrl, y.vfpu.ctrl));
         }
         CHECK(!AllegrexTranslator::possible() || (x.translator() && x.translator()->ran() > x.instructions() / 2));
@@ -265,7 +269,8 @@ void psp_bench_exact() {
         int most = 0;
         for (const int shift : {0, 8, 16})
             most = std::max(most, std::abs(static_cast<int>(a >> shift & 0xFF) - static_cast<int>(b >> shift & 0xFF)));
-        other += most != 0, far += most > 12;
+        other += most != 0;
+        far += most > 12;
     }
     std::printf("%d pixels differ, %d of them by more than 12\n", other, far);
     CHECK(other > 0 && far < 1500);
@@ -277,13 +282,13 @@ void psp_bench_exact() {
 void psp_ge_joined() {
     Asm a(kLoad);
     a.label("list");
-    for (const std::uint32_t w : {std::uint32_t{gc::fbp} << 24, std::uint32_t{gc::fbw} << 24 | 512,
-                                  std::uint32_t{gc::fpf} << 24 | 3, std::uint32_t{gc::scissor2} << 24 | 479 | 271u << 10,
-                                  std::uint32_t{gc::region2} << 24 | 479 | 271u << 10,
-                                  std::uint32_t{gc::cmode} << 24 | 1 | 3u << 8,  // no depth here
-                                  std::uint32_t{gc::vtype} << 24 | 3u << 7 | 1u << 23, std::uint32_t{gc::base} << 24 | 0x080000,
-                                  std::uint32_t{gc::vadr} << 24 | 0x804100, std::uint32_t{gc::prim} << 24 | 6u << 16 | 2,
-                                  std::uint32_t{gc::finish} << 24, std::uint32_t{gc::end} << 24})
+    for (const std::uint32_t w :
+         {std::uint32_t{gc::fbp} << 24, std::uint32_t{gc::fbw} << 24 | 512, std::uint32_t{gc::fpf} << 24 | 3,
+          std::uint32_t{gc::scissor2} << 24 | 479 | 271u << 10, std::uint32_t{gc::region2} << 24 | 479 | 271u << 10,
+          std::uint32_t{gc::cmode} << 24 | 1 | 3u << 8,  // no depth here
+          std::uint32_t{gc::vtype} << 24 | 3u << 7 | 1u << 23, std::uint32_t{gc::base} << 24 | 0x080000,
+          std::uint32_t{gc::vadr} << 24 | 0x804100, std::uint32_t{gc::prim} << 24 | 6u << 16 | 2,
+          std::uint32_t{gc::finish} << 24, std::uint32_t{gc::end} << 24})
         a.word(w);
     a.org(kLoad + 0x100);
     for (const float x : {0.0f, 480.0f}) {

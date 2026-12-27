@@ -13,7 +13,8 @@ constexpr std::uint32_t kEgp0 = 0xFFF38, kEgn0 = 0xFFF39, kEgp1 = 0xFFF3A, kEgn1
 }  // namespace
 
 K0rInterruptUnit::K0rInterruptUnit(K0rRegisters& registers, std::function<void()> hold) : registers_(registers) {
-    static constexpr const char* kNames[4][kWords] = {{"IF0", "IF1", "IF2"}, {"MK0", "MK1", "MK2"}, {"PR00", "PR01", "PR02"}, {"PR10", "PR11", "PR12"}};
+    static constexpr const char* kNames[4][kWords] = {
+        {"IF0", "IF1", "IF2"}, {"MK0", "MK1", "MK2"}, {"PR00", "PR01", "PR02"}, {"PR10", "PR11", "PR12"}};
     const std::uint32_t* const addresses[4] = {kIf, kMk, kPr0, kPr1};
     for (unsigned kind = 0; kind < 4; ++kind)
         for (unsigned word = 0; word < kWords; ++word)

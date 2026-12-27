@@ -42,10 +42,14 @@ std::string describe(ByteSpan frame) {
     std::string what = "frame";
     if (read_ethernet(frame, eth)) {
         if (eth.type == kTypeArp && read_arp(eth.payload, arp))
-            what = std::string(arp.operation == 1 ? "ARP request " : "ARP reply ") + address(arp.sender) + " > " + address(arp.target);
+            what = std::string(arp.operation == 1 ? "ARP request " : "ARP reply ") + address(arp.sender) + " > " +
+                   address(arp.target);
         else if (eth.type == kTypeIpv4 && read_ipv4(eth.payload, ip))
-            what = (ip.protocol == kUdp ? std::string("UDP ") : ip.protocol == kTcp ? std::string("TCP ") : ip.protocol == kIcmp
-                    ? std::string("ICMP ") : "IP protocol " + std::to_string(ip.protocol) + " ") + address(ip.from) + " > " + address(ip.to);
+            what = (ip.protocol == kUdp    ? std::string("UDP ")
+                    : ip.protocol == kTcp  ? std::string("TCP ")
+                    : ip.protocol == kIcmp ? std::string("ICMP ")
+                                           : "IP protocol " + std::to_string(ip.protocol) + " ") +
+                   address(ip.from) + " > " + address(ip.to);
         else
             what += " of type " + std::to_string(eth.type);
     }
@@ -72,7 +76,7 @@ struct Router::State {
     std::unique_ptr<Outside> outside;  // or nullptr
     std::unique_ptr<RouterTcp> tcp;
     std::unique_ptr<RouterUdp> udp_outside;  // with `outside` only
-    std::uint64_t tick = 0;  // the event of the parts' next tick, or 0
+    std::uint64_t tick = 0;                  // the event of the parts' next tick, or 0
 
     Scheduler* scheduler = nullptr;
     Turn turn;
@@ -129,7 +133,8 @@ struct Router::State {
         }
     }
 
-    void send_udp(const Mac& to_mac, std::uint32_t from, std::uint16_t from_port, std::uint32_t to, std::uint16_t to_port, ByteSpan data) {
+    void send_udp(const Mac& to_mac, std::uint32_t from, std::uint16_t from_port, std::uint32_t to,
+                  std::uint16_t to_port, ByteSpan data) {
         send_ip(to_mac, kUdp, from, to, make_udp({from_port, to_port, data}, from, to));
     }
 
@@ -162,7 +167,8 @@ struct Router::State {
         if (ask.target != kGateway && ask.target != kTestHost)
             return drop("ARP for an address nobody has");
         const Mac& mine = ask.target == kTestHost ? kTestHostMac : kGatewayMac;
-        deliver_later(make_ethernet(console, mine, kTypeArp, make_arp({2, mine, ask.sender_mac, ask.target, ask.sender})));
+        deliver_later(
+            make_ethernet(console, mine, kTypeArp, make_arp({2, mine, ask.sender_mac, ask.target, ask.sender})));
     }
 
     void ipv4(ByteSpan data) {
@@ -170,7 +176,8 @@ struct Router::State {
         if (!read_ipv4(data, ip))
             return drop("a broken IPv4 packet");
         // Ours, or none yet (DHCP). A console given an address by hand may use another one.
-        if (ip.from && ((ip.from & kMask) != kNetwork || ip.from == kGateway || ip.from == kTestHost || ip.from == kSubnetBroadcast))
+        if (ip.from && ((ip.from & kMask) != kNetwork || ip.from == kGateway || ip.from == kTestHost ||
+                        ip.from == kSubnetBroadcast))
             return drop("a packet from an address that cannot be the console's");
         if (!ip.more && !ip.offset)
             return hand_on(ip);
@@ -189,7 +196,9 @@ struct Router::State {
 
     RouterPart part() {
         return {[this] { return now(); },
-                [this](std::uint8_t protocol, std::uint32_t from, std::uint32_t to, ByteSpan payload) { send_ip(console, protocol, from, to, payload); },
+                [this](std::uint8_t protocol, std::uint32_t from, std::uint32_t to, ByteSpan payload) {
+                    send_ip(console, protocol, from, to, payload);
+                },
                 [this](const std::string& kind) { drop(kind); },
                 [this](const std::string& line) {
                     if (log)
@@ -240,7 +249,7 @@ struct Router::State {
                 return drop("a packet for an address nobody has");
             if (ip.protocol == kUdp && udp_outside && ip.from)
                 return udp(ip);
-            return drop(ip.protocol == kUdp ? "UDP to outside the network"
+            return drop(ip.protocol == kUdp    ? "UDP to outside the network"
                         : ip.protocol == kIcmp ? "ICMP to outside the network"
                                                : "an unknown IP protocol to outside the network");
         }
@@ -344,32 +353,38 @@ struct Router::State {
                 answer.client = ask.client;
             if (!inform) {
                 answer.yours = kConsole;
-                answer.options.insert(answer.options.end(), {{51, word(kLease)}, {58, word(kLease / 2)}, {59, word(kLease / 8 * 7)}});
+                answer.options.insert(answer.options.end(),
+                                      {{51, word(kLease)}, {58, word(kLease / 2)}, {59, word(kLease / 8 * 7)}});
                 if (type == kAck && log)
                     log("network: the console has " + address(kConsole));
             }
             answer.server = kGateway;
             const Bytes mtu = {static_cast<std::uint8_t>(kMtu >> 8), static_cast<std::uint8_t>(kMtu & 255)};
-            answer.options.insert(answer.options.end(), {{1, word(kMask)}, {3, word(kGateway)}, {6, word(kGateway)}, {26, mtu}});
+            answer.options.insert(answer.options.end(),
+                                  {{1, word(kMask)}, {3, word(kGateway)}, {6, word(kGateway)}, {26, mtu}});
         }
         // To the address it uses if it has one; else as its broadcast flag says. A refusal goes to all.
         Mac to_mac = ask.hardware;
         std::uint32_t to = answer.yours;
         if (type != kNak && ask.client)
             to = ask.client;
-        else if (type == kNak || (ask.flags & 0x8000) || !to)
-            to_mac = kBroadcastMac, to = kEverybody;
+        else if (type == kNak || (ask.flags & 0x8000) || !to) {
+            to_mac = kBroadcastMac;
+            to = kEverybody;
+        }
         send_udp(to_mac, kGateway, kDhcpServer, to, kDhcpClient, make_dhcp(answer));
     }
 };
 
-Router::Router(std::function<void(const std::string&)> log, std::function<void(const std::string&)> trace, std::unique_ptr<Outside> outside)
+Router::Router(std::function<void(const std::string&)> log, std::function<void(const std::string&)> trace,
+               std::unique_ptr<Outside> outside)
     : s_(std::make_unique<State>()) {
     s_->log = std::move(log);
     s_->trace = std::move(trace);
     s_->link = this;
     s_->outside = std::move(outside);
-    s_->tcp = std::make_unique<RouterTcp>(s_->part(), [s = s_.get()](std::uint32_t to, std::uint16_t port) { return s->open(to, port); });
+    s_->tcp = std::make_unique<RouterTcp>(
+        s_->part(), [s = s_.get()](std::uint32_t to, std::uint16_t port) { return s->open(to, port); });
     if (s_->outside)
         s_->udp_outside = std::make_unique<RouterUdp>(s_->part(), *s_->outside);
 }

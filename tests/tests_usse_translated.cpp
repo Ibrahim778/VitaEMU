@@ -43,7 +43,8 @@ struct Both {
         plain->run(program, uniforms, {}, lanes);
         UsseMachine::translated_by_default = true;
         if (made) {
-            pieces += static_cast<unsigned>(made->pieces.size()), whole += made->whole;
+            pieces += static_cast<unsigned>(made->pieces.size());
+            whole += made->whole;
             for (const auto& piece : made->pieces)
                 code += piece.code[0] != nullptr;
         }
@@ -51,7 +52,8 @@ struct Both {
             for (unsigned reg = 0; reg < kUsed; reg++)
                 for (unsigned n = 0; n < lanes; n++)
                     if (a[reg][n] != b[reg][n])
-                        throw TestFailure(what + ": " + name + std::to_string(reg) + " of lane " + std::to_string(n) + " is " + std::to_string(a[reg][n]) + ", not " + std::to_string(b[reg][n]));
+                        throw TestFailure(what + ": " + name + std::to_string(reg) + " of lane " + std::to_string(n) +
+                                          " is " + std::to_string(a[reg][n]) + ", not " + std::to_string(b[reg][n]));
         };
         same(translated->output, plain->output, "output ");
         same(translated->primary, plain->primary, "primary ");
@@ -62,12 +64,14 @@ struct Both {
     }
 };
 
-void add_some(UsseProgram& program, RandomShaders& shaders, bool halves, unsigned count, int when = -1, bool unless = false) {
+void add_some(UsseProgram& program, RandomShaders& shaders, bool halves, unsigned count, int when = -1,
+              bool unless = false) {
     for (unsigned k = 0; k < count; k++) {
         UsseInstruction i = shaders.instruction(halves, k && program.instructions.back().with_next, k + 1 < count);
         if (k && program.instructions.back().with_next && i.operation > Operation::Exp2)
             program.instructions.back().with_next = false;  // only what computes is one of a pair
-        i.when = static_cast<std::int8_t>(when), i.unless = unless;
+        i.when = static_cast<std::int8_t>(when);
+        i.unless = unless;
         program.instructions.push_back(i);
     }
 }
@@ -76,8 +80,10 @@ UsseInstruction copy_of(Bank to, unsigned target, Bank from, unsigned source, un
     UsseInstruction i{};
     i.operation = Operation::Or;
     i.repeat = static_cast<std::uint8_t>(count);
-    i.target.bank = to, i.target.reg = static_cast<std::uint8_t>(target);
-    i.source[0].bank = from, i.source[0].reg = static_cast<std::uint8_t>(source);
+    i.target.bank = to;
+    i.target.reg = static_cast<std::uint8_t>(target);
+    i.source[0].bank = from;
+    i.source[0].reg = static_cast<std::uint8_t>(source);
     i.source[1].bank = Bank::Immediate;
     return i;
 }
@@ -85,8 +91,10 @@ UsseInstruction copy_of(Bank to, unsigned target, Bank from, unsigned source, un
 UsseInstruction test_of(unsigned predicate, unsigned primary) {  // whether a primary register is below 0
     UsseInstruction i{};
     i.operation = Operation::Test;
-    i.source[0].bank = Bank::Primary, i.source[0].reg = static_cast<std::uint8_t>(primary);
-    i.sign = 1, i.both = true;
+    i.source[0].bank = Bank::Primary;
+    i.source[0].reg = static_cast<std::uint8_t>(primary);
+    i.sign = 1;
+    i.both = true;
     i.predicate = static_cast<std::uint8_t>(predicate);
     return i;
 }
@@ -105,11 +113,14 @@ void gpu_usse_translated() {
         if (shaders.below(8) == 0) {  // registers that change places, more than fit in the PC's
             constexpr Bank kBanks[] = {Bank::Primary, Bank::Output, Bank::Temporary};
             for (unsigned k = 0; k < 60; k++)
-                program.instructions.push_back(copy_of(kBanks[shaders.below(3)], shaders.below(9), kBanks[shaders.below(3)], shaders.below(9), 1 + shaders.below(4)));
+                program.instructions.push_back(copy_of(kBanks[shaders.below(3)], shaders.below(9),
+                                                       kBanks[shaders.below(3)], shaders.below(9),
+                                                       1 + shaders.below(4)));
         } else {
             add_some(program, shaders, halves, 1 + shaders.below(shaders.below(8) ? 6 : 40));
         }
-        both.run(program, shaders.below(3) ? 16 * (1 + shaders.below(4)) : 1 + shaders.below(64), "program " + std::to_string(round));
+        both.run(program, shaders.below(3) ? 16 * (1 + shaders.below(4)) : 1 + shaders.below(64),
+                 "program " + std::to_string(round));
     }
     CHECK(both.code > 2000 && both.whole > 500 && both.pieces > both.code);
 
@@ -122,7 +133,8 @@ void gpu_usse_translated() {
     for (unsigned w = 0; w < kAll; w++)
         program.instructions.push_back(copy_of(Bank::Temporary, kUsed + w, kBanks[w / kUsed], w % kUsed));
     for (unsigned w = 0; w < kAll; w++)
-        program.instructions.push_back(copy_of(kBanks[w / kUsed], w % kUsed, Bank::Temporary, kUsed + (w + kAll / 2) % kAll));
+        program.instructions.push_back(
+            copy_of(kBanks[w / kUsed], w % kUsed, Bank::Temporary, kUsed + (w + kAll / 2) % kAll));
     both.fill(shaders, false);
     unsigned before = both.code;
     both.run(program, 64, "all change places");
@@ -131,7 +143,8 @@ void gpu_usse_translated() {
     for (unsigned w = 0; w < kAll; w++)
         for (const unsigned to : {kUsed + w, kUsed + kAll + w}) {
             UsseInstruction turned = copy_of(Bank::Primary, to, kBanks[w / kUsed], w % kUsed);
-            turned.operation = Operation::Xor, turned.source[1].value = to;
+            turned.operation = Operation::Xor;
+            turned.source[1].value = to;
             program.instructions.push_back(turned);
         }
     for (unsigned w = 0; w < kAll; w++)
@@ -164,14 +177,17 @@ void gpu_usse_translated_apart() {
         const auto branch = [&](int when, bool unless) {
             UsseInstruction i{};
             i.operation = Operation::Branch;
-            i.when = static_cast<std::int8_t>(when), i.unless = unless;
+            i.when = static_cast<std::int8_t>(when);
+            i.unless = unless;
             program.instructions.push_back(i);
             return here() - 1;
         };
         for (unsigned part = 0, parts = 1 + shaders.below(4); part < parts; part++) {
             const unsigned p = shaders.below(4);
             const bool unless = shaders.below(2) != 0;
-            const auto some = [&](int when = -1) { add_some(program, shaders, halves, 1 + shaders.below(4), when, when >= 0 && unless); };
+            const auto some = [&](int when = -1) {
+                add_some(program, shaders, halves, 1 + shaders.below(4), when, when >= 0 && unless);
+            };
             some();
             program.instructions.push_back(test_of(p, shaders.below(4)));
             switch (shaders.below(5)) {
@@ -193,7 +209,8 @@ void gpu_usse_translated_apart() {
                 program.instructions[away].offset = here();
                 UsseInstruction kill{};
                 kill.operation = Operation::Kill;
-                kill.when = static_cast<std::int8_t>(shaders.below(3) ? static_cast<int>(p) : -1), kill.unless = unless;
+                kill.when = static_cast<std::int8_t>(shaders.below(3) ? static_cast<int>(p) : -1);
+                kill.unless = unless;
                 if (shaders.below(4) == 0)
                     program.instructions.push_back(kill);
                 some();
@@ -205,27 +222,31 @@ void gpu_usse_translated_apart() {
                 count.mask = 1;
                 count.target.reg = kUsed;
                 count.source[0].reg = kUsed;
-                count.source[1].bank = Bank::Constant, count.source[1].value = 0xBF80'0000;
+                count.source[1].bank = Bank::Constant;
+                count.source[1].value = 0xBF80'0000;
                 UsseInstruction start = count;
-                start.operation = Operation::And, start.repeat = 1;
+                start.operation = Operation::And;
+                start.repeat = 1;
                 start.source[0].bank = Bank::Primary;
-                start.source[1].bank = Bank::Immediate, start.source[1].value = 0x40C0'0000;
+                start.source[1].bank = Bank::Immediate;
+                start.source[1].value = 0x40C0'0000;
                 program.instructions.push_back(start);
                 const std::uint32_t again = here();
                 some();
                 program.instructions.push_back(count);
                 UsseInstruction more = test_of(p, 0);
-                more.source[0].bank = Bank::Temporary, more.source[0].reg = kUsed;
+                more.source[0].bank = Bank::Temporary;
+                more.source[0].reg = kUsed;
                 more.sign = 2;
                 program.instructions.push_back(more);
                 program.instructions[branch(static_cast<int>(p), false)].offset = again;
                 break;
             }
-            default:
-                break;
+            default: break;
             }
         }
-        both.run(program, shaders.below(3) ? 16 * (1 + shaders.below(4)) : 1 + shaders.below(64), "program " + std::to_string(round));
+        both.run(program, shaders.below(3) ? 16 * (1 + shaders.below(4)) : 1 + shaders.below(64),
+                 "program " + std::to_string(round));
     }
     CHECK(both.code > 5000 && both.pieces > both.code);
 }
@@ -263,7 +284,8 @@ void gpu_usse_translated_settled() {
         UsseMachine::translated_by_default = true;
         for (unsigned o = 0; o < 2; o++)
             for (unsigned n = 0; n < lanes; n++)
-                CHECK((settled.results[o].same ? settled.results[o].value : both.translated->result(settled, o)[n]) == both.plain->output[o][n]);
+                CHECK((settled.results[o].same ? settled.results[o].value : both.translated->result(settled, o)[n]) ==
+                      both.plain->output[o][n]);
         done += settled.runs->again(settled) != nullptr;
         constant += settled.steps.empty();
         elsewhere += both.translated->result(settled, 0) != both.translated->output[0].data();

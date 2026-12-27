@@ -224,7 +224,8 @@ void Diagnostics::note_instructions(std::uint64_t count) {
             std::snprintf(buf, sizeof buf, "%08x", static_cast<unsigned>(key));
         return std::string(buf);
     };
-    std::string detail = (w.name.empty() ? std::string() : w.name + ": ") + "the program has only been reading " + name(w.key[0]);
+    std::string detail =
+        (w.name.empty() ? std::string() : w.name + ": ") + "the program has only been reading " + name(w.key[0]);
     if (w.addresses == 2)
         detail += " and " + name(w.key[1]);
     detail += " for " + std::to_string(waited) + " instructions; whatever it is waiting for never happens";

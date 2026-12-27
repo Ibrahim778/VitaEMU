@@ -73,7 +73,7 @@ struct Direct {
     State& s;
     const MotionMb* col;  // the co-located macroblock; of a frame pair for a field: its top one
     Scale scale = Scale::Same;
-    int col_rows = 0;     // FieldToFrame: the block row of the field macroblock that a quarter's is from
+    int col_rows = 0;  // FieldToFrame: the block row of the field macroblock that a quarter's is from
     bool long_term = false;
     int ref[2] = {kNoReference, kNoReference};  // spatial
     Vector mvp[2];
@@ -206,8 +206,8 @@ void prepare_direct(State& s) {
     const Picture& current = *s.set.current;
     for (unsigned t = 0; t < (s.set.mbaff ? 3u : 1u); t++) {
         const std::int32_t order = t == 1 || (s.set.field && !s.set.bottom) ? current.top_order
-                                 : t == 2 || s.set.field                    ? current.bottom_order
-                                               : std::min(current.top_order, current.bottom_order);
+                                   : t == 2 || s.set.field                  ? current.bottom_order
+                                                           : std::min(current.top_order, current.bottom_order);
         const Ref first = t ? field_of(s.refs[1][0], t - 1) : s.refs[1][0];
         for (unsigned i = 0; i < 32; i++) {
             s.direct_scale[t][i] = 256;
@@ -243,9 +243,9 @@ void predict_motion(State& s) {
             direct.quarter(q);
     } else if (b ? mb.type == 22 : mb.type >= 3) {
         static constexpr std::uint8_t kPShapes[4][3] = {{1, 2, 2}, {2, 2, 1}, {2, 1, 2}, {4, 1, 1}};  // count, w, h
-        static constexpr std::uint8_t kBShapes[13][4] = {{0, 0, 0, 0}, {1, 1, 2, 2}, {2, 1, 2, 2}, {3, 1, 2, 2},
-            {1, 2, 2, 1}, {1, 2, 1, 2}, {2, 2, 2, 1}, {2, 2, 1, 2}, {3, 2, 2, 1}, {3, 2, 1, 2}, {1, 4, 1, 1},
-            {2, 4, 1, 1}, {3, 4, 1, 1}};  // lists, count, w, h
+        static constexpr std::uint8_t kBShapes[13][4] = {
+            {0, 0, 0, 0}, {1, 1, 2, 2}, {2, 1, 2, 2}, {3, 1, 2, 2}, {1, 2, 2, 1}, {1, 2, 1, 2}, {2, 2, 2, 1},
+            {2, 2, 1, 2}, {3, 2, 2, 1}, {3, 2, 1, 2}, {1, 4, 1, 1}, {2, 4, 1, 1}, {3, 4, 1, 1}};  // lists, count, w, h
         // Spatial direct reads only neighbours outside the macroblock.
         for (int q = 0; q < 4; q++) {
             if (b && mb.sub[q] == 0) {
@@ -277,12 +277,15 @@ void predict_motion(State& s) {
         // One partition or two halves.
         const int count = (b ? mb.type < 4 : mb.type == 0) ? 1 : 2;
         const bool tall = b ? (mb.type & 1) : mb.type == 2;
-        static constexpr std::uint8_t kHalves[9][2] = {{1, 1}, {2, 2}, {1, 2}, {2, 1}, {1, 3}, {2, 3}, {3, 1}, {3, 2}, {3, 3}};
+        static constexpr std::uint8_t kHalves[9][2] = {{1, 1}, {2, 2}, {1, 2}, {2, 1}, {1, 3},
+                                                       {2, 3}, {3, 1}, {3, 2}, {3, 3}};
         for (int i = 0; i < count; i++) {
             const int lists = !b ? 1 : count == 1 ? mb.type : kHalves[mb.type / 2 - 2][i];
             const int w = count == 2 && tall ? 2 : 4, h = count == 2 && !tall ? 2 : 4;
             const int x = tall && count == 2 ? i * 2 : 0, y = !tall && count == 2 ? i * 2 : 0;
-            const Side side = count == 1 ? Side::None : !tall ? (i ? Side::Left : Side::Above) : (i ? Side::Corner : Side::Left);
+            const Side side = count == 1 ? Side::None
+                              : !tall    ? (i ? Side::Left : Side::Above)
+                                         : (i ? Side::Corner : Side::Left);
             for (int list = 0; list < 2; list++) {
                 if (!(lists >> list & 1)) {
                     set(c, list, x, y, w, h, kNoReference, {});

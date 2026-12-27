@@ -41,16 +41,16 @@ public:
     void reset() override;
 
 private:
-    enum class In { Nothing, Pieces, Fifo };          // what of the kit's message is to come
+    enum class In { Nothing, Pieces, Fifo };                    // what of the kit's message is to come
     enum class Out { Nothing, Inline, Offered, Pieces, Fifo };  // where ours is
     struct Channel {
         std::uint32_t status = 0, control = 0;
         bool line = false;
         In in = In::Nothing;
-        std::size_t left = 0;    // of the transfer
-        Bytes packet;            // of the transfers so far
+        std::size_t left = 0;  // of the transfer
+        Bytes packet;          // of the transfers so far
         Out out = Out::Nothing;
-        std::size_t sent = 0;    // of the first in the queue
+        std::size_t sent = 0;  // of the first in the queue
         std::deque<Bytes> queue;
     };
     bool storage(Addr offset, unsigned size) const;

@@ -1,10 +1,7 @@
 // vitaemu-fw: inspect and unpack PS Vita firmware.
 #ifdef _MSC_VER
-#define WIN32_LEAN_AND_MEAN
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
 #include <windows.h>
+
 #include <crtdbg.h>
 #include <cstdlib>
 #endif
@@ -216,8 +213,9 @@ int console_new(const std::string& dir, const Options& options, bool release, co
         if (text.empty() || text.size() > 3 || text[0] < '0' || text[0] > '9' || *end != 0 || n > 255)
             throw UsageError("--dip takes a switch number, 128 to 255; \"" + text + "\" is not one");
         if (n < 96)
-            throw UsageError("--dip takes 128 to 255: the kit's communication processor writes switches 0-95 itself, the time "
-                             "and what it is; for a console in release mode there is --release");
+            throw UsageError(
+                "--dip takes 128 to 255: the kit's communication processor writes switches 0-95 itself, the time "
+                "and what it is; for a console in release mode there is --release");
         try {
             Console::check_dip_switch_can_be_set(static_cast<unsigned>(n));
         } catch (const std::invalid_argument& e) {
@@ -232,9 +230,10 @@ int console_new(const std::string& dir, const Options& options, bool release, co
     if (!backup_dir.empty())
         backup = read_psp2etoi_backup(backup_dir);
     const auto seed = options.find("seed");
-    Random random = seed == options.end()
-                        ? Random::from_host()
-                        : Random::from_seed({reinterpret_cast<const std::uint8_t*>(seed->second.data()), seed->second.size()});
+    Random random =
+        seed == options.end()
+            ? Random::from_host()
+            : Random::from_seed({reinterpret_cast<const std::uint8_t*>(seed->second.data()), seed->second.size()});
     if (seed != options.end())
         std::printf("note: a seeded console is reproducible by anyone who knows the seed\n");
     std::printf("generating keys...\n");
@@ -253,13 +252,18 @@ int console_new(const std::string& dir, const Options& options, bool release, co
         std::printf("\n");
         // docs/boot/kbl-param.md: with 203 the loader sets none of the switches of development mode itself
         if (!release && console.dip_switch(203) && !console.dip_switch(210))
-            std::printf("note: with 203, development mode needs 210 as well, or the 3.65 kernel stops and starts again and again\n");
+            std::printf(
+                "note: with 203, development mode needs 210 as well, or the 3.65 kernel stops and starts again and "
+                "again\n");
     }
     if (backup) {
         std::printf("taken from the backup: ConsoleID, OpenPSID%s\n",
-                    backup->qa ? ", QA token, its signature and its record in the sealed storage" : "; the kit has no QA token");
+                    backup->qa ? ", QA token, its signature and its record in the sealed storage"
+                               : "; the kit has no QA token");
         std::printf("left out: versions, settings, serial number and activation. The keys are generated\n");
-        std::printf("this folder has your kit's identity in it: do not pass it on. It gets --network internet only with --network-imported\n");
+        std::printf(
+            "this folder has your kit's identity in it: do not pass it on. It gets --network internet only with "
+            "--network-imported\n");
         return 0;
     }
     std::printf("it is generated, not a real console: see console.json and docs/STANDINS.md\n");
@@ -278,7 +282,8 @@ int console_card(const std::string& dir, const std::string& what) {
 
 int console_motion(const std::string& dir, const std::string& pup_path, const std::string& keys_option) {
     Console console = Console::load(dir);
-    const std::optional<Bytes> package = find_motion_package(read_file(pup_path), load_keys(keys_option), kMotionBoardType);
+    const std::optional<Bytes> package =
+        find_motion_package(read_file(pup_path), load_keys(keys_option), kMotionBoardType);
     if (!package)
         throw std::runtime_error("this update has no program for the motion sensor chip");
     give_motion_chip(console, *package);
@@ -327,8 +332,10 @@ int install(const std::string& pup_path, const Options& options, const std::stri
             std::filesystem::remove(fresh, ec);
             throw;
         }
-        std::printf("overlay: %s. The storage is rebuilt from the PUP on each run;\n"
-                    "only changes are kept in this file.\n", file.c_str());
+        std::printf(
+            "overlay: %s. The storage is rebuilt from the PUP on each run;\n"
+            "only changes are kept in this file.\n",
+            file.c_str());
     }
     if (!pup.skipped.empty()) {
         std::printf("not installed (firmware for other devices):");
@@ -422,7 +429,8 @@ int stage0(const Options& options, const std::string& keys_option) {
 int main(int argc, char** argv) {
 #ifdef _MSC_VER
     // A failure ends with a message and an exit status, never a dialog box.
-    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);  // nor the system's own fault box
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX |
+                 SEM_NOOPENFILEERRORBOX);  // nor the system's own fault box
     _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
     _set_error_mode(_OUT_TO_STDERR);
     for (int kind : {_CRT_WARN, _CRT_ERROR, _CRT_ASSERT}) {
@@ -464,9 +472,11 @@ int main(int argc, char** argv) {
 
     try {
         const std::string& command = positional[0];
-        if ((!dips.empty() || release) && !(command == "console" && ((positional.size() == 3 && positional[1] == "new") ||
-                                                                (positional.size() == 4 && positional[1] == "import"))))
-            throw UsageError("--dip and --release go with console new and console import: they are set when a console is made");
+        if ((!dips.empty() || release) &&
+            !(command == "console" && ((positional.size() == 3 && positional[1] == "new") ||
+                                       (positional.size() == 4 && positional[1] == "import"))))
+            throw UsageError(
+                "--dip and --release go with console new and console import: they are set when a console is made");
         if (command == "info" && positional.size() == 2) {
             const Bytes file = read_file(positional[1]);
             const Pup pup = parse_pup(file);

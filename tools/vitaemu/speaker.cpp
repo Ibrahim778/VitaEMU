@@ -5,18 +5,15 @@
 #include <algorithm>
 #include <list>
 
-#define WIN32_LEAN_AND_MEAN
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
 #include <windows.h>
+
 #include <mmsystem.h>
 
 #include "hw/board/sound_track.h"
 
 namespace {
-constexpr std::size_t kPause = vitaemu::kSoundRate / 10 * 2;    // samples: a tenth of a second of silence ends a sound
-constexpr std::size_t kLongest = vitaemu::kSoundRate * 5 * 2;   // and so do five seconds
+constexpr std::size_t kPause = vitaemu::kSoundRate / 10 * 2;   // samples: a tenth of a second of silence ends a sound
+constexpr std::size_t kLongest = vitaemu::kSoundRate * 5 * 2;  // and so do five seconds
 }  // namespace
 
 struct Speaker::State {
@@ -26,7 +23,7 @@ struct Speaker::State {
     };
     HWAVEOUT out = nullptr;
     std::vector<std::int16_t> sound;
-    std::size_t quiet = 0;    // samples of silence at the end of it
+    std::size_t quiet = 0;     // samples of silence at the end of it
     std::list<Piece> playing;  // the device reads them until it says that it is done
 
     void send() {

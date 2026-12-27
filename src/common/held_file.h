@@ -13,7 +13,8 @@ public:
     // Others can still read the file. If another program holds it, `waiting` is
     // called once, and then it waits for `patience`. std::runtime_error if there is no such file,
     // or if it is still held then.
-    explicit HeldFile(const std::filesystem::path& path, std::chrono::milliseconds patience = {}, const std::function<void()>& waiting = {});
+    explicit HeldFile(const std::filesystem::path& path, std::chrono::milliseconds patience = {},
+                      const std::function<void()>& waiting = {});
     ~HeldFile();
     HeldFile(const HeldFile&) = delete;
     HeldFile& operator=(const HeldFile&) = delete;

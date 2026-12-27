@@ -14,8 +14,38 @@
 namespace vitaemu::allegrexasm {
 
 enum Reg {
-    zero, at, v0, v1, a0, a1, a2, a3, t0, t1, t2, t3, t4, t5, t6, t7,
-    s0, s1, s2, s3, s4, s5, s6, s7, t8, t9, k0, k1, gp, sp, fp, ra
+    zero,
+    at,
+    v0,
+    v1,
+    a0,
+    a1,
+    a2,
+    a3,
+    t0,
+    t1,
+    t2,
+    t3,
+    t4,
+    t5,
+    t6,
+    t7,
+    s0,
+    s1,
+    s2,
+    s3,
+    s4,
+    s5,
+    s6,
+    s7,
+    t8,
+    t9,
+    k0,
+    k1,
+    gp,
+    sp,
+    fp,
+    ra
 };
 
 class Asm {
@@ -39,7 +69,9 @@ public:
     static std::uint32_t i(unsigned op, unsigned rs, unsigned rt, std::int64_t imm) {
         return op << 26 | rs << 21 | rt << 16 | (static_cast<std::uint32_t>(imm) & 0xFFFF);
     }
-    void sp0(unsigned funct, unsigned rd, unsigned rs, unsigned rt, unsigned sa = 0) { word(r(0, rs, rt, rd, sa, funct)); }
+    void sp0(unsigned funct, unsigned rd, unsigned rs, unsigned rt, unsigned sa = 0) {
+        word(r(0, rs, rt, rd, sa, funct));
+    }
 
     // shifts
     void nop() { word(0); }
@@ -124,15 +156,42 @@ public:
     void swc1(int ft, int off, int rs) { word(i(0x39, rs, ft, off)); }
 
     // control flow; targets are labels, the delay slot is the caller's next instruction
-    void beq(int rs, int rt, const std::string& t) { fix(t); word(i(0x04, rs, rt, 0)); }
-    void bne(int rs, int rt, const std::string& t) { fix(t); word(i(0x05, rs, rt, 0)); }
-    void blez(int rs, const std::string& t) { fix(t); word(i(0x06, rs, 0, 0)); }
-    void bgtz(int rs, const std::string& t) { fix(t); word(i(0x07, rs, 0, 0)); }
-    void beql(int rs, int rt, const std::string& t) { fix(t); word(i(0x14, rs, rt, 0)); }
-    void bnel(int rs, int rt, const std::string& t) { fix(t); word(i(0x15, rs, rt, 0)); }
-    void blezl(int rs, const std::string& t) { fix(t); word(i(0x16, rs, 0, 0)); }
-    void bgtzl(int rs, const std::string& t) { fix(t); word(i(0x17, rs, 0, 0)); }
-    void regimm(int code, int rs, const std::string& t) { fix(t); word(i(0x01, rs, code, 0)); }
+    void beq(int rs, int rt, const std::string& t) {
+        fix(t);
+        word(i(0x04, rs, rt, 0));
+    }
+    void bne(int rs, int rt, const std::string& t) {
+        fix(t);
+        word(i(0x05, rs, rt, 0));
+    }
+    void blez(int rs, const std::string& t) {
+        fix(t);
+        word(i(0x06, rs, 0, 0));
+    }
+    void bgtz(int rs, const std::string& t) {
+        fix(t);
+        word(i(0x07, rs, 0, 0));
+    }
+    void beql(int rs, int rt, const std::string& t) {
+        fix(t);
+        word(i(0x14, rs, rt, 0));
+    }
+    void bnel(int rs, int rt, const std::string& t) {
+        fix(t);
+        word(i(0x15, rs, rt, 0));
+    }
+    void blezl(int rs, const std::string& t) {
+        fix(t);
+        word(i(0x16, rs, 0, 0));
+    }
+    void bgtzl(int rs, const std::string& t) {
+        fix(t);
+        word(i(0x17, rs, 0, 0));
+    }
+    void regimm(int code, int rs, const std::string& t) {
+        fix(t);
+        word(i(0x01, rs, code, 0));
+    }
     void bltz(int rs, const std::string& t) { regimm(0x00, rs, t); }
     void bgez(int rs, const std::string& t) { regimm(0x01, rs, t); }
     void bltzl(int rs, const std::string& t) { regimm(0x02, rs, t); }
@@ -142,8 +201,14 @@ public:
     void bltzall(int rs, const std::string& t) { regimm(0x12, rs, t); }
     void bgezall(int rs, const std::string& t) { regimm(0x13, rs, t); }
     void b(const std::string& t) { beq(zero, zero, t); }
-    void j(const std::string& t) { jump(t); word(0x02u << 26); }
-    void jal(const std::string& t) { jump(t); word(0x03u << 26); }
+    void j(const std::string& t) {
+        jump(t);
+        word(0x02u << 26);
+    }
+    void jal(const std::string& t) {
+        jump(t);
+        word(0x03u << 26);
+    }
     void jr(int rs) { sp0(0x08, 0, rs, 0); }
     void jalr(int rd, int rs) { sp0(0x09, rd, rs, 0); }
     void la(int rt, const std::string& t) {  // two instructions
@@ -171,10 +236,22 @@ public:
     void cfc1(int rt, int fs) { word(r(0x11, 2, rt, fs, 0, 0)); }
     void mtc1(int rt, int fs) { word(r(0x11, 4, rt, fs, 0, 0)); }
     void ctc1(int rt, int fs) { word(r(0x11, 6, rt, fs, 0, 0)); }
-    void bc1f(const std::string& t) { fix(t); word(0x45000000); }
-    void bc1t(const std::string& t) { fix(t); word(0x45010000); }
-    void bc1fl(const std::string& t) { fix(t); word(0x45020000); }
-    void bc1tl(const std::string& t) { fix(t); word(0x45030000); }
+    void bc1f(const std::string& t) {
+        fix(t);
+        word(0x45000000);
+    }
+    void bc1t(const std::string& t) {
+        fix(t);
+        word(0x45010000);
+    }
+    void bc1fl(const std::string& t) {
+        fix(t);
+        word(0x45020000);
+    }
+    void bc1tl(const std::string& t) {
+        fix(t);
+        word(0x45030000);
+    }
     void fpu_s(int funct, int fd, int fs, int ft) { word(r(0x11, 0x10, ft, fs, fd, funct)); }
     void add_s(int fd, int fs, int ft) { fpu_s(0x00, fd, fs, ft); }
     void sub_s(int fd, int fs, int ft) { fpu_s(0x01, fd, fs, ft); }
@@ -201,15 +278,29 @@ public:
     static int E(int m) { return 32 | m << 2; }  // the same matrix, transposed
     static std::uint32_t sized(unsigned size) { return ((size - 1) & 1) << 7 | ((size - 1) >> 1 & 1) << 15; }
     // Three operands, two, one. `top` is the instruction's fixed part.
-    void v3(std::uint32_t top, unsigned size, int vd, int vs, int vt) { word(top | sized(size) | vt << 16 | vs << 8 | vd); }
+    void v3(std::uint32_t top, unsigned size, int vd, int vs, int vt) {
+        word(top | sized(size) | vt << 16 | vs << 8 | vd);
+    }
     void v2(std::uint32_t top, unsigned size, int vd, int vs) { word(top | sized(size) | vs << 8 | vd); }
     void v1(std::uint32_t top, unsigned size, int vd) { word(top | sized(size) | vd); }
     void mfv(int rt, int reg) { word(0x48600000u | rt << 16 | reg); }  // reg 128 and up: control
     void mtv(int rt, int reg) { word(0x48E00000u | rt << 16 | reg); }
-    void bvf(int bit, const std::string& t) { fix(t); word(0x49000000u | bit << 18); }
-    void bvt(int bit, const std::string& t) { fix(t); word(0x49010000u | bit << 18); }
-    void bvfl(int bit, const std::string& t) { fix(t); word(0x49020000u | bit << 18); }
-    void bvtl(int bit, const std::string& t) { fix(t); word(0x49030000u | bit << 18); }
+    void bvf(int bit, const std::string& t) {
+        fix(t);
+        word(0x49000000u | bit << 18);
+    }
+    void bvt(int bit, const std::string& t) {
+        fix(t);
+        word(0x49010000u | bit << 18);
+    }
+    void bvfl(int bit, const std::string& t) {
+        fix(t);
+        word(0x49020000u | bit << 18);
+    }
+    void bvtl(int bit, const std::string& t) {
+        fix(t);
+        word(0x49030000u | bit << 18);
+    }
     void lv_s(int vt, int off, int rs) { word(i(0x32, rs, vt & 31, (off & ~3) | vt >> 5)); }
     void sv_s(int vt, int off, int rs) { word(i(0x3A, rs, vt & 31, (off & ~3) | vt >> 5)); }
     void lv_q(int vt, int off, int rs) { word(i(0x36, rs, vt & 31, (off & ~3) | vt >> 5)); }
@@ -228,7 +319,8 @@ public:
     Bytes bytes() const {
         std::vector<std::uint32_t> out = words_;
         for (const Fix& f : fixes_) {
-            const std::int64_t d = (std::int64_t{target(f.target)} - (std::int64_t{base_} + std::int64_t(f.index) * 4 + 4)) / 4;
+            const std::int64_t d =
+                (std::int64_t{target(f.target)} - (std::int64_t{base_} + std::int64_t(f.index) * 4 + 4)) / 4;
             if (d < -32768 || d > 32767)
                 throw std::logic_error("branch to " + f.target + " is out of range");
             out[f.index] |= static_cast<std::uint32_t>(d) & 0xFFFF;

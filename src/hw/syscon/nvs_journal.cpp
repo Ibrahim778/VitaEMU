@@ -9,7 +9,8 @@ namespace {
 constexpr std::size_t kBlock = 0x400, kRecordsOfBlock = 31, kFirst = 8, kHeader = 0x3E8;
 constexpr std::size_t kDataBlocks = 4, kFirstSpare = 8, kBlocks = 16;
 constexpr std::size_t kEntries = 25, kEntrySize = 40, kEntryData = 4, kEntryMark = 36;
-constexpr std::uint32_t kFirstDataMark = 0x55555500, kDataMark = 0x55555555, kSpareMark = 0xAAAAAAAA, kWritten = 0xFF00FFFF;
+constexpr std::uint32_t kFirstDataMark = 0x55555500, kDataMark = 0x55555555, kSpareMark = 0xAAAAAAAA,
+                        kWritten = 0xFF00FFFF;
 
 std::uint32_t mark_of(std::size_t block) {
     if (block < kDataBlocks)
@@ -19,7 +20,8 @@ std::uint32_t mark_of(std::size_t block) {
 
 void require(ByteSpan data, std::size_t size, const char* what) {
     if (data.size() != size)
-        throw FormatError(std::string(what) + " has " + std::to_string(data.size()) + " bytes, not " + std::to_string(size));
+        throw FormatError(std::string(what) + " has " + std::to_string(data.size()) + " bytes, not " +
+                          std::to_string(size));
 }
 
 }  // namespace

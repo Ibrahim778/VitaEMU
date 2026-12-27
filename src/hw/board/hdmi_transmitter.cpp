@@ -13,12 +13,13 @@ constexpr Picoseconds kMillisecond = 1'000'000'000;
 constexpr Picoseconds kSense = kMillisecond, kEdidTime = 70 * kMillisecond, kDdcTime = 10 * kMillisecond;
 
 // Registers of the main map.
-constexpr std::uint8_t kPower = 0x41, kPlug = 0x42, kAvMute = 0x4B, kCecEnable = 0x92, kCecStatus = 0x93, kEnable1 = 0x94, kEnable2 = 0x95,
-                       kStatus1 = 0x96, kStatus2 = 0x97, kPll = 0x9E, kOutputs = 0xA1, kHdcp = 0xAF, kSegment = 0xC4, kDdc = 0xC8, kReread = 0xC9,
-                       kBlack = 0xD5, kCecAddress = 0xE1;
+constexpr std::uint8_t kPower = 0x41, kPlug = 0x42, kAvMute = 0x4B, kCecEnable = 0x92, kCecStatus = 0x93,
+                       kEnable1 = 0x94, kEnable2 = 0x95, kStatus1 = 0x96, kStatus2 = 0x97, kPll = 0x9E, kOutputs = 0xA1,
+                       kHdcp = 0xAF, kSegment = 0xC4, kDdc = 0xC8, kReread = 0xC9, kBlack = 0xD5, kCecAddress = 0xE1;
 // Colours: how they are sent, the converter, and of the packet about the picture its first byte,
 // the one with the range and the one with the number of the timing.
-constexpr std::uint8_t kColours = 0x16, kConverter = 0x18, kPacketColours = 0x55, kPacketRange = 0x57, kPacketTiming = 0x58;
+constexpr std::uint8_t kColours = 0x16, kConverter = 0x18, kPacketColours = 0x55, kPacketRange = 0x57,
+                       kPacketTiming = 0x58;
 constexpr std::uint8_t kPlugged = 0x40, kSensed = 0x20;                               // of kPlug
 constexpr std::uint8_t kPlugChanged = 0x80, kSenseChanged = 0x40, kEdidReady = 0x04;  // of kStatus1
 constexpr std::uint8_t kDdcFailed = 0x80;                                             // of kStatus2
@@ -28,25 +29,32 @@ constexpr std::uint8_t kOutputsOff = 0x3C;
 constexpr std::uint8_t kHdmiOn = 0x03, kFormat = 0x25, kTest = 0x55, kTransmit = 0x81;
 
 const char* name_of(unsigned map) {
-    return map == HdmiTransmitter::kMain ? "main" : map == HdmiTransmitter::kCec ? "CEC" : map == HdmiTransmitter::kEdid ? "EDID" : "packet";
+    return map == HdmiTransmitter::kMain   ? "main"
+           : map == HdmiTransmitter::kCec  ? "CEC"
+           : map == HdmiTransmitter::kEdid ? "EDID"
+                                           : "packet";
 }
 
 bool between(std::uint8_t v, unsigned first, unsigned last) { return v >= first && v <= last; }
 
 // What holds what is written to it, and has no further effect here.
 bool main_setting(std::uint8_t at) {
-    return between(at, 0x01, 0x03) || between(at, 0x0A, 0x0D) || between(at, 0x15, 0x2F) || at == 0x3B || at == 0x3C || at == 0x40 || at == kPower ||
-           at == 0x44 || between(at, 0x49, 0x4C) || between(at, 0x52, 0x7C) || at == kCecEnable || at == kEnable1 || at == kEnable2 || at == 0x9A ||
-           at == kOutputs || at == kHdcp || at == 0xBA || at == kSegment || at == 0xC7 || at == kReread || at == kBlack || at == 0xD6 || at == 0xDE ||
+    return between(at, 0x01, 0x03) || between(at, 0x0A, 0x0D) || between(at, 0x15, 0x2F) || at == 0x3B || at == 0x3C ||
+           at == 0x40 || at == kPower || at == 0x44 || between(at, 0x49, 0x4C) || between(at, 0x52, 0x7C) ||
+           at == kCecEnable || at == kEnable1 || at == kEnable2 || at == 0x9A || at == kOutputs || at == kHdcp ||
+           at == 0xBA || at == kSegment || at == 0xC7 || at == kReread || at == kBlack || at == 0xD6 || at == 0xDE ||
            at == kCecAddress || at == 0xE2 || at == 0xE4 || at == 0xE5 || at == 0xE7;
 }
 
 // Of the other side's HDCP, and of this chip's own: there is neither, and they are 0.
-bool main_hdcp(std::uint8_t at) { return between(at, 0xB0, 0xB8) || between(at, 0xBE, 0xC3) || at == 0xCA || at == 0xCB; }
+bool main_hdcp(std::uint8_t at) {
+    return between(at, 0xB0, 0xB8) || between(at, 0xBE, 0xC3) || at == 0xCA || at == 0xCB;
+}
 
 bool cec_setting(std::uint8_t at) {
-    return at == kHdmiOn || at == 0x05 || at == 0x07 || between(at, 0x10, 0x11) || between(at, 0x15, 0x17) || at == 0x1C || at == 0x20 || at == 0x24 ||
-           between(at, kFormat, 0x37) || at == kTest || at == 0x57 || between(at, 0x6B, 0x84) || between(at, 0xBA, 0xEE);
+    return at == kHdmiOn || at == 0x05 || at == 0x07 || between(at, 0x10, 0x11) || between(at, 0x15, 0x17) ||
+           at == 0x1C || at == 0x20 || at == 0x24 || between(at, kFormat, 0x37) || at == kTest || at == 0x57 ||
+           between(at, 0x6B, 0x84) || between(at, 0xBA, 0xEE);
 }
 
 }  // namespace
@@ -87,7 +95,9 @@ void HdmiTransmitter::power_on() {
     main_[kHdcp] = 0x14;
     main_[kReread] = 0x03;
     main_[kCecAddress] = 0x78;
-    cec_[0x00] = 0x75, cec_[0x01] = 0x33, cec_[0x02] = 0x03;
+    cec_[0x00] = 0x75;
+    cec_[0x01] = 0x33;
+    cec_[0x02] = 0x03;
     cec_[kFormat] = 0x12;
 }
 
@@ -96,7 +106,8 @@ void HdmiTransmitter::unknown(unsigned map, std::uint8_t at, const char* what, i
     if (value < 0)
         std::snprintf(text, sizeof text, "hdmi: %s map, register 0x%02x: %s", name_of(map), at, what);
     else
-        std::snprintf(text, sizeof text, "hdmi: %s map, register 0x%02x written with 0x%02x: %s", name_of(map), at, value, what);
+        std::snprintf(text, sizeof text, "hdmi: %s map, register 0x%02x written with 0x%02x: %s", name_of(map), at,
+                      value, what);
     diag_.stop("unknown hdmi register", text);
 }
 
@@ -116,7 +127,8 @@ void HdmiTransmitter::forget(std::uint64_t& event) {
 }
 
 void HdmiTransmitter::line() {
-    const bool level = (main_[kStatus1] & main_[kEnable1]) || (main_[kStatus2] & main_[kEnable2]) || (main_[kCecStatus] & main_[kCecEnable]);
+    const bool level = (main_[kStatus1] & main_[kEnable1]) || (main_[kStatus2] & main_[kEnable2]) ||
+                       (main_[kCecStatus] & main_[kCecEnable]);
     if (level != std::exchange(level_, level) && on_interrupt)
         on_interrupt(level);
 }
@@ -242,7 +254,8 @@ void HdmiColours::show(std::span<std::uint32_t> pixels) const {
             table[c][v] = grey & 0xFFu << 8 * c;
     }
     for (std::uint32_t& pixel : pixels)
-        pixel = (pixel & 0xFF00'0000) | table[0][pixel & 0xFF] | table[1][pixel >> 8 & 0xFF] | table[2][pixel >> 16 & 0xFF];
+        pixel =
+            (pixel & 0xFF00'0000) | table[0][pixel & 0xFF] | table[1][pixel >> 8 & 0xFF] | table[2][pixel >> 16 & 0xFF];
 }
 
 HdmiColours HdmiTransmitter::colours() const {
@@ -266,7 +279,8 @@ std::uint8_t HdmiTransmitter::read(unsigned map, std::uint8_t at) {
         return static_cast<std::uint8_t>((monitor_ ? kPlugged : 0) | (sensed_ ? kSensed : 0));
     if (at == kPll)
         return locked() ? 0x10 : 0;
-    if (at != 0 && !main_setting(at) && !main_hdcp(at) && at != kCecStatus && at != kStatus1 && at != kStatus2 && at != kDdc)
+    if (at != 0 && !main_setting(at) && !main_hdcp(at) && at != kCecStatus && at != kStatus1 && at != kStatus2 &&
+        at != kDdc)
         unknown(map, at, "read");
     return main_[at];
 }
@@ -303,7 +317,8 @@ void HdmiTransmitter::write_main(std::uint8_t at, std::uint8_t value) {
         return unknown(kMain, at, "not one that is modelled", value);
     if (at == kCecAddress && value != kCec << 1)
         return unknown(kMain, at, "another address for the CEC map", value);
-    if ((at == kColours && (value & 0x81)) || (at == kConverter && (value & 0x60) == 0x60) || (at == kPacketColours && (value & 0x60)))
+    if ((at == kColours && (value & 0x81)) || (at == kConverter && (value & 0x60) == 0x60) ||
+        (at == kPacketColours && (value & 0x60)))
         return unknown(kMain, at, "colours that are not sent as they come", value);
     const std::uint8_t was = std::exchange(main_[at], value);
     const std::uint8_t rose = value & static_cast<std::uint8_t>(~was);

@@ -5,7 +5,8 @@
 namespace vitaemu {
 namespace {
 
-constexpr std::uint32_t kEnable = 1, kComplete = 2, kHalf = 4, kError = 8, kFromMemory = 0x10, kCircular = 0x20, kMemoryUp = 0x80;
+constexpr std::uint32_t kEnable = 1, kComplete = 2, kHalf = 4, kError = 8, kFromMemory = 0x10, kCircular = 0x20,
+                        kMemoryUp = 0x80;
 
 }  // namespace
 

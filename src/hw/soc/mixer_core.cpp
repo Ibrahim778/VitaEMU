@@ -23,7 +23,8 @@ std::int32_t word(Wide v) { return static_cast<std::int32_t>(static_cast<std::ui
 std::int32_t cut(Wide v) { return static_cast<std::int32_t>(std::clamp<Wide>(v >> 24, -0x800000, 0x7FFFFF)); }
 bool is_wide(unsigned half) { return half >= 0xE000 && half >> 8 != 0xE4 && half >> 8 != 0xEA && half >> 8 != 0xEF; }
 
-// The parts of an accumulator, as registers: the word it is limited to, what is behind the point, the word as it is, the top.
+// The parts of an accumulator, as registers: the word it is limited to, what is behind the point, the word as it is,
+// the top.
 constexpr Wide kBehind = kOne - 1, kBelowTop = (Wide{1} << 48) - 1;
 std::int32_t low_of(Wide v) { return static_cast<std::int32_t>((v & kBehind) >> 1); }
 std::int32_t top_of(Wide v) { return static_cast<std::int32_t>(v >> 48); }
@@ -103,19 +104,34 @@ MixerCore::Place MixerCore::place_of(unsigned r) {
     switch (r) {
     case kX: return Place::X;
     case kY: return Place::Y;
-    case kP: case kA: return Place::Accumulator;
-    case kPLow: case kALow: return Place::Low;
-    case kPWord: case kAWord: return Place::Middle;
-    case kPTop: case kATop: return Place::Top;
-    case kInput: case kInput + 1: case kOutput: return Place::Port;
-    case kCommand: case kPort: return Place::Command;
+    case kP:
+    case kA: return Place::Accumulator;
+    case kPLow:
+    case kALow: return Place::Low;
+    case kPWord:
+    case kAWord: return Place::Middle;
+    case kPTop:
+    case kATop: return Place::Top;
+    case kInput:
+    case kInput + 1:
+    case kOutput: return Place::Port;
+    case kCommand:
+    case kPort: return Place::Command;
     case kFlags: return Place::Flags;
-    case kEnables: case kJump: case kTimes: case kLoop: case kLoopEnd: case kMode: case kClearedOnce: return Place::Register;
+    case kEnables:
+    case kJump:
+    case kTimes:
+    case kLoop:
+    case kLoopEnd:
+    case kMode:
+    case kClearedOnce: return Place::Register;
     default: return r < kPointer[0] ? Place::Register : r < kMemoryOperand ? Place::Pointers : Place::Unknown;
     }
 }
 
-bool MixerCore::knows(std::uint16_t first, std::uint16_t second) { return taken_apart({first, second, 0, 0}, 0).kind != Kind::Unknown; }
+bool MixerCore::knows(std::uint16_t first, std::uint16_t second) {
+    return taken_apart({first, second, 0, 0}, 0).kind != Kind::Unknown;
+}
 
 MixerCore::Step MixerCore::taken_apart(const std::vector<std::uint16_t>& code, unsigned at) {
     const unsigned h = code[at], w = is_wide(h) && at + 1 < code.size() ? code[at + 1] : 0, low = h & 0xFF;
@@ -123,19 +139,26 @@ MixerCore::Step MixerCore::taken_apart(const std::vector<std::uint16_t>& code, u
     const auto half = [](unsigned v) { return static_cast<std::uint16_t>(v); };
     Step s;
     const auto moves = [&](Kind kind, std::optional<unsigned> into, std::optional<unsigned> from) {
-        if (into)
-            s.a = byte(*into), s.into = *into < 2 ? Place::Nowhere : place_of(*into);
-        if (from)
-            s.b = byte(*from), s.from = place_of(*from);
-        const bool reads_output = s.from == Place::Port && s.b == kOutput, writes_input = s.into == Place::Port && s.a != kOutput;
-        if (s.into != Place::Unknown && s.from != Place::Unknown && s.into != Place::Command && !reads_output && !writes_input)
+        if (into) {
+            s.a = byte(*into);
+            s.into = *into < 2 ? Place::Nowhere : place_of(*into);
+        }
+        if (from) {
+            s.b = byte(*from);
+            s.from = place_of(*from);
+        }
+        const bool reads_output = s.from == Place::Port && s.b == kOutput,
+                   writes_input = s.into == Place::Port && s.a != kOutput;
+        if (s.into != Place::Unknown && s.from != Place::Unknown && s.into != Place::Command && !reads_output &&
+            !writes_input)
             s.kind = kind;
     };
     if (h == 0) {
         s.kind = Kind::Nothing;
     } else if (h < 0x6000) {
         const unsigned x = h >> 4 & 7, y = h & 15;
-        s.what = byte(h >> 10), s.side = byte(h >> 7 & 7);
+        s.what = byte(h >> 10);
+        s.side = byte(h >> 7 & 7);
         s.x = byte(x ? s.side >> 1 << 3 | x : 0);
         s.y = byte(y == 8 ? y : y ? (y & 8 ? 3 : 2) << 3 | (y & 7) : 0);
         constexpr std::uint32_t kKnown = 0b11'0111'1111'0001'1101'0111;  // of what the multiplier does
@@ -144,11 +167,13 @@ MixerCore::Step MixerCore::taken_apart(const std::vector<std::uint16_t>& code, u
             s.kind = s.what == 0x11 && !s.side && x && (y & 7) ? Kind::SumOn : Kind::Multiply;
     } else if (h < 0xA000) {
         s.what = byte((h >> 12 << 4) | (h >> 10 & 3));
-        s.a = byte(h >> 8 & 3), s.b = byte(h >> 6 & 3);
-        s.x = byte(h >> 2 & 3), s.y = byte(h & 3 ? 2 << 3 | (h & 3) : 0);
+        s.a = byte(h >> 8 & 3);
+        s.b = byte(h >> 6 & 3);
+        s.x = byte(h >> 2 & 3);
+        s.y = byte(h & 3 ? 2 << 3 | (h & 3) : 0);
         s.side = h >> 5 & 1;  // x memory takes the accumulator
-        const bool known = (s.what >= 0x60 && s.what <= 0x63) || s.what == 0x70 || s.what == 0x72 || s.what == 0x73 || s.what == 0x82 || s.what == 0x83 ||
-                           s.what == 0x90 || s.what == 0x91;
+        const bool known = (s.what >= 0x60 && s.what <= 0x63) || s.what == 0x70 || s.what == 0x72 || s.what == 0x73 ||
+                           s.what == 0x82 || s.what == 0x83 || s.what == 0x90 || s.what == 0x91;
         if (known && !(h & 0x10) && (s.x || !s.side))
             s.kind = Kind::Arithmetic;
     } else if (h < 0xE000) {
@@ -158,7 +183,9 @@ MixerCore::Step MixerCore::taken_apart(const std::vector<std::uint16_t>& code, u
     } else if (h == 0xEA00) {
         s.kind = Kind::Return;
     } else if (h >> 8 == 0xEF || h >> 8 == 0xE0 || h >> 8 == 0xE1) {
-        s.a = byte(low & ~7u), s.b = byte(low & 7), s.to = half(w);
+        s.a = byte(low & ~7u);
+        s.b = byte(low & 7);
+        s.to = half(w);
         if ((s.b < 4 || s.b == 6) && w < kMemory)
             s.kind = h >> 8 == 0xEF ? Kind::Only : h >> 8 == 0xE0 ? Kind::Branch : Kind::BranchLate;
     } else if (h >> 8 == 0xEC || h == 0xED00) {
@@ -169,15 +196,20 @@ MixerCore::Step MixerCore::taken_apart(const std::vector<std::uint16_t>& code, u
             // Most of all its work is one sum of products after the other: those go in one piece.
             const unsigned first = code[at + 2];
             if (std::all_of(code.begin() + at + 2, code.begin() + w + 1, [&](unsigned one) { return one == first; }))
-                if (const Step sum = taken_apart(code, at + 2); sum.kind == Kind::SumOn)
-                    s.kind = Kind::Filter, s.x = sum.x, s.y = sum.y;
+                if (const Step sum = taken_apart(code, at + 2); sum.kind == Kind::SumOn) {
+                    s.kind = Kind::Filter;
+                    s.x = sum.x;
+                    s.y = sum.y;
+                }
         }
     } else if (h >> 8 >= 0xF0 && h >> 8 <= 0xF3) {
         const unsigned r = h & 0x7F, what = h >> 8 & 3;
         const bool other = h & 0x80;
-        s.to = half(w & 0xFFF), s.value = static_cast<std::int32_t>(w);
+        s.to = half(w & 0xFFF);
+        s.value = static_cast<std::int32_t>(w);
         if (what == 1) {
-            s.a = byte(r), s.b = other;
+            s.a = byte(r);
+            s.b = other;
             s.kind = r == kEnables || r == kFlags ? Kind::Change : Kind::Unknown;
         } else if (what == 3) {
             s.into = other ? Place::AtY : Place::AtX;
@@ -191,10 +223,14 @@ MixerCore::Step MixerCore::taken_apart(const std::vector<std::uint16_t>& code, u
         s.value = word(low << 16 | w);
         moves(Kind::MoveWide, kTo[(h >> 8) - 0xF4], {});
     } else if (h >> 8 >= 0xF8 && h >> 8 <= 0xFD) {
-        s.kind = Kind::SetPair, s.a = byte(0x12 + (h >> 8) - 0xF8);
-        s.to = half(low << 4 | w >> 12), s.value = static_cast<std::int32_t>(w & 0xFFF);
+        s.kind = Kind::SetPair;
+        s.a = byte(0x12 + (h >> 8) - 0xF8);
+        s.to = half(low << 4 | w >> 12);
+        s.value = static_cast<std::int32_t>(w & 0xFFF);
     } else if (h >> 8 == 0xFE) {
-        s.kind = Kind::LoadBoth, s.to = half(low << 4 | w >> 12), s.value = static_cast<std::int32_t>(w & 0xFFF);
+        s.kind = Kind::LoadBoth;
+        s.to = half(low << 4 | w >> 12);
+        s.value = static_cast<std::int32_t>(w & 0xFFF);
     }
     return s;
 }
@@ -286,7 +322,9 @@ void MixerCore::filter(const Step& s, unsigned times) {
         const std::int32_t at = r_[kPointer[p]], around = ring_[p];
         return Walk{at & ~around, at & around, r_[kRing[p]], goes_[p][how & 7]};
     };
-    const auto simple = [](const Walk& w) { return w.at <= w.last && w.by <= w.last + 1 && -w.by <= w.last + 1; };  // never around twice
+    const auto simple = [](const Walk& w) {
+        return w.at <= w.last && w.by <= w.last + 1 && -w.by <= w.last + 1;
+    };  // never around twice
     Walk xs = walk(s.x), ys = walk(s.y);
     if (simple(xs) && simple(ys)) {
         while (left) {
@@ -297,10 +335,12 @@ void MixerCore::filter(const Step& s, unsigned times) {
                 x = xp[static_cast<std::int32_t>(i) * xs.by];
                 y = yp[static_cast<std::int32_t>(i) * ys.by];
             }
-            xs.go(n), ys.go(n);
+            xs.go(n);
+            ys.go(n);
             left -= n;
         }
-        r_[kPointer[s.x >> 3]] = xs.base | xs.at, r_[kPointer[s.y >> 3]] = ys.base | ys.at;
+        r_[kPointer[s.x >> 3]] = xs.base | xs.at;
+        r_[kPointer[s.y >> 3]] = ys.base | ys.at;
     } else {
         for (; left; left--) {
             sum += Wide{x} * y;
@@ -308,7 +348,8 @@ void MixerCore::filter(const Step& s, unsigned times) {
             y = y_[access(s.y)];
         }
     }
-    quick_.x = x, quick_.y = y;
+    quick_.x = x;
+    quick_.y = y;
     quick_.sum += 2 * sum;
 }
 
@@ -333,7 +374,8 @@ bool MixerCore::go_on(bool interrupt, unsigned most) {
     Wide first = quick_.wide[0], second = quick_.wide[1], sum = quick_.sum, late = quick_.late;
     unsigned late_to = quick_.late_to, pc = quick_.pc;
     std::int32_t rx = quick_.x, ry = quick_.y, flags = quick_.flags;
-    unsigned left = left_, slot = 0, slot_to = 0;  // slot 1: the last one was a branch that lets one more instruction go first, and is taken
+    unsigned left = left_, slot = 0,
+             slot_to = 0;  // slot 1: the last one was a branch that lets one more instruction go first, and is taken
     bool over = false;
     for (unsigned done = 0; !over && (done < most || slot); done++) {
         const unsigned at = pc & (kMemory - 1);
@@ -366,8 +408,14 @@ bool MixerCore::go_on(bool interrupt, unsigned most) {
                 (late_to == 1 ? first : second) = late;
             late_to = 1;
             switch (s.what) {
-            case 0x00: late = was, late_to = s.side == 4; break;
-            case 0x01: late = product, late_to = 2; break;
+            case 0x00:
+                late = was;
+                late_to = s.side == 4;
+                break;
+            case 0x01:
+                late = product;
+                late_to = 2;
+                break;
             case 0x02: late = product; break;
             case 0x04: late = (sum + product + half) & ~low; break;
             case 0x06: late = ((sum + product) * 2 + half) & ~low; break;
@@ -377,11 +425,26 @@ bool MixerCore::go_on(bool interrupt, unsigned most) {
             case 0x0D: late = p >> 1; break;
             case 0x0E: late = p * 16; break;
             case 0x0F: late = p * 256; break;
-            case 0x10: late_to = 0, sum = product; break;
-            case 0x11: late_to = 0, sum += product; break;
-            case 0x12: late_to = 0, sum = p + product; break;
-            case 0x14: late_to = 0, sum = Wide{cut(p)} * by * 2; break;
-            default: late_to = 0, sum = Wide{other} * by * 2; break;
+            case 0x10:
+                late_to = 0;
+                sum = product;
+                break;
+            case 0x11:
+                late_to = 0;
+                sum += product;
+                break;
+            case 0x12:
+                late_to = 0;
+                sum = p + product;
+                break;
+            case 0x14:
+                late_to = 0;
+                sum = Wide{cut(p)} * by * 2;
+                break;
+            default:
+                late_to = 0;
+                sum = Wide{other} * by * 2;
+                break;
             }
             goto follows;
         }
@@ -392,11 +455,19 @@ bool MixerCore::go_on(bool interrupt, unsigned most) {
             break;
         case Kind::Arithmetic: {
             const Wide wide_x = rx * kOne, wide_y = ry * kOne, p = first;
-            const Wide a = s.a == 0 ? kOne : s.a == 1 ? p : s.a == 2 ? wide_x : wide_y, b = s.b == 0 ? 0 : s.b == 1 ? p : s.b == 2 ? wide_x : wide_y;
+            const Wide a = s.a == 0   ? kOne
+                           : s.a == 1 ? p
+                           : s.a == 2 ? wide_x
+                                      : wide_y,
+                       b = s.b == 0   ? 0
+                           : s.b == 1 ? p
+                           : s.b == 2 ? wide_x
+                                      : wide_y;
             Wide v = 0;
             switch (s.what >> 1) {
             case 0x60 >> 1: v = a + b; break;
-            case 0x62 >> 1: case 0x70 >> 1: v = b - a; break;
+            case 0x62 >> 1:
+            case 0x70 >> 1: v = b - a; break;
             case 0x72 >> 1: v = a < 0 ? -a : a; break;
             case 0x82 >> 1: v = a & b & ~(kOne - 1); break;
             default: v = (a | b) & ~(kOne - 1); break;
@@ -422,7 +493,8 @@ bool MixerCore::go_on(bool interrupt, unsigned most) {
             switch (s.from) {
             case Place::X: v = rx; break;
             case Place::Y: v = ry; break;
-            case Place::Register: case Place::Pointers: v = r[s.b]; break;
+            case Place::Register:
+            case Place::Pointers: v = r[s.b]; break;
             case Place::AtXPointer: v = x[access(s.b & 0x1F)]; break;
             case Place::AtYPointer: v = y[access(s.b & 0x1F)]; break;
             case Place::AtX: v = x[s.to]; break;
@@ -436,7 +508,10 @@ bool MixerCore::go_on(bool interrupt, unsigned most) {
             case Place::Top: v = top_of(from); break;
             case Place::Flags: v = flags; break;
             case Place::Port: v = sample(s.b - kInput); break;
-            case Place::Command: v = command_word(s.b == kCommand), over = !trouble_.empty(); break;
+            case Place::Command:
+                v = command_word(s.b == kCommand);
+                over = !trouble_.empty();
+                break;
             default: break;
             }
             Wide& into = s.a < kA ? first : second;
@@ -464,11 +539,19 @@ bool MixerCore::go_on(bool interrupt, unsigned most) {
             break;
         }
         case Kind::SetPair:
-            pc = at + 2, r[s.a] = s.to, r[s.a + 8u] = s.value;
-            if (s.a & 4)
-                pointer_changed(s.a), pointer_changed(s.a + 8u);
+            pc = at + 2;
+            r[s.a] = s.to;
+            r[s.a + 8u] = s.value;
+            if (s.a & 4) {
+                pointer_changed(s.a);
+                pointer_changed(s.a + 8u);
+            }
             break;
-        case Kind::LoadBoth: pc = at + 2, rx = x[s.to], ry = y[s.value]; break;
+        case Kind::LoadBoth:
+            pc = at + 2;
+            rx = x[s.to];
+            ry = y[s.value];
+            break;
         case Kind::Change: {  // bits of a register, to 0 or to 1
             pc = at + 2;
             const std::int32_t was = s.a == kFlags ? flags : r[s.a], now = s.b ? was | s.value : was & ~s.value;
@@ -490,20 +573,26 @@ bool MixerCore::go_on(bool interrupt, unsigned most) {
             break;
         case Kind::BranchLate:
             pc = at + 2;
-            slot = holds(s.a, flags) ? 2 : 0, slot_to = s.to;
+            slot = holds(s.a, flags) ? 2 : 0;
+            slot_to = s.to;
             if (s.b)
                 rx = s.b == 6 ? word(first >> 24) : x[access(s.b)];
             break;
-        case Kind::Filter: case Kind::Repeat:
+        case Kind::Filter:
+        case Kind::Repeat:
             pc = at + 2;
             block_left_ = static_cast<unsigned>(s.value < 0 ? r[kTimes] : s.value);
-            block_ = pc, block_end_ = s.to;
+            block_ = pc;
+            block_end_ = s.to;
             if (!block_left_) {
-                stop("a block that is repeated no times"), over = true;
+                stop("a block that is repeated no times");
+                over = true;
             } else if (s.kind == Kind::Filter) {
                 quick_ = {{first, second}, sum, late, late_to, rx, ry, flags, pc};
                 filter(s, std::exchange(block_left_, 0));
-                sum = quick_.sum, rx = quick_.x, ry = quick_.y;
+                sum = quick_.sum;
+                rx = quick_.x;
+                ry = quick_.y;
                 pc = s.to + 1u;
             }
             break;
@@ -515,7 +604,8 @@ bool MixerCore::go_on(bool interrupt, unsigned most) {
         case Kind::Unknown: {
             char text[96];
             std::snprintf(text, sizeof text, "the instruction 0x%04x at 0x%x is not known", code_[at], at);
-            stop(text), over = true;
+            stop(text);
+            over = true;
             break;
         }
         }
@@ -528,8 +618,10 @@ bool MixerCore::go_on(bool interrupt, unsigned most) {
             pc = slot_to;
         else if (s.ends && block_left_ && at == block_end_ && --block_left_)
             pc = block_;
-        if (!--left)
-            stop("it does not come to an end"), over = true;
+        if (!--left) {
+            stop("it does not come to an end");
+            over = true;
+        }
     }
     quick_ = {{first, second}, sum, late, late_to, rx, ry, flags, pc & (kMemory - 1)};
     left_ = left;
@@ -557,7 +649,9 @@ void MixerCore::interrupt(unsigned number) {
     quick_.pc = back;
 }
 
-void MixerCore::give(unsigned input, SoundFrame frame) { in_[input].insert(in_[input].end(), frame.begin(), frame.end()); }  // read twice, left and right
+void MixerCore::give(unsigned input, SoundFrame frame) {
+    in_[input].insert(in_[input].end(), frame.begin(), frame.end());
+}  // read twice, left and right
 
 void MixerCore::tick(unsigned input) {
     const std::int32_t on = 0x11 << input;

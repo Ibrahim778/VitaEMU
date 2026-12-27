@@ -22,9 +22,9 @@ struct TestSkip : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
 
-#define CHECK(cond)                                                                                  \
-    do {                                                                                             \
-        if (!(cond))                                                                                 \
+#define CHECK(cond)                                                                                 \
+    do {                                                                                            \
+        if (!(cond))                                                                                \
             throw TestFailure(std::string(__FILE__) + ":" + std::to_string(__LINE__) + ": " #cond); \
     } while (0)
 
@@ -50,7 +50,6 @@ inline void put(Bytes& out, std::size_t off, ByteSpan data) {
         out.resize(off + data.size());
     std::memcpy(out.data() + off, data.data(), data.size());
 }
-
 
 // Bytes for the chip at `address` (7 bits) on one of a VitaMachine's I2C buses, up to the microsecond in which
 // the transfer is over.

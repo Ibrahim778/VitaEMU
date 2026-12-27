@@ -48,30 +48,31 @@ private:
     bool timed(std::uint32_t offset) const override;
 
     void raise(std::uint32_t first, std::uint32_t second);  // events, by their bits in the two words of the PDS
-    void run();  // the microkernel, as far as its time has come
+    void run();                                             // the microkernel, as far as its time has come
     bool more() const { return core_.stopped() || waiting_ || !copy_.empty(); }  // for it to do
     bool works() const { return more() || now_() < free_; }
-    Picoseconds time() const;                         // for the instruction at hand
-    void answer(Addr status, std::uint32_t bit);      // in a little while
-    void take_answers();                              // those that have come
+    Picoseconds time() const;                     // for the instruction at hand
+    void answer(Addr status, std::uint32_t bit);  // in a little while
+    void take_answers();                          // those that have come
     Picoseconds clock() const { return 1'000'000'000'000 / hz_; }
-    std::uint64_t spent() const;                      // clocks since the event that led to what is done now
+    std::uint64_t spent() const;  // clocks since the event that led to what is done now
     void set_timer(std::uint32_t value);
     void timer();
     bool work(std::uint32_t offset, std::uint32_t value);  // what a write of the microkernel's sets off; false: nothing
     bool work_on_memory(std::uint32_t offset, std::uint32_t value);  // the same for geometry memory
     void show_lists();                                               // in the registers that tell of them
     void draw_geometry();
-    void go_on();         // with the geometry, as far as there is memory for it
-    bool page_for_it();   // takes the next page that it needs
+    void go_on();        // with the geometry, as far as there is memory for it
+    bool page_for_it();  // takes the next page that it needs
     void out_of_memory();
     void draw_picture();
     void copy();
     CodeBases code_bases() const;
     // The end of what a part did: bits of a status, and an event
-    void begin(GpuPart part, std::uint64_t clocks, std::uint64_t before, Addr status, std::uint32_t bits, std::uint32_t event);
-    std::uint32_t progress(GpuPart part) const;       // something that changes while it works
-    std::uint32_t tasks() const;                      // of the shader cores: two bits for each that say what it does
+    void begin(GpuPart part, std::uint64_t clocks, std::uint64_t before, Addr status, std::uint32_t bits,
+               std::uint32_t event);
+    std::uint32_t progress(GpuPart part) const;  // something that changes while it works
+    std::uint32_t tasks() const;                 // of the shader cores: two bits for each that say what it does
     static constexpr Addr of_core(Addr offset, unsigned core) { return offset + 0x4000 * (core + 2); }
     std::uint32_t& reg(Addr offset) { return regs_[offset / 4]; }
     std::uint32_t reg(Addr offset) const { return regs_[offset / 4]; }
@@ -91,7 +92,7 @@ private:
     // is told that the tables have changed.
     std::vector<std::unique_ptr<GpuView>> views_;  // one for each directory
     GpuView* view_ = nullptr;                      // the one that it uses now
-    const std::uint8_t* code_ = nullptr;  // the page with the last instruction, and its number
+    const std::uint8_t* code_ = nullptr;           // the page with the last instruction, and its number
     std::uint32_t code_page_ = 0;
     std::array<std::uint32_t, 2> pending_{};  // what has happened, and whether that is still to be told
     bool waiting_ = false;
@@ -111,7 +112,7 @@ private:
         std::vector<Renderer::Page> pages;  // that it needs, and how many of them it has
         std::size_t has = 0;
         std::uint64_t clocks = 0, done = 0;
-        bool waits = false;                 // for memory
+        bool waits = false;  // for memory
         bool is(Addr from, std::uint32_t name) const { return from == directory && name == target; }
     } making_;
     bool running_ = false, inside_ = false;

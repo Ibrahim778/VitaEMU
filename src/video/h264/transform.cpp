@@ -88,7 +88,8 @@ void apply(std::uint8_t* d, __m128i v, int width) {
 
 std::int16_t scaled(int level, std::int32_t scale, int shift) {  // shift: left, or right with rounding
     const std::int64_t value = static_cast<std::int64_t>(level) * scale;
-    return static_cast<std::int16_t>(shift >= 0 ? value << shift : (value + (std::int64_t{1} << (-shift - 1))) >> -shift);
+    return static_cast<std::int16_t>(shift >= 0 ? value << shift
+                                                : (value + (std::int64_t{1} << (-shift - 1))) >> -shift);
 }
 
 }  // namespace
@@ -157,7 +158,8 @@ void luma_dc(int out[16], const std::int16_t* levels, const std::int32_t* scale,
 }
 
 void chroma_dc(int out[4], const std::int16_t* levels, const std::int32_t* scale, int qp) {
-    const int a = levels[0] + levels[1], b = levels[2] + levels[3], c = levels[0] - levels[1], d = levels[2] - levels[3];
+    const int a = levels[0] + levels[1], b = levels[2] + levels[3], c = levels[0] - levels[1],
+              d = levels[2] - levels[3];
     const int f[4] = {a + b, c + d, a - b, c - d};
     for (int i = 0; i < 4; i++)
         out[i] = ((f[i] * scale[0]) << (qp / 6)) >> 5;
@@ -173,9 +175,12 @@ void prepare_scales(State& s) {
         for (int list = 0; list < 2; list++)
             for (int i = 0; i < 64; i++) {
                 const int x = i % 8, y = i / 8;
-                const int kind = x % 4 == 0 && y % 4 == 0 ? 0 : x % 2 && y % 2 ? 1 : x % 4 == 2 && y % 4 == 2 ? 2
-                    : (x % 4 == 0 && y % 2) || (x % 2 && y % 4 == 0) ? 3
-                    : (x % 4 == 0 && y % 4 == 2) || (x % 4 == 2 && y % 4 == 0) ? 4 : 5;
+                const int kind = x % 4 == 0 && y % 4 == 0                                   ? 0
+                                 : x % 2 && y % 2                                           ? 1
+                                 : x % 4 == 2 && y % 4 == 2                                 ? 2
+                                 : (x % 4 == 0 && y % 2) || (x % 2 && y % 4 == 0)           ? 3
+                                 : (x % 4 == 0 && y % 4 == 2) || (x % 4 == 2 && y % 4 == 0) ? 4
+                                                                                            : 5;
                 s.scales.eight[list][m][i] = s.set.scaling8[list][i] * kNormAdjust8[m][kind];
             }
     }

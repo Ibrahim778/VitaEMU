@@ -67,8 +67,8 @@ const Bus::Region* Bus::find(Addr addr, std::uint64_t size) const {
         if (addr >= r.base && std::uint64_t{addr} - r.base + size <= r.size)
             return &r;
     }
-    auto it = std::upper_bound(regions_.begin(), regions_.end(), addr,
-                               [](Addr a, const Region& r) { return a < r.base; });
+    auto it =
+        std::upper_bound(regions_.begin(), regions_.end(), addr, [](Addr a, const Region& r) { return a < r.base; });
     if (it == regions_.begin())
         return nullptr;
     --it;
@@ -151,7 +151,9 @@ std::uint8_t* Bus::ram(Addr addr, std::size_t size) {
 
 std::shared_ptr<const std::uint8_t> Bus::kept_ram(Addr addr, std::size_t size) const {
     const Region* r = find(addr, size);
-    return r && r->ram ? std::shared_ptr<const std::uint8_t>(r->ram, r->ram->bytes().data() + r->ram_offset + (addr - r->base)) : nullptr;
+    return r && r->ram
+               ? std::shared_ptr<const std::uint8_t>(r->ram, r->ram->bytes().data() + r->ram_offset + (addr - r->base))
+               : nullptr;
 }
 
 Bus::Window Bus::window(Addr addr) const {

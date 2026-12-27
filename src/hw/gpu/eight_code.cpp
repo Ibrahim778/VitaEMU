@@ -106,8 +106,10 @@ constexpr Words kLowHalves{{0x05040100, 0x0D0C0908, ~0u, ~0u, 0x05040100, 0x0D0C
 constexpr Words kHighHalves{{0x07060302, 0x0F0E0B0A, ~0u, ~0u, 0x07060302, 0x0F0E0B0A, ~0u, ~0u}};
 }  // namespace
 
-VITAEMU_AVX2 Words EightCode::work_out(EightOp op, const Words& first, const Words& second, const Words& third, std::uint32_t number) {
-    const auto at = [](const Words& w) VITAEMU_AVX2 { return _mm256_load_si256(reinterpret_cast<const __m256i*>(w.w.data())); };
+VITAEMU_AVX2 Words EightCode::work_out(EightOp op, const Words& first, const Words& second, const Words& third,
+                                       std::uint32_t number) {
+    const auto at = [](const Words& w)
+                        VITAEMU_AVX2 { return _mm256_load_si256(reinterpret_cast<const __m256i*>(w.w.data())); };
     const auto floats = [](__m256i v) VITAEMU_AVX2 { return _mm256_castsi256_ps(v); };
     const auto low = [](__m256i v) VITAEMU_AVX2 { return _mm256_castsi256_si128(v); };
     const __m256i a = at(first), b = at(second), c = at(third);
@@ -160,7 +162,8 @@ VITAEMU_AVX2 Words EightCode::work_out(EightOp op, const Words& first, const Wor
         break;
     case Op::Blend16:
         for (unsigned n = 0; n < 8; n++) {
-            const std::uint32_t which = number >> (n % 4 * 2) & 3, mask = (which & 1 ? 0xFFFF : 0) | (which & 2 ? 0xFFFF'0000 : 0);
+            const std::uint32_t which = number >> (n % 4 * 2) & 3,
+                                mask = (which & 1 ? 0xFFFF : 0) | (which & 2 ? 0xFFFF'0000 : 0);
             out.w[n] = (first.w[n] & ~mask) | (second.w[n] & mask);
         }
         break;
@@ -218,12 +221,16 @@ bool EightCode::nothing_in(const Words& words, bool half) {
 
 EightCode::Value EightCode::add(const Node& node) {
     std::uint32_t hash = static_cast<std::uint32_t>(node.op);
-    for (const std::uint32_t part : {std::uint32_t{node.a}, std::uint32_t{node.b}, std::uint32_t{node.c}, node.number})
-        hash = (hash ^ part) * 0x9E37'79B1u, hash ^= hash >> 15;
+    for (const std::uint32_t part :
+         {std::uint32_t{node.a}, std::uint32_t{node.b}, std::uint32_t{node.c}, node.number}) {
+        hash = (hash ^ part) * 0x9E37'79B1u;
+        hash ^= hash >> 15;
+    }
     Value& first = first_[hash % first_.size()];
     for (Value v = first; v != kNone; v = nodes_[v].next) {
         const Node& n = nodes_[v];
-        if (n.op == node.op && n.a == node.a && n.b == node.b && n.c == node.c && n.number == node.number && (!n.region || n.region == region_))
+        if (n.op == node.op && n.a == node.a && n.b == node.b && n.c == node.c && n.number == node.number &&
+            (!n.region || n.region == region_))
             return v;
     }
     if (nodes_.size() >= 60000)
@@ -243,7 +250,9 @@ EightCode::Value EightCode::constant(const Words& words) {
     return add({Op::Constant, false, 0, kNone, kNone, kNone, static_cast<std::uint32_t>(at)});
 }
 EightCode::Value EightCode::same(std::uint32_t word) { return constant(all_of(word)); }
-EightCode::Value EightCode::load(std::uint32_t at, bool each) { return add({Op::Load, false, 0, each ? Value{1} : Value{0}, kNone, kNone, at}); }
+EightCode::Value EightCode::load(std::uint32_t at, bool each) {
+    return add({Op::Load, false, 0, each ? Value{1} : Value{0}, kNone, kNone, at});
+}
 
 EightCode::Value EightCode::gather(const void* table, Value index) {
     const auto at = std::find(tables_.begin(), tables_.end(), table) - tables_.begin();
@@ -252,14 +261,18 @@ EightCode::Value EightCode::gather(const void* table, Value index) {
     if (const Words* const known = constant_of(index)) {
         Words out;
         for (unsigned n = 0; n < 8; n++)
-            std::memcpy(&out.w[n], static_cast<const std::byte*>(table) + 4 * static_cast<std::ptrdiff_t>(static_cast<std::int32_t>(known->w[n])), 4);
+            std::memcpy(&out.w[n],
+                        static_cast<const std::byte*>(table) +
+                            4 * static_cast<std::ptrdiff_t>(static_cast<std::int32_t>(known->w[n])),
+                        4);
         return constant(out);
     }
     return add({Op::Gather, false, 0, index, kNone, kNone, static_cast<std::uint32_t>(at)});
 }
 
 EightCode::Value EightCode::make(EightOp op, Value a, Value b, Value c, std::uint32_t number) {
-    const Words *const ka = constant_of(a), *const kb = b == kNone ? nullptr : constant_of(b), *const kc = c == kNone ? nullptr : constant_of(c);
+    const Words *const ka = constant_of(a), *const kb = b == kNone ? nullptr : constant_of(b),
+                       *const kc = c == kNone ? nullptr : constant_of(c);
     if (ka && (b == kNone || kb) && (c == kNone || kc)) {
         static constexpr Words nothing{};
         return constant(work_out(op, *ka, kb ? *kb : nothing, kc ? *kc : nothing, number));
@@ -301,7 +314,8 @@ EightCode::Value EightCode::halves_of(Value words, bool high) {
 
 // A value there is already, or one that takes less; or none.
 EightCode::Value EightCode::simpler(EightOp op, Value a, Value b, Value c, std::uint32_t number) {
-    const Words *const ka = constant_of(a), *const kb = b == kNone ? nullptr : constant_of(b), *const kc = c == kNone ? nullptr : constant_of(c);
+    const Words *const ka = constant_of(a), *const kb = b == kNone ? nullptr : constant_of(b),
+                       *const kc = c == kNone ? nullptr : constant_of(c);
     const bool nothing = kb && is_all(*kb, 0);
     const auto each = [&](Op by, unsigned most) -> Value {  // shifts by the same number in every lane
         if (!kb || !is_all(*kb, kb->w[0]))
@@ -311,8 +325,7 @@ EightCode::Value EightCode::simpler(EightOp op, Value a, Value b, Value c, std::
         return make(by, a, kNone, kNone, kb->w[0]);
     };
     switch (op) {
-    case Op::Add32:
-        return nothing ? a : kNone;
+    case Op::Add32: return nothing ? a : kNone;
     case Op::Sub32:
         if (a == b)
             return same(0);
@@ -323,12 +336,9 @@ EightCode::Value EightCode::simpler(EightOp op, Value a, Value b, Value c, std::
             return make(Op::Add32, a, constant(less));
         }
         return kNone;
-    case Op::And:
-        return nothing ? same(0) : a == b || (kb && is_all(*kb, ~0u)) ? a : kNone;
-    case Op::Or:
-        return nothing || a == b ? a : kb && is_all(*kb, ~0u) ? same(~0u) : kNone;
-    case Op::Xor:
-        return nothing ? a : a == b ? same(0) : kNone;
+    case Op::And: return nothing ? same(0) : a == b || (kb && is_all(*kb, ~0u)) ? a : kNone;
+    case Op::Or: return nothing || a == b ? a : kb && is_all(*kb, ~0u) ? same(~0u) : kNone;
+    case Op::Xor: return nothing ? a : a == b ? same(0) : kNone;
     case Op::AndNot:
         if (ka) {
             Words other = *ka;
@@ -338,24 +348,18 @@ EightCode::Value EightCode::simpler(EightOp op, Value a, Value b, Value c, std::
         }
         return nothing ? same(0) : kNone;
     case Op::Min32:
-    case Op::Max32:
-        return a == b ? a : kNone;
-    case Op::RightEach:
-        return each(Op::Right32, 31);
-    case Op::LeftEach:
-        return each(Op::Left32, 31);
-    case Op::RightSignedEach:
-        return each(Op::RightSigned32, 31);
+    case Op::Max32: return a == b ? a : kNone;
+    case Op::RightEach: return each(Op::Right32, 31);
+    case Op::LeftEach: return each(Op::Left32, 31);
+    case Op::RightSignedEach: return each(Op::RightSigned32, 31);
     case Op::Right32:
     case Op::Left32:
     case Op::RightSigned32:
     case Op::Right64:
     case Op::Left64:
-    case Op::Right16:
-        return number ? kNone : a;
+    case Op::Right16: return number ? kNone : a;
     case Op::Blend32:
-    case Op::Blend16:
-        return a == b || !(number & 0xFF) ? a : (number & 0xFF) == 0xFF ? b : kNone;
+    case Op::Blend16: return a == b || !(number & 0xFF) ? a : (number & 0xFF) == 0xFF ? b : kNone;
     case Op::ChooseBytes:
     case Op::ChooseWords: {
         if (a == b)
@@ -364,17 +368,16 @@ EightCode::Value EightCode::simpler(EightOp op, Value a, Value b, Value c, std::
             return kNone;
         std::uint32_t which = 0;
         for (unsigned n = 0; n < 8; n++) {
-            const std::uint32_t signs = op == Op::ChooseWords ? (kc->w[n] >> 31 ? 0x8080'8080 : 0) : kc->w[n] & 0x8080'8080;
+            const std::uint32_t signs =
+                op == Op::ChooseWords ? (kc->w[n] >> 31 ? 0x8080'8080 : 0) : kc->w[n] & 0x8080'8080;
             if (signs && signs != 0x8080'8080)
                 return kNone;
             which |= signs ? 1u << n : 0;
         }
         return make(Op::Blend32, a, b, kNone, which);
     }
-    case Op::Extract:
-        return nodes_[a].op == Op::Insert ? nodes_[a].b : kNone;
-    default:
-        return kNone;
+    case Op::Extract: return nodes_[a].op == Op::Insert ? nodes_[a].b : kNone;
+    default: return kNone;
     }
 }
 
@@ -397,7 +400,9 @@ EightCode::Value EightCode::end_slow(Value mask, Value usual, bool half, Value r
     return known_rarely_.back().value;
 }
 EightCode::Value EightCode::rarely_before(Value mask, Value usual, const void* what) const {
-    const auto it = std::find_if(known_rarely_.begin(), known_rarely_.end(), [&](const KnownRarely& k) { return k.what == what && k.mask == mask && k.usual == usual; });
+    const auto it = std::find_if(known_rarely_.begin(), known_rarely_.end(), [&](const KnownRarely& k) {
+        return k.what == what && k.mask == mask && k.usual == usual;
+    });
     return it == known_rarely_.end() ? kNone : it->value;
 }
 
@@ -461,7 +466,9 @@ private:
                 if (used)
                     return static_cast<std::uint32_t>(n);
             }
-            const auto stays = [&](const auto& where) { return std::find(where.begin(), where.end(), v) != where.end(); };
+            const auto stays = [&](const auto& where) {
+                return std::find(where.begin(), where.end(), v) != where.end();
+            };
             return v == slow_->result || stays(slow_->after.reg) || stays(slow_->after.slot) ? 0x8000'0000 : kNever;
         }
         std::uint32_t& n = next_[v];
@@ -476,7 +483,10 @@ private:
     void give_up(unsigned reg);
     unsigned room(std::uint32_t busy);  // a register that is free by then
     unsigned need(Value v, std::uint32_t busy);
-    void take(unsigned reg, Value v) { state_.reg[reg] = v, where_[v] = static_cast<std::uint8_t>(reg); }
+    void take(unsigned reg, Value v) {
+        state_.reg[reg] = v;
+        where_[v] = static_cast<std::uint8_t>(reg);
+    }
     void copy_in(unsigned reg, Value v);
     void let_registers_go(const Node& n);
     void let_slots_go(const Node& n);
@@ -529,10 +539,16 @@ void EightWriter::find_uses() {
     const auto each_use = [&](auto&& work) {
         for (std::uint32_t n = 0; n < list_.size(); n++) {
             const Node& node = nodes_[list_[n]];
-            each_operand(node, [&](Value v) { if (!nodes_[v].region) work(v, n); });
+            each_operand(node, [&](Value v) {
+                if (!nodes_[v].region)
+                    work(v, n);
+            });
             if (node.op == Op::Rarely)
                 for (const Value slow : slow_lists_[node.number])
-                    each_operand(nodes_[slow], [&](Value v) { if (!nodes_[v].region) work(v, n); });
+                    each_operand(nodes_[slow], [&](Value v) {
+                        if (!nodes_[v].region)
+                            work(v, n);
+                    });
         }
         for (std::uint32_t n = 0; n < stores_.size(); n++)
             work(stores_[n].value, static_cast<std::uint32_t>(list_.size()) + n);
@@ -552,7 +568,8 @@ x64::Mem EightWriter::home(Value v) const {
     if (n.op == Op::Constant)
         return {x64::r14, static_cast<std::int32_t>(pool_[n.number])};
     if (n.op == Op::Load && !gone_[v])
-        return n.a ? x64::Mem{x64::rbx, static_cast<std::int32_t>(n.number), x64::rsi} : x64::Mem{x64::rbx, static_cast<std::int32_t>(n.number)};
+        return n.a ? x64::Mem{x64::rbx, static_cast<std::int32_t>(n.number), x64::rsi}
+                   : x64::Mem{x64::rbx, static_cast<std::int32_t>(n.number)};
     if (const auto it = std::find(state_.slot.begin(), state_.slot.end(), v); it != state_.slot.end())
         return {x64::rbx, static_cast<std::int32_t>(code_.spare_ + 32 * (it - state_.slot.begin()))};
     return {x64::none};
@@ -581,8 +598,10 @@ unsigned EightWriter::room(std::uint32_t busy) {
             continue;
         if (state_.reg[r] == kNone)
             return r;
-        if (const std::uint32_t next = next_use(state_.reg[r]); best == kRegisters || next > last)
-            best = r, last = next;
+        if (const std::uint32_t next = next_use(state_.reg[r]); best == kRegisters || next > last) {
+            best = r;
+            last = next;
+        }
     }
     give_up(best);
     return best;
@@ -605,13 +624,16 @@ unsigned EightWriter::need(Value v, std::uint32_t busy) {
 
 void EightWriter::let_registers_go(const Node& n) {
     each_operand(n, [&](Value v) {
-        if (where_[v] != kNowhere && next_use(v) == kNever)
-            state_.reg[where_[v]] = kNone, where_[v] = kNowhere;
+        if (where_[v] != kNowhere && next_use(v) == kNever) {
+            state_.reg[where_[v]] = kNone;
+            where_[v] = kNowhere;
+        }
     });
 }
 void EightWriter::let_slots_go(const Node& n) {
     each_operand(n, [&](Value v) {
-        if (const auto it = std::find(state_.slot.begin(), state_.slot.end(), v); it != state_.slot.end() && next_use(v) == kNever)
+        if (const auto it = std::find(state_.slot.begin(), state_.slot.end(), v);
+            it != state_.slot.end() && next_use(v) == kNever)
             *it = kNone;
     });
 }
@@ -633,9 +655,10 @@ void EightWriter::write_node(Value id) {
     const x64::Emitter::Wide what{form.prefix, form.op, n.op == Op::Permute64};
     const bool two = form.shape == Shape::Two || form.shape == Shape::TwoNumber || form.shape == Shape::Choice;
     Value first = n.a, second = n.b;
-    if (!two)
-        second = n.a, first = kNone;
-    else if (in_any_order(n.op) && where_[first] == kNowhere && where_[second] != kNowhere)
+    if (!two) {
+        second = n.a;
+        first = kNone;
+    } else if (in_any_order(n.op) && where_[first] == kNowhere && where_[second] != kNowhere)
         std::swap(first, second);
     std::uint32_t busy = 0;
     for (const Value v : {n.a, n.b, n.c})
@@ -655,16 +678,13 @@ void EightWriter::write_node(Value id) {
     at_++;
     let_registers_go(n);
     const unsigned to = room(0);
-    const auto with_second = [&](unsigned one, unsigned other) { in_register ? e_.wide(what, one, other, static_cast<x64::Xmm>(b)) : e_.wide(what, one, other, there); };
+    const auto with_second = [&](unsigned one, unsigned other) {
+        in_register ? e_.wide(what, one, other, static_cast<x64::Xmm>(b)) : e_.wide(what, one, other, there);
+    };
     switch (form.shape) {
-    case Shape::Shift:
-        e_.wide(what, form.digit, to, static_cast<x64::Xmm>(b));
-        break;
-    case Shape::Out:
-        e_.wide(what, b, 0, static_cast<x64::Xmm>(to));
-        break;
-    default:
-        with_second(to, a);
+    case Shape::Shift: e_.wide(what, form.digit, to, static_cast<x64::Xmm>(b)); break;
+    case Shape::Out: e_.wide(what, b, 0, static_cast<x64::Xmm>(to)); break;
+    default: with_second(to, a);
     }
     if (form.shape == Shape::Choice)
         e_.byte(c << 4);
@@ -782,7 +802,9 @@ const std::uint8_t* EightWriter::write(const std::uint8_t* leave) {
     return start;
 }
 
-const std::uint8_t* EightCode::write(x64::Emitter& to, const std::uint8_t* leave) { return EightWriter(*this, to).write(leave); }
+const std::uint8_t* EightCode::write(x64::Emitter& to, const std::uint8_t* leave) {
+    return EightWriter(*this, to).write(leave);
+}
 #endif
 
 }  // namespace vitaemu

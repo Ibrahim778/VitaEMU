@@ -27,7 +27,8 @@ constexpr Picoseconds kMillisecond = 1'000'000'000;
 Frames counted(std::size_t count, int from = 1) {
     Frames out;
     for (std::size_t n = 0; n < count; n++)
-        out.push_back({static_cast<std::int16_t>(from + static_cast<int>(n)), static_cast<std::int16_t>(-from - static_cast<int>(n))});
+        out.push_back({static_cast<std::int16_t>(from + static_cast<int>(n)),
+                       static_cast<std::int16_t>(-from - static_cast<int>(n))});
     return out;
 }
 
@@ -43,11 +44,13 @@ void sound_line_is_a_fifo() {
     CHECK((line.take(15) == SoundFrame{2, -2}));
     line.put(13, {}, true, counted(1, 4));
     line.put(17, {}, false, counted(2, 50));
-    CHECK((line.take(16) == SoundFrame{3, -3}) && (line.take(17) == SoundFrame{4, -4}) && (line.take(18) == SoundFrame{50, -50}));
+    CHECK((line.take(16) == SoundFrame{3, -3}) && (line.take(17) == SoundFrame{4, -4}) &&
+          (line.take(18) == SoundFrame{50, -50}));
     CHECK((line.take(19) == SoundFrame{51, -51}) && (line.take(20) == SoundFrame{}));
     // What waited for too long is gone.
     line.put(100, {}, false, counted(200));
-    CHECK((line.take(100 + SoundLine::kDepth) == SoundFrame{1, -1}) && (line.take(110 + SoundLine::kDepth) == SoundFrame{11, -11}));
+    CHECK((line.take(100 + SoundLine::kDepth) == SoundFrame{1, -1}) &&
+          (line.take(110 + SoundLine::kDepth) == SoundFrame{11, -11}));
 }
 
 void sound_line_changes_the_rate() {
@@ -56,9 +59,13 @@ void sound_line_changes_the_rate() {
     SoundLine line;
     Frames in;
     for (int n = 0; n < 44'100 / 10; n++)
-        in.push_back({static_cast<std::int16_t>(std::lround(20'000 * std::sin(2 * std::numbers::pi * kTone * n / 44'100))), 10'000});
+        in.push_back(
+            {static_cast<std::int16_t>(std::lround(20'000 * std::sin(2 * std::numbers::pi * kTone * n / 44'100))),
+             10'000});
     for (std::size_t n = 0; n < in.size(); n += 441)
-        line.put(1000, {147, 160}, n != 0, Frames(in.begin() + static_cast<std::ptrdiff_t>(n), in.begin() + static_cast<std::ptrdiff_t>(n) + 441));
+        line.put(
+            1000, {147, 160}, n != 0,
+            Frames(in.begin() + static_cast<std::ptrdiff_t>(n), in.begin() + static_cast<std::ptrdiff_t>(n) + 441));
     Frames out;
     for (std::uint64_t at = 1000; at < 1000 + 5000; at++)
         out.push_back(line.take(at));
@@ -162,7 +169,8 @@ void audio_mixer_gains() {
     CHECK((m.play({1000, 2000}, {400, 800}) == SoundFrame{1000, 2000}));
     packet(m.mixer, {0x201100, 0});
     m.mixer.write(0x90, 4, 0);
-    CHECK((m.play({1000, 2000}, {400, 800}) == SoundFrame{400, 800}) && m.mixer.read(0x90, 4) == 0 && m.mixer.read(0x94, 4) == 0x10001);
+    CHECK((m.play({1000, 2000}, {400, 800}) == SoundFrame{400, 800}) && m.mixer.read(0x90, 4) == 0 &&
+          m.mixer.read(0x94, 4) == 0x10001);
     m.mixer.write(0x90, 4, 0x10001);
     m.mixer.write(0x94, 4, 0);
     CHECK((m.play({1000, 2000}, {400, 800}) == SoundFrame{1000, 2000}));
@@ -184,24 +192,29 @@ void audio_mixer_unknown() {
         what(m.mixer);
         return m.diag.stopped() && m.diag.report().detail.find("audio mixer 1") != std::string::npos;
     };
-    CHECK(stops([](AudioMixer& m) { packet(m, {0x20}), packet(m, {0x60, 1}), packet(m, {0x00}); }));  // another program
-    CHECK(stops([](AudioMixer& m) { packet(m, {0x120060, 1}); }));                                    // loaded while it runs
+    CHECK(stops([](AudioMixer& m) {
+        packet(m, {0x20});
+        packet(m, {0x60, 1});
+        packet(m, {0x00});
+    }));                                                            // another program
+    CHECK(stops([](AudioMixer& m) { packet(m, {0x120060, 1}); }));  // loaded while it runs
     CHECK(stops([](AudioMixer& m) { packet(m, {0x100F00, 1}); }));
-    CHECK(stops([](AudioMixer& m) { packet(m, {0x200F00, 1}); }));                // words before those that are known
-    CHECK(stops([](AudioMixer& m) { packet(m, {0x202800 | 1, 1, 1}); }));         // and behind them
-    CHECK(stops([](AudioMixer& m) { packet(m, {0x201201, 1}); }));                // fewer than it says
-    CHECK(stops([](AudioMixer& m) { packet(m, {0x201000, 0}); }));                // another rate
+    CHECK(stops([](AudioMixer& m) { packet(m, {0x200F00, 1}); }));         // words before those that are known
+    CHECK(stops([](AudioMixer& m) { packet(m, {0x202800 | 1, 1, 1}); }));  // and behind them
+    CHECK(stops([](AudioMixer& m) { packet(m, {0x201201, 1}); }));         // fewer than it says
+    CHECK(stops([](AudioMixer& m) { packet(m, {0x201000, 0}); }));         // another rate
     CHECK(stops([](AudioMixer& m) { packet(m, {0x201200, kUnity + 1}); }));
     CHECK(stops([](AudioMixer& m) { packet(m, {0x201600, 0x80001}); }));
-    CHECK(stops([](AudioMixer& m) { packet(m, {0x201C00, kUnity / 2}); }));       // the limiter's
-    CHECK(stops([](AudioMixer& m) { m.write(0x80, 4, 1); }));                     // nothing in it
+    CHECK(stops([](AudioMixer& m) { packet(m, {0x201C00, kUnity / 2}); }));  // the limiter's
+    CHECK(stops([](AudioMixer& m) { m.write(0x80, 4, 1); }));                // nothing in it
     CHECK(stops([](AudioMixer& m) { m.write(0x80, 4, 2); }));
     CHECK(stops([](AudioMixer& m) { m.write(0x90, 4, 1); }));
     Mixer m;
     packet(m.mixer, {0x20});
     for (const Addr nowhere : {0x04, 0x84, 0x88, 0x8C, 0xA0, 0x100})
         CHECK(throws<UnmappedOffset>([&] { m.mixer.write(nowhere, 4, 0); }));
-    CHECK(throws<UnmappedOffset>([&] { m.mixer.read(0x00, 4); }) && throws<UnmappedOffset>([&] { m.mixer.read(0x80, 2); }));
+    CHECK(throws<UnmappedOffset>([&] { m.mixer.read(0x00, 4); }) &&
+          throws<UnmappedOffset>([&] { m.mixer.read(0x80, 2); }));
     // A packet that was given up is forgotten.
     m.mixer.write(0x00, 4, 0x77);
     m.mixer.write(0x80, 4, 0x100);
@@ -290,24 +303,37 @@ void audio_mixer_program_unknown() {
         what(mixer);
         return diag.stopped() && diag.report().detail.find("audio mixer 1") != std::string::npos;
     };
-    CHECK(stops([](AudioMixer& m) { packet(m, {0x000060, 1}); }));                                                        // loaded while it runs
-    CHECK(stops([](AudioMixer& m) { packet(m, {0x20}), packet(m, {0x100060, 1}); }));                                     // to somewhere else
-    CHECK(stops([](AudioMixer& m) { packet(m, {0x20}), packet(m, loaded(std::vector<std::uint32_t>(0x801))); }));         // more than there is room for
-    CHECK(stops([](AudioMixer& m) { packet(m, {0x20}), packet(m, {0x000060, 0xe500}), packet(m, {0x00}); }));             // an unknown instruction
-    CHECK(stops([](AudioMixer& m) { packet(m, {0x201000}); }));                                                           // it reads one word more
+    CHECK(stops([](AudioMixer& m) { packet(m, {0x000060, 1}); }));  // loaded while it runs
+    CHECK(stops([](AudioMixer& m) {
+        packet(m, {0x20});
+        packet(m, {0x100060, 1});
+    }));  // to somewhere else
+    CHECK(stops([](AudioMixer& m) {
+        packet(m, {0x20});
+        packet(m, loaded(std::vector<std::uint32_t>(0x801)));
+    }));  // more than there is room for
+    CHECK(stops([](AudioMixer& m) {
+        packet(m, {0x20});
+        packet(m, {0x000060, 0xe500});
+        packet(m, {0x00});
+    }));                                                         // an unknown instruction
+    CHECK(stops([](AudioMixer& m) { packet(m, {0x201000}); }));  // it reads one word more
     // What goes wrong while it plays is for whoever asked for the sound to tell: that may be another thread.
     using namespace mixer_code;
     Diagnostics diag;
     AudioMixer mixer(2, diag);
-    start_program(mixer, words(branch(kAlways, kBegin) + Code{0xe500, 0, 0xe500, 0, 0xe500, 0} + set(enables, 0x77) + branch(kNoCommand, kBegin + 2)));
+    start_program(mixer, words(branch(kAlways, kBegin) + Code{0xe500, 0, 0xe500, 0, 0xe500, 0} + set(enables, 0x77) +
+                               branch(kNoCommand, kBegin + 2)));
     CHECK(!diag.stopped() && mixer.trouble().empty());
-    CHECK((mixer.take(0, 2, {}) == Frames(2)) && !diag.stopped() && mixer.trouble().find("audio mixer 2") != std::string::npos);
+    CHECK((mixer.take(0, 2, {}) == Frames(2)) && !diag.stopped() &&
+          mixer.trouble().find("audio mixer 2") != std::string::npos);
     CHECK(mixer.trouble().find("0xe500") != std::string::npos);
     // The tables behind the program: words of y memory.
     AudioMixer other(0, diag);
     packet(other, {0x20});
-    packet(other, loaded(words(branch(kAlways, kBegin) + Code{0xea00, 0} + Code{0xea00, 0} + Code{0xea00, 0} + load(r02, 0x401, true) + load(r03, 0x801, true) +
-                               alu(kAdd, kX, kY) + set(enables, 0x44) + branch(kAlways, 0x200))));
+    packet(other, loaded(words(branch(kAlways, kBegin) + Code{0xea00, 0} + Code{0xea00, 0} + Code{0xea00, 0} +
+                               load(r02, 0x401, true) + load(r03, 0x801, true) + alu(kAdd, kX, kY) +
+                               set(enables, 0x44) + branch(kAlways, 0x200))));
     // The second part of the program goes behind the first 256 words.
     packet(other, {0x120060, words(branch(kNoCommand, 0x200))[0]});
     packet(other, {0x280060, 1, 20});
@@ -324,7 +350,9 @@ void tell(AudioCodec& codec, unsigned at, unsigned value) {
 
 void audio_codec_volumes() {
     AudioCodec codec;
-    const auto play = [&](int left, int right) { return codec.play({{static_cast<std::int16_t>(left), static_cast<std::int16_t>(right)}})[0]; };
+    const auto play = [&](int left, int right) {
+        return codec.play({{static_cast<std::int16_t>(left), static_cast<std::int16_t>(right)}})[0];
+    };
     CHECK((play(1000, 1000) == SoundFrame{}));  // all is off
     tell(codec, 0x1A, 0x19B);                   // converters and speakers, headphones mute
     tell(codec, 0x31, 0xC0);
@@ -385,7 +413,8 @@ void audio_codec_volumes() {
 
 // Controller 4 with all that is at its ends, set up as the audio driver does it.
 struct Way {
-    static constexpr std::uint32_t kAsks = 1u << 19, kIn = 0x5000'0000, kOut = 0x0500'0000, kThrough = 0x5500'0000, kEnd = 0xFFFF'FFFF;
+    static constexpr std::uint32_t kAsks = 1u << 19, kIn = 0x5000'0000, kOut = 0x0500'0000, kThrough = 0x5500'0000,
+                                   kEnd = 0xFFFF'FFFF;
     Diagnostics diag;
     Bus bus;
     Scheduler scheduler;
@@ -401,17 +430,20 @@ struct Way {
         for (Addr at = 0x08; at <= 0x4C; at += 4)
             of_clocks.emplace(at, Kind::ReadWrite);
         clocks = std::make_shared<RegisterList>("clocks", of_clocks);
-        port = std::make_shared<RegisterList>("port", std::map<Addr, Kind>{{0x04, Kind::ReadWrite}, {0x24, Kind::ReadWrite}});
+        port = std::make_shared<RegisterList>("port",
+                                              std::map<Addr, Kind>{{0x04, Kind::ReadWrite}, {0x24, Kind::ReadWrite}});
         path = std::make_shared<AudioPath>(diag, codec, clocks, port, program_digest());
         path->run_programs(programs);
         bus.map_ram(0x1000'0000, ram, 0, 0x20000, "ram");
         dmac.sound = path;
-        const auto catch_up = codec->before_change = clocks->before_write = port->before_write = [this] { catch_up_all(); };
+        const auto catch_up = codec->before_change = clocks->before_write =
+            port->before_write = [this] { catch_up_all(); };
         path->on_sound = [this](Picoseconds from, ByteSpan samples) {
             for (std::size_t n = 0; n < samples.size(); n += 4) {
                 const std::uint32_t both = rd32(samples, n);
                 if (both)
-                    heard.emplace_back(sound_frame(from) + n / 4, SoundFrame{static_cast<std::int16_t>(both), static_cast<std::int16_t>(both >> 16)});
+                    heard.emplace_back(sound_frame(from) + n / 4, SoundFrame{static_cast<std::int16_t>(both),
+                                                                             static_cast<std::int16_t>(both >> 16)});
             }
         };
         for (const auto& mixer : path->mixers) {
@@ -536,7 +568,8 @@ void sound_changes_in_time() {
     w.clocks->write(0, 4, 0x1FF & ~1);  // no clock for the first input: its program goes on with the last frame it had
     w.scheduler.advance(10 * kMillisecond);
     w.path->finish();
-    CHECK(w.heard.size() == 720 && w.heard[239].first == 239 && w.heard[240].first == 480 && w.heard.back().first == 959);
+    CHECK(w.heard.size() == 720 && w.heard[239].first == 239 && w.heard[240].first == 480 &&
+          w.heard.back().first == 959);
     // While it plays on and on, what is a tenth of a second old is told of.
     std::vector<std::uint64_t> told;
     w.path->on_digital_sound = [&](Picoseconds from, ByteSpan) { told.push_back(sound_frame(from)); };
@@ -555,7 +588,8 @@ void sound_changes_in_time() {
     CHECK(told.size() == 24 && told.back() == 1200 + 23 * 240 && !w.diag.stopped());
     // A program in trouble stops the run.
     using namespace mixer_code;
-    start_program(*w.path->mixers[1], words(branch(kAlways, kBegin) + Code{0xe500, 0, 0xe500, 0, 0xe500, 0} + set(enables, 0x77) + branch(kNoCommand, kBegin + 2)));
+    start_program(*w.path->mixers[1], words(branch(kAlways, kBegin) + Code{0xe500, 0, 0xe500, 0, 0xe500, 0} +
+                                            set(enables, 0x77) + branch(kNoCommand, kBegin + 2)));
     w.transfer(5, 0xE04B'0200, 0xE049'0100, Way::kThrough | 4 * 240);
     w.scheduler.advance(6 * kMillisecond);
     w.path->finish();
@@ -576,10 +610,14 @@ void records(bool programs) {
     w.transfer(8, 0xE04C'0200, 0x1000'0000, Way::kOut | 192);
     w.scheduler.advance(kMillisecond * 2);
     std::uint32_t first = 0, last = 0;
-    CHECK(w.bus.read(0x1000'0000, 4, first) && w.bus.read(0x1000'00BC, 4, last) && first == 0x0008'0007 && last == first);
+    CHECK(w.bus.read(0x1000'0000, 4, first) && w.bus.read(0x1000'00BC, 4, last) && first == 0x0008'0007 &&
+          last == first);
     CHECK(from == 48 && !w.diag.stopped());
 }
-void sound_records() { records(false), records(true); }
+void sound_records() {
+    records(false);
+    records(true);
+}
 
 void sound_rates() {
     const auto rate = [](Way& w, Addr to) { return w.path->rate(std::nullopt, to); };
@@ -605,7 +643,8 @@ void sound_rates() {
         CHECK(!rate(w, nowhere));
     for (const Addr nowhere : {0xE04B'0100, 0xE04A'0240, 0xE048'0100, 0xE050'0000})
         CHECK(!w.path->rate(nowhere, std::nullopt));
-    CHECK(w.path->rate(0xE04C'0200, std::nullopt) && w.path->rate(0xE042'0100, std::nullopt) && w.path->rate(0x1D00'0000, 0xE04A'0100));
+    CHECK(w.path->rate(0xE04C'0200, std::nullopt) && w.path->rate(0xE042'0100, std::nullopt) &&
+          w.path->rate(0x1D00'0000, 0xE04A'0100));
     // At 32,000 a second 64 frames take two milliseconds, and are 96 when they come out.
     w.clocks->write(0, 4, 0x1FF);
     w.fill(0x1000'0000, 64, 0x03E8'03E8);
@@ -635,10 +674,13 @@ void sound_over_hdmi() {
     w.scheduler.advance(2 * kMillisecond);
     CHECK(!w.diag.stopped() && w.dmac.read(3 * 0x80 + 0x24, 4) == 0);
     std::vector<std::pair<Picoseconds, Bytes>> sent;
-    w.path->on_digital_sound = [&](Picoseconds from, ByteSpan samples) { sent.emplace_back(from, Bytes(samples.begin(), samples.end())); };
+    w.path->on_digital_sound = [&](Picoseconds from, ByteSpan samples) {
+        sent.emplace_back(from, Bytes(samples.begin(), samples.end()));
+    };
     w.transfer(3, 0x1000'0000, 0xE04D'8000, Way::kIn | 256);
     w.scheduler.advance(2 * kMillisecond);
-    CHECK(sent.size() == 1 && sent[0].first == 2 * kMillisecond && sent[0].second.size() == 256 && rd32(sent[0].second, 252) == 0xFC18'03E8);
+    CHECK(sent.size() == 1 && sent[0].first == 2 * kMillisecond && sent[0].second.size() == 256 &&
+          rd32(sent[0].second, 252) == 0xFC18'03E8);
     CHECK(w.heard.empty() && !w.diag.stopped());
 }
 
@@ -648,14 +690,21 @@ void vita_machine_sound() {
     options.dram_bytes = 0x100000;
     VitaMachine m(options);
     const auto write = [&](Addr at, std::uint32_t v) { CHECK(m.arm_bus.write(at, 4, v)); };
-    const auto codec = [&](unsigned at, unsigned value) { i2c_write(m, 0, AudioCodec::kAddress, {at >> 8, at & 0xFF, value >> 8, value & 0xFF}); };
+    const auto codec = [&](unsigned at, unsigned value) {
+        i2c_write(m, 0, AudioCodec::kAddress, {at >> 8, at & 0xFF, value >> 8, value & 0xFF});
+    };
     std::vector<std::pair<std::uint64_t, SoundFrame>> pieces;  // how long each is, and its first frame
     m.on_sound = [&](Picoseconds, ByteSpan samples) {
         const std::uint32_t both = rd32(samples, 0);
-        pieces.emplace_back(samples.size() / 4, SoundFrame{static_cast<std::int16_t>(both), static_cast<std::int16_t>(both >> 16)});
+        pieces.emplace_back(samples.size() / 4,
+                            SoundFrame{static_cast<std::int16_t>(both), static_cast<std::int16_t>(both >> 16)});
     };
-    codec(0x1A, 0x19B), codec(0x31, 0xC0), codec(0x28, 0xF9), codec(0x29, 0x1F9);
-    write(0xE0490004, 1), write(0xE0490024, 1);
+    codec(0x1A, 0x19B);
+    codec(0x31, 0xC0);
+    codec(0x28, 0xF9);
+    codec(0x29, 0x1F9);
+    write(0xE0490004, 1);
+    write(0xE0490024, 1);
     const Addr samples = 0x40002000, tags = 0x40004000, dmac = 0xE0400000;
     for (Addr n = 0; n < 192; n++)
         write(samples + 4 * n, 0x01000100);
@@ -677,9 +726,12 @@ void vita_machine_sound() {
     m.scheduler.advance(kMillisecond);
     codec(0x29, 0x1F9 - 6);  // the last of it is told of with the next change, or a little later
     const SoundFrame loud{256, 256}, low{256, 128};
-    CHECK((pieces == std::vector<std::pair<std::uint64_t, SoundFrame>>{{68, loud}, {28, low}, {24, low}, {24, low}, {48, low}}));
+    CHECK((pieces ==
+           std::vector<std::pair<std::uint64_t, SoundFrame>>{{68, loud}, {28, low}, {24, low}, {24, low}, {48, low}}));
     // The clock of an input of mixer 1, at 24,000: 48 frames take two milliseconds.
-    write(0xE04DC020, 1 << 16 | 1024), write(0xE04DC024, 1 << 16 | 1024), write(0xE04DC000, 8);
+    write(0xE04DC020, 1 << 16 | 1024);
+    write(0xE04DC024, 1 << 16 | 1024);
+    write(0xE04DC000, 8);
     play(0, 0xE04B0100, 48);
     std::uint32_t busy = 0;
     m.scheduler.advance(kMillisecond * 3 / 2);

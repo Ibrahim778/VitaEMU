@@ -122,12 +122,13 @@ int console(std::uint16_t port, const std::string& log_file) {
 }
 
 int run(std::uint16_t port, const std::string& folder, bool may_write, const std::vector<std::string>& words) {
-    KitRun program(KitFiles(folder, may_write), words[0], {words.begin() + 1, words.end()},
-                   [](const std::string& line) {
-                       std::printf("%s\n", line.c_str());
-                       std::fflush(stdout);
-                   },
-                   [&](const std::string& note) { std::fprintf(stderr, "%s: %s\n", words[0].c_str(), note.c_str()); });
+    KitRun program(
+        KitFiles(folder, may_write), words[0], {words.begin() + 1, words.end()},
+        [](const std::string& line) {
+            std::printf("%s\n", line.c_str());
+            std::fflush(stdout);
+        },
+        [&](const std::string& note) { std::fprintf(stderr, "%s: %s\n", words[0].c_str(), note.c_str()); });
     Kit kit(port);
     std::optional<Clock::time_point> again, given_up;
     Clock::time_point last = Clock::now();

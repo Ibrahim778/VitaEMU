@@ -97,19 +97,19 @@ constexpr auto kByKind = [] {
 }();
 static_assert(std::size(kTimings) == kByKind.size());
 
-constexpr int kTogether = 7;       // instructions that are looked at with one another
-constexpr int kTakenIn = 4;        // parts for each
-constexpr int kTaken = 4;          // after a branch that is taken, from the next clock on
-constexpr int kStoredLater = 16;   // what is stored is needed later than where to,
-constexpr int kAddedLater = 16;    // and what is added to a product later than what is multiplied,
+constexpr int kTogether = 7;      // instructions that are looked at with one another
+constexpr int kTakenIn = 4;       // parts for each
+constexpr int kTaken = 4;         // after a branch that is taken, from the next clock on
+constexpr int kStoredLater = 16;  // what is stored is needed later than where to,
+constexpr int kAddedLater = 16;   // and what is added to a product later than what is multiplied,
 constexpr int kAddedLaterFloat = 32;
-constexpr int kMovedOn = 8;        // the address of a load or store, when that moves it
+constexpr int kMovedOn = 8;  // the address of a load or store, when that moves it
 // What the caches miss, for each instruction: a mean. In user code it is little; for the kernel's, a start of the
 // console then takes two clocks an instruction, as measured.
 constexpr unsigned kMissesUser = 1, kMissesKernel = 10;
 
-constexpr int kHidden = 96;       // instructions that the core works on at most while a load waits
-constexpr int kAhead = 64;        // parts: where nobody can say what comes next
+constexpr int kHidden = 96;  // instructions that the core works on at most while a load waits
+constexpr int kAhead = 64;   // parts: where nobody can say what comes next
 constexpr int kMostSlack = 2047;
 constexpr unsigned kStoredFirst = 72;  // parts: a barrier waits until the store before it is in the cache
 
@@ -152,7 +152,8 @@ struct Work {
             at = std::max(at, ready_f[std::countr_zero(v)]);
         for (std::uint64_t v = s.late_f; v; v &= v - 1)
             at = std::max(at, ready_f[std::countr_zero(v)] - (memory ? kStoredLater : kAddedLaterFloat));
-        if (t.unit == Unit::Alu && free[static_cast<std::size_t>(Unit::OtherAlu)] < free[static_cast<std::size_t>(Unit::Alu)])
+        if (t.unit == Unit::Alu &&
+            free[static_cast<std::size_t>(Unit::OtherAlu)] < free[static_cast<std::size_t>(Unit::Alu)])
             t.unit = Unit::OtherAlu;
         int& unit = free[static_cast<std::size_t>(t.unit)];
         at = std::max(at, unit);
@@ -186,7 +187,8 @@ std::uint32_t half(const std::uint8_t* at) { return at[0] | std::uint32_t{at[1]}
 // The instructions from one on, the way that the code is likely to go, as far as it stays in the page.
 class Following {
 public:
-    explicit Following(const ArmInstruction& at) : at_(at), thumb_(at.written != ArmCode::Arm), step(arm_step(at.code, at.written, at.address)) {}
+    explicit Following(const ArmInstruction& at)
+        : at_(at), thumb_(at.written != ArmCode::Arm), step(arm_step(at.code, at.written, at.address)) {}
     bool next() {
         constexpr std::uint32_t kPage = 0x1000;
         if (!at_.page || step.ends)
@@ -235,7 +237,9 @@ ArmHint arm_hint(const ArmInstruction& at) {
     case ArmKind::BranchIf: hint.branch = ArmBranch::If; return hint;
     case ArmKind::Call: hint.branch = ArmBranch::Call; return hint;
     case ArmKind::Jump:
-        hint.branch = first.writes & 1u << 14 ? ArmBranch::CallIndirect : first.reads & (1u << 13 | 1u << 14) ? ArmBranch::Return : ArmBranch::Indirect;
+        hint.branch = first.writes & 1u << 14               ? ArmBranch::CallIndirect
+                      : first.reads & (1u << 13 | 1u << 14) ? ArmBranch::Return
+                                                            : ArmBranch::Indirect;
         return hint;
     default: break;
     }
@@ -259,7 +263,8 @@ ArmHint arm_hint(const ArmInstruction& at) {
         wanted &= ~s.writes;
         wanted_f &= ~s.writes_f;
     }
-    hint.slack = static_cast<unsigned>(wanted | wanted_f && count < kHidden ? std::clamp(waits + kAhead, 0, kMostSlack) : kMostSlack);
+    hint.slack = static_cast<unsigned>(wanted | wanted_f && count < kHidden ? std::clamp(waits + kAhead, 0, kMostSlack)
+                                                                            : kMostSlack);
     return hint;
 }
 
@@ -267,7 +272,8 @@ unsigned arm_work_hinted(const ArmInstruction& at) {
     unsigned cost = arm_work(at);
     Following code(at);
     const ArmKind kind = code.step.kind;
-    if ((kind == ArmKind::Store || kind == ArmKind::StoreTwo || kind == ArmKind::StoreMany) && code.next() && code.step.kind == ArmKind::Barrier)
+    if ((kind == ArmKind::Store || kind == ArmKind::StoreTwo || kind == ArmKind::StoreMany) && code.next() &&
+        code.step.kind == ArmKind::Barrier)
         cost += kStoredFirst;
     return ArmCore::hinted(cost, arm_hint(at));
 }

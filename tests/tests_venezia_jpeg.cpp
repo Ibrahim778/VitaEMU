@@ -29,8 +29,8 @@ struct Code {
 };
 
 struct Component {
-    unsigned h = 1, v = 1, columns = 0, rows = 0;   // blocks, whole MCUs
-    unsigned real_columns = 0, real_rows = 0;       // blocks that the picture touches
+    unsigned h = 1, v = 1, columns = 0, rows = 0;  // blocks, whole MCUs
+    unsigned real_columns = 0, real_rows = 0;      // blocks that the picture touches
     std::vector<Block> blocks;
     std::array<unsigned, 64> quant = {};
 };
@@ -43,14 +43,15 @@ struct Picture {
     std::uint32_t held = 0;
     unsigned count = 0;
 
-    unsigned most(unsigned Component::*what) const {
+    unsigned most(unsigned Component::* what) const {
         unsigned m = 0;
         for (const Component& c : components)
             m = std::max(m, c.*what);
         return m;
     }
 
-    Picture(std::mt19937& random, unsigned w, unsigned h, std::initializer_list<std::pair<unsigned, unsigned>> sampling, unsigned restarts, bool edges_bare)
+    Picture(std::mt19937& random, unsigned w, unsigned h, std::initializer_list<std::pair<unsigned, unsigned>> sampling,
+            unsigned restarts, bool edges_bare)
         : width(w), height(h), restart(restarts) {
         for (const auto& [ch, cv] : sampling) {
             components.emplace_back();
@@ -106,18 +107,26 @@ struct Picture {
     }
     void amount(int v, unsigned size) { bits(size, static_cast<unsigned>(v < 0 ? v - 1 : v)); }
     void marker(unsigned code, std::initializer_list<unsigned> bytes) {
-        out.insert(out.end(), {0xFF, static_cast<std::uint8_t>(code), static_cast<std::uint8_t>((bytes.size() + 2) >> 8), static_cast<std::uint8_t>(bytes.size() + 2)});
+        out.insert(out.end(),
+                   {0xFF, static_cast<std::uint8_t>(code), static_cast<std::uint8_t>((bytes.size() + 2) >> 8),
+                    static_cast<std::uint8_t>(bytes.size() + 2)});
         for (unsigned b : bytes)
             out.push_back(static_cast<std::uint8_t>(b));
     }
     // A table with codes of two lengths: the second ones are longer than a byte.
-    void huffman(unsigned kind, const std::vector<unsigned>& symbols, unsigned first_length, unsigned first, unsigned second_length) {
-        out.insert(out.end(), {0xFF, 0xC4, 0, static_cast<std::uint8_t>(19 + symbols.size()), static_cast<std::uint8_t>(kind << 4)});
+    void huffman(unsigned kind, const std::vector<unsigned>& symbols, unsigned first_length, unsigned first,
+                 unsigned second_length) {
+        out.insert(out.end(), {0xFF, 0xC4, 0, static_cast<std::uint8_t>(19 + symbols.size()),
+                               static_cast<std::uint8_t>(kind << 4)});
         for (unsigned length = 1; length <= 16; length++)
-            out.push_back(static_cast<std::uint8_t>(length == first_length ? first : length == second_length ? symbols.size() - first : 0));
+            out.push_back(static_cast<std::uint8_t>(length == first_length    ? first
+                                                    : length == second_length ? symbols.size() - first
+                                                                              : 0));
         for (unsigned i = 0; i < symbols.size(); i++) {
             out.push_back(static_cast<std::uint8_t>(symbols[i]));
-            codes[kind][symbols[i]] = i < first ? Code{first_length, i} : Code{second_length, (first << (second_length - first_length)) + i - first};
+            codes[kind][symbols[i]] = i < first
+                                          ? Code{first_length, i}
+                                          : Code{second_length, (first << (second_length - first_length)) + i - first};
         }
     }
 
@@ -130,10 +139,14 @@ struct Picture {
                 out.push_back(static_cast<std::uint8_t>(components[n].quant[kZigzag[i]]));
         }
         const std::size_t count_of = components.size();
-        out.insert(out.end(), {0xFF, static_cast<std::uint8_t>(progressive ? 0xC2 : 0xC0), 0, static_cast<std::uint8_t>(8 + 3 * count_of), 8,
-                               static_cast<std::uint8_t>(height >> 8), static_cast<std::uint8_t>(height), static_cast<std::uint8_t>(width >> 8), static_cast<std::uint8_t>(width), static_cast<std::uint8_t>(count_of)});
+        out.insert(out.end(), {0xFF, static_cast<std::uint8_t>(progressive ? 0xC2 : 0xC0), 0,
+                               static_cast<std::uint8_t>(8 + 3 * count_of), 8, static_cast<std::uint8_t>(height >> 8),
+                               static_cast<std::uint8_t>(height), static_cast<std::uint8_t>(width >> 8),
+                               static_cast<std::uint8_t>(width), static_cast<std::uint8_t>(count_of)});
         for (unsigned n = 0; n < count_of; n++)
-            out.insert(out.end(), {static_cast<std::uint8_t>(n + 1), static_cast<std::uint8_t>(components[n].h << 4 | components[n].v), static_cast<std::uint8_t>(n)});
+            out.insert(out.end(), {static_cast<std::uint8_t>(n + 1),
+                                   static_cast<std::uint8_t>(components[n].h << 4 | components[n].v),
+                                   static_cast<std::uint8_t>(n)});
         huffman(0, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}, 4, 8, 9);
         std::vector<unsigned> ac;
         for (unsigned size = 0; size <= 10; size++)
@@ -144,10 +157,12 @@ struct Picture {
             marker(0xDD, {restart >> 8, restart & 0xFF});
     }
     void scan(const std::vector<unsigned>& which, unsigned first, unsigned last, unsigned high, unsigned low) {
-        out.insert(out.end(), {0xFF, 0xDA, 0, static_cast<std::uint8_t>(6 + 2 * which.size()), static_cast<std::uint8_t>(which.size())});
+        out.insert(out.end(), {0xFF, 0xDA, 0, static_cast<std::uint8_t>(6 + 2 * which.size()),
+                               static_cast<std::uint8_t>(which.size())});
         for (unsigned n : which)
             out.insert(out.end(), {static_cast<std::uint8_t>(n + 1), 0});
-        out.insert(out.end(), {static_cast<std::uint8_t>(first), static_cast<std::uint8_t>(last), static_cast<std::uint8_t>(high << 4 | low)});
+        out.insert(out.end(), {static_cast<std::uint8_t>(first), static_cast<std::uint8_t>(last),
+                               static_cast<std::uint8_t>(high << 4 | low)});
         std::array<int, 3> dc = {};
         unsigned ends = 0;  // blocks that end at once, not yet written
         const auto write_ends = [&] {
@@ -287,11 +302,14 @@ struct Picture {
             for (unsigned y = 0; y < size; y++)
                 for (unsigned x = 0; x < size; x++) {
                     double sum = 0;
-                    const auto wave = [&](unsigned at, unsigned k) { return (k ? 1 : std::sqrt(0.5)) * std::cos((2 * at + 1) * k * std::numbers::pi / (2 * size)); };
+                    const auto wave = [&](unsigned at, unsigned k) {
+                        return (k ? 1 : std::sqrt(0.5)) * std::cos((2 * at + 1) * k * std::numbers::pi / (2 * size));
+                    };
                     for (unsigned i = 0; i < 64; i++)
                         if (c.blocks[b][i] && i / 8 < size && i % 8 < size)
                             sum += c.blocks[b][i] * static_cast<int>(c.quant[i]) * wave(x, i % 8) * wave(y, i / 8);
-                    plane[(std::size_t{b / c.columns} * size + y) * c.columns * size + b % c.columns * size + x] = std::clamp(sum / 4 + 128, 0.0, 255.0);
+                    plane[(std::size_t{b / c.columns} * size + y) * c.columns * size + b % c.columns * size + x] =
+                        std::clamp(sum / 4 + 128, 0.0, 255.0);
                 }
         return plane;
     }
@@ -327,13 +345,16 @@ void compare(const Picture& picture, const Decoded& d, unsigned size, double mos
     std::size_t plane = 0;
     double worst = 0, squares = 0, count = 0;
     for (unsigned n = 0; n < picture.components.size(); n++) {
-        const unsigned width = picture.components[n].columns * size, rows = picture.components[n].rows * size, pitch = d.pitch[n][0];
+        const unsigned width = picture.components[n].columns * size, rows = picture.components[n].rows * size,
+                       pitch = d.pitch[n][0];
         if (pitch < width || d.pitch[n][1] != rows)
-            throw TestFailure("a plane of " + std::to_string(pitch) + " x " + std::to_string(d.pitch[n][1]) + ", not " + std::to_string(width) + " x " + std::to_string(rows));
+            throw TestFailure("a plane of " + std::to_string(pitch) + " x " + std::to_string(d.pitch[n][1]) + ", not " +
+                              std::to_string(width) + " x " + std::to_string(rows));
         const auto wanted = picture.samples(n, size);
         for (std::size_t i = 0; i < wanted.size(); i++) {
             // The firmware cuts the last three bits off where others round.
-            const double off = std::abs(d.planes.at(plane + i / width * pitch + i % width) - std::clamp(wanted[i] - 7.0 / 16, 0.0, 255.0));
+            const double off = std::abs(d.planes.at(plane + i / width * pitch + i % width) -
+                                        std::clamp(wanted[i] - 7.0 / 16, 0.0, 255.0));
             worst = std::max(worst, off);
             squares += off * off;
             count++;
@@ -351,7 +372,9 @@ void compare(const Picture& picture, const Decoded& d, unsigned size, double mos
 // 1.68, fewer and fewer up to there, and the mean by 0.006.
 constexpr double kWorst = 2.0, kMean = 0.4;
 
-constexpr std::initializer_list<std::pair<unsigned, unsigned>> kWhole = {{1, 1}, {1, 1}, {1, 1}}, kHalf = {{2, 1}, {1, 1}, {1, 1}}, kQuarter = {{2, 2}, {1, 1}, {1, 1}}, kGrey = {{1, 1}};
+constexpr std::initializer_list<std::pair<unsigned, unsigned>> kWhole = {{1, 1}, {1, 1}, {1, 1}},
+                                                               kHalf = {{2, 1}, {1, 1}, {1, 1}},
+                                                               kQuarter = {{2, 2}, {1, 1}, {1, 1}}, kGrey = {{1, 1}};
 
 void jpeg() {
     std::mt19937 random(7);
@@ -376,7 +399,8 @@ void jpeg_progressive() {
 
 // The stream comes in pieces: the firmware says how much of its small buffer is free, and where.
 void jpeg_in_pieces() {
-    constexpr std::int32_t kHeaderDone = static_cast<std::int32_t>(0x8065'0063), kMore = static_cast<std::int32_t>(0x8065'0064);
+    constexpr std::int32_t kHeaderDone = static_cast<std::int32_t>(0x8065'0063),
+                           kMore = static_cast<std::int32_t>(0x8065'0064);
     std::mt19937 random(9);
     Console c;
     for (const bool progressive : {false, true}) {
@@ -432,7 +456,8 @@ void jpeg_colours() {
     const Addr in = c.allocate(planes), parameters = c.allocate(0x100);
     for (const unsigned threads : {1u, 2u}) {
         const Addr out = c.allocate(4 * kPitch * kHeight);
-        c.put(parameters, {0, in, 3 * kArea, out, 4 * kPitch * kHeight, 5, kWidth << 16 | kHeight, kPitch, threads, 0, 0});
+        c.put(parameters,
+              {0, in, 3 * kArea, out, 4 * kPitch * kHeight, 5, kWidth << 16 | kHeight, kPitch, threads, 0, 0});
         c.ask(454, {c.resource, parameters});
         for (unsigned y = 0; y < kHeight; y++)
             for (unsigned x = 0; x < kPitch; x++) {
@@ -461,11 +486,13 @@ void jpeg_encoder() {
             Bytes planes(size);
             for (unsigned y = 0; y < kHeight; y++)
                 for (unsigned x = 0; x < kWidth; x++)
-                    planes[y * kWidth + x] = static_cast<std::uint8_t>(128 + 70 * std::sin(x * 0.13) * std::cos(y * 0.09) + 30 * std::sin((x + y) * 0.4));
+                    planes[y * kWidth + x] = static_cast<std::uint8_t>(
+                        128 + 70 * std::sin(x * 0.13) * std::cos(y * 0.09) + 30 * std::sin((x + y) * 0.4));
             for (unsigned n = 0; n < 2; n++)
                 for (unsigned y = 0; y < rows; y++)
                     for (unsigned x = 0; x < kWidth / 2; x++)
-                        planes[kWidth * kHeight + (n * rows + y) * kWidth / 2 + x] = static_cast<std::uint8_t>(128 + 60 * std::sin(x * 0.1 + n) * std::cos(y * (half ? 0.05 : 0.1)));
+                        planes[kWidth * kHeight + (n * rows + y) * kWidth / 2 + x] = static_cast<std::uint8_t>(
+                            128 + 60 * std::sin(x * 0.1 + n) * std::cos(y * (half ? 0.05 : 0.1)));
             constexpr std::uint32_t kRoom = 0x8000;
             const Addr context = c.allocate(384), in = c.allocate(planes), out = c.allocate(kRoom);
             c.put(context, {out, out + kRoom});

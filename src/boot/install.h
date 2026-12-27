@@ -6,9 +6,9 @@
 #include <functional>
 #include <string>
 
-#include "boot/image_constants.h"
 #include <array>
 #include <vector>
+#include "boot/image_constants.h"
 
 #include "boot/loader_image.h"
 #include "console/console.h"

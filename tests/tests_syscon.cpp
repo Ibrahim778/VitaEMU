@@ -45,10 +45,9 @@ struct SysconRig {
         keyset_b = in.keyset_b;
         keyset_f = in.keyset_f;
         scratchpad = in.scratchpad;
-        model = std::make_unique<SysconModel>(std::move(in), random, diag,
-                                              [this](const std::string& kind, const std::string& text) {
-                                                  events.emplace_back(kind, text);
-                                              });
+        model = std::make_unique<SysconModel>(
+            std::move(in), random, diag,
+            [this](const std::string& kind, const std::string& text) { events.emplace_back(kind, text); });
         model->on_voltage = [this](unsigned rail, unsigned code) { voltages.emplace_back(rail, code); };
     }
     Bytes nvs, scratchpad;
@@ -190,7 +189,8 @@ void syscon_nvs_and_scratchpad_reads() {
     CHECK(pad(0x0C, 4).data == Bytes(rig.scratchpad.begin() + 0x0C, rig.scratchpad.begin() + 0x10));
     CHECK(pad(0xE0, 0x20).data == Bytes(rig.scratchpad.begin() + 0xE0, rig.scratchpad.end()));
     // Past the end of either store, or longer than a packet carries: an error, no data.
-    for (const SysconModel::Reply& r : {nvs(0xB60, 1), nvs(0xB50, 0x20), nvs(0, 0), nvs(0, 0x21), pad(0xF0, 0x20), pad(0x100, 1)})
+    for (const SysconModel::Reply& r :
+         {nvs(0xB60, 1), nvs(0xB50, 0x20), nvs(0, 0), nvs(0, 0x21), pad(0xF0, 0x20), pad(0x100, 1)})
         CHECK(r.result == sysconresult::bad_argument && r.data.empty());
     // A request of the wrong length.
     CHECK(rig.two_phase(0x1082, Bytes{0x00, 0x00}).result == sysconresult::bad_argument);
@@ -234,7 +234,8 @@ void syscon_unknown_command() {
     CHECK(w.result == sysconresult::unknown_command);
     for (const char* piece : {"a5", "A5", "5a", "5A", "c3", "C3", "3c", "3C"})
         CHECK(rig.events[1].second.find(piece) == std::string::npos);
-    CHECK(rig.events[1].second.find("0091") != std::string::npos && rig.events[1].second.find("4") != std::string::npos);
+    CHECK(rig.events[1].second.find("0091") != std::string::npos &&
+          rig.events[1].second.find("4") != std::string::npos);
     CHECK(!rig.diag.stopped());
 }
 
@@ -341,11 +342,11 @@ void spi_transfer_on_request_line() {
     rig.spi.on_ready = [&](bool level) { gpio.set_input(4, !level); };
     gpio.set_input(4, true);
     gpio.write(0x0C, 4, 1u << 3);
-    gpio.write(0x00, 4, 1u << 3);                          // pin 3 an output, pin 4 an input
-    gpio.write(0x14, 4, 3u << 8);                          // pin 4: interrupt mode 3
+    gpio.write(0x00, 4, 1u << 3);  // pin 3 an output, pin 4 an input
+    gpio.write(0x14, 4, 3u << 8);  // pin 4: interrupt mode 3
     gpio.write(0x1C, 4, 0);
     for (Addr o = 0x38; o <= 0x48; o += 4)
-        gpio.write(o, 4, 1u << 4);                         // acknowledge
+        gpio.write(o, 4, 1u << 4);  // acknowledge
     rig.spi.reset();
     rig.w(0x24, 0x600);
     rig.w(0x04, 0x0001);
@@ -355,7 +356,7 @@ void spi_transfer_on_request_line() {
     CHECK((gpio.read(0x38, 4) & 0x10) == 0);
     gpio.write(0x08, 4, 1u << 3);
     CHECK(rig.sent.size() == 2);
-    CHECK(gpio.read(0x38, 4) & 0x10);                      // the answer is announced on pin 4
+    CHECK(gpio.read(0x38, 4) & 0x10);  // the answer is announced on pin 4
     gpio.write(0x0C, 4, 1u << 3);
     for (Addr o = 0x38; o <= 0x48; o += 4)
         gpio.write(o, 4, 1u << 4);
@@ -385,7 +386,8 @@ struct Session {
 };
 
 // Steps 0 to 3 as the loader runs them. `tamper` flips a bit of the given body byte of step 2.
-Session run_handshake(SysconRig& rig, std::uint16_t command, std::uint8_t slot, const SysconKeyset& keys, int tamper = -1) {
+Session run_handshake(SysconRig& rig, std::uint16_t command, std::uint8_t slot, const SysconKeyset& keys,
+                      int tamper = -1) {
     Session s;
     const SysconModel::Reply chal = rig.two_phase(command, handshake_packet(0, slot));
     CHECK(chal.result == sysconresult::ok && chal.data.size() == 40);
@@ -397,7 +399,8 @@ Session run_handshake(SysconRig& rig, std::uint16_t command, std::uint8_t slot, 
     plain.insert(plain.end(), keys.data.begin(), keys.data.end());
     if (tamper >= 0)
         plain[tamper] ^= 1;
-    const SysconModel::Reply verify = rig.two_phase(command, handshake_packet(2, slot, aes_cbc_encrypt(keys.key_a, kZeroIv, plain)));
+    const SysconModel::Reply verify =
+        rig.two_phase(command, handshake_packet(2, slot, aes_cbc_encrypt(keys.key_a, kZeroIv, plain)));
     CHECK(verify.result == sysconresult::ok && verify.data.size() == 40);
     CHECK(verify.data[0] == 0x30 && verify.data[1] == 3 && verify.data[3] == slot);
     if (verify.data[2] != 0)
@@ -429,7 +432,8 @@ void syscon_handshake_0b() {
         plain.insert(plain.end(), chal.data.begin() + 8, chal.data.begin() + 16);
         plain.insert(plain.end(), t.keyset_b.data.begin(), t.keyset_b.data.end());
         plain[byte] ^= 0x80;
-        const SysconModel::Reply v = t.two_phase(0x00A0, handshake_packet(2, 0x0B, aes_cbc_encrypt(t.keyset_b.key_a, kZeroIv, plain)));
+        const SysconModel::Reply v =
+            t.two_phase(0x00A0, handshake_packet(2, 0x0B, aes_cbc_encrypt(t.keyset_b.key_a, kZeroIv, plain)));
         // The host's own random (bytes 0-7) is free; everything else is checked.
         CHECK(v.data.size() == 40 && v.data[1] == 3 && (v.data[2] == 0x10) == (byte >= 8));
         if (byte >= 8)
@@ -477,16 +481,19 @@ void syscon_handshake_0b() {
     }
     // Without the keys there is no handshake to model: the run stops and says which keys.
     SysconRig none;
-    none.model = std::make_unique<SysconModel>(SysconInputs{{}, Bytes(0xB60, 0), Bytes(0x100, 0), {}, {}}, none.random, none.diag);
+    none.model = std::make_unique<SysconModel>(SysconInputs{{}, Bytes(0xB60, 0), Bytes(0x100, 0), {}, {}}, none.random,
+                                               none.diag);
     (void)none.model->exchange(SysconModel::packet(0x00A0, handshake_packet(0, 0x0B)));
-    CHECK(none.diag.stopped() && none.diag.report().kind == "syscon" && none.diag.report().detail.find("0xB") != std::string::npos);
+    CHECK(none.diag.stopped() && none.diag.report().kind == "syscon" &&
+          none.diag.report().detail.find("0xB") != std::string::npos);
 }
 
 // The third round of the 0xF handshake: 16 bytes under the session key come back under it.
 bool finish_handshake_f(SysconRig& rig, const Session& s) {
     Bytes plain = ramp(16, 0x77);
     plain.resize(32, 0);
-    const SysconModel::Reply fin = rig.two_phase(0x00D0, handshake_packet(4, 0x0F, aes_cbc_encrypt(s.key, kZeroIv, plain)));
+    const SysconModel::Reply fin =
+        rig.two_phase(0x00D0, handshake_packet(4, 0x0F, aes_cbc_encrypt(s.key, kZeroIv, plain)));
     if (fin.data.size() != 40 || fin.data[0] != 0x30 || fin.data[1] != 5 || fin.data[2] != 0 || fin.data[3] != 0x0F)
         return false;
     const Bytes back = aes_cbc_decrypt(s.key, kZeroIv, ByteSpan(fin.data).subspan(8, 32));
@@ -522,7 +529,8 @@ void syscon_handshake_0f_and_snvs() {
     CHECK(finish_handshake_f(rig, s));
     // Reads: the reply repeats the offset and the sequence number and carries the
     // 32 stored bytes (still sealed with the console's own keys) and a checksum.
-    for (const auto& [sector, seq] : std::vector<std::pair<std::uint32_t, std::uint32_t>>{{0, 0x12345678}, {1, 0x12345679}, {31, 7}}) {
+    for (const auto& [sector, seq] :
+         std::vector<std::pair<std::uint32_t, std::uint32_t>>{{0, 0x12345678}, {1, 0x12345679}, {31, 7}}) {
         const SysconModel::Reply r = rig.two_phase(0x00D2, snvs_request(s, sector * 0x20, seq));
         CHECK(r.result == sysconresult::ok && r.data.size() == 48);
         const Bytes plain = aes_cbc_decrypt(s.key, kZeroIv, r.data);
@@ -532,7 +540,8 @@ void syscon_handshake_0f_and_snvs() {
         CHECK(static_cast<std::uint16_t>(~sum) == (plain[46] | (plain[47] << 8)));
         CHECK((plain[0] | (std::uint32_t{plain[1]} << 8)) == sector * 0x20);
         CHECK((plain[4] | (plain[5] << 8) | (plain[6] << 16) | (std::uint32_t{plain[7]} << 24)) == seq);
-        CHECK(Bytes(plain.begin() + 14, plain.begin() + 46) == Bytes(rig.nvs.begin() + sector * 0x20, rig.nvs.begin() + sector * 0x20 + 0x20));
+        CHECK(Bytes(plain.begin() + 14, plain.begin() + 46) ==
+              Bytes(rig.nvs.begin() + sector * 0x20, rig.nvs.begin() + sector * 0x20 + 0x20));
     }
     // A request with a bad checksum, past the sealed area, of another length, or under
     // another key is refused, and nothing is returned.
@@ -544,7 +553,8 @@ void syscon_handshake_0f_and_snvs() {
     // A new handshake ends the old session.
     const Session again = run_handshake(rig, 0x00D0, 0x0F, rig.keyset_f);
     CHECK(again.ok && rig.two_phase(0x00D2, snvs_request(s, 0, 1)).result == sysconresult::refused);
-    CHECK(finish_handshake_f(rig, again) && rig.two_phase(0x00D2, snvs_request(again, 0, 1)).result == sysconresult::ok);
+    CHECK(finish_handshake_f(rig, again) &&
+          rig.two_phase(0x00D2, snvs_request(again, 0, 1)).result == sysconresult::ok);
     // The third round under a wrong key is an authentication failure, and no session opens.
     SysconRig bad;
     Session t = run_handshake(bad, 0x00D0, 0x0F, bad.keyset_f);
@@ -579,7 +589,8 @@ void syscon_handshake_traces() {
     CHECK(lines.size() >= 12);
     // Nothing but command numbers, lengths and results: every line has the one shape.
     for (const std::string& line : lines)
-        CHECK(line.find("command 00") != std::string::npos && line.find(" bytes in, result ") != std::string::npos && line.size() < 80);
+        CHECK(line.find("command 00") != std::string::npos && line.find(" bytes in, result ") != std::string::npos &&
+              line.size() < 80);
 }
 
 }  // namespace

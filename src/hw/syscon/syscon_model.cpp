@@ -58,7 +58,8 @@ bool SysconModel::parse_reply(ByteSpan rx, Reply& out) {
 
 Bytes SysconModel::reply(std::uint8_t result, ByteSpan data) const {
     // Status bit 5: an accepted command's answer is ready to collect.
-    Bytes r{static_cast<std::uint8_t>(pending_ ? 0x20 : 0x00), 0x00, static_cast<std::uint8_t>(data.size() + 2), result};
+    Bytes r{static_cast<std::uint8_t>(pending_ ? 0x20 : 0x00), 0x00, static_cast<std::uint8_t>(data.size() + 2),
+            result};
     r.insert(r.end(), data.begin(), data.end());
     r.push_back(checksum(r));
     if (r.size() & 1)
@@ -147,7 +148,8 @@ SysconModel::Answer SysconModel::run(std::uint16_t command, ByteSpan payload) {
         if (!wants(4))
             return error(sysconresult::bad_argument);
         powered_off_ = true;
-        diag_.stop("power off", "the program asked the syscon to change the power state (mode " + std::to_string(payload[0]) + ")");
+        diag_.stop("power off",
+                   "the program asked the syscon to change the power state (mode " + std::to_string(payload[0]) + ")");
         return data({});
     case 0x1082: return read_store(in_.nvs);
     case 0x00A0:
@@ -156,7 +158,8 @@ SysconModel::Answer SysconModel::run(std::uint16_t command, ByteSpan payload) {
     case 0x0090: return read_store(in_.scratchpad);
     default:
         if (events_)
-            events_("syscon", "unknown command " + hex4(command) + " with " + std::to_string(payload.size()) + " payload bytes");
+            events_("syscon",
+                    "unknown command " + hex4(command) + " with " + std::to_string(payload.size()) + " payload bytes");
         return error(sysconresult::unknown_command);
     }
 }
@@ -170,9 +173,10 @@ SysconModel::Answer SysconModel::handshake(std::uint16_t command, ByteSpan packe
     const SysconKeyset& keys = slot == 0x0B ? in_.keyset_b : in_.keyset_f;
     // Keyset 0xB derives no session key, so it needs no master key.
     const bool wants_session = slot == 0x0F;
-    if (keys.key_a.size() != 16 || keys.key_b.size() != 16 || keys.data.size() != 16 || (wants_session && keys.master.size() != 16)) {
-        diag_.stop("syscon", std::string("the program started a handshake, and keyset ") + (slot == 0x0B ? "0xB" : "0xF") +
-                                 " is not in the key file");
+    if (keys.key_a.size() != 16 || keys.key_b.size() != 16 || keys.data.size() != 16 ||
+        (wants_session && keys.master.size() != 16)) {
+        diag_.stop("syscon", std::string("the program started a handshake, and keyset ") +
+                                 (slot == 0x0B ? "0xB" : "0xF") + " is not in the key file");
         return Answer{sysconresult::refused, {}};
     }
     Handshake& h = handshakes_[slot == 0x0B ? 0 : 1];
@@ -234,8 +238,7 @@ SysconModel::Answer SysconModel::handshake(std::uint16_t command, ByteSpan packe
         h.stage = 0;
         return answer(5, 0, aes_cbc_encrypt(snvs_session_, zero_iv, plain));
     }
-    default:
-        return Answer{sysconresult::bad_argument, {}};
+    default: return Answer{sysconresult::bad_argument, {}};
     }
 }
 
@@ -252,10 +255,11 @@ SysconModel::Answer SysconModel::snvs(ByteSpan request) {
     for (std::size_t i = 0; i < 14; i++)
         sum = static_cast<std::uint16_t>(sum + plain[i]);
     const std::size_t offset = plain[0] | (plain[1] << 8);
-    const bool shape = plain[2] == 0x20 && plain[3] == 0 && std::all_of(plain.begin() + 8, plain.begin() + 14, [](std::uint8_t b) { return b == 0; });
+    const bool shape = plain[2] == 0x20 && plain[3] == 0 &&
+                       std::all_of(plain.begin() + 8, plain.begin() + 14, [](std::uint8_t b) { return b == 0; });
     // The sealed area is the first 0x400 bytes of NVS: 32 sectors of 32 bytes.
-    if (static_cast<std::uint16_t>(~sum) != (plain[14] | (plain[15] << 8)) || !shape || (offset & 0x1F) || offset + 0x20 > 0x400 ||
-        offset + 0x20 > in_.nvs.size())
+    if (static_cast<std::uint16_t>(~sum) != (plain[14] | (plain[15] << 8)) || !shape || (offset & 0x1F) ||
+        offset + 0x20 > 0x400 || offset + 0x20 > in_.nvs.size())
         return Answer{sysconresult::refused, {}};
     Bytes out(48, 0);
     std::copy(plain.begin(), plain.begin() + 8, out.begin());  // offset, length, sequence number

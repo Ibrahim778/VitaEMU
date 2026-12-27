@@ -19,8 +19,8 @@ namespace vitaemu {
 
 // The key material first_loader uses. In real use it comes from the user's key file.
 struct LoaderKeys {
-    Bytes seed_slot8, iv_layer_slot8;  // per-console layer
-    Bytes seed_slot20, slot_344;       // HMAC key
+    Bytes seed_slot8, iv_layer_slot8;              // per-console layer
+    Bytes seed_slot20, slot_344;                   // HMAC key
     std::array<std::array<Bytes, 6>, 2> slot_208;  // [published set][key revision]
     std::array<Bytes, 6> iv_loader_key;            // slot 0xA, by key revision
     std::array<Bytes, 5> iv_aux_key;               // slots 0xB-0xF
@@ -54,8 +54,8 @@ struct KeyringSlot {
 struct LoadedLoader {
     Bytes body;  // the loader's code
     std::uint16_t key_revision = 0, signature_revision = 0;
-    int slot208_set = -1;    // which published set of slots 0x208-0x20D matched
-    int hmac_key_bytes = 0;  // how much of slot 0x20 keys the HMAC: 32 or 16
+    int slot208_set = -1;        // which published set of slots 0x208-0x20D matched
+    int hmac_key_bytes = 0;      // how much of slot 0x20 keys the HMAC: 32 or 16
     std::string rsa_byte_order;  // of the modulus and signature: "little-endian" (Sony's) or "big-endian"
     // Slots 8, 0x20 and 0xA-0xF as first_loader leaves them.
     std::map<std::uint32_t, KeyringSlot> keyring;

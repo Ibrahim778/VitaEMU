@@ -34,7 +34,7 @@ public:
     std::function<void(unsigned interrupt, bool level)> on_interrupt;
     std::function<std::uint64_t()> clock;
     std::function<void()> on_due;  // due() is another now
-    Units* units = nullptr;  // asked for what is not here
+    Units* units = nullptr;        // asked for what is not here
 
     void raise(unsigned interrupt);
     // A source that stays for as long as it asks. Its interrupt follows it where register 3 has a
@@ -69,13 +69,13 @@ private:
     std::uint32_t asking() const { return pending_ | (held_ & ~kept_.at(kEdges)); }
 
     static constexpr std::uint32_t kEdges = 3;
-    std::uint32_t pending_ = 0;  // raised, and kept
+    std::uint32_t pending_ = 0;             // raised, and kept
     std::uint32_t held_ = 0, sources_ = 0;  // lines that are high, and all that ever were set
     std::uint32_t told_ = 0;
     std::array<std::uint32_t, kDmaRegisters> dma_ = {};
     bool dma_tells_ = false;
     std::map<std::uint32_t, std::uint32_t> kept_;
-    std::uint32_t count_ = 0;        // the timer, when it last began or was written
+    std::uint32_t count_ = 0;  // the timer, when it last began or was written
     std::uint64_t counts_from_ = 0;
     std::optional<std::uint64_t> due_;
 };

@@ -13,15 +13,16 @@ constexpr std::uint16_t kRevision1 = 0x1000;
 // Headphones, converter, speakers; of recording the amplifiers and the converters.
 constexpr unsigned kVolume[5] = {0x02, 0x0A, 0x28, 0x00, 0x15};
 constexpr std::uint16_t kVolumeBits[5] = {0x7F, 0xFF, 0x7F, 0x3F, 0xFF};
-constexpr std::uint16_t kUpdate = 0x100;             // of a volume: both sides change now
+constexpr std::uint16_t kUpdate = 0x100;  // of a volume: both sides change now
 constexpr unsigned kConverter = 0x05, kPower = 0x1A, kSpeakers = 0x31, kHeadphones = 0x45;
-constexpr std::uint16_t kMute = 0x08;                // of the converter
-constexpr int kConverterEven = 0xC0, kEven = 0x79;   // the codes for 0 dB: steps of 3/8 dB, 0 mutes; steps of 1 dB
-constexpr int kLowest = 0x30;                        // -73 dB; below it an output is mute
-constexpr std::int64_t kUnity = 1 << 24;             // of a gain
+constexpr std::uint16_t kMute = 0x08;               // of the converter
+constexpr int kConverterEven = 0xC0, kEven = 0x79;  // the codes for 0 dB: steps of 3/8 dB, 0 mutes; steps of 1 dB
+constexpr int kLowest = 0x30;                       // -73 dB; below it an output is mute
+constexpr std::int64_t kUnity = 1 << 24;            // of a gain
 
 // Recording
-constexpr unsigned kReset = 0x0F, kInputPower = 0x19, kMixers = 0x1F, kMixerVolume = 0x20, kMixerInputs = 0x22, kAmplifier = 0x25;
+constexpr unsigned kReset = 0x0F, kInputPower = 0x19, kMixers = 0x1F, kMixerVolume = 0x20, kMixerInputs = 0x22,
+                   kAmplifier = 0x25;
 constexpr unsigned kInterface = 0x07, kSequencer = 0x5A;
 constexpr std::uint16_t kStart = 0x80, kInputUp = 0x12, kChipDown = 0x1B;  // of the sequencer: go, and where
 constexpr std::uint16_t kInputMute = 0x80;
@@ -115,8 +116,9 @@ std::int32_t AudioCodec::gain(unsigned side) const {
     const auto on = [&](unsigned at, unsigned left_bit) { return (registers_[at] >> (left_bit - side) & 1) != 0; };
     const bool speakers = (registers_[kSpeakers] & 0xC0) != 0;
     // Of the left side the higher bit, but for the speakers' amplifier.
-    const bool open = speakers ? on(kPower, 4) && (registers_[kSpeakers] >> (6 + side) & 1)
-                               : on(kPower, 6) && !on(kPower, 1) && (registers_[kHeadphones] >> (side ? 0 : 4) & 0xF) == 0xF;
+    const bool open = speakers
+                          ? on(kPower, 4) && (registers_[kSpeakers] >> (6 + side) & 1)
+                          : on(kPower, 6) && !on(kPower, 1) && (registers_[kHeadphones] >> (side ? 0 : 4) & 0xF) == 0xF;
     const int converter = volumes_[2 + side], output = volumes_[(speakers ? 4 : 0) + side];
     if (!open || !on(kPower, 8) || (registers_[kConverter] & kMute) || !converter || output < kLowest)
         return 0;
@@ -139,17 +141,22 @@ std::vector<SoundFrame> AudioCodec::record(const std::vector<std::int16_t>& hear
     // headset's, which needs its supply. The others lead to plugs with nothing in them.
     for (unsigned side = 0; side < 2; side++) {
         // Of two bits side by side the left half has the higher one.
-        const auto both = [&](unsigned at, std::uint16_t left) { return (registers_[at] & (left >> side)) == left >> side; };
+        const auto both = [&](unsigned at, std::uint16_t left) {
+            return (registers_[at] & (left >> side)) == left >> side;
+        };
         const std::uint16_t amplifier = side ? right_amplifier_ : registers_[kVolume[3]];
-        const bool on = both(kInputPower, 0x28) && (registers_[kAmplifier + side] & 0x18) == 0x18 && (registers_[kMixerInputs] & (side ? 0x01 : 0x08)) &&
-                        both(kMixers, 0x02) && !both(kMixers, 0x08) && !(amplifier & kInputMute) && volumes_[8 + side] &&
+        const bool on = both(kInputPower, 0x28) && (registers_[kAmplifier + side] & 0x18) == 0x18 &&
+                        (registers_[kMixerInputs] & (side ? 0x01 : 0x08)) && both(kMixers, 0x02) &&
+                        !both(kMixers, 0x08) && !(amplifier & kInputMute) && volumes_[8 + side] &&
                         (side == 0 || (jack_ == Jack::headset && (registers_[kInputPower] & kMicrophoneSupply)));
         if (!on)
             continue;
         // In eighths of a decibel: the amplifier has steps of 3/4, the mixer its list, the converter 3/8.
-        const int eighths = 6 * (volumes_[6 + side] - 0x1F) + 8 * kMixerDecibels[registers_[kMixerVolume + side] >> 3 & 7] +
+        const int eighths = 6 * (volumes_[6 + side] - 0x1F) +
+                            8 * kMixerDecibels[registers_[kMixerVolume + side] >> 3 & 7] +
                             3 * (volumes_[8 + side] - kConverterEven) + 8 * kMicrophone;
-        const std::int64_t gain = std::llround(std::pow(10.0, eighths / 160.0) * kUnity) * (registers_[kConverter] & (0x20 << side) ? -1 : 1);
+        const std::int64_t gain =
+            std::llround(std::pow(10.0, eighths / 160.0) * kUnity) * (registers_[kConverter] & (0x20 << side) ? -1 : 1);
         const unsigned to = registers_[kInterface] & 0x100 ? 1 - side : side;  // the two swapped
         for (std::size_t i = 0; i < heard.size(); i++)
             out[i][to] = louder(heard[i], gain);
@@ -160,7 +167,8 @@ std::vector<SoundFrame> AudioCodec::record(const std::vector<std::int16_t>& hear
 std::uint16_t AudioCodec::value() const {
     if (at_ != kSupplyWatch)
         return registers_[at_];
-    const bool grounded = jack_ == Jack::headphones && (registers_[kInputPower] & kMicrophoneSupply) && (registers_[at_] & kWatches);
+    const bool grounded =
+        jack_ == Jack::headphones && (registers_[kInputPower] & kMicrophoneSupply) && (registers_[at_] & kWatches);
     return static_cast<std::uint16_t>((registers_[at_] & ~kGrounded) | (grounded ? kGrounded : 0));
 }
 

@@ -13,13 +13,17 @@ __m128i sub(__m128i a, __m128i b) { return _mm_sub_epi16(a, b); }
 __m128i constant(int v) { return _mm_set1_epi16(static_cast<short>(v)); }
 __m128i absolute(__m128i a) { return _mm_max_epi16(a, sub(_mm_setzero_si128(), a)); }
 __m128i below(__m128i a, __m128i b, __m128i limit) { return _mm_cmplt_epi16(absolute(sub(a, b)), limit); }
-__m128i pick(__m128i mask, __m128i yes, __m128i no) { return _mm_or_si128(_mm_and_si128(mask, yes), _mm_andnot_si128(mask, no)); }
-__m128i within(__m128i v, __m128i limit) { return _mm_max_epi16(_mm_min_epi16(v, limit), sub(_mm_setzero_si128(), limit)); }
+__m128i pick(__m128i mask, __m128i yes, __m128i no) {
+    return _mm_or_si128(_mm_and_si128(mask, yes), _mm_andnot_si128(mask, no));
+}
+__m128i within(__m128i v, __m128i limit) {
+    return _mm_max_epi16(_mm_min_epi16(v, limit), sub(_mm_setzero_si128(), limit));
+}
 
 struct Edge {
-    bool strong;            // bS 4
+    bool strong;  // bS 4
     int alpha, beta;
-    std::int16_t tc0[8];    // of each line; -1: not filtered
+    std::int16_t tc0[8];  // of each line; -1: not filtered
 };
 
 // v: p3 p2 p1 p0 q0 q1 q2 q3, a lane a line.
@@ -204,10 +208,10 @@ void mixed_left(const State& s, const SliceInfo& slice, const Plane (&planes)[3]
             const int in = field ? row % size : row >> 1;
             const MbInfo& p = left[which * static_cast<int>(s.width)];
             const int luma = plane ? 2 : 1;
-            const std::uint8_t bs = (p.flags | q.flags) & kIntra ? 4
-                                    : has_coefficients(q, (n * luma / 4) * 4) || has_coefficients(p, (in * luma / 4) * 4 + 3)
-                                        ? 2
-                                        : 1;
+            const std::uint8_t bs =
+                (p.flags | q.flags) & kIntra                                                              ? 4
+                : has_coefficients(q, (n * luma / 4) * 4) || has_coefficients(p, (in * luma / 4) * 4 + 3) ? 2
+                                                                                                          : 1;
             Edge edge;
             int index;
             edge.strong = bs == 4;
@@ -233,7 +237,7 @@ void deblock_macroblock(State& s, const Plane (&planes)[3], unsigned x, unsigned
     };
     for (int direction = 0; direction < 2; direction++) {  // vertical edges, then horizontal
         const MbInfo* outside = nullptr;
-        bool mixed = false;  // the edge lies between a field and a frame macroblock
+        bool mixed = false;           // the edge lies between a field and a frame macroblock
         const MbInfo* two = nullptr;  // a frame macroblock under a field pair: its top one
         if (direction == 0 && x > 0) {
             const MbInfo& m = s.mbs[y * s.width + x - 1];
@@ -265,7 +269,7 @@ void deblock_macroblock(State& s, const Plane (&planes)[3], unsigned x, unsigned
             return out.data + static_cast<std::ptrdiff_t>(pair_field ? y - k : y) * size * out.stride +
                    (pair_field ? k * out.stride : 0) + x * size;
         };
-        const auto strength_of = [&](const MbInfo& p, int e, std::uint8_t (&strength)[4]) {
+        const auto strength_of = [&](const MbInfo& p, int e, std::uint8_t(&strength)[4]) {
             const bool outer = e == 0;
             if ((p.flags | q.flags) & kIntra) {
                 // Horizontal edges of fields are filtered with less.
@@ -278,7 +282,9 @@ void deblock_macroblock(State& s, const Plane (&planes)[3], unsigned x, unsigned
                 const int block = direction == 0 ? n * 4 + e : e * 4 + n;
                 const int before = direction == 0 ? n * 4 + (e ? e - 1 : 3) : (e ? e - 1 : 3) * 4 + n;
                 strength[n] = has_coefficients(q, block) || has_coefficients(p, before) ? 2
-                              : (outer && mixed) || moves(p, before, q, block, field, field ? 2 : 4) ? 1 : 0;  // quarters of a field's line
+                              : (outer && mixed) || moves(p, before, q, block, field, field ? 2 : 4)
+                                  ? 1
+                                  : 0;  // quarters of a field's line
             }
         };
         if (two) {

@@ -47,7 +47,8 @@ inline void tell(const ge::State& s, unsigned level, int x, int y, bool four) {
     const int more = four ? 1 : 0;
     for (int j = 0; j <= more; j++)
         for (int i = 0; i <= more; i++)
-            s.clock->read(s.memory[level], level, static_cast<unsigned>(s.clamp_u ? std::clamp(x + i, 0, w - 1) : (x + i) & (w - 1)),
+            s.clock->read(s.memory[level], level,
+                          static_cast<unsigned>(s.clamp_u ? std::clamp(x + i, 0, w - 1) : (x + i) & (w - 1)),
                           static_cast<unsigned>(s.clamp_v ? std::clamp(y + j, 0, h - 1) : (y + j) & (h - 1)));
 }
 
@@ -76,14 +77,25 @@ inline std::uint32_t widen_pixel(std::uint32_t v, unsigned format) {
     if (format == 3)
         return v;
     if (format == 0) {
-        r = v & 31, g = v >> 5 & 63, b = v >> 11;
-        r = r << 3 | r >> 2, g = g << 2 | g >> 4, b = b << 3 | b >> 2;
+        r = v & 31;
+        g = v >> 5 & 63;
+        b = v >> 11;
+        r = r << 3 | r >> 2;
+        g = g << 2 | g >> 4;
+        b = b << 3 | b >> 2;
     } else if (format == 1) {
-        r = v & 31, g = v >> 5 & 31, b = v >> 10 & 31;
-        r = r << 3 | r >> 2, g = g << 3 | g >> 2, b = b << 3 | b >> 2;
+        r = v & 31;
+        g = v >> 5 & 31;
+        b = v >> 10 & 31;
+        r = r << 3 | r >> 2;
+        g = g << 3 | g >> 2;
+        b = b << 3 | b >> 2;
         a = v >> 15 ? 255 : 0;
     } else {
-        r = (v & 15) * 17, g = (v >> 4 & 15) * 17, b = (v >> 8 & 15) * 17, a = (v >> 12) * 17;
+        r = (v & 15) * 17;
+        g = (v >> 4 & 15) * 17;
+        b = (v >> 8 & 15) * 17;
+        a = (v >> 12) * 17;
     }
     return r | g << 8 | b << 16 | a << 24;
 }

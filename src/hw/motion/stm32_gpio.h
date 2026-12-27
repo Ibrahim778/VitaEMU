@@ -22,8 +22,8 @@ public:
     bool level(unsigned port, unsigned pin) const;
     std::optional<bool> drives(unsigned port, unsigned pin) const;  // by the chip; none: not an output, or released
 
-    std::function<void()> on_change;               // of a level, or perhaps of one
-    std::function<void(unsigned, bool)> on_edge;   // of the level that EXTI line 0-15 watches
+    std::function<void()> on_change;              // of a level, or perhaps of one
+    std::function<void(unsigned, bool)> on_edge;  // of the level that EXTI line 0-15 watches
     void update();
     void reset_ports();  // every port and the choice of lines, with no edge
 

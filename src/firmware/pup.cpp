@@ -10,17 +10,16 @@ namespace vitaemu {
 namespace {
 
 const std::map<std::uint64_t, const char*> kPlainNames = {
-    {0x100, "version.txt"},       {0x101, "license.xml"},       {0x200, "psp2swu.self"},
-    {0x204, "cui_setupper.self"}, {0x400, "package_scewm.wm"},  {0x401, "package_sceas.as"},
-    {0x2005, "UpdaterES1.CpUp"},  {0x2006, "UpdaterES2.CpUp"},
+    {0x100, "version.txt"},      {0x101, "license.xml"},      {0x200, "psp2swu.self"},     {0x204, "cui_setupper.self"},
+    {0x400, "package_scewm.wm"}, {0x401, "package_sceas.as"}, {0x2005, "UpdaterES1.CpUp"}, {0x2006, "UpdaterES2.CpUp"},
 };
 
 // System package kinds, indexed by the type byte of the SPKG header. Names follow sceutils.
 constexpr std::array<const char*, 28> kPackageKinds = {
-    "unknown0",   "os0",        "unknown2",    "unknown3",  "vs0_chmod",    "unknown5",    "unknown6",
-    "unknown7",   "pervasive8", "boot_slb2",   "vs0",       "devkit_cp",    "motionC",     "bbmc",
-    "unknownE",   "motionF",    "touch10",     "touch11",   "syscon12",     "syscon13",    "pervasive14",
-    "unknown15",  "vs0_tarpatch", "sa0",       "pd0",       "pervasive19",  "unknown1A",   "psp_emulist",
+    "unknown0",  "os0",          "unknown2",  "unknown3", "vs0_chmod",   "unknown5",  "unknown6",
+    "unknown7",  "pervasive8",   "boot_slb2", "vs0",      "devkit_cp",   "motionC",   "bbmc",
+    "unknownE",  "motionF",      "touch10",   "touch11",  "syscon12",    "syscon13",  "pervasive14",
+    "unknown15", "vs0_tarpatch", "sa0",       "pd0",      "pervasive19", "unknown1A", "psp_emulist",
 };
 
 constexpr std::uint32_t kSceMagic = 0x00454353;
@@ -53,7 +52,8 @@ Pup parse_pup(ByteSpan file) {
         } else {
             std::snprintf(buffer, sizeof buffer, "unknown-0x%llx.pkg", static_cast<unsigned long long>(entry.type));
             entry.name = buffer;
-            const ByteSpan data = file.subspan(static_cast<std::size_t>(entry.offset), static_cast<std::size_t>(entry.size));
+            const ByteSpan data =
+                file.subspan(static_cast<std::size_t>(entry.offset), static_cast<std::size_t>(entry.size));
             if (data.size() >= 24 && rd32(data, 0) == kSceMagic && rd32(data, 4) == 3 &&
                 (rd32(data, 8) & 0xFFFF00FFu) == 0x30040u) {
                 const std::uint64_t header_length = rd64(data, 16);

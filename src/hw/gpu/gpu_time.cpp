@@ -28,7 +28,8 @@ std::uint32_t vertices_fetched(std::span<const std::uint32_t> corners) {
 
 void GeometryTime::draw(const Draw& draw) {
     tiles_ += draw.tiles;
-    const double work = std::max({95.0, 6.9 * draw.shapes, 2.9 * draw.shapes + draw.vertices * std::max(7.0, draw.instructions / 4.0)});
+    const double work =
+        std::max({95.0, 6.9 * draw.shapes, 2.9 * draw.shapes + draw.vertices * std::max(7.0, draw.instructions / 4.0)});
     cores_[core_] += draw.changed ? 75 : 0;
     if (draw.shapes < kFew) {
         cores_[core_] += work;
@@ -50,13 +51,15 @@ std::uint64_t GeometryTime::clocks(unsigned width, unsigned height, unsigned sam
     // The tiler has a place for each tile of the next larger power of two.
     const auto places = [](unsigned size) { return std::max(std::bit_ceil(size), kTile) / kTile; };
     const double across = places(width * (samples == 4 ? 2 : 1)), down = places(height * (samples > 1 ? 2 : 1));
-    return static_cast<std::uint64_t>(30'000 + std::max(0.0, (samples > 1 ? 20.5 : 25.5) * across * down - 1'800) + 11.5 * tiles_ +
-                                      *std::max_element(cores_.begin(), cores_.end()));
+    return static_cast<std::uint64_t>(30'000 + std::max(0.0, (samples > 1 ? 20.5 : 25.5) * across * down - 1'800) +
+                                      11.5 * tiles_ + *std::max_element(cores_.begin(), cores_.end()));
 }
 
 void PictureTime::draw(const Draw& draw) {
     any_ = true;
-    const double each = std::max({1.45, draw.instructions + (draw.asked ? 1.6 : 0) + (draw.late ? 1.7 : 0) + (draw.opaque ? 0 : 0.2), 1.8 * draw.textures});
+    const double each =
+        std::max({1.45, draw.instructions + (draw.asked ? 1.6 : 0) + (draw.late ? 1.7 : 0) + (draw.opaque ? 0 : 0.2),
+                  1.8 * draw.textures});
     const double all = draw.pixels * each / kPipes + draw.texels / 36;
     clocks_ += 3.0 * draw.shapes;
     if (draw.opaque) {

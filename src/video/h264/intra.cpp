@@ -55,29 +55,26 @@ void predict_block(std::uint8_t* d, int size, int mode, const std::uint8_t* e, b
         for (int x = 0; x < size; x++) {
             int v = dc;
             switch (mode) {
-            case 0:
-                v = above(x);
-                break;
-            case 1:
-                v = beside(y);
-                break;
+            case 0: v = above(x); break;
+            case 1: v = beside(y); break;
             case 3:
-                v = x == size - 1 && y == size - 1 ? three(above(2 * size - 2), above(2 * size - 1), above(2 * size - 1))
-                                                   : three(above(x + y), above(x + y + 1), above(x + y + 2));
+                v = x == size - 1 && y == size - 1
+                        ? three(above(2 * size - 2), above(2 * size - 1), above(2 * size - 1))
+                        : three(above(x + y), above(x + y + 1), above(x + y + 2));
                 break;
-            case 4:
-                v = three(e[x - y - 1], e[x - y], e[x - y + 1]);
-                break;
+            case 4: v = three(e[x - y - 1], e[x - y], e[x - y + 1]); break;
             case 5: {
                 const int z = 2 * x - y, i = x - (y >> 1);
-                v = z >= 0 ? (z & 1 ? three(e[i - 1], e[i], e[i + 1]) : two(e[i], e[i + 1]))
-                  : z == -1 ? three(e[-1], e[0], e[1]) : three(e[z], e[z + 1], e[z + 2]);
+                v = z >= 0    ? (z & 1 ? three(e[i - 1], e[i], e[i + 1]) : two(e[i], e[i + 1]))
+                    : z == -1 ? three(e[-1], e[0], e[1])
+                              : three(e[z], e[z + 1], e[z + 2]);
                 break;
             }
             case 6: {
                 const int z = 2 * y - x, i = y - (x >> 1);
-                v = z >= 0 ? (z & 1 ? three(e[-i + 1], e[-i], e[-i - 1]) : two(e[-i], e[-i - 1]))
-                  : z == -1 ? three(e[-1], e[0], e[1]) : three(e[-z], e[-z - 1], e[-z - 2]);
+                v = z >= 0    ? (z & 1 ? three(e[-i + 1], e[-i], e[-i - 1]) : two(e[-i], e[-i - 1]))
+                    : z == -1 ? three(e[-1], e[0], e[1])
+                              : three(e[-z], e[-z - 1], e[-z - 2]);
                 break;
             }
             case 7: {
@@ -87,13 +84,13 @@ void predict_block(std::uint8_t* d, int size, int mode, const std::uint8_t* e, b
             }
             case 8: {
                 const int z = x + 2 * y, i = y + (x >> 1);
-                v = z > 2 * size - 3 ? beside(size - 1)
-                  : z == 2 * size - 3 ? three(beside(size - 2), beside(size - 1), beside(size - 1))
-                  : z & 1 ? three(beside(i), beside(i + 1), beside(i + 2)) : two(beside(i), beside(i + 1));
+                v = z > 2 * size - 3    ? beside(size - 1)
+                    : z == 2 * size - 3 ? three(beside(size - 2), beside(size - 1), beside(size - 1))
+                    : z & 1             ? three(beside(i), beside(i + 1), beside(i + 2))
+                                        : two(beside(i), beside(i + 1));
                 break;
             }
-            default:
-                break;
+            default: break;
             }
             d[y * kRow + x] = static_cast<std::uint8_t>(v);
         }
@@ -127,8 +124,10 @@ void smooth(std::uint8_t* e, const Around& have) {
     for (int i = 2; i < 8; i++)
         out[-i] = three(p[-i + 1], p[-i], p[-i - 1]);
     out[-8] = three(p[-7], p[-8], p[-8]);
-    out[0] = have.top && have.left ? three(p[1], p[0], p[-1]) : have.top ? three(p[0], p[0], p[1])
-           : have.left ? three(p[0], p[0], p[-1]) : p[0];
+    out[0] = have.top && have.left ? three(p[1], p[0], p[-1])
+             : have.top            ? three(p[0], p[0], p[1])
+             : have.left           ? three(p[0], p[0], p[-1])
+                                   : p[0];
     std::memcpy(e - 8, r, 25);
 }
 
@@ -156,7 +155,9 @@ void predict16(std::uint8_t* d, int mode, bool left, bool top) {
         plane(d, 16);
     } else {
         const int value = left && top ? (sum_above(d, 0, 16) + sum_left(d, 0, 16) + 16) >> 5
-                        : left ? (sum_left(d, 0, 16) + 8) >> 4 : top ? (sum_above(d, 0, 16) + 8) >> 4 : 128;
+                          : left      ? (sum_left(d, 0, 16) + 8) >> 4
+                          : top       ? (sum_above(d, 0, 16) + 8) >> 4
+                                      : 128;
         set_block(d, 16, 16, value);
     }
 }

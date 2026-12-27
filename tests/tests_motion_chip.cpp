@@ -19,7 +19,8 @@ namespace {
 
 constexpr Addr kRcc = 0x40021000, kFlashControl = 0x40022000, kIwdg = 0x40003000, kPwr = 0x40007000, kAfio = 0x40010000,
                kExti = 0x40010400, kGpioA = 0x40010800, kGpioB = 0x40010C00, kGpioC = 0x40011000, kAdc = 0x40012400,
-               kTim = 0x40012C00, kSpi = 0x40003800, kI2c = 0x40005400, kUsart = 0x40013800, kDma = 0x40020000, kRam = 0x20000000;
+               kTim = 0x40012C00, kSpi = 0x40003800, kI2c = 0x40005400, kUsart = 0x40013800, kDma = 0x40020000,
+               kRam = 0x20000000;
 constexpr Picoseconds kUs = 1'000'000, kMs = 1'000 * kUs;
 constexpr Addr kCalibration = 0x0800F400;
 
@@ -99,7 +100,8 @@ void motion_chip_clocks() {
 
 // With times of its own: what a program waits for comes later.
 void motion_chip_own_times() {
-    const auto after = [](Chip& c, Addr at, std::uint32_t bit, Picoseconds time) {  // the bit turns after just this time
+    const auto after = [](Chip& c, Addr at, std::uint32_t bit,
+                          Picoseconds time) {  // the bit turns after just this time
         const std::uint32_t before = c.r(at) & bit;
         c.run(time - 1);
         CHECK((c.r(at) & bit) == before);
@@ -252,18 +254,37 @@ void motion_chip_unknown() {
     Chip c;
     c.clocks();
     std::uint32_t v = 0;
-    for (const Addr a : {Addr{0x40000000}, kSpi + 0x14, kRcc + 0x28, kGpioA + 0x18, kExti + 0x04, kIwdg + 0x0C, kDma + 0x18,
-                         kDma + 0x94, Addr{0x40020408}, kAdc + 0x14, kTim + 0x18, Addr{0x08000100}, Addr{0x08000204}, Addr{0x20005000}})
+    for (const Addr a : {Addr{0x40000000}, kSpi + 0x14, kRcc + 0x28, kGpioA + 0x18, kExti + 0x04, kIwdg + 0x0C,
+                         kDma + 0x18, kDma + 0x94, Addr{0x40020408}, kAdc + 0x14, kTim + 0x18, Addr{0x08000100},
+                         Addr{0x08000204}, Addr{0x20005000}})
         CHECK(!c.board.bus().read(a, 4, v));
     CHECK(!c.board.bus().read(kRcc, 1, v));
     CHECK(c.r(0x08000200, 2) == 1 && c.r(0x08000202, 1) == 0 && c.r(0x08000203, 1) == 7);
     c.fine();
-    stops([](Chip& s) { s.clocks(), s.w(kSpi, 0x800); });    // 16 bits
-    stops([](Chip& s) { s.clocks(), s.w(kI2c, 0x801); });    // POS
-    stops([](Chip& s) { s.clocks(), s.w(kAdc + 8, 2); });    // continuous
-    stops([](Chip& s) { s.clocks(), s.w(kTim + 0x0C, 1); });  // an interrupt of TIM1
-    stops([](Chip& s) { s.clocks(), s.w(kAfio + 4, 1); });    // a remap
-    stops([](Chip& s) { s.clocks(), s.w(kUsart + 0x10, 0x2000); });
+    stops([](Chip& s) {
+        s.clocks();
+        s.w(kSpi, 0x800);
+    });  // 16 bits
+    stops([](Chip& s) {
+        s.clocks();
+        s.w(kI2c, 0x801);
+    });  // POS
+    stops([](Chip& s) {
+        s.clocks();
+        s.w(kAdc + 8, 2);
+    });  // continuous
+    stops([](Chip& s) {
+        s.clocks();
+        s.w(kTim + 0x0C, 1);
+    });  // an interrupt of TIM1
+    stops([](Chip& s) {
+        s.clocks();
+        s.w(kAfio + 4, 1);
+    });  // a remap
+    stops([](Chip& s) {
+        s.clocks();
+        s.w(kUsart + 0x10, 0x2000);
+    });
 }
 
 void motion_chip_gpio() {
@@ -297,9 +318,18 @@ void motion_chip_gpio() {
     c.w(kGpioA, 0x44444404);  // analogue reads 0
     CHECK(!(c.r(kGpioA + 8) & 1u << 1));
     c.fine();
-    stops([](Chip& s) { s.clocks(), s.w(kGpioA, 0x44444443); });  // nothing is known at PA0
-    stops([](Chip& s) { s.clocks(), s.w(0x40011400, 0x44444443); });
-    stops([](Chip& s) { s.clocks(), s.w(kGpioA, 0x4444444C); });
+    stops([](Chip& s) {
+        s.clocks();
+        s.w(kGpioA, 0x44444443);
+    });  // nothing is known at PA0
+    stops([](Chip& s) {
+        s.clocks();
+        s.w(0x40011400, 0x44444443);
+    });
+    stops([](Chip& s) {
+        s.clocks();
+        s.w(kGpioA, 0x4444444C);
+    });
 }
 
 void motion_chip_exti() {
@@ -482,9 +512,11 @@ struct I2cBench {
     Scheduler scheduler;
     Stm32Clocks clocks{16'000'000, 16'000'000, 16'000'000, 16'000'000, 8'000'000};
     std::map<unsigned, bool> lines;
-    Stm32Wires wires{diag, scheduler, clocks, [this](unsigned n, bool v) { lines[n] = v; }, [](std::function<void()> f) { f(); }};
+    Stm32Wires wires{diag, scheduler, clocks, [this](unsigned n, bool v) { lines[n] = v; },
+                     [](std::function<void()> f) { f(); }};
     Bytes ram = Bytes(64, 0);
-    Stm32Dma dma{wires, [this](Addr a, unsigned size, bool) { return a + size <= ram.size() ? ram.data() + a : nullptr; }};
+    Stm32Dma dma{wires,
+                 [this](Addr a, unsigned size, bool) { return a + size <= ram.size() ? ram.data() + a : nullptr; }};
     Fake slave;
     Stm32I2c i2c{wires, dma, slave};
     I2cBench() {
@@ -657,12 +689,26 @@ void motion_chip_flash() {
     c.fine();
     stops([](Chip& s) { s.w(kCalibration, 0, 2); });  // no PG
     stops([](Chip& s) { s.w(kFlashControl + 4, 0x12345678); });
-    stops([](Chip& s) { unlock(s), s.w(kFlashControl + 0x10, 1), s.w(0x0800F3FE, 0, 2); });
-    stops([](Chip& s) { unlock(s), s.w(kFlashControl + 0x10, 1), s.w(kCalibration, 0, 4); });
     stops([](Chip& s) {
-        unlock(s), s.w(kFlashControl + 0x10, 2), s.w(kFlashControl + 0x14, 0x08003000), s.w(kFlashControl + 0x10, 0x42);
+        unlock(s);
+        s.w(kFlashControl + 0x10, 1);
+        s.w(0x0800F3FE, 0, 2);
     });
-    stops([](Chip& s) { unlock(s), s.w(kFlashControl + 0x10, 4); });  // all of it
+    stops([](Chip& s) {
+        unlock(s);
+        s.w(kFlashControl + 0x10, 1);
+        s.w(kCalibration, 0, 4);
+    });
+    stops([](Chip& s) {
+        unlock(s);
+        s.w(kFlashControl + 0x10, 2);
+        s.w(kFlashControl + 0x14, 0x08003000);
+        s.w(kFlashControl + 0x10, 0x42);
+    });
+    stops([](Chip& s) {
+        unlock(s);
+        s.w(kFlashControl + 0x10, 4);
+    });  // all of it
 }
 
 void motion_chip_watchdog() {
