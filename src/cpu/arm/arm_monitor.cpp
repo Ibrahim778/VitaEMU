@@ -46,11 +46,16 @@ std::optional<std::uint64_t> count_of(unsigned event, const ArmCounts& n) {
     case 0x91: return n.dsb;
     case 0x92: return n.dmb;
     case 0x93: return n.interrupts;
+    case 0xA0: return n.preload_asked;
+    case 0xA1: return n.preload_skipped;
+    case 0xA2: return n.preload_flushed;
+    case 0xA3: return n.preload_done;
+    case 0xA4: return n.preload_refused;
+    case 0xA5: return n.preload_programmed;
     case 0x40: case 0x41: case 0x42:                        // Java byte codes
     case 0x63: case 0x64: case 0x66: case 0x67:             // strex below, and stalls
     case 0x80: case 0x82: case 0x83: case 0x84: case 0x86:  // stalls
     case 0x8A: case 0x8B:                                   // clocks switched off
-    case 0xA0: case 0xA1: case 0xA2: case 0xA3: case 0xA4: case 0xA5:                        // the preload engine
         if (event == 0x63 || event == 0x64)  // strex that stored, and that did not
             return std::nullopt;
         return 0;

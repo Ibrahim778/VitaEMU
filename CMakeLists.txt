@@ -260,7 +260,8 @@ add_library(vitaemu_arm STATIC
     src/cpu/arm/arm_core.cpp
     src/cpu/arm/arm_cost.cpp
     src/cpu/arm/arm_step.cpp
-    src/cpu/arm/arm_monitor.cpp)
+    src/cpu/arm/arm_monitor.cpp
+    src/cpu/arm/arm_preload.cpp)
 target_link_libraries(vitaemu_arm PUBLIC vitaemu_core PRIVATE unicorn)
 
 add_library(vitaemu_hw STATIC
@@ -307,6 +308,7 @@ add_library(vitaemu_hw STATIC
     src/hw/syscon/syscon_model.cpp
     src/hw/arm/scu.cpp
     src/hw/arm/pl310.cpp
+    src/hw/arm/core_watch.cpp
     src/hw/arm/gic.cpp
     src/hw/devkit/debug_sdio.cpp
     src/hw/usb/host_ports.cpp src/hw/usb/ehci_lists.cpp src/hw/usb/ohci_lists.cpp src/hw/usb/usb_hub.cpp
@@ -418,7 +420,7 @@ if(VITAEMU_PROFILE)
         src/cpu/mep/mep.cpp src/cpu/mep/mep_decode.cpp src/cpu/mep/mep_control_bus.cpp
         src/hw/syscon/ernie_board.cpp src/hw/syscon/k0r_registers.cpp src/hw/syscon/k0r_interrupt_unit.cpp
         src/hw/syscon/k0r_timers.cpp src/hw/syscon/k0r_i2c.cpp src/hw/syscon/k0r_host_link.cpp src/hw/syscon/k0r_adc.cpp
-        src/hw/syscon/k0r_serial.cpp src/hw/arm/gic.cpp src/hw/arm/scu.cpp src/hw/arm/pl310.cpp src/hw/arm/global_timer.cpp
+        src/hw/syscon/k0r_serial.cpp src/hw/arm/core_watch.cpp src/hw/arm/gic.cpp src/hw/arm/scu.cpp src/hw/arm/pl310.cpp src/hw/arm/global_timer.cpp
         src/hw/soc/soc_timer.cpp src/hw/register_list.cpp src/machine/vita_machine.cpp src/machine/cmep_machine.cpp
         PROPERTIES COMPILE_OPTIONS "$<$<CONFIG:Release>:/GL>")
     set(profile "PGD=${CMAKE_BINARY_DIR}/vitaemu.pgd")
@@ -612,14 +614,14 @@ foreach(t
         ernie_real_button_up ernie_real_button_held ernie_real_same_twice ernie_real_long_runs ernie_real_journal ernie_real_flash_times ernie_real_commands ernie_real_no_lcd_board ernie_real_battery ernie_real_connector ernie_real_controls ernie_real_touch ernie_real_headphones ernie_real_sticks ernie_real_start_buttons ernie_real_sleep ernie_real_state state_both_ways ernie_machine_sleep ernie_real_restart ernie_real_kept_clock ernie_real_too_early ernie_real_sealed ernie_machine_power ernie_machine_restart ernie_machine_frame
         battery_cell ernie_real_charge
         mep_repeat_basic mep_repeat_tail_branch mep_repeat_context_switch mep_sleep_wake mep_timer mep_cfg_vector_base
-        arm_runs_counted arm_clocks arm_costs arm_steps arm_costs_as_measured arm_caches_levels arm_caches_stores arm_caches_cores arm_caches_translations arm_caches_branches arm_caches_outlived arm_caches_on_a_core arm_caches_controller arm_thumb_it_block_counts arm_counts_at_any_length arm_long_chains arm_shorter_forms_apart arm_ram_then_device arm_code_on_two_pages arm_turns_end_at_branches arm_address_spaces_kept arm_it_block_return_to_arm arm_shares_ram arm_bus_device_access arm_end_run arm_unmapped_stops
+        arm_runs_counted arm_clocks arm_costs arm_steps arm_ways_known arm_ways_remembered arm_ways_end_with_an_exception arm_float_flags_told arm_costs_as_measured arm_caches_levels arm_caches_stores arm_caches_cores arm_caches_translations arm_caches_branches arm_caches_preloaded arm_caches_outlived arm_caches_on_a_core arm_caches_controller arm_thumb_it_block_counts arm_counts_at_any_length arm_long_chains arm_shorter_forms_apart arm_ram_then_device arm_code_on_two_pages arm_turns_end_at_branches arm_address_spaces_kept arm_it_block_return_to_arm arm_shares_ram arm_bus_device_access arm_end_run arm_unmapped_stops
         arm_reset_state arm_exceptions_to_guest arm_trustzone arm_lines_and_sleep arm_thumb2_vfp_neon
         arm_mmu_short_descriptors arm_ldrex_strex arm_strex_same_register arm_impdef_registers arm_domain_register_aliases arm_cache_ops_accepted arm_exception_storm_ends
         arm_unmodelled_sysreg_stops arm_kernel_registers_are_there arm_performance_monitor arm_performance_monitor_alone arm_performance_events arm_performance_refusals arm_debug_events arm_debug_refusals arm_shared_code arm_shared_cold_start arm_shared_breakpoint arm_code_memory_is_full
         arm_wfe_event_register arm_sev_reported arm_wfe_encodings arm_events_in_it_block arm_wfe_interrupts
         arm_code_dropped_on_invalidate arm_code_dropped_across_pages arm_code_of_each_memory arm_code_dropped_through_alias arm_code_dropped_in_own_block arm_code_dropped_when_mixed arm_code_of_remapped_page arm_stores_to_code
         arm_shared_maintenance_reported arm_fresh_mode
-        arm_core_number arm_sctlr_fixed_bits arm_mmu_on_unmapped arm_section_outlives_its_table arm_mmu_large_page arm_preload_engine_idle
+        arm_core_number arm_sctlr_fixed_bits arm_mmu_on_unmapped arm_section_outlives_its_table arm_mmu_large_page arm_preload_engine_idle arm_preload_engine_works arm_jazelle_identity arm_preload_lines arm_preload_channels
         gpu_events_numbers gpu_events_tests_and_calls gpu_events_memory gpu_events_registers gpu_events_programs gpu_events_tasks gpu_events_ends gpu_events_translated
         gpu_units_start gpu_units_answers gpu_units_unknown gpu_units_timer gpu_units_page_lists gpu_units_copy gpu_units_pages gpu_units_device_pages gpu_units_scene
         gpu_units_geometry_memory gpu_units_scenes_apart gpu_units_out_of_memory gpu_units_picture_in_parts gpu_units_samples_in_parts gpu_units_depth_of_parts
@@ -682,12 +684,12 @@ foreach(t
         ivc2_memory ivc2_rings ivc2_pitch_shifter ivc2_stops bit_reader_moves_bits bit_reader_watches_zeros bit_reader_instruction
         m4v_intra m4v_predicts m4v_dc_as_tcoef m4v_inter m4v_short_header m4v_stops m4v_reset
         sdif_writes sdif_takes_time sdif_commands_take_time scratch_block_device soc_timer_modes soc_timer_clocks gpio_interrupts gpio_level_interrupts gic_edges gic_private_edge gic_clear_pending k0r_adc k0r_adc_speeds k0r_multiplier k0r_division_takes_time k0r_serial snvs_package_versions
-        gic_registers gic_unaligned gic_views gic_delivery gic_preemption gic_sgi gic_pending gic_special_ids gic_bad_end gic_end_after_reset
+        core_watch_registers gic_registers gic_unaligned gic_views gic_delivery gic_preemption gic_sgi gic_pending gic_special_ids gic_bad_end gic_end_after_reset
         scu_registers pl310_registers register_list_kinds pervasive_bus_operations pervasive_usb_ports pervasive_kept_words pervasive_told pervasive_skbl_registers
         ddrc_second_controller gpio_arm_side uart_idle_status uart_takes_time pervasive_arm_side pervasive_storage_controllers
         vita_machine_four_cores_start vita_machine_sev_wakes vita_machine_barrier vita_machine_meeting vita_machine_close_turns vita_machine_looked vita_machine_event_for_nobody vita_machine_woken_together vita_machine_arm_clock vita_machine_deadlock_reported
         vita_machine_code_rewritten vita_machine_tlb_broadcast vita_machine_repeating_event_ends
-        vita_machine_soc_map vita_machine_debug_sdio vita_machine_set_up_blocks vita_machine_memory_map vita_machine_video_ram vita_machine_vip vita_machine_venezia_clock vita_machine_usb vita_machine_usb_hosts vita_machine_arm_reads_emmc vita_machine_whole_dram vita_machine_retail_memory vita_machine_resets_blocks vita_machine_arm_held_until_release vita_machine_progress_from_arm
+        vita_machine_soc_map vita_machine_debug_sdio vita_machine_set_up_blocks vita_machine_watches_arm vita_machine_memory_map vita_machine_video_ram vita_machine_vip vita_machine_venezia_clock vita_machine_usb vita_machine_usb_hosts vita_machine_arm_reads_emmc vita_machine_whole_dram vita_machine_retail_memory vita_machine_resets_blocks vita_machine_arm_held_until_release vita_machine_progress_from_arm
         vita_machine_interleave_repeatable vita_machine_slice_with_cmep_awake vita_machine_clock vita_machine_cmep_handshake vita_machine_cmep_image_refused
         vita_machine_sgi_wakes vita_machine_mailbox_interrupt vita_machine_second_mailbox vita_machine_gic_worlds vita_machine_timer vita_machine_dmac_keyring_masked vita_machine_records vita_machine_unmodelled_register_stops
         vita_machine_cmep_line_in_time

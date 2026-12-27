@@ -21,6 +21,8 @@
 #include "cpu/arm/arm_caches.h"
 #include "cpu/arm/arm_cost.h"
 #include "cpu/arm/arm_monitor.h"
+#include "cpu/arm/arm_preload.h"
+#include "cpu/arm/arm_step.h"
 
 namespace vitaemu {
 
@@ -74,6 +76,7 @@ struct ArmCore::Impl {
     struct Shared {
         uc_engine* uc = nullptr;
         unsigned cores = 0;
+        std::vector<Impl*> all;  // of them those that there still are
         const Impl* selected = nullptr;  // whom Unicorn's functions are about
         Impl* runs = nullptr;
         std::vector<RamRange> ram;  // sorted by base
@@ -84,6 +87,7 @@ struct ArmCore::Impl {
         bool counting = false;  // and it does
         ArmCost cost = nullptr, cost_in_code = nullptr;  // set_cost, and what is translated has it
         ArmCaches* caches = nullptr;
+        bool watch = false, watch_in_code = false;  // set_watch
         ~Shared() {
             if (uc)
                 uc_close(uc);
@@ -130,6 +134,7 @@ struct ArmCore::Impl {
     };
     std::vector<Operation> operations;
     ArmMonitor monitor;
+    ArmPreload preload;
     std::string refused;  // what the guest asked of it that it does not do
     std::uint64_t taken = 0, interrupts = 0;  // exceptions, and those of them that are IRQ or FIQ
     bool to_count = false;  // the translated code is to count what it does
@@ -158,12 +163,18 @@ struct ArmCore::Impl {
     std::optional<std::exception_ptr> thrown;
 
     Impl(ArmCore* owner_, unsigned index_, Bus& bus_, Diagnostics& diag_, Impl* with, std::uint32_t code_memory) : owner(owner_), index(index_), bus(bus_), diag(diag_) {
+        preload.ask = [this](std::uint32_t asked, std::uint64_t at) {
+            if (caches)
+                caches->preload(index, asked, at);
+        };
+        preload.set_pace(kParts, 0);
         if (with) {
             if (with->shared->has_run)
                 throw std::logic_error("ArmCore: a core that shares its code with one that has run");
             shared = with->shared;
             must(uc_vita_add_core(shared->uc, static_cast<int>(index)), "one more core");
             nth = shared->cores++;
+            shared->all.push_back(this);
             return;
         }
         shared = std::make_shared<Shared>();
@@ -178,15 +189,18 @@ struct ArmCore::Impl {
         must(uc_vita_set_cost(uc, &on_cost, shared.get()), "costs");
         must(uc_vita_set_trace(uc, &on_cpu_event, shared.get()), "trace");
         must(uc_vita_set_monitor(uc, &on_monitor, shared.get()), "performance monitor");
+        must(uc_vita_set_preload(uc, &on_preload, shared.get()), "preload engine");
         uc_hook hook = 0;
         must(uc_hook_add(uc, &hook, UC_HOOK_MEM_FETCH_PROT | UC_HOOK_MEM_FETCH_UNMAPPED,
                          reinterpret_cast<void*>(&on_bad_fetch), shared.get(), 1, 0),
              "fetch hook");
         shared->cores = 1;
+        shared->all.push_back(this);
     }
     ~Impl() {
         if (!shared)
             return;
+        std::erase(shared->all, this);
         count_code(false);
         if (caches)  // Unicorn has a pointer to `memory`, and lives on with the other cores
             uc_vita_set_memory(get(), nullptr);
@@ -220,6 +234,8 @@ struct ArmCore::Impl {
         asleep = Asleep::No;
         event = false;
         monitor.reset();
+        preload.reset();
+        preload.set_pace(kParts, 0);
         count_code(false);
     }
 
@@ -249,7 +265,60 @@ struct ArmCore::Impl {
             c.asked_others = m.asked_others, c.others_had = m.others_had;
             c.code_waits = m.code_waits / kParts, c.load_waits = m.load_waits / kParts, c.store_waits = m.store_waits / kParts;
         }
+        const ArmPreload::Counts& p = preload.counts();
+        c.preload_asked = p.asked, c.preload_skipped = p.skipped, c.preload_flushed = p.flushed;
+        c.preload_done = p.done, c.preload_refused = p.refused, c.preload_programmed = p.programmed;
         return c;
+    }
+
+    // Of the core's own time, in parts of a clock.
+    std::uint64_t now() const { return spent + (running ? progress().took + waited_now : 0); }
+
+    // The preload engine's registers and operations, and what else it has to know.
+    static std::uint32_t on_preload(uc_vita_preload what, std::uint32_t first, std::uint32_t second, std::uint32_t asid, void* user) {
+        Shared& shared = *static_cast<Shared*>(user);
+        Impl& s = *const_cast<Impl*>(shared.selected);
+        if (s.dead && s.running)
+            return 0;
+        ArmPreload& p = s.preload;
+        try {
+            const std::uint64_t at = s.now();
+            p.settle(at);
+            switch (what) {
+            case UC_VITA_PRELOAD_STATUS: return p.running();
+            case UC_VITA_PRELOAD_PLACES: return p.places();
+            case UC_VITA_PRELOAD_FLUSH: p.flush(at); break;
+            case UC_VITA_PRELOAD_PAUSE: p.pause(at); break;
+            case UC_VITA_PRELOAD_RESUME: p.resume(at); break;
+            case UC_VITA_PRELOAD_KILL: p.kill(at); break;
+            case UC_VITA_PRELOAD_PACE: p.set_pace((std::uint64_t{first} + 1) * kParts, at); break;
+            case UC_VITA_PRELOAD_NEW: {
+                const auto page = [&](std::uint32_t address) -> std::optional<Addr> {
+                    std::uint32_t base = 0;
+                    if (uc_vita_physical(shared.uc, address, &base) != UC_ERR_OK ||
+                        std::none_of(shared.ram.begin(), shared.ram.end(), [&](const RamRange& r) { return base >= r.base && base - r.base < r.size; }))
+                        return std::nullopt;
+                    return base;
+                };
+                p.program(ArmPreload::lines(first, second, page), asid, at);
+                break;
+            }
+            case UC_VITA_PRELOAD_FORGET: {
+                const std::optional<std::uint32_t> space = first > 0xFF ? std::nullopt : std::optional(first);
+                bool left = false;
+                for (Impl* const other : shared.all) {
+                    if (other == &s || second)
+                        other->preload.forget(space, other == &s ? at : other->spent);
+                    left |= other->preload.has();
+                }
+                return left;
+            }
+            }
+        } catch (...) {
+            s.thrown = std::current_exception();
+            s.cut();
+        }
+        return 0;
     }
 
     // An access to the performance monitor.
@@ -260,6 +329,8 @@ struct ArmCore::Impl {
         if (s.dead && s.running)
             return 0;
         try {
+            if (s.preload.works())
+                s.preload.settle(s.now());
             if (!write)
                 return s.monitor.read(which, s.counts());
             s.monitor.write(which, value, s.counts());
@@ -349,6 +420,8 @@ struct ArmCore::Impl {
         touch.slack = way ? t->hint : (t->hint & kSlackMask) * kSlackUnit;
         touch.blocks = !way && t->hint & kBlocks;
         touch.at = s.time(t->left);
+        if (s.preload.works())
+            s.preload.settle(touch.at);
         return s.caches->touch(s.index, touch);
     }
     static std::uint32_t on_branch(uc_vita_branch what, std::uint32_t from, std::uint32_t next, std::uint32_t to, void* user) {
@@ -369,6 +442,15 @@ struct ArmCore::Impl {
         const ArmCost cost = static_cast<const Shared*>(user)->cost_in_code;
         const ArmCode written = it->code == UC_VITA_CODE_ARM ? ArmCode::Arm : it->code == UC_VITA_CODE_THUMB_16 ? ArmCode::Thumb16 : ArmCode::Thumb32;
         return cost ? cost({it->instruction, written, it->address, it->privileged != 0, it->page}) : kParts;
+    }
+
+    static std::uint32_t on_way(const uc_vita_instruction_t* it, std::uint32_t* target, void*) {
+        using K = ArmWay::Kind;
+        static_assert(static_cast<int>(K::Branch) == UC_VITA_WAY_BRANCH && static_cast<int>(K::Indirect) == UC_VITA_WAY_INDIRECT &&
+                      static_cast<int>(K::Barrier) == UC_VITA_WAY_BARRIER && static_cast<int>(K::Exception) == UC_VITA_WAY_EXCEPTION);
+        const ArmWay way = arm_way(it->instruction, it->code == UC_VITA_CODE_ARM ? ArmCode::Arm : it->code == UC_VITA_CODE_THUMB_16 ? ArmCode::Thumb16 : ArmCode::Thumb32, it->address);
+        *target = way.to;
+        return static_cast<std::uint32_t>(way.kind) | (way.link ? UC_VITA_WAY_LINK : 0) | (way.wide ? UC_VITA_WAY_WIDE : 0);
     }
 
     // Tells on_trace, with the core's number in front. It is called from inside a run,
@@ -427,6 +509,17 @@ struct ArmCore::Impl {
             }
             s.operations.push_back(op);
             uc_emu_stop(s.get());
+            return;
+        }
+        if (kind == UC_VITA_TRACE_FLOAT) {
+            if (s.dead || !s.owner->on_float)
+                return;
+            try {
+                s.owner->on_float(a);
+            } catch (...) {
+                s.thrown = std::current_exception();
+                s.die();
+            }
             return;
         }
         if (kind == UC_VITA_TRACE_SEV) {
@@ -692,6 +785,10 @@ struct ArmCore::Impl {
 
         if (shared->caches != caches)
             have_caches();
+        if (shared->watch != shared->watch_in_code) {
+            shared->watch_in_code = shared->watch;
+            must(uc_vita_set_ways(get(), shared->watch ? &on_way : nullptr, nullptr), "branches");
+        }
 
         budget = most;
         begun = 0;
@@ -814,14 +911,50 @@ std::uint64_t ArmCore::instructions() const {
     return s.instructions + (started ? started - 1 : 0);
 }
 std::uint64_t ArmCore::clocks() const {
-    const Impl& s = *impl_;
-    return (s.spent + (s.running ? s.progress().took + s.waited_now : 0)) / kParts;
+    return impl_->now() / kParts;
 }
 void ArmCore::set_cost(ArmCost each, unsigned device_read) {
     impl_->shared->cost = each;
     impl_->read_cost = device_read;
 }
 void ArmCore::set_caches(ArmCaches* caches) { impl_->shared->caches = caches; }
+void ArmCore::set_watch(bool on) { impl_->shared->watch = on; }
+void ArmCore::watch_ways(bool on) { must(uc_vita_watch_ways(impl_->get(), on ? 1 : 0), "branches"); }
+
+ArmWays ArmCore::ways() const {
+    using K = ArmWay::Kind;
+    uc_vita_way raw[UC_VITA_WAYS];
+    ArmWays w;
+    static_assert(std::tuple_size_v<decltype(w.all)> == UC_VITA_WAYS);
+    std::uint32_t last = 0;
+    int state = 0;
+    must(uc_vita_ways(impl_->get(), raw, &last, &state), "branches");
+    w.last = last;
+    w.on = state & 1;
+    if (state & 2)  // it has just run, and nothing after it
+        raw[last].to = pc() | (cpsr() & kCpsrThumb ? 1 : 0);
+    for (std::size_t n = 0; n < w.all.size(); n++) {
+        const uc_vita_way& r = raw[n];
+        ArmWay& way = w.all[n];
+        way.kind = static_cast<K>(r.what & UC_VITA_WAY_KIND);
+        if (way.kind == K::None)
+            continue;
+        way.link = r.what & UC_VITA_WAY_LINK;
+        way.wide = r.what & UC_VITA_WAY_WIDE;
+        way.exception = static_cast<std::uint8_t>(r.what >> UC_VITA_WAY_NUMBER_SHIFT);
+        way.from = r.from;
+        way.to = way.kind == K::Branch ? r.aims : r.to;
+        way.space = r.space;
+        const std::uint32_t next = r.from + (!(r.from & 1) || way.wide ? 4 : 2);
+        way.taken = way.kind == K::Branch ? r.to == r.aims : way.kind != K::Indirect || r.what & UC_VITA_WAY_ALWAYS || r.to != next;
+    }
+    return w;
+}
+
+std::uint32_t ArmCore::watch_float(std::uint32_t flags) {
+    must(uc_vita_watch_float(impl_->get(), flags), "floating-point flags");
+    return flags ? impl_->read_reg(UC_ARM_REG_FPSCR) & flags & 0x0800'009F : 0;
+}
 unsigned ArmCore::hinted(unsigned cost, const ArmHint& hint) {
     return cost | std::min<unsigned>(hint.slack / kSlackUnit, kSlackMask) << UC_VITA_COST_HINT_SHIFT |
            (hint.blocks ? kBlocks : 0u) << UC_VITA_COST_HINT_SHIFT | static_cast<unsigned>(hint.branch) << UC_VITA_COST_BRANCH_SHIFT;

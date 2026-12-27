@@ -182,6 +182,10 @@ std::uint64_t ArmCaches::fill(unsigned n, std::uint32_t line, bool own, bool fet
     if (found || (outer && in_shared(line, false, fetch, dirty))) {
         start = std::max(start, core.shared_free);
         core.shared_free = start + kSharedEach;
+        if (core.preloads_until > start && !found)
+            for (const auto& [coming, there] : core.preloaded)
+                if (coming == line)
+                    start = std::max(start, there);
         return slot = start + kSharedLatency;
     }
     return slot = from_memory(core, line, dirty, start);
@@ -483,6 +487,15 @@ unsigned ArmCaches::touch(unsigned n, const Touch& told) {
             }
         }
     return took;
+}
+
+void ArmCaches::preload(unsigned n, std::uint32_t line, std::uint64_t at) {
+    Core& core = cores_[n];
+    bool dirty = false;
+    if (!shared_on_ || in_shared(line, false, false, dirty))
+        return;
+    core.preloads_until = from_memory(core, line, dirty, at);
+    core.preloaded[core.next_preloaded++ % core.preloaded.size()] = {line, core.preloads_until};
 }
 
 unsigned ArmCaches::branch(unsigned n, ArmBranch what, std::uint32_t from, std::uint32_t next, std::uint32_t to) {

@@ -32,11 +32,15 @@ struct ArmStep {
     bool ends = false;         // where it goes on is not known
     bool thumb = false;        // how the code there is written
     std::uint32_t next = 0;
+    std::uint32_t to = 0;      // the address in a branch, whether it is likely to go there or not
     std::uint32_t reads = 0, late = 0, writes = 0;  // r0 to r14, and kFlags; `late`: what a store puts away
     std::uint32_t base = 0;    // the address a load or store moves on: written too, and before what is loaded
     std::uint64_t reads_f = 0, late_f = 0, writes_f = 0;  // a bit for each half of d0 to d31; `late_f`: also what is added to a product
 };
 
 ArmStep arm_step(std::uint32_t code, ArmCode written, std::uint32_t address);
+
+// What of an instruction a core remembers (ArmWay): kind, link, wide, and in `to` the address in a Branch.
+ArmWay arm_way(std::uint32_t code, ArmCode written, std::uint32_t address);
 
 }  // namespace vitaemu

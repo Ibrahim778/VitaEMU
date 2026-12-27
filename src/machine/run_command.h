@@ -126,6 +126,8 @@ struct RunRequest {
     bool mixer_model = false;
     // The ARM cores wait for their caches and their memory (VitaMachine::time_arm_caches).
     bool arm_caches = false;
+    // They remember their last branches, and tell of floating-point exceptions (VitaMachine::watch_arm).
+    bool arm_watch = false;
     // Transfers of the smaller devices take their time (VitaMachine::time_devices).
     bool device_times = false;
     // The media processors wait for memory and for their results (VitaMachine::time_media).

@@ -92,11 +92,11 @@ the value read back and nothing else happens. Tested by `arm_impdef_registers`.
 | ACTLR, auxiliary control | `p15, 0, c1, c0, 1` | Storage, all 32 bits (patch 0004; QEMU has a constant 0). SMP, FW and the prefetch bits have no effect | no |
 | Diagnostic | `p15, 0, c15, c0, 1` | Storage (QEMU). The errata workarounds it selects do not exist here | no |
 | Power control | `p15, 0, c15, c0, 0` | Storage (QEMU) | no |
-| Preload engine: PLEIDR, PLEASR, PLEFSR, PLEUAR, PLEPCR | `p15, 0, c11, c0, 0` / `2` / `4`, `c1, 0` / `1` | One engine, not running, 16 free places; the last two are storage (PLEPCR 30 bits). Patches 0004, 0005, 0019 | no |
-| Preload engine: FIFO flush, pause, resume, kill | `p15, 0, c11, c2, 1`, `c3, 0` to `2` | Accepted, nothing to do. Write-only. Giving it a transfer (a 64-bit write to `c11`) stops the run (stand-in 65) | no |
+| Preload engine: PLEIDR, PLEASR, PLEFSR, PLEUAR, PLEPCR | `p15, 0, c11, c0, 0` / `2` / `4`, `c1, 0` / `1` | One engine with 16 places, whether it works, how many places are free; who may use it, its limits and its pace. "The preload engine", below. Patches 0004, 0005, 0019, 0033 | no |
+| Preload engine: FIFO flush, pause, resume, kill, a new channel | `p15, 0, c11, c2, 1`, `c3, 0` to `2`; 64 bits to `p15, 0, c11` | The same. Write-only | no |
 | TEECR | `p14, 6, c0, c0, 0` | Bit 0 kept (QEMU) | no |
 | TEEHBR | `p14, 6, c1, c0, 0` | Storage (QEMU) | no |
-| JOSCR, Jazelle OS control | `p14, 7, c1, c0, 0` | Storage (patch 0004; QEMU has a constant 0). JMCR and the parameters register (`c2`, `c3`) are storage too, JIDR stays 0: Jazelle is not implemented, and `bxj` is `bx` (stand-in 316) | no |
+| JOSCR, Jazelle OS control | `p14, 7, c1, c0, 0` | Storage (patch 0004; QEMU has a constant 0). JMCR and the parameters register (`c2`, `c3`) are storage too, JIDR (`c0, c0`) reads the manual's `0xF4100168`, in user mode while JOSCR.CD is clear. No byte code is run: `bxj` is `bx` (stand-in 316) | no |
 | Performance monitor | `p15, 0, c9, c12` to `c14` | A model of its own, below | no |
 | NSACR | `p15, 0, c1, c1, 2` | Storage (QEMU); its cp10/cp11 bits gate the non-secure CPACR | no |
 | CSSELR | `p15, 2, c0, c0, 0` | Low 4 bits kept (QEMU); selects what CCSIDR reads | yes |
@@ -146,7 +146,7 @@ mode: the wildcard's own access rights are not consulted. `ArmCore::sysreg` refu
 the same coordinates.
 
 The whole of `p15, 0, c11` is defined, so that what is not in the table above is a stop and not an
-undefined instruction; so is a 64-bit write there, which would give the preload engine work.
+undefined instruction.
 Non-secure code reaches the engine only with NSACR.PLE, user mode only with PLEUAR; the
 activity status is for all (`arm_preload_engine_idle`).
 
@@ -258,6 +258,22 @@ which is why most cost a look at one word. A console's home screen still takes t
 repeats as any other does, and does not depend on how long the turns are. The performance monitor's counters for misses, wrong guesses and
 waits, and those of the level 2 cache's controller, then count. Tested by `arm_caches_*`.
 
+## The preload engine
+
+Each core has one (`ArmPreload`, `src/cpu/arm/arm_preload.h`; the manual is ARM DDI 0388, chapters 4 and 9). A 64-bit write to
+`p15, 0, c11` programs a channel: an address, and blocks of words (up to 256 blocks of up to 16384 words, within what PLEPCR allows) with a
+stride. The engine takes one channel after the other and asks for its lines at the pace PLEPCR sets, one clock and the wait states apart.
+The lines go to the level 2 cache, which only `--arm-caches` has: there a later access finds them, or waits for the rest of the way. Without
+it the engine still works its channels off in the same time, so that its status, the free places and the events are the same.
+
+A page that does not translate, or that is not memory, is skipped. Up to 16 channels wait; one more is lost without a word (event
+`0xA4`). Channels belong to the address space (ASID) they were programmed in: what makes the translations of an address space void takes its
+channels along, and so do DACR, SCTLR, PRRR and NMRR for all of them.
+
+The kernel of the firmware flushes the FIFO at each switch of threads, and nothing in it programs a channel. What the manual leaves open and
+we chose is in `docs/STANDINS.md`, 65. Tested by `arm_preload_engine_works`, `arm_preload_lines`, `arm_preload_channels`,
+`arm_caches_preloaded` and `arm_jazelle_identity`.
+
 ## Performance monitor
 
 `ArmMonitor` (`src/cpu/arm/arm_monitor.cpp`): the cycle counter and six event counters, by the
@@ -276,7 +292,8 @@ counter fits the timers, but does not say how long a Vita takes for one piece of
 | `0x11`, `0x68` | cycles, instructions |
 | `0x90`, `0x91`, `0x92` | `isb`, `dsb`, `dmb` |
 | `0x00` | software, through PMSWINC |
-| misses, stalls, wrong predictions, Java, the preload engine | stay at 0: there is none of it (`docs/STANDINS.md`, 314) |
+| `0xA0` to `0xA5` | the preload engine: lines asked for, lines skipped, flushes, channels done, channels lost to a full FIFO, channels programmed |
+| misses, stalls, wrong predictions, Java | stay at 0: there is none of it (`docs/STANDINS.md`, 314); the first three count with `--arm-caches` |
 
 A counter that is to run on any other event (`strex` that failed or not, a class of instruction, an
 external line) stops the run, and so does asking for the overflow interrupt: no module does by itself.
@@ -380,12 +397,33 @@ receiver comes out of `run`.
 ## VFP interrupt registers (`0xE3320000`, a page for each core)
 
 A block beside the cores, not part of them: the number of the page is the number of the
-core. The kernel's exception manager writes 1 to `+0x100` of each page, which has the core's
-last 32 branches kept from `+0x200` on, four words each; bits 8 to 12 of `+0x100` name the last one.
-When a program crashes it reads both for its report. Nothing is kept here: they read as empty. `0x87` in `+0x000` comes after the core modules, on the way to threads; by
-psp2 it says which floating-point exceptions raise an interrupt. The wiki has only the
-block's name. Both take any value and do nothing: no floating-point exception is trapped here. A read of `+0x000` stops the
-run (`docs/STANDINS.md`, 80). Tested by `vita_machine_set_up_blocks`.
+core. The wiki has only its name; the rest is from what psp2's kernel does with it. It works with `--arm-watch`
+(`CoreWatch`, `src/hw/arm/core_watch.cpp`), at the cost of a twelfth more of the PC's time. Without that it is storage: no
+exception interrupts, and there was no branch.
+
+| Offset | Meaning |
+|---|---|
+| `+0x000` | which flags of the FPSCR (`0x0800009F`) interrupt. The kernel has `0x87` for its own threads, and for a program's what it asked for. A read stops the run: nobody has seen what it gives |
+| `+0x004` | the flags that did; 1 written clears it. As long as it is not 0, interrupt 36 + the core's number is asked for |
+| `+0x100` | bit 0: branches are recorded; 1 written forgets them all and begins. Bits 8 to 12: the last one |
+| `+0x200` | the last 32 branches, four words each: CONTEXTIDR, the address of the instruction, where it leads, what it was |
+
+The fourth word: bits 0 to 2 the kind (0 to an address in the instruction, 1 to another one, 2 an exception, 3 `dmb`, `dsb` or `isb`), 4 to 7
+the exception (2 `smc`, 9 undefined instruction, A `svc`, B prefetch abort, C data abort, E IRQ, F FIQ), 8 a link, 9 a Thumb instruction in two
+halves, 10 taken, 12 to Thumb code, 31 there is one. These are the signals that ARM's Cortex-A9 has for a trace unit, by the names in the public
+manual of that unit (DDI 0401). As there, a branch is recorded whether it is taken or not, and the address of an exception is that at which the program
+was to go on.
+
+An exception is the last thing recorded: the kernel's entry copies all 32 first, and by then its own branches would be among them. The kernel begins anew
+when it goes back to the program. That any exception does this, `svc` and `smc` as well, and that beginning forgets what was
+there, are guesses (`docs/STANDINS.md`, 80).
+
+The interrupt goes by the flags as they are after an instruction, whichever instruction set them, for the kernel clears the FPSCR before it
+writes the mask of the next thread. A core takes it at the next branch and not at once, as the way through the interrupt controller takes a while on the chip too.
+
+Tried on the firmware: a kernel thread sent to an address where nothing is, six seconds after the start, left a record that ends with the return that went there
+and a prefetch abort. The first 31 seconds leave the same memory with and without the switch. Tested by `arm_ways_*`,
+`arm_float_flags_told`, `core_watch_registers`, `vita_machine_watches_arm` and `vita_machine_set_up_blocks`.
 
 ## The kernel's crash screen
 

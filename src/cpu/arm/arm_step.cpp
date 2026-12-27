@@ -25,7 +25,7 @@ void jump(ArmStep& s) {
 
 void go(ArmStep& s, K kind, std::uint32_t to, bool thumb) {
     s.kind = kind;
-    s.next = to;
+    s.next = s.to = to;
     s.goes = true;
     s.thumb = thumb;
 }
@@ -33,6 +33,7 @@ void go(ArmStep& s, K kind, std::uint32_t to, bool thumb) {
 // A conditional branch is taken as going back to the start of a loop, and not as leaving one.
 void go_if(ArmStep& s, std::uint32_t address, std::uint32_t to) {
     s.kind = K::BranchIf;
+    s.to = to;
     if (to <= address) {
         s.next = to;
         s.goes = true;
@@ -843,6 +844,42 @@ ArmStep arm_step(std::uint32_t code, ArmCode written, std::uint32_t address) {
     if (code >> 28 < 14)
         s.reads |= s.writes & 0x7FFF;  // what was there stays if the condition fails
     return s;
+}
+
+ArmWay arm_way(std::uint32_t code, ArmCode written, std::uint32_t address) {
+    const ArmStep s = arm_step(code, written, address);
+    const bool arm = written == ArmCode::Arm, half = written == ArmCode::Thumb16;
+    const auto coded = [code](std::uint32_t mask, std::uint32_t value) { return (code & mask) == value; };
+    ArmWay way;
+    switch (s.kind) {
+    case K::Branch:
+    case K::BranchIf:
+    case K::Call:
+        way.kind = ArmWay::Kind::Branch;
+        way.link = s.kind == K::Call;
+        way.to = s.to | (s.thumb ? 1 : 0);
+        break;
+    case K::Jump:
+        way.kind = ArmWay::Kind::Indirect;
+        way.link = arm ? coded(0x0FFF'FFF0, 0x012F'FF30) : half && coded(0xFF87, 0x4780);  // blx to a register
+        break;
+    case K::Barrier:
+        if (bits(code, 7, 4) >= 4)  // and not clrex
+            way.kind = ArmWay::Kind::Barrier;
+        break;
+    case K::Coprocessor:  // isb, dsb and dmb as ARMv6 had them
+        if (code >> 28 != 15 && (coded(0x0FFF'0FFF, 0x0E07'0F95) || coded(0x0FFF'0FFF, 0x0E07'0F9A) || coded(0x0FFF'0FFF, 0x0E07'0FBA)))
+            way.kind = ArmWay::Kind::Barrier;
+        break;
+    case K::System:  // rfe; and in Thumb: subs pc, lr, and bxj
+        if (arm ? coded(0xFE50'FFFF, 0xF810'0A00)
+                : !half && (coded(0xFFD0'FFFF, 0xE810'C000) || coded(0xFFD0'FFFF, 0xE990'C000) || coded(0xFFFF'FF00, 0xF3DE'8F00) || coded(0xFFF0'FFFF, 0xF3C0'8F00)))
+            way.kind = ArmWay::Kind::Indirect;
+        break;
+    default: break;
+    }
+    way.wide = written == ArmCode::Thumb32 && way.kind != ArmWay::Kind::None;
+    return way;
 }
 
 }  // namespace vitaemu

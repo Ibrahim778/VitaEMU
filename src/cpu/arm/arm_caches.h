@@ -8,6 +8,7 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include "core/bus.h"
@@ -66,6 +67,8 @@ public:
     unsigned touch(unsigned core, const Touch& t);
     // The same for a branch at `from` after which the core runs what is at `to`; `next` is what is behind it.
     unsigned branch(unsigned core, ArmBranch what, std::uint32_t from, std::uint32_t next, std::uint32_t to);
+    // The core's preload engine asks for a line (physical address / 32), for the level 2 cache alone.
+    void preload(unsigned core, std::uint32_t line, std::uint64_t at);
 
     // For each core the lines that a load, a store or a fetch finds in the first cache at once, whatever
     // else has happened: at address / 32 % kSeen the tag. Whoever has one there need not ask. All may be cleared.
@@ -114,6 +117,9 @@ private:
         std::array<std::uint64_t, kFills> fills{};
         std::array<Store, kStores> stores{};
         std::uint64_t shared_free = 0, memory_free = 0;
+        std::array<std::pair<std::uint32_t, std::uint64_t>, 8> preloaded{};  // lines on their way to the level 2 cache, and when they are there
+        unsigned next_preloaded = 0;
+        std::uint64_t preloads_until = 0;
         std::uint32_t last_far = 0, last_plain = kNone, last_code = kNone;  // lines: of the memory, not kept, of code
         std::uint64_t last_plain_at = 0, last_plain_ready = 0;
         std::uint32_t last_plain_store = kNone;

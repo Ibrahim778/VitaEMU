@@ -228,6 +228,32 @@ void arm_caches_branches() {
 
 // A core with an MMU, caches and a program that reads and writes more than they hold. What it computes is the
 // same as without them, it takes longer, and what comes when does not depend on how long the runs are.
+// What the preload engine asks for is in the level 2 cache then, once the memory has given it.
+void arm_caches_preloaded() {
+    Caches c;
+    c.set_shared(true);
+    const unsigned memory = c.load(kMain), shared = [&] {  // of a line that was thrown out of the first cache
+        for (unsigned n = 1; n < 20; n++)
+            c.load(kMain + n * 0x2000);
+        return c.load(kMain);
+    }();
+    CHECK(shared < memory / 3);
+    const std::uint64_t before = c.now().data_misses, from = c.at;
+    c.preload(0, (kMain + 0x10'0000) / 32, c.at);
+    CHECK(c.now().data_misses == before && !c.at_once(Access::Load, kMain + 0x10'0000));
+    c.at += 100'000;
+    CHECK(c.load(kMain + 0x10'0000) == shared && c.now().data_misses == before + 1);
+    // Wanted at once it is still on its way, and comes no sooner than by itself.
+    c.preload(0, (kMain + 0x20'0000) / 32, c.at);
+    const unsigned at_once = c.load(kMain + 0x20'0000);
+    CHECK(at_once > memory * 9 / 10 && at_once < memory * 12 / 10);
+    // Of no use without that cache.
+    c.set_shared(false);
+    c.preload(0, (kMain + 0x30'0000) / 32, c.at);
+    c.at += 100'000;
+    CHECK(c.load(kMain + 0x30'0000) > memory * 9 / 10 && c.at > from);
+}
+
 void arm_caches_on_a_core() {
     struct Clock : Device {
         std::function<void()> on_read;
@@ -378,6 +404,7 @@ void register_arm_cache_tests(std::map<std::string, std::function<void()>>& test
     tests["arm_caches_cores"] = arm_caches_cores;
     tests["arm_caches_translations"] = arm_caches_translations;
     tests["arm_caches_branches"] = arm_caches_branches;
+    tests["arm_caches_preloaded"] = arm_caches_preloaded;
     tests["arm_caches_outlived"] = arm_caches_outlived;
     tests["arm_caches_on_a_core"] = arm_caches_on_a_core;
     tests["arm_caches_controller"] = arm_caches_controller;

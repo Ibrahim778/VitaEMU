@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "core/diagnostics.h"
+#include "hw/arm/core_watch.h"
 #include "hw/arm/gic.h"
 #include "test_util.h"
 
@@ -540,9 +541,71 @@ void gic_bad_end() {
           }).find("interrupt 0") != std::string::npos);
 }
 
+// The page of a core's floating-point exceptions and branches, with a core of the test's own.
+void core_watch_registers() {
+    using K = ArmWay::Kind;
+    CoreWatch watch;
+    bool line = false;
+    watch.on_interrupt = [&](bool level) { line = level; };
+    // Without a core it is storage, and there was no branch.
+    watch.write(0, 4, 0x87);
+    watch.write(0x100, 4, 1);
+    CHECK(watch.read(0x100, 4) == 1 && watch.read(0x004, 4) == 0 && watch.read(0x20C, 4) == 0 && watch.read(0x3FC, 4) == 0 && !line);
+    for (Addr at : {0x000u, 0x008u, 0x104u, 0x1FCu, 0x400u})
+        CHECK(throws<UnmappedOffset>([&] { watch.read(at, 4); }));
+    CHECK(throws<UnmappedOffset>([&] { watch.read(0x200, 2); }));
+    CHECK(throws<UnmappedOffset>([&] { watch.write(0x200, 4, 0); }));
+
+    std::uint32_t asked = ~0u, set = 0;
+    ArmWays w;
+    watch.watch_float = [&](std::uint32_t flags) { asked = flags; return set & flags; };
+    watch.watch_ways = [&](bool on) { w.on = on; };
+    watch.ways = [&] { return w; };
+    // The first exceptions stay in the status until it is cleared; and are back if the core still has them.
+    watch.write(0, 4, 0x87);
+    CHECK(asked == 0x87 && !line);
+    set = 0x12;
+    watch.float_flags(0x02);
+    CHECK(asked == 0 && line && watch.read(0x004, 4) == 0x02);
+    watch.write(0, 4, 0x10);  // not looked at while there is a status
+    CHECK(asked == 0 && line && watch.read(0x004, 4) == 0x02);
+    watch.write(0x004, 4, 0);
+    CHECK(line);
+    watch.write(0x004, 4, 1);
+    CHECK(line && watch.read(0x004, 4) == 0x10 && asked == 0);
+    set = 0;
+    watch.write(0x004, 4, 1);
+    CHECK(!line && watch.read(0x004, 4) == 0 && asked == 0x10);
+
+    // Four words for a branch.
+    CHECK(watch.read(0x100, 4) == 0);
+    w.last = 5;
+    watch.write(0x100, 4, 1);
+    CHECK(w.on && watch.read(0x100, 4) == 0x501);
+    const auto four = [&](unsigned n) { return std::vector<std::uint32_t>{watch.read(0x200 + 16 * n, 4), watch.read(0x204 + 16 * n, 4), watch.read(0x208 + 16 * n, 4), watch.read(0x20C + 16 * n, 4)}; };
+    using Four = std::vector<std::uint32_t>;
+    w.all[0] = {K::Branch, true, true, true, 0, 0x1001, 0x2001, 7};
+    w.all[1] = {K::Branch, false, false, false, 0, 0x1000, 0x2000, 7};
+    w.all[2] = {K::Indirect, true, false, true, 0, 0x1000, 0x2001, 7};
+    w.all[3] = {K::Barrier, false, false, true, 0, 0x1000, 0x1004, 7};
+    w.all[31] = {K::Exception, false, false, true, 4, 0x1000, 0x10, 7};
+    CHECK(four(0) == (Four{7, 0x1000, 0x2000, 0x8000'1700}) && four(1) == (Four{7, 0x1000, 0x2000, 0x8000'0000}));
+    CHECK(four(2) == (Four{7, 0x1000, 0x2000, 0x8000'1501}) && four(3) == (Four{7, 0x1000, 0x1004, 0x8000'0403}));
+    CHECK(four(4) == (Four{0, 0, 0, 0}) && four(31) == (Four{7, 0x1000, 0x10, 0x8000'04C2}));
+    for (const auto& [number, shown] : {std::pair{1u, 9u}, {2u, 0xAu}, {3u, 0xBu}, {5u, 0xEu}, {6u, 0xFu}, {7u, 0xBu}, {13u, 2u}}) {
+        w.all[31].exception = static_cast<std::uint8_t>(number);
+        CHECK((four(31)[3] >> 4 & 0xF) == shown);
+    }
+    watch.float_flags(0x80);
+    CHECK(line);
+    watch.reset();
+    CHECK(!line && watch.read(0x004, 4) == 0 && asked == 0);
+}
+
 }  // namespace
 
 void register_gic_tests(std::map<std::string, std::function<void()>>& tests) {
+    tests["core_watch_registers"] = core_watch_registers;
     tests["gic_registers"] = gic_registers;
     tests["gic_unaligned"] = gic_unaligned;
     tests["gic_views"] = gic_views;

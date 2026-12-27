@@ -1,5 +1,6 @@
 // ARM core tests: hand-assembled instruction words run on ArmCore. Registered from
 // tests.cpp through register_arm_tests.
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <functional>
@@ -15,6 +16,7 @@
 #include "cpu/arm/arm_core.h"
 #include "cpu/arm/arm_cost.h"
 #include "cpu/arm/arm_monitor.h"
+#include "cpu/arm/arm_preload.h"
 #include "cpu/arm/arm_step.h"
 #include "test_util.h"
 
@@ -266,6 +268,219 @@ void arm_steps() {
     CHECK(t32(0xF000'F800).kind == K::Call && t32(0xF000'F800).next == 0x1004 && t32(0xF000'F800).writes == regs({14}));  // bl
     const ArmStep same = t32(0xEF40'8DE2);
     CHECK(same.kind == quad.kind && same.reads_f == quad.reads_f && same.writes_f == quad.writes_f);
+}
+
+// What a core remembers of an instruction.
+void arm_ways_known() {
+    using K = ArmWay::Kind;
+    const auto is = [](const ArmWay& w, K kind, std::uint32_t to = 0, bool link = false, bool wide = false) {
+        return w.kind == kind && w.to == to && w.link == link && w.wide == wide;
+    };
+    const auto arm = [](std::uint32_t code) { return arm_way(code, ArmCode::Arm, 0x1000); };
+    const auto t16 = [](std::uint32_t code) { return arm_way(code, ArmCode::Thumb16, 0x1000); };
+    const auto t32 = [](std::uint32_t code) { return arm_way(code, ArmCode::Thumb32, 0x1000); };
+    CHECK(is(arm(0xEAFF'FFFE), K::Branch, 0x1000));              // b .
+    CHECK(is(arm(0x1A00'0002), K::Branch, 0x1010));              // bne, on
+    CHECK(is(arm(0x1AFF'FFFB), K::Branch, 0xFF4));               // bne, back
+    CHECK(is(arm(0x0B00'0000), K::Branch, 0x1008, true));        // bleq
+    CHECK(is(arm(0xFB00'0000), K::Branch, 0x100B, true));        // blx to Thumb, half a word on
+    CHECK(is(arm(0xE12F'FF1E), K::Indirect));                    // bx lr
+    CHECK(is(arm(0xE12F'FF33), K::Indirect, 0, true));           // blx r3
+    CHECK(is(arm(0xE8BD'8070), K::Indirect));                    // pop {r4-r6, pc}
+    CHECK(is(arm(0xE59F'F004), K::Indirect));                    // ldr pc, [pc, #4]
+    CHECK(is(arm(0xE1B0'F00E), K::Indirect));                    // movs pc, lr
+    CHECK(is(arm(0xF8BD'0A00), K::Indirect));                    // rfeia sp!
+    CHECK(is(arm(0xF57F'F06F), K::Barrier));                     // isb
+    CHECK(is(arm(0xF57F'F04F), K::Barrier) && is(arm(0xF57F'F05F), K::Barrier));  // dsb, dmb
+    CHECK(is(arm(0xEE07'0F95), K::Barrier) && is(arm(0xEE07'0F9A), K::Barrier) && is(arm(0xEE07'0FBA), K::Barrier));  // the older forms
+    CHECK(is(arm(0xF57F'F01F), K::None));                        // clrex
+    CHECK(is(arm(0xEE07'0F15), K::None));                        // mcr p15, 0, r0, c7, c5, 0
+    CHECK(is(arm(0xEF00'0000), K::None) && is(arm(0xE160'0070), K::None) && is(arm(0xE7F0'00F0), K::None));  // svc, smc, udf: exceptions
+    CHECK(is(arm(0xE082'2003), K::None) && is(arm(0xE320'F003), K::None));  // add, wfi
+    CHECK(is(t16(0xD1FB), K::Branch, 0xFFB) && is(t16(0xD001), K::Branch, 0x1007));      // bne, beq
+    CHECK(is(t16(0xB10E), K::Branch, 0x1007));                   // cbz r6
+    CHECK(is(t16(0xE7FE), K::Branch, 0x1001));                   // b .
+    CHECK(is(t16(0x4770), K::Indirect) && is(t16(0x4798), K::Indirect, 0, true));        // bx lr, blx r3
+    CHECK(is(t16(0xBD10), K::Indirect) && is(t16(0x46F7), K::Indirect));                 // pop {r4, pc}; mov pc, lr
+    CHECK(is(t16(0xDF00), K::None) && is(t16(0xDE00), K::None) && is(t16(0xBF0C), K::None));  // svc, udf, ite
+    CHECK(is(t32(0xF000'F800), K::Branch, 0x1005, true, true));  // bl
+    CHECK(is(t32(0xF000'E800), K::Branch, 0x1004, true, true));  // blx to ARM
+    CHECK(is(t32(0xF000'B800), K::Branch, 0x1005, false, true)); // b.w
+    CHECK(is(t32(0xF000'8002), K::Branch, 0x1009, false, true)); // beq.w
+    CHECK(is(t32(0xE8D0'F001), K::Indirect, 0, false, true));    // tbb [r0, r1]
+    CHECK(is(t32(0xE8BD'8010), K::Indirect, 0, false, true));    // pop.w {r4, pc}
+    CHECK(is(t32(0xE9BD'C000), K::Indirect, 0, false, true));    // rfeia sp!
+    CHECK(is(t32(0xF3DE'8F04), K::Indirect, 0, false, true));    // subs pc, lr, #4
+    CHECK(is(t32(0xF3BF'8F6F), K::Barrier, 0, false, true) && is(t32(0xF3BF'8F5F), K::Barrier, 0, false, true));  // isb, dmb
+    CHECK(is(t32(0xF3BF'8F2F), K::None) && is(t32(0xF851'2B04), K::None));  // clrex, ldr
+}
+
+// What a core remembers, from the oldest to the last.
+std::vector<ArmWay> remembered(const ArmCore& core) {
+    const ArmWays w = core.ways();
+    std::vector<ArmWay> list;
+    for (unsigned n = 1; n <= w.all.size(); n++)
+        if (const ArmWay& one = w.all[(w.last + n) % w.all.size()]; one.kind != ArmWay::Kind::None)
+            list.push_back(one);
+    return list;
+}
+
+void arm_ways_remembered() {
+    using K = ArmWay::Kind;
+    const auto same = [](const ArmWay& w, K kind, std::uint32_t from, std::uint32_t to, bool taken, bool link = false, bool wide = false) {
+        return w.kind == kind && w.from == from && w.to == to && w.taken == taken && w.link == link && w.wide == wide;
+    };
+    // The same however the run is cut.
+    for (const std::uint64_t cut : {1000u, 1u, 2u, 3u, 5u}) {
+        Rig rig;
+        rig.core.set_watch(true);
+        rig.load(0, {b(0, 0x20)});                    // not remembered: watch_ways comes later
+        rig.load(0x20, {mov_imm(0, 2),                // 20
+                        0xE250'0001u,                 // 24: subs r0, r0, #1
+                        0x1AFF'FFFDu,                 // 28: bne 0x24    taken, then not
+                        0xEB00'0034u,                 // 2C: bl 0x104
+                        0xF57F'F06Fu,                 // 30: isb
+                        0xE59F'F000u,                 // 34: ldr pc, [pc]
+                        0,                            // 38
+                        0x201});                      // 3C: Thumb code at 0x200
+        rig.load(0x104, {0x012F'FF1Eu,                // 104: bxeq lr
+                         bx(14)});                    // not reached
+        rig.load(0x200, {thumb(0x2101, 0xB101),       // 200: movs r1, #1; 202: cbz r1, 0x206   not taken
+                         thumb(0xF000, 0xF802),       // 204: bl 0x20C
+                         thumb(0xE7FE, 0xBF00),       // 208: b .
+                         thumb(0xBF18, 0x4770),       // 20C: it ne; 20E: bxne lr                taken, as r1 is not 0
+                         thumb(0xBF00, 0xBF00)});
+        CHECK(rig.core.run(1).cycles == 1 && remembered(rig.core).empty() && !rig.core.ways().on);
+        rig.core.watch_ways(true);
+        CHECK(rig.core.ways().on && remembered(rig.core).empty());
+        for (std::uint64_t gone = 0; gone < 14; gone += cut)
+            CHECK(rig.core.run(std::min<std::uint64_t>(cut, 14 - gone)).reason == StopReason::Budget);
+        CHECK(!rig.diag.stopped() && rig.core.pc() == 0x208 && rig.core.ways().on);
+        const std::vector<ArmWay> w = remembered(rig.core);
+        CHECK(w.size() == 9);
+        CHECK(same(w[0], K::Branch, 0x28, 0x24, true) && same(w[1], K::Branch, 0x28, 0x24, false));
+        CHECK(same(w[2], K::Branch, 0x2C, 0x104, true, true) && same(w[3], K::Indirect, 0x104, 0x30, true));
+        CHECK(same(w[4], K::Barrier, 0x30, 0x34, true) && same(w[5], K::Indirect, 0x34, 0x201, true));
+        CHECK(same(w[6], K::Branch, 0x203, 0x207, false));
+        CHECK(same(w[7], K::Branch, 0x205, 0x20D, true, true, true) && same(w[8], K::Indirect, 0x20F, 0x209, true));
+
+        // Thirty-two of them; then it stops, and keeps them; and begins again.
+        rig.core.run(40);
+        CHECK(remembered(rig.core).size() == 32 && same(remembered(rig.core)[0], K::Branch, 0x209, 0x209, true));
+        rig.core.watch_ways(false);
+        const std::vector<ArmWay> kept = remembered(rig.core);
+        rig.core.run(3);
+        CHECK(!rig.core.ways().on && remembered(rig.core) == kept);
+        rig.core.watch_ways(true);
+        rig.core.run(3);
+        CHECK(remembered(rig.core).size() == 3);
+    }
+
+    // One that is not taken goes on: bxne with the flags the other way, in ARM and in an IT block.
+    Rig rig;
+    rig.core.set_watch(true);
+    rig.core.watch_ways(true);
+    rig.load(0, {0xE150'0000u /* cmp r0, r0 */, 0x112F'FF1Eu /* bxne lr */, 0xFA00'003Cu /* blx 0x100 */});
+    rig.load(0x100, {thumb(0xBF18, 0x4770) /* it ne; bxne lr */, thumb(0xE7FE, 0xBF00)});
+    CHECK(rig.core.run(5).cycles == 5 && rig.core.pc() == 0x104);
+    const std::vector<ArmWay> w = remembered(rig.core);
+    CHECK(w.size() == 3 && same(w[0], K::Indirect, 4, 8, false) && same(w[1], K::Branch, 8, 0x101, true, true) && same(w[2], K::Indirect, 0x103, 0x105, false));
+}
+
+// An exception is the last thing remembered, with where the program was to go on.
+void arm_ways_end_with_an_exception() {
+    using K = ArmWay::Kind;
+    struct Case {
+        std::uint32_t instruction, vector, back;
+        unsigned number;
+    };
+    for (const Case& c : {Case{kUdf, 0x04, 0x104, 1}, Case{kSvc, 0x08, 0x108, 2}, Case{ldr(0, 5, 0), 0x10, 0x104, 4}, Case{0xE895'8001u /* ldm r5, {r0, pc} */, 0x10, 0x104, 4}}) {
+        Rig rig;
+        rig.core.set_watch(true);
+        rig.load(0, {b(0, 0x40)});
+        for (std::uint32_t at = 4; at < 0x20; at += 4)
+            rig.load(at, {b(at, 0x80)});
+        // The first MiB as it is, and nothing else: sections, domain 0 open to all
+        rig.load(0x4000, {0x0000'0C02u});
+        rig.load(0x40, {movw(0, 0x4000), mcr(15, 0, 0, 2, 0, 0), mov_imm(0, 1), mcr(15, 0, 0, 3, 0, 0), mrc(15, 0, 0, 1, 0, 0),
+                        orr_imm(0, 0, 1), mcr(15, 0, 0, 1, 0, 0), movw(0, 0x77), mcr(15, 0, 0, 13, 0, 1), movw(5, 0), movt(5, 0x4000), b(0x6C, 0x100)});
+        rig.load(0x80, {b(0x80, 0x84), b(0x84, 0x84)});
+        rig.load(0x100, {b(0x100, 0x104), c.instruction, b(0x108, 0x108)});
+        rig.core.run(1);
+        rig.core.watch_ways(true);
+        rig.core.run(16);
+        CHECK(!rig.diag.stopped() && rig.core.pc() == 0x84 && !rig.core.ways().on);
+        const std::vector<ArmWay> w = remembered(rig.core);
+        CHECK(w.size() == 3 && w[0].from == 0x6C && w[1].from == 0x100 && w[1].to == 0x104 && w[1].taken && w[1].space == 0x77);
+        CHECK(w[2].kind == K::Exception && w[2].exception == c.number && w[2].from == c.back && w[2].to == c.vector && w[2].taken && w[2].space == 0x77);
+    }
+    // An interrupt right behind a branch: that went where the interrupt found it.
+    Rig rig;
+    rig.core.set_watch(true);
+    rig.load(0, {kCpsieI, b(4, 0x200)});
+    rig.load(0x18, {b(0x18, 0x18)});
+    rig.load(0x200, {b(0x200, 0x200)});
+    rig.core.watch_ways(true);
+    rig.core.run(2);
+    rig.core.set_irq(0, true);
+    rig.core.run(2);
+    const std::vector<ArmWay> w = remembered(rig.core);
+    CHECK(w.size() == 2 && w[0].from == 4 && w[0].to == 0x200 && w[0].taken);
+    CHECK(w[1].kind == K::Exception && w[1].exception == 5 && w[1].from == 0x200 && w[1].to == 0x18);
+
+    // Two cores, each with its own.
+    Rig two;
+    ArmCore other(1, two.bus, two.diag, &two.core);
+    other.map_ram(0, two.ram->bytes().data(), kRamSize);
+    two.core.set_watch(true);
+    two.load(0, {b(0, 0)});
+    other.watch_ways(true);
+    two.core.run(4);
+    other.run(3);
+    CHECK(remembered(two.core).empty() && remembered(other).size() == 3);
+    other.reset();
+    CHECK(remembered(other).empty() && !other.ways().on);
+}
+
+// The floating-point flags that somebody waits for.
+void arm_float_flags_told() {
+    constexpr std::uint32_t kDivide = 0xEE80'0A81u;  // vdiv.f32 s0, s1, s2
+    Rig rig;
+    rig.core.set_watch(true);
+    std::vector<std::uint32_t> told;
+    std::vector<std::uint32_t> at;
+    rig.core.on_float = [&](std::uint32_t flags) {
+        told.push_back(flags);
+        rig.core.set_irq(0, true);
+        rig.core.watch_float(0);
+    };
+    rig.load(0x18, {b(0x18, 0x18)});
+    rig.load(0, {b(0, 0x40)});
+    rig.load(0x40, {mov_imm(3, 0), 0xE3A0'060Fu /* mov r0, #0xF00000 */, mcr(15, 0, 0, 1, 0, 2), mov_imm(0, 0x101) /* 0x40000000 */,
+                    0xEEE8'0A10u /* vmsr fpexc, r0 */, movw(1, 0), movt(1, 0x3F80), 0xEE00'1A90u /* vmov s1, r1: 1.0 */, mov_imm(2, 0), 0xEE01'2A10u /* vmov s2, r2: 0 */, kCpsieI,
+                    kDivide, add_imm(3, 3, 1), b(0x74, 0x74)});
+    rig.core.run(12);
+    CHECK(rig.core.pc() == 0x6C);
+    CHECK(rig.core.watch_float(0x1D) == 0);  // everything but a division by zero
+    rig.core.run(1);
+    CHECK(told.empty() && rig.core.watch_float(0x9F) == 2);  // it is there already
+    rig.core.set_reg(15, 0x6C);
+    rig.core.run(6);
+    CHECK((told == std::vector<std::uint32_t>{2}) && rig.mode() == kIrq && rig.core.pc() == 0x18);  // and told of once
+    rig.core.set_irq(0, false);
+
+    // The flags that the program itself writes, and what vectors do when they saturate.
+    Rig flags;
+    flags.core.set_watch(true);
+    flags.core.on_float = [&](std::uint32_t f) { told.push_back(f); };
+    flags.load(0, {0xE3A0'060Fu, mcr(15, 0, 0, 1, 0, 2), mov_imm(0, 0x101), 0xEEE8'0A10u, mov_imm(0, 0x10), 0xEEE1'0A10u /* vmsr fpscr, r0 */, mov_imm(0, 0), 0xEEE1'0A10u,
+                   0xF3C7'0E1Fu /* vmov.i8 d16, #0xFF */, 0xF340'00B0u /* vqadd.u8 d16, d16, d16 */, b(0x28, 0x28)});
+    told.clear();
+    CHECK(flags.core.watch_float(0x0800'0010) == 0);
+    flags.core.run(8);
+    CHECK((told == std::vector<std::uint32_t>{0x10}));
+    flags.core.run(4);
+    CHECK((told == std::vector<std::uint32_t>{0x10, 0x0800'0000}) && !flags.diag.stopped());
 }
 
 // Clocks an instruction, as programs of our own took on a dev kit.
@@ -1955,6 +2170,201 @@ void arm_preload_engine_idle() {
         }
 }
 
+// Which Jazelle the core has. User mode may ask as long as the kernel lets it (JOSCR.CD).
+void arm_jazelle_identity() {
+    for (const std::uint32_t closed : {0u, 2u}) {
+        Rig rig;
+        rig.load(0, {b(0, 0x100), b(4, 4)});
+        rig.load(0x100, {mrc(14, 7, 5, 0, 0, 0), mov_imm(0, closed), mcr(14, 7, 0, 1, 0, 0), 0xF1020010u, mrc(14, 7, 6, 0, 0, 0), b(0x114, 0x114)});
+        rig.core.run(10);
+        CHECK(!rig.diag.stopped() && rig.core.reg(5) == 0xF410'0168);
+        CHECK(closed ? rig.core.pc() == 4 && rig.core.reg(6) == 0 : rig.core.pc() == 0x114 && rig.core.reg(6) == 0xF410'0168);
+    }
+}
+
+// The second register that programs a channel.
+constexpr std::uint32_t preload_shape(unsigned words, unsigned stride, unsigned blocks) { return (words - 1) << 18 | stride << 10 | (blocks - 1) << 2; }
+
+// A channel at work: a line every ten clocks here, and an instruction takes one.
+void arm_preload_engine_works() {
+    constexpr std::uint32_t kNew = 0xEC410F0Bu;  // mcrr p15, 0, r0, r1, c11
+    const auto status = [](unsigned rt) { return mrc(15, 0, rt, 11, 0, 2); };
+    const auto places = [](unsigned rt) { return mrc(15, 0, rt, 11, 0, 4); };
+    Rig rig;
+    rig.load(0, {
+                    mcr(15, 0, 2, 11, 1, 1),   // 00: limits, and nine clocks between two lines
+                    kNew,                      // 04: four blocks of a line
+                    status(3), places(4),      // 08: works on it; the place it had is free
+                    kNew, places(5),           // 10: a second one waits
+                    b(0x18, 0x18),
+                });
+    rig.core.set_reg(0, 0x1000);
+    rig.core.set_reg(1, preload_shape(8, 0, 4));
+    rig.core.set_reg(2, 0x3FFF'FF09);
+    rig.core.run(7);
+    CHECK(!rig.diag.stopped() && rig.core.reg(3) == 1 && rig.core.reg(4) == 16 && rig.core.reg(5) == 15);
+    const auto now = [&] { return std::pair(rig.cp15(0, 11, 0, 2), rig.cp15(0, 11, 0, 4)); };
+    rig.core.run(24);  // the fourth line is asked for 30 clocks after the first, and the next channel begins
+    CHECK(now() == std::pair(1u, 15u));
+    rig.core.run(10);
+    CHECK(now() == std::pair(1u, 16u));
+    rig.core.run(40);
+    CHECK(now() == std::pair(0u, 16u));
+
+    // The limits are masks: one block of one word is left of the same.
+    Rig limited;
+    limited.load(0, {mcr(15, 0, 2, 11, 1, 1), kNew, b(8, 8)});
+    limited.core.set_reg(0, 0x1000);
+    limited.core.set_reg(1, preload_shape(8, 0, 4));
+    limited.core.set_reg(2, 0x0000'0009);
+    limited.core.run(3);
+    CHECK(!limited.diag.stopped() && limited.cp15(0, 11, 0, 2) == 0);
+
+    // A line in each clock without that.
+    Rig fast;
+    fast.load(0, {movw(2, 0), 0xE34F'2FFFu /* movt r2, #0xFFFF */, mcr(15, 0, 2, 11, 1, 1), kNew, status(3), b(0x14, 0x14)});
+    fast.core.set_reg(0, 0x1000);
+    fast.core.set_reg(1, preload_shape(8 * 20, 0, 1));
+    fast.core.run(5);
+    CHECK(fast.core.reg(3) == 1);
+    fast.core.run(10);
+    CHECK(fast.cp15(0, 11, 0, 2) == 1);
+    fast.core.run(20);
+    CHECK(fast.cp15(0, 11, 0, 2) == 0);
+
+    // Paused, as many as there are places are kept; a flush forgets them, and what comes after it waits as well.
+    Rig paused;
+    paused.load(0, {mcr(15, 0, 2, 11, 1, 1), mcr(15, 0, 0, 11, 3, 0), b(8, 0x100)});
+    for (unsigned n = 0; n < 17; n++)
+        paused.load(0x100 + 4 * n, {kNew});
+    paused.load(0x144, {
+                           status(3), places(4),         // 144
+                           mcr(15, 0, 0, 11, 2, 1),      // 14C: flush
+                           places(5), kNew, places(6),   // 150
+                           mcr(15, 0, 0, 11, 3, 1),      // 15C: resume
+                           status(7),                    // 160
+                           mcr(15, 0, 0, 11, 3, 2),      // 164: kill
+                           status(8), b(0x16C, 0x16C),
+                       });
+    paused.core.set_reg(0, 0x1000);
+    paused.core.set_reg(1, preload_shape(8, 0, 4));
+    paused.core.set_reg(2, 0x3FFF'FF09);
+    paused.core.run(3 + 17 + 11);
+    CHECK(!paused.diag.stopped() && paused.core.pc() == 0x16C);
+    CHECK(paused.core.reg(3) == 0 && paused.core.reg(4) == 0 && paused.core.reg(5) == 16 && paused.core.reg(6) == 15);
+    CHECK(paused.core.reg(7) == 1 && paused.core.reg(8) == 0);
+
+    // The event counters: lines asked for, channels done and programmed.
+    const auto count = [&](std::uint32_t event) {
+        Rig c;
+        c.load(0, {mcr(15, 0, 2, 11, 1, 1), mov_imm(3, event), mcr(15, 0, 3, 9, 13, 1), mov_imm(3, 1), mcr(15, 0, 3, 9, 12, 1), mcr(15, 0, 3, 9, 12, 0),
+                   kNew, kNew, b(0x20, 0x20)});
+        c.core.set_reg(0, 0x1000);
+        c.core.set_reg(1, preload_shape(8, 0, 4));
+        c.core.set_reg(2, 0x3FFF'FF00);
+        c.core.run(100);
+        return c.cp15(0, 9, 13, 2);
+    };
+    CHECK(count(0xA0) == 8 && count(0xA1) == 0 && count(0xA2) == 0 && count(0xA3) == 2 && count(0xA4) == 0 && count(0xA5) == 2);
+
+    // A change of address translations empties it: all of them, or those of an address space.
+    const auto after = [&](std::uint32_t instruction, std::uint32_t value) {
+        Rig c;
+        c.load(0, {mcr(15, 0, 2, 11, 1, 1), mcr(15, 0, 4, 13, 0, 1), mcr(15, 0, 0, 11, 3, 0), kNew, instruction, places(6), b(0x18, 0x18)});
+        c.core.set_reg(0, 0x1000);
+        c.core.set_reg(1, preload_shape(8, 0, 4));
+        c.core.set_reg(2, 0x3FFF'FF00);
+        c.core.set_reg(4, 5);  // the address space
+        c.core.set_reg(5, value);
+        c.core.run(7);
+        CHECK(!c.diag.stopped());
+        return c.core.reg(6);
+    };
+    CHECK(after(mcr(15, 0, 5, 8, 7, 0), 0) == 16 && after(mcr(15, 0, 5, 8, 3, 0), 0) == 16);          // TLBIALL, and for all cores
+    CHECK(after(mcr(15, 0, 5, 8, 7, 2), 5) == 16 && after(mcr(15, 0, 5, 8, 7, 2), 6) == 15);          // TLBIASID
+    CHECK(after(mcr(15, 0, 5, 8, 3, 1), 0x9005) == 16 && after(mcr(15, 0, 5, 8, 7, 1), 0x9006) == 15);  // TLBIMVA
+    CHECK(after(mcr(15, 0, 5, 8, 7, 3), 0x9006) == 16);                                                // TLBIMVAA
+    CHECK(after(mcr(15, 0, 5, 3, 0, 0), 1) == 16 && after(mcr(15, 0, 5, 10, 2, 0), 0) == 16 && after(mcr(15, 0, 5, 10, 2, 1), 0) == 16);  // DACR, PRRR, NMRR
+    CHECK(after(mcr(15, 0, 5, 7, 5, 0), 0) == 15);                                                     // ICIALLU: not one
+}
+
+void arm_preload_lines() {
+    using Lines = std::vector<std::uint32_t>;
+    const auto flat = [](std::uint32_t address) { return std::optional<Addr>(address & ~0xFFFu); };
+    const auto of = [&](std::uint32_t address, std::uint32_t shape) { return ArmPreload::lines(address, shape, flat); };
+    CHECK((of(0x1000, preload_shape(1, 0, 1)) == Lines{0x80}));
+    CHECK((of(0x1000, preload_shape(8, 0, 3)) == Lines{0x80, 0x81, 0x82}));
+    // A block that does not begin with a line has a part of one more; the next begins behind it, in that one.
+    CHECK((of(0x1010, preload_shape(8, 0, 2)) == Lines{0x80, 0x81, 0x81, 0x82}));
+    CHECK((of(0x1000, preload_shape(16, 0xFF, 2)) == Lines{0x80, 0x81, 0xA0, 0xA1}));
+    CHECK((of(0x1000, preload_shape(1, 15, 3)) == Lines{0x80, 0x82, 0x84}));
+    CHECK(of(0, preload_shape(0x4000, 0, 256)).size() == 16u * 1024 * 1024 / 32);
+    // The two low bits of both registers are nothing, and addresses go round.
+    CHECK(of(0x1003, preload_shape(8, 0, 1) | 3) == Lines{0x80});
+    CHECK((of(0xFFFF'FFE0, preload_shape(16, 0, 1)) == Lines{0x07FF'FFFF, 0}));
+    // By pages, each asked for once in a row; one that is not there has no lines.
+    unsigned asked = 0;
+    const Lines two = ArmPreload::lines(0x1FC0, preload_shape(32, 0, 1), [&](std::uint32_t address) {
+        asked++;
+        return address >> 12 == 1 ? std::optional<Addr>(0x4000'5000) : std::nullopt;
+    });
+    CHECK(asked == 2 && (two == Lines{0x0200'02FE, 0x0200'02FF, ArmPreload::kNone, ArmPreload::kNone}));
+}
+
+void arm_preload_channels() {
+    std::vector<std::pair<std::uint32_t, std::uint64_t>> asked;
+    using Asked = decltype(asked);
+    ArmPreload p;
+    p.ask = [&](std::uint32_t line, std::uint64_t at) { asked.emplace_back(line, at); };
+    p.set_pace(10, 0);
+    p.program({1, 2, ArmPreload::kNone, 3}, 7, 100);
+    CHECK(p.running() && p.places() == 16 && p.works());
+    p.program({4}, 8, 105);
+    p.settle(125);  // at 120 there was no address: nobody is told, and it takes its time
+    CHECK((asked == Asked{{1, 100}, {2, 110}}) && p.counts().skipped == 1 && p.places() == 15);
+    p.settle(1000);
+    CHECK((asked == Asked{{1, 100}, {2, 110}, {3, 130}, {4, 140}}) && !p.running() && !p.has() && p.counts().asked == 4 && p.counts().done == 2);
+
+    // A pause stops the channel where it is; so many lines later it goes on.
+    asked.clear();
+    p.program({1, 2, 3}, 7, 2000);
+    p.pause(2005);
+    p.settle(3000);
+    CHECK((asked == Asked{{1, 2000}}) && p.running() && !p.works());
+    p.resume(3000);
+    p.resume(3001);  // is not paused: nothing
+    p.settle(3000 + 9);
+    CHECK((asked == Asked{{1, 2000}, {2, 3000}}));
+    p.settle(4000);
+    CHECK((asked == Asked{{1, 2000}, {2, 3000}, {3, 3010}}));
+    // Only the one at work is killed, and the next follows when its next line would have.
+    asked.clear();
+    p.program({5, 6}, 7, 4000);
+    p.program({9}, 7, 4000);
+    p.kill(4003);
+    p.settle(5000);
+    CHECK((asked == Asked{{5, 4000}, {9, 4010}}));
+
+    // An address space's own, whether they work or wait.
+    p.reset();
+    p.set_pace(10, 0);
+    for (const std::uint32_t space : {1u, 2u, 1u, 3u})
+        p.program({space, space, space}, space, 0);
+    p.forget(1, 5);
+    CHECK(p.running() && p.places() == 15);
+    p.forget(std::nullopt, 6);
+    CHECK(!p.has() && p.counts().flushed == 0);
+    // As many wait as have a place, and the rest is lost.
+    p.pause(10);
+    for (unsigned n = 0; n < 18; n++)
+        p.program({n}, 0, 10);
+    CHECK(p.places() == 0 && p.counts().refused == 2 && p.counts().programmed == 4 + 16);
+    p.flush(11);
+    CHECK(p.places() == 16 && !p.has() && p.counts().flushed == 1);
+    p.program({1}, 0, 12);
+    CHECK(!p.running() && p.places() == 15);  // still paused
+}
+
 void arm_ldrex_strex() {
     Rig rig;
     rig.load(0x9000, {0x1234});
@@ -3132,7 +3542,6 @@ void arm_debug_refusals() {
         {"write of p14, 0, c0, c5, 5", 0x0020'01E7, dbg_w(0, 5, 5)},   // a breakpoint for a context by itself
         {"write of p14, 0, c0, c7, 0", 1, dbg_w(0, 7, 0)},             // vector catch
         {"write of p14, 0, c0, c5, 0", 1, dbg_w(0, 5, 0)},             // a word for a debugger
-        {"write of p15, 0, c11 (64 bits)", 1, 0xEC410F0Bu},            // mcrr p15, 0, r0, r1, c11: a transfer of the preload engine
     };
     for (const Case& c : cases) {
         Rig rig;
@@ -3271,6 +3680,10 @@ void register_arm_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["arm_clocks"] = arm_clocks;
     tests["arm_costs"] = arm_costs;
     tests["arm_steps"] = arm_steps;
+    tests["arm_ways_known"] = arm_ways_known;
+    tests["arm_ways_remembered"] = arm_ways_remembered;
+    tests["arm_ways_end_with_an_exception"] = arm_ways_end_with_an_exception;
+    tests["arm_float_flags_told"] = arm_float_flags_told;
     tests["arm_costs_as_measured"] = arm_costs_as_measured;
     tests["arm_address_spaces_kept"] = arm_address_spaces_kept;
     tests["arm_counts_at_any_length"] = arm_counts_at_any_length;
@@ -3314,6 +3727,10 @@ void register_arm_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["arm_sctlr_fixed_bits"] = arm_sctlr_fixed_bits;
     tests["arm_mmu_large_page"] = arm_mmu_large_page;
     tests["arm_preload_engine_idle"] = arm_preload_engine_idle;
+    tests["arm_preload_engine_works"] = arm_preload_engine_works;
+    tests["arm_jazelle_identity"] = arm_jazelle_identity;
+    tests["arm_preload_lines"] = arm_preload_lines;
+    tests["arm_preload_channels"] = arm_preload_channels;
     tests["arm_impdef_registers"] = arm_impdef_registers;
     tests["arm_domain_register_aliases"] = arm_domain_register_aliases;
     tests["arm_cache_ops_accepted"] = arm_cache_ops_accepted;

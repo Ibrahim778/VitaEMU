@@ -1,0 +1,550 @@
+diff --git a/include/uc_priv.h b/include/uc_priv.h
+index 9d45e07f..e0b18f50 100644
+--- a/include/uc_priv.h
++++ b/include/uc_priv.h
+@@ -304,6 +304,8 @@ struct uc_struct {
+     bool vita_count_code; /* blocks are translated to count what they do */
+     uc_vita_cost_t vita_cost; /* what an instruction costs; NULL: 1 */
+     void *vita_cost_user;
++    uc_vita_way_t vita_way; /* which instructions are branches, if they are remembered */
++    void *vita_way_user;
+     bool vita_touches; /* blocks are translated to tell what they touch: uc_vita_set_memory() */
+     const uint8_t *vita_code_page; /* of the block that is being translated, or NULL */
+     uc_vita_monitor_t vita_monitor;
+diff --git a/include/unicorn/unicorn.h b/include/unicorn/unicorn.h
+index 2ee04217..d8c61705 100644
+--- a/include/unicorn/unicorn.h
++++ b/include/unicorn/unicorn.h
+@@ -1261,6 +1261,9 @@ typedef enum uc_vita_trace_kind {
+     /* The guest has invalidated address translations for every core. This
+        CPU's are dropped already. */
+     UC_VITA_TRACE_TRANSLATIONS = 5,
++    /* A floating-point instruction has left flags that uc_vita_watch_float()
++       asked about. a: those of them, as the FPSCR has them. */
++    UC_VITA_TRACE_FLOAT = 6,
+ } uc_vita_trace_kind;
+ 
+ typedef void (*uc_vita_trace_t)(uc_engine *uc, uc_vita_trace_kind kind,
+@@ -1422,6 +1425,63 @@ typedef struct uc_vita_memory {
+ UNICORN_EXPORT
+ uc_err uc_vita_set_memory(uc_engine *uc, const uc_vita_memory_t *memory);
+ 
++/* What a uc_vita_way_t answers about an instruction that the program flow is known by, or 0. */
++#define UC_VITA_WAY_BRANCH 1    /* to an address in the instruction */
++#define UC_VITA_WAY_INDIRECT 2
++#define UC_VITA_WAY_BARRIER 3   /* isb: the next instruction runs */
++#define UC_VITA_WAY_EXCEPTION 4 /* in what is remembered: one was taken */
++#define UC_VITA_WAY_KIND 7
++#define UC_VITA_WAY_LINK 8
++#define UC_VITA_WAY_WIDE 16     /* a Thumb instruction in two halves */
++#define UC_VITA_WAY_ALWAYS 32   /* an indirect one without a condition; not for a uc_vita_way_t to say */
++#define UC_VITA_WAY_NUMBER_SHIFT 8 /* of the exception, as for UC_VITA_TRACE_EXCEPTION */
++typedef uint32_t (*uc_vita_way_t)(const uc_vita_instruction_t *instruction,
++                                  uint32_t *target, void *user_data);
++
++/* One that has run. Bit 0 of an address is 1 for Thumb code. */
++typedef struct uc_vita_way {
++    uint32_t from; /* where it is; of an exception: where the program was to go on */
++    uint32_t what;
++    uint32_t to;    /* where the program went on */
++    uint32_t aims;  /* the address in the instruction, if there is one */
++    uint32_t space; /* CONTEXTIDR as it ran */
++    uint32_t spare[3];
++} uc_vita_way;
++
++#define UC_VITA_WAYS 32
++
++/*
++ VitaEMU: from now on code is translated so that the cores remember their last
++ UC_VITA_WAYS branches, and look at the floating-point flags; `ask` says which
++ instructions are branches, NULL: no longer. Drops all translated code. Not from
++ inside a run.
++*/
++UNICORN_EXPORT
++uc_err uc_vita_set_ways(uc_engine *uc, uc_vita_way_t ask, void *user_data);
++
++/*
++ VitaEMU: the current core forgets them and begins again (on), or keeps what it has.
++ It stops by itself when it takes an exception, which is the last one then. It begins stopped.
++*/
++UNICORN_EXPORT
++uc_err uc_vita_watch_ways(uc_engine *uc, int on);
++
++/*
++ VitaEMU: what the current core remembers. `last`: which of them is the last one, the
++ one after it the oldest; `what` is 0 in those that have not been used. `state`: 1 while
++ there are more to come, and 2 if nothing has run since the last one, whose `to` is not
++ known yet then: it is where the core is.
++*/
++UNICORN_EXPORT
++uc_err uc_vita_ways(uc_engine *uc, uc_vita_way ways[UC_VITA_WAYS], uint32_t *last, int *state);
++
++/*
++ VitaEMU: the flags of the FPSCR (0x0800009f) that the current core is to tell of, with
++ UC_VITA_TRACE_FLOAT, after each instruction that leaves one of them set; 0: none.
++*/
++UNICORN_EXPORT
++uc_err uc_vita_watch_float(uc_engine *uc, uint32_t flags);
++
+ /*
+  VitaEMU: translate code so that it counts, or no longer. A change drops all
+  translated code. Not from inside a run.
+diff --git a/qemu/aarch64.h b/qemu/aarch64.h
+index 5a39b0c8..06b0fea4 100644
+--- a/qemu/aarch64.h
++++ b/qemu/aarch64.h
+@@ -1822,6 +1822,7 @@
+ #define helper_wfi helper_wfi_aarch64
+ #define helper_wfe helper_wfe_aarch64
+ #define helper_vita_sev helper_vita_sev_aarch64
++#define helper_vita_float helper_vita_float_aarch64
+ #define helper_yield helper_yield_aarch64
+ #define helper_exception_internal helper_exception_internal_aarch64
+ #define helper_exception_with_syndrome helper_exception_with_syndrome_aarch64
+diff --git a/qemu/accel/tcg/translate-all.c b/qemu/accel/tcg/translate-all.c
+index 2e50c9f2..38ca78d5 100644
+--- a/qemu/accel/tcg/translate-all.c
++++ b/qemu/accel/tcg/translate-all.c
+@@ -435,6 +435,9 @@ bool cpu_restore_state(CPUState *cpu, uintptr_t host_pc, bool will_exit)
+         if (tb) {
+             cpu_restore_state_from_tb(cpu, tb, host_pc, will_exit);
+             uc->vita_undone |= will_exit;
++            if (will_exit) {
++                vita_way_undo(cpu);
++            }
+             if (tb_cflags(tb) & CF_NOCACHE) {
+                 /* one-shot translation, invalidate it immediately */
+                 tb_phys_invalidate(tcg_ctx, tb, -1);
+diff --git a/qemu/arm.h b/qemu/arm.h
+index 9a28b334..27b5bf09 100644
+--- a/qemu/arm.h
++++ b/qemu/arm.h
+@@ -1748,6 +1748,7 @@
+ #define helper_wfi helper_wfi_arm
+ #define helper_wfe helper_wfe_arm
+ #define helper_vita_sev helper_vita_sev_arm
++#define helper_vita_float helper_vita_float_arm
+ #define vita_space_enter vita_space_enter_arm
+ #define vita_space_free vita_space_free_arm
+ #define vita_space_reset vita_space_reset_arm
+diff --git a/qemu/include/hw/core/cpu.h b/qemu/include/hw/core/cpu.h
+index 16379515..0c1598fd 100644
+--- a/qemu/include/hw/core/cpu.h
++++ b/qemu/include/hw/core/cpu.h
+@@ -21,6 +21,7 @@
+ #define QEMU_CPU_H
+ 
+ #include <stdint.h>
++#include "unicorn/unicorn.h"
+ #include "exec/hwaddr.h"
+ #include "exec/memattrs.h"
+ #include "qemu/bitmap.h"
+@@ -268,6 +269,9 @@ typedef struct VitaShortJump {
+ #define VITA_SHORT_JUMP_BITS 10
+ 
+ #define VITA_SECTIONS 8
++/* VitaEMU: places in vita.ways: where what nobody wants to know goes */
++#define VITA_WAY_NOWHERE (UC_VITA_WAYS * (uint32_t)sizeof(uc_vita_way))
++#define VITA_WAY_TO ((uint32_t)offsetof(uc_vita_way, to))
+ 
+ struct CPUState {
+     int nr_cores;
+@@ -339,6 +343,15 @@ struct CPUState {
+         uint64_t counts[16]; /* UC_VITA_COUNTS of them */
+         uint32_t memory;     /* the attributes of what get_phys_addr_v6() found last */
+         uint32_t from, from_what, from_next; /* the last branch, till the block after it: see helper_vita_fetch() */
++        /*
++         * The last branches: see vita_way(). In bytes from the first: where the next one goes, and
++         * where the next block is to write that it was the one that ran.
++         */
++        uint32_t way_at, way_step, way_mask, way_to;
++        uint32_t way_last;
++        uc_vita_way ways[UC_VITA_WAYS + 1];
++        uint32_t float_flags; /* of softfloat's, those to tell of; 0x100: QC */
++        uint32_t float_bits;  /* the same as the FPSCR has them */
+     } vita;
+     const struct uc_vita_memory *vita_memory; /* see uc_vita_set_memory() */
+ 
+@@ -384,6 +397,28 @@ struct CPUState {
+ #define CPU_CLASS(class) ((CPUClass *)class)
+ #define CPU_GET_CLASS(obj) (((CPUState *)obj)->cc)
+ 
++/* VitaEMU: the last branches stay as they are */
++static inline void vita_ways_stop(CPUState *cpu)
++{
++    if (cpu->vita.way_step) {
++        cpu->vita.way_last = (cpu->vita.way_at / (uint32_t)sizeof(uc_vita_way) - 1) % UC_VITA_WAYS;
++    }
++    cpu->vita.way_at = VITA_WAY_NOWHERE;
++    cpu->vita.way_to = VITA_WAY_NOWHERE + VITA_WAY_TO;
++    cpu->vita.way_step = 0;
++    cpu->vita.way_mask = ~0u;
++}
++
++/* VitaEMU: the branch in progress has not taken place: its instruction is left in its middle */
++static inline void vita_way_undo(CPUState *cpu)
++{
++    if (cpu->vita.way_step && cpu->vita.way_to != VITA_WAY_NOWHERE + VITA_WAY_TO) {
++        cpu->vita.way_at = cpu->vita.way_to - VITA_WAY_TO;
++        cpu->vita.ways[cpu->vita.way_at / sizeof(uc_vita_way)].what = 0;
++        cpu->vita.way_to = VITA_WAY_NOWHERE + VITA_WAY_TO;
++    }
++}
++
+ /* VitaEMU: the upper half of vita_count: how much the blocks may still take */
+ static inline int32_t vita_count_left(CPUState *cpu)
+ {
+diff --git a/qemu/target/arm/helper.c b/qemu/target/arm/helper.c
+index 3f40fee3..a12894a0 100644
+--- a/qemu/target/arm/helper.c
++++ b/qemu/target/arm/helper.c
+@@ -9035,6 +9035,28 @@ static void arm_cpu_do_interrupt_aarch64_qemu(CPUState *cs)
+                   new_el, env->pc, pstate_read(env));
+ }
+ 
++/* VitaEMU: the last of the branches that are remembered: an exception, before which the program was there. */
++static void vita_way_exception(CPUARMState *env, uint32_t number, uint32_t before)
++{
++    CPUState *cs = env_cpu(env);
++    uc_vita_way *ways = cs->vita.ways, *way;
++
++    if (!cs->vita.way_step) {
++        return;
++    }
++    if (cs->vita.way_to != VITA_WAY_NOWHERE + VITA_WAY_TO) { /* a branch to where it was taken */
++        ways[cs->vita.way_to / sizeof(*ways)].to = before;
++    }
++    way = &ways[cs->vita.way_at / sizeof(*ways)];
++    memset(way, 0, sizeof(*way));
++    way->from = before;
++    way->what = UC_VITA_WAY_EXCEPTION | UC_VITA_WAY_ALWAYS | number << UC_VITA_WAY_NUMBER_SHIFT;
++    way->to = env->regs[15] | (env->thumb ? 1 : 0);
++    way->space = (uint32_t)A32_BANKED_CURRENT_REG_GET(env, contextidr);
++    cs->vita.way_at = (cs->vita.way_at + cs->vita.way_step) & cs->vita.way_mask;
++    vita_ways_stop(cs);
++}
++
+ /* Handle a CPU exception for A and R profile CPUs.
+  * Do any appropriate logging, handle PSCI calls, and then hand off
+  * to the AArch64-entry or AArch32-entry function depending on the
+@@ -9048,6 +9070,8 @@ void arm_cpu_do_interrupt(CPUState *cs)
+ 
+     assert(!arm_feature(env, ARM_FEATURE_M));
+     cs->vita.from_what = 0; /* VitaEMU: that branch went nowhere */
++    const uint32_t before = env->regs[15] | (env->thumb ? 1 : 0);
++    const uint32_t number = cs->exception_index;
+ 
+     if (arm_is_psci_call(cpu, cs->exception_index)) {
+         arm_handle_psci_call(cpu);
+@@ -9091,6 +9115,7 @@ void arm_cpu_do_interrupt(CPUState *cs)
+         arm_cpu_do_interrupt_aarch32_qemu(cs);
+     }
+     vita_note_world(env);
++    vita_way_exception(env, number, before);
+ 
+     arm_call_el_change_hook(cpu);
+ 
+diff --git a/qemu/target/arm/helper.h b/qemu/target/arm/helper.h
+index 852a7bf0..e02b6c8a 100644
+--- a/qemu/target/arm/helper.h
++++ b/qemu/target/arm/helper.h
+@@ -54,6 +54,7 @@ DEF_HELPER_1(setend, void, env)
+ DEF_HELPER_2(wfi, void, env, i32)
+ DEF_HELPER_1(wfe, void, env)
+ DEF_HELPER_1(vita_sev, void, env)
++DEF_HELPER_1(vita_float, void, env)
+ DEF_HELPER_FLAGS_3(vita_touch, TCG_CALL_NO_RWG, void, env, i32, i32)
+ DEF_HELPER_FLAGS_3(vita_fetch, TCG_CALL_NO_RWG, void, env, i32, i32)
+ DEF_HELPER_1(yield, void, env)
+diff --git a/qemu/target/arm/op_helper.c b/qemu/target/arm/op_helper.c
+index 2405451a..ed8b16da 100644
+--- a/qemu/target/arm/op_helper.c
++++ b/qemu/target/arm/op_helper.c
+@@ -407,6 +407,18 @@ void HELPER(vita_fetch)(CPUARMState *env, uint32_t address, uint32_t info)
+     }
+ }
+ 
++/* VitaEMU: there may be a flag that somebody waits for: see uc_vita_watch_float(). */
++void HELPER(vita_float)(CPUARMState *env)
++{
++    struct uc_struct *uc = env->uc;
++    const uint32_t bits = env_cpu(env)->vita.float_bits;
++    const uint32_t flags = bits ? vfp_get_fpscr(env) & bits : 0;
++
++    if (flags && uc->vita_trace) {
++        uc->vita_trace(uc, UC_VITA_TRACE_FLOAT, flags, 0, 0, uc->vita_trace_user);
++    }
++}
++
+ /* VitaEMU: system mode's sev. */
+ void HELPER(vita_sev)(CPUARMState *env)
+ {
+diff --git a/qemu/target/arm/translate.c b/qemu/target/arm/translate.c
+index 0610bc06..5b41bd92 100644
+--- a/qemu/target/arm/translate.c
++++ b/qemu/target/arm/translate.c
+@@ -334,6 +334,130 @@ static void vita_cost(DisasContext *s, uint32_t insn, uc_vita_code code)
+     }
+ }
+ 
++#define VITA_OF(WHAT) (offsetof(ARMCPU, parent_obj.vita.WHAT) - offsetof(ARMCPU, env))
++
++/* VitaEMU: what of the address of a block is known when it runs: the last branch went there. */
++static void vita_arrive(DisasContext *s)
++{
++    TCGContext *tcg_ctx = s->uc->tcg_ctx;
++    TCGv_i32 n;
++    TCGv_ptr at;
++
++    if (!s->uc->vita_way) {
++        return;
++    }
++    n = tcg_temp_new_i32(tcg_ctx);
++    at = tcg_temp_new_ptr(tcg_ctx);
++    tcg_gen_ld_i32(tcg_ctx, n, tcg_ctx->cpu_env, VITA_OF(way_to));
++    tcg_gen_ext_i32_ptr(tcg_ctx, at, n);
++    tcg_gen_add_ptr(tcg_ctx, at, at, tcg_ctx->cpu_env);
++    tcg_gen_movi_i32(tcg_ctx, n, s->base.pc_first | (s->thumb ? 1 : 0));
++    tcg_gen_st_i32(tcg_ctx, n, at, VITA_OF(ways));
++    tcg_gen_movi_i32(tcg_ctx, n, VITA_WAY_NOWHERE + VITA_WAY_TO);
++    tcg_gen_st_i32(tcg_ctx, n, tcg_ctx->cpu_env, VITA_OF(way_to));
++    tcg_temp_free_ptr(tcg_ctx, at);
++    tcg_temp_free_i32(tcg_ctx, n);
++}
++
++/*
++ * VitaEMU: before a branch: it is remembered, whether its condition holds or not. The next block
++ * says where it went; if the instruction does not come to its end: vita_way_undo().
++ */
++static void vita_way(DisasContext *s, uint32_t insn, uc_vita_code code)
++{
++    struct uc_struct *uc = s->uc;
++    TCGContext *tcg_ctx = uc->tcg_ctx;
++    const uc_vita_instruction_t it = {insn, code, s->pc_curr, !IS_USER(s), uc->vita_code_page};
++    const uint32_t thumb = s->thumb ? 1 : 0;
++    uint32_t aims = 0;
++    uint32_t what;
++    TCGv_i32 at, n;
++    TCGv_ptr way;
++
++    if (!uc->vita_way || !(what = uc->vita_way(&it, &aims, uc->vita_way_user))) {
++        return;
++    }
++    if (s->thumb ? !s->condexec_mask : insn >> 28 >= 14) {
++        what |= UC_VITA_WAY_ALWAYS;
++    }
++    at = tcg_temp_new_i32(tcg_ctx);
++    n = tcg_temp_new_i32(tcg_ctx);
++    way = tcg_temp_new_ptr(tcg_ctx);
++    tcg_gen_ld_i32(tcg_ctx, at, tcg_ctx->cpu_env, VITA_OF(way_at));
++    tcg_gen_ext_i32_ptr(tcg_ctx, way, at);
++    tcg_gen_add_ptr(tcg_ctx, way, way, tcg_ctx->cpu_env);
++#define VITA_PUT(FIELD, VALUE)                                                        \
++    do {                                                                              \
++        tcg_gen_movi_i32(tcg_ctx, n, VALUE);                                          \
++        tcg_gen_st_i32(tcg_ctx, n, way, VITA_OF(ways) + offsetof(uc_vita_way, FIELD)); \
++    } while (0)
++    VITA_PUT(from, s->pc_curr | thumb);
++    VITA_PUT(what, what);
++    VITA_PUT(aims, aims);
++    tcg_gen_ld_i32(tcg_ctx, n, tcg_ctx->cpu_env,
++                   s->ns ? offsetof(CPUARMState, cp15.contextidr_ns) : offsetof(CPUARMState, cp15.contextidr_s));
++    tcg_gen_st_i32(tcg_ctx, n, way, VITA_OF(ways) + offsetof(uc_vita_way, space));
++    if ((what & UC_VITA_WAY_KIND) == UC_VITA_WAY_BARRIER) {
++        VITA_PUT(to, s->base.pc_next | thumb);
++    } else {
++        tcg_gen_addi_i32(tcg_ctx, n, at, VITA_WAY_TO);
++        tcg_gen_st_i32(tcg_ctx, n, tcg_ctx->cpu_env, VITA_OF(way_to));
++    }
++#undef VITA_PUT
++    tcg_gen_ld_i32(tcg_ctx, n, tcg_ctx->cpu_env, VITA_OF(way_step));
++    tcg_gen_add_i32(tcg_ctx, at, at, n);
++    tcg_gen_ld_i32(tcg_ctx, n, tcg_ctx->cpu_env, VITA_OF(way_mask));
++    tcg_gen_and_i32(tcg_ctx, at, at, n);
++    tcg_gen_st_i32(tcg_ctx, at, tcg_ctx->cpu_env, VITA_OF(way_at));
++    tcg_temp_free_ptr(tcg_ctx, way);
++    tcg_temp_free_i32(tcg_ctx, n);
++    tcg_temp_free_i32(tcg_ctx, at);
++}
++
++/* VitaEMU: behind an instruction that may have left a floating-point flag that somebody waits for. */
++static void vita_float(DisasContext *s, uint32_t insn, uc_vita_code code)
++{
++    TCGContext *tcg_ctx = s->uc->tcg_ctx;
++    const bool vfp = (insn & 0x0f000e10) == 0x0e000a00;
++    const bool neon = code == UC_VITA_CODE_ARM ? (insn & 0xfe000000) == 0xf2000000 :
++                      code == UC_VITA_CODE_THUMB_32 && (insn & 0xef000000) == 0xef000000;
++    TCGv_i32 flags, n;
++    TCGLabel *none;
++    int i;
++
++    if (!s->uc->vita_way || s->base.is_jmp != DISAS_NEXT || (!vfp && !neon) || code == UC_VITA_CODE_THUMB_16) {
++        return;
++    }
++    none = gen_new_label(tcg_ctx);
++    flags = tcg_temp_new_i32(tcg_ctx);
++    n = tcg_temp_new_i32(tcg_ctx);
++    tcg_gen_ld8u_i32(tcg_ctx, flags, tcg_ctx->cpu_env, offsetof(CPUARMState, vfp.fp_status.float_exception_flags));
++    tcg_gen_ld8u_i32(tcg_ctx, n, tcg_ctx->cpu_env, offsetof(CPUARMState, vfp.fp_status_f16.float_exception_flags));
++    tcg_gen_or_i32(tcg_ctx, flags, flags, n);
++    if (neon) {
++        TCGv_i32 qc = tcg_temp_new_i32(tcg_ctx);
++
++        tcg_gen_ld8u_i32(tcg_ctx, n, tcg_ctx->cpu_env, offsetof(CPUARMState, vfp.standard_fp_status.float_exception_flags));
++        tcg_gen_or_i32(tcg_ctx, flags, flags, n);
++        tcg_gen_ld_i32(tcg_ctx, qc, tcg_ctx->cpu_env, offsetof(CPUARMState, vfp.qc[0]));
++        for (i = 1; i < 4; i++) {
++            tcg_gen_ld_i32(tcg_ctx, n, tcg_ctx->cpu_env, offsetof(CPUARMState, vfp.qc[0]) + 4 * i);
++            tcg_gen_or_i32(tcg_ctx, qc, qc, n);
++        }
++        tcg_gen_setcondi_i32(tcg_ctx, TCG_COND_NE, qc, qc, 0);
++        tcg_gen_shli_i32(tcg_ctx, qc, qc, 8);
++        tcg_gen_or_i32(tcg_ctx, flags, flags, qc);
++        tcg_temp_free_i32(tcg_ctx, qc);
++    }
++    tcg_gen_ld_i32(tcg_ctx, n, tcg_ctx->cpu_env, VITA_OF(float_flags));
++    tcg_gen_and_i32(tcg_ctx, flags, flags, n);
++    tcg_gen_brcondi_i32(tcg_ctx, TCG_COND_EQ, flags, 0, none);
++    gen_helper_vita_float(tcg_ctx, tcg_ctx->cpu_env);
++    gen_set_label(tcg_ctx, none);
++    tcg_temp_free_i32(tcg_ctx, n);
++    tcg_temp_free_i32(tcg_ctx, flags);
++}
++
+ /* A branch with its target in the instruction, before its condition is looked at. */
+ static void vita_count_immediate_branch(DisasContext *s, uint32_t insn, bool is_16bit)
+ {
+@@ -11637,6 +11761,8 @@ static void arm_tr_tb_start(DisasContextBase *dcbase, CPUState *cpu)
+      * middle of a TB.
+      */
+ 
++    vita_arrive(dc);
++
+     /* Reset the conditional execution bits immediately. This avoids
+        complications trying to do it at the end of the block.  */
+     if (dc->condexec_mask || dc->condexec_cond) {
+@@ -11756,9 +11882,11 @@ static void arm_tr_translate_insn(DisasContextBase *dcbase, CPUState *cpu)
+         dc->base.pc_next += 4;
+         vita_cost(dc, insn, UC_VITA_CODE_ARM);
+         vita_count_immediate_branch(dc, insn, false);
++        vita_way(dc, insn, UC_VITA_CODE_ARM);
+         disas_arm_insn(dc, insn);
+ 
+         arm_post_translate_insn(dc);
++        vita_float(dc, insn, UC_VITA_CODE_ARM);
+ 
+         /* ARM is a fixed-length ISA.  We performed the cross-page check
+            in init_disas_context by adjusting max_insns.  */
+@@ -11845,6 +11973,7 @@ static void thumb_tr_translate_insn(DisasContextBase *dcbase, CPUState *cpu)
+     dc->insn = insn;
+     vita_cost(dc, insn, is_16bit ? UC_VITA_CODE_THUMB_16 : UC_VITA_CODE_THUMB_32);
+     vita_count_immediate_branch(dc, insn, is_16bit);
++    vita_way(dc, insn, is_16bit ? UC_VITA_CODE_THUMB_16 : UC_VITA_CODE_THUMB_32);
+ 
+     if (dc->condexec_mask && !thumb_insn_is_unconditional(dc, insn)) {
+         uint32_t cond = dc->condexec_cond;
+@@ -11898,6 +12027,7 @@ static void thumb_tr_translate_insn(DisasContextBase *dcbase, CPUState *cpu)
+     }
+ 
+     arm_post_translate_insn(dc);
++    vita_float(dc, insn, is_16bit ? UC_VITA_CODE_THUMB_16 : UC_VITA_CODE_THUMB_32);
+ 
+     /* Thumb is a variable-length ISA.  Stop translation when the next insn
+      * will touch a new page.  This ensures that prefetch aborts occur at
+diff --git a/qemu/target/arm/unicorn_arm.c b/qemu/target/arm/unicorn_arm.c
+index db4accba..69c4a6f9 100644
+--- a/qemu/target/arm/unicorn_arm.c
++++ b/qemu/target/arm/unicorn_arm.c
+@@ -1098,6 +1098,7 @@ static const ARMCPRegInfo vita_a9_cp_reginfo[] = {
+ static void vita_start_core(ARMCPU *cpu)
+ {
+     CPU(cpu)->vita.secure = true;
++    vita_ways_stop(CPU(cpu));
+     cpu->env.cp15.scr_el3 &= ~SCR_NS;
+     cpu->env.cp15.oslsr_el1 = 0; /* there is no OS lock to keep debug events off */
+     arm_rebuild_hflags(&cpu->env);
+diff --git a/qemu/target/arm/vfp_helper.c b/qemu/target/arm/vfp_helper.c
+index 55bce595..eb3debf5 100644
+--- a/qemu/target/arm/vfp_helper.c
++++ b/qemu/target/arm/vfp_helper.c
+@@ -202,6 +202,7 @@ void HELPER(vfp_set_fpscr)(CPUARMState *env, uint32_t val)
+     env->vfp.qc[1] = 0;
+     env->vfp.qc[2] = 0;
+     env->vfp.qc[3] = 0;
++    HELPER(vita_float)(env); /* VitaEMU */
+ }
+ 
+ void vfp_set_fpscr(CPUARMState *env, uint32_t val)
+diff --git a/uc.c b/uc.c
+index 62145ba1..01856d27 100644
+--- a/uc.c
++++ b/uc.c
+@@ -3311,6 +3311,68 @@ uc_err uc_vita_set_cost(uc_engine *uc, uc_vita_cost_t cost, void *user_data)
+     return UC_ERR_OK;
+ }
+ 
++UNICORN_EXPORT
++uc_err uc_vita_set_ways(uc_engine *uc, uc_vita_way_t ask, void *user_data)
++{
++    UC_INIT(uc);
++    if (uc->nested_level) {
++        restore_jit_state(uc);
++        return UC_ERR_ARG;
++    }
++    uc->vita_way = ask;
++    uc->vita_way_user = user_data;
++    uc->tb_flush(uc);
++    restore_jit_state(uc);
++    return UC_ERR_OK;
++}
++
++UNICORN_EXPORT
++uc_err uc_vita_watch_ways(uc_engine *uc, int on)
++{
++    CPUState *cpu;
++
++    UC_INIT(uc);
++    cpu = uc->cpu;
++    vita_ways_stop(cpu);
++    if (on) {
++        memset(cpu->vita.ways, 0, sizeof(cpu->vita.ways));
++        cpu->vita.way_at = 0;
++        cpu->vita.way_step = sizeof(uc_vita_way);
++        cpu->vita.way_mask = VITA_WAY_NOWHERE - 1;
++    }
++    restore_jit_state(uc);
++    return UC_ERR_OK;
++}
++
++UNICORN_EXPORT
++uc_err uc_vita_ways(uc_engine *uc, uc_vita_way ways[UC_VITA_WAYS], uint32_t *last, int *state)
++{
++    const CPUState *cpu = uc->cpu;
++
++    if (!ways || !last || !state) {
++        return UC_ERR_ARG;
++    }
++    memcpy(ways, cpu->vita.ways, UC_VITA_WAYS * sizeof(*ways));
++    *state = (cpu->vita.way_step ? 1 : 0) | (cpu->vita.way_to != VITA_WAY_NOWHERE + VITA_WAY_TO ? 2 : 0);
++    *last = cpu->vita.way_step ? (cpu->vita.way_at / (uint32_t)sizeof(uc_vita_way) - 1) % UC_VITA_WAYS : cpu->vita.way_last;
++    return UC_ERR_OK;
++}
++
++UNICORN_EXPORT
++uc_err uc_vita_watch_float(uc_engine *uc, uint32_t flags)
++{
++    /* As softfloat has them: invalid, division by zero, overflow, underflow, inexact, a denormal operand */
++    static const uint32_t of_host[8] = {0x01, 0x04, 0x08, 0x10 | 0x80, 0x20, 0, 0, 0x40};
++    uint32_t host = flags & (1u << 27) ? 0x100 : 0, i;
++
++    for (i = 0; i < 8; i++) {
++        host |= flags & (1u << i) ? of_host[i] : 0;
++    }
++    uc->cpu->vita.float_bits = flags & 0x0800009f;
++    uc->cpu->vita.float_flags = host;
++    return UC_ERR_OK;
++}
++
+ UNICORN_EXPORT
+ uc_err uc_vita_set_memory(uc_engine *uc, const uc_vita_memory_t *memory)
+ {

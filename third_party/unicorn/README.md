@@ -436,6 +436,30 @@ more. The old barriers in coprocessor 15 and the invalidation of one core's own 
   `qemu/include/hw/core/cpu.h`; `qemu/accel/tcg/cpu-exec.c`, `cputlb.c`, `translator.c`; `qemu/target/arm/helper.c`, `helper.h`, `internals.h`,
   `op_helper.c`, `translate.c`, `translate.h`.
 
+### 0032-branches-and-float-flags.patch
+
+What a trace unit would be told, for the Vita's record of the last branches (`uc_vita_set_ways`): each core remembers its last 32 in
+its own part of `CPUState`. The host is asked when an instruction is translated whether it is a branch or a barrier, and which address it has; the
+code before it then writes down where it is, and the next block, whichever it is, where it went. So nothing is worked out twice, and a branch
+whose instruction is left in its middle, for an abort, is taken back with the count. An exception is written down too, and stops the record until the host has it
+begin again (`uc_vita_watch_ways`).
+
+Behind every VFP and NEON instruction the code looks at the flags that softfloat has gathered, and calls the host if one is among those it waits for
+(`uc_vita_watch_float`); so does a write of the FPSCR. Nothing of this is in the code if the host has not asked for it; with it a start takes
+8 % longer. Tested by `arm_ways_*` and `arm_float_flags_told`.
+
+- `include/uc_priv.h`, `include/unicorn/unicorn.h`, `uc.c`; `qemu/arm.h`, `aarch64.h`; `qemu/include/hw/core/cpu.h`;
+  `qemu/accel/tcg/translate-all.c`; `qemu/target/arm/helper.c`, `helper.h`, `op_helper.c`, `translate.c`, `unicorn_arm.c`, `vfp_helper.c`.
+
+### 0033-preload-engine.patch
+
+The preload engine (`p15, 0, c11`) is the host's now, like the performance monitor: its registers and operations, and the 64-bit write that
+programs a channel, call out (`uc_vita_set_preload`). They end the block, since the engine goes by the clock. While any core
+has a channel, whatever makes address translations void tells the host too, and `uc_vita_physical` gives it the
+physical address of a page as the page tables are at that moment. JIDR reads what the A9's manual has. Tested by `arm_preload_*` and `arm_jazelle_identity`.
+
+- `include/uc_priv.h`, `include/unicorn/unicorn.h`, `uc.c`; `qemu/target/arm/helper.c`, `internals.h`, `unicorn_arm.c`.
+
 ### What 0025 to 0027 brought
 
 Measured on the first 7 seconds of a start, side by side on a loaded PC, CPU seconds of the emulator's thread, means of

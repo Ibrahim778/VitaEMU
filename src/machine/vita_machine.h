@@ -22,6 +22,7 @@
 #include "cpu/arm/arm_core.h"
 #include "cpu/arm/arm_caches.h"
 #include "cpu/arm/arm_cost.h"
+#include "hw/arm/core_watch.h"
 #include "hw/arm/gic.h"
 #include "hw/vip/vip.h"
 #include "hw/arm/pl310.h"
@@ -167,6 +168,9 @@ public:
     // (ArmCaches), instead of a flat share for each instruction. Before the first `run`.
     void time_arm_caches();
     const ArmCaches* arm_caches() const { return arm_caches_.get(); }  // null without that
+    // The ARM cores remember their last branches, and their floating-point exceptions interrupt, as the
+    // kernel's crash reports have them (CoreWatch). Before the first `run`.
+    void watch_arm();
     // What the SPI controllers 1 and 2 and the UARTs send takes the time that their clocks say, where it
     // is done at once otherwise. Before the first `run`.
     void time_devices();
@@ -405,6 +409,7 @@ private:
     MachineOptions options_;
     std::shared_ptr<Scu> scu_;
     std::shared_ptr<Pl310> pl310_;
+    std::array<std::shared_ptr<CoreWatch>, 4> core_watch_;
     std::unique_ptr<ArmCaches> arm_caches_;  // the cores go before it
     std::unique_ptr<Gic> gic_;
     std::shared_ptr<Ram> dram2_, compat_ram_, video_ram_;  // the first is null where there is no second bank

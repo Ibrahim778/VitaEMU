@@ -4136,7 +4136,7 @@ void vita_machine_set_up_blocks() {
     for (Addr n = 0; n < 4; n++) {
         takes(armmap::vfp_interrupts + 0x1000 * n, 0x87);
         takes(armmap::vfp_interrupts + 0x1000 * n + 0x100, 1);
-        // The branches before a crash, which its report shows: none are kept.
+        // The branches before a crash, which its report shows: none are kept, without watch_arm.
         std::uint32_t value = 0;
         CHECK(m.arm_bus.read(armmap::vfp_interrupts + 0x1000 * n + 0x100, 4, value) && value == 1);
         for (Addr o = 0x200; o < 0x400; o += 4)
@@ -4148,6 +4148,62 @@ void vita_machine_set_up_blocks() {
     for (Addr at : {armmap::vfp_interrupts + 0x200, armmap::vfp_interrupts + 0x4000,
                     Addr{0xE20B0000}, Addr{0xE20BF000}, armmap::word_timer0 + 0x10, armmap::word_timer0 + 0x18})
         CHECK(!m.arm_bus.write(at, 4, 0));
+}
+
+// The branches and the floating-point exceptions of each core: a division by zero of its own.
+void vita_machine_watches_arm() {
+    for (const bool watched : {true, false}) {
+        VitaMachine m(small());
+        if (watched)
+            m.watch_arm();
+        arm::Prog p = per_core_prologue();
+        p.li(8, armmap::vfp_interrupts);
+        p.op(arm::add_lsl(8, 8, 12, 12));
+        p.li(9, 0x40002000);
+        p.op(arm::add_lsl(9, 9, 12, 8));
+        p.li(7, armmap::gic_distributor);
+        p.li(0, 0x00F00000);
+        p.op(0xEE01'0F50);  // mcr p15, 0, r0, c1, c0, 2: the coprocessors 10 and 11 are open
+        p.op(arm::kIsb);
+        p.li(0, 0x40000000);
+        p.op(0xEEE8'0A10);  // vmsr fpexc, r0
+        p.li(0, 0x3F800000);
+        p.op(0xEE00'0A90);  // vmov s1, r0
+        p.op(arm::mov_imm(3, 0));
+        p.op(0xEE01'3A10);  // vmov s2, r3
+        p.op(arm::mov_imm(1, 1));
+        p.op(arm::mov_imm(2, 0x87));
+        p.op(arm::str(2, 8, 0x000));
+        p.op(arm::str(1, 8, 0x100));
+        p.op(0xEE80'0A81);  // vdiv.f32 s0, s1, s2
+        const std::uint32_t branch = p.here();
+        p.b(branch + 4);
+        p.op(arm::ldr(0, 8, 0x004));
+        p.op(arm::str(0, 9, 0));
+        p.op(arm::ldr(0, 7, 0x204));     // what is pending: 32 to 63
+        p.op(arm::str(0, 9, 4));
+        p.op(0xEEE1'3A10);               // vmsr fpscr, r3
+        p.op(arm::str(1, 8, 0x004));
+        p.op(arm::ldr(0, 8, 0x004));
+        p.op(arm::str(0, 9, 8));
+        p.op(arm::kWfi);
+        load_arm(m, p);
+        start_releasing_cmep(m);
+        CHECK(m.run(100'000) == VitaMachine::End::Asleep && !m.cmep.diag.stopped());
+        std::uint32_t pending = 0;
+        CHECK(m.arm_bus.read(armmap::gic_distributor + 0x204, 4, pending) && (pending & 0xF0) == 0);
+        for (Addr n = 0; n < 4; n++) {
+            const Addr page = armmap::vfp_interrupts + 0x1000 * n, seen = 0x40002000 + 0x100 * n;
+            CHECK(word_at(m, seen) == (watched ? 2u : 0u) && word_at(m, seen + 8) == 0);
+            CHECK((word_at(m, seen + 4) >> (4 + n) & 1) == (watched ? 1u : 0u));
+            std::uint32_t control = 0, from = 0, to = 0, what = 0;
+            CHECK(m.arm_bus.read(page + 0x100, 4, control) && m.arm_bus.read(page + 0x204, 4, from) && m.arm_bus.read(page + 0x208, 4, to) && m.arm_bus.read(page + 0x20C, 4, what));
+            if (watched)
+                CHECK(control == 1 && from == branch && to == branch + 4 && what == 0x8000'0400);
+            else
+                CHECK(control == 1 && !from && !to && !what);
+        }
+    }
 }
 
 void vita_machine_soc_map() {
@@ -5566,6 +5622,7 @@ void register_machine_tests(std::map<std::string, std::function<void()>>& tests)
     tests["vita_machine_retail_memory"] = vita_machine_retail_memory;
     tests["vita_machine_resets_blocks"] = vita_machine_resets_blocks;
     tests["vita_machine_set_up_blocks"] = vita_machine_set_up_blocks;
+    tests["vita_machine_watches_arm"] = vita_machine_watches_arm;
     tests["vita_machine_soc_map"] = vita_machine_soc_map;
     tests["vita_machine_debug_sdio"] = vita_machine_debug_sdio;
     tests["vita_machine_four_cores_start"] = vita_machine_four_cores_start;

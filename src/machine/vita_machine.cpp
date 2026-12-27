@@ -43,11 +43,6 @@ void map_settings_blocks(Bus& bus) {
                                                     "interconnect 3", "interconnect 4", "interconnect 5"};
     for (Addr n = 0; n < 6; n++)
         map(0xEC070000 + n * 0x100000, kInterconnect[n], {{0x78, W}, {0x7C, W}});
-    // The VFP interrupt registers, a page for each core. From 0x200, the last 32 branches of the
-    // core, for the report of a crash: none are kept, so each is one that never was.
-    static constexpr const char* kVfp[] = {"vfp interrupts 0", "vfp interrupts 1", "vfp interrupts 2", "vfp interrupts 3"};
-    for (Addr n = 0; n < 4; n++)
-        map(armmap::vfp_interrupts + 0x1000 * n, kVfp[n], range({{0x000, W}, {0x100, RW}}, 0x200, 0x3FC, Kind::ReadZero));
     // What the kernel's lowio sets up: docs/hardware/lowio-blocks.md.
     map(0xE20C0000, "pwm", {{0x00, RW}, {0x04, RW}, {0x08, RW}, {0x20, RW}, {0x24, RW}, {0x28, RW}});
     // The audio blocks: docs/hardware/audio.md. The mixers, the clocks and I2S 7 are in map_lowio.
@@ -104,6 +99,7 @@ constexpr std::uint64_t kSharedSlice = 256;       // a lone ARM core's slice whi
 constexpr std::uint64_t kVeneziaSlice = MepTurns::kTurn;  // of each of its cores; the VIP's too
 constexpr std::uint64_t kPspSlice = 256;
 constexpr unsigned kUsbPort = 2;
+constexpr unsigned kFloatInterrupt = 36;           // of core 0
 constexpr unsigned kPspInterrupt = 64;             // of line 0 from the PSP
 constexpr unsigned kPspArmLines = 16;              // from 80 the numbers are Venezia's
 constexpr Picoseconds kSecond = 1'000'000'000'000ull;
@@ -140,6 +136,11 @@ VitaMachine::VitaMachine(const MachineOptions& options)
     arm_bus.map_ram(armmap::video_ram, video_ram_, 0, armmap::video_ram_size, "video ram");
     const std::shared_ptr<Ram> venezia_ram = cmep.secure_ram1();
     arm_bus.map_ram(armmap::venezia_ram, venezia_ram, 0, venezia_ram->bytes().size(), "venezia ram");
+    for (Addr n = 0; n < core_watch_.size(); n++) {
+        core_watch_[n] = std::make_shared<CoreWatch>();
+        arm_bus.map_device(armmap::vfp_interrupts + 0x1000 * n, 0x1000, core_watch_[n]);
+        core_watch_[n]->on_interrupt = [this, n](bool level) { gic_->set_line(kFloatInterrupt + n, level); };
+    }
     scu_ = std::make_shared<Scu>();
     pl310_ = std::make_shared<Pl310>();
     gic_ = std::make_unique<Gic>(cmep.diag);
@@ -479,6 +480,18 @@ void VitaMachine::time_arm_caches() {
     pl310_->on_drop_ways = [caches](std::uint32_t ways) { caches->drop_shared(ways); };
     pl310_->on_drop_line = [caches](std::uint32_t line) { caches->drop_shared_line(line); };
     pl310_->count = [caches](unsigned event) { return caches->shared(event); };
+}
+
+void VitaMachine::watch_arm() {
+    for (std::size_t n = 0; n < cores_.size(); n++) {
+        ArmCore* const core = cores_[n].get();
+        CoreWatch* const watch = core_watch_[n].get();
+        core->set_watch(true);
+        core->on_float = [watch](std::uint32_t flags) { watch->float_flags(flags); };
+        watch->watch_float = [core](std::uint32_t flags) { return core->watch_float(flags); };
+        watch->watch_ways = [core](bool on) { core->watch_ways(on); };
+        watch->ways = [core] { return core->ways(); };
+    }
 }
 
 void VitaMachine::time_media() {
@@ -1350,6 +1363,7 @@ void VitaMachine::apply_reset_write(Picoseconds at) {
     for (unsigned p = kArm0; p < kArmEnd; p++) {
         asleep_[p] = false;
         cores_[p - kArm0]->reset();
+        core_watch_[p - kArm0]->reset();
         if (released_)
             time_[p] = std::max(time_[p], at);
     }

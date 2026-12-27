@@ -16,6 +16,7 @@ struct ArmCounts {
     // Of the caches, or nothing without them: ArmCaches. Waits are in clocks.
     std::uint64_t code_misses = 0, data_misses = 0, near_code_misses = 0, near_data_misses = 0, table_walks = 0, evictions = 0, mispredicted = 0;
     std::uint64_t asked_others = 0, others_had = 0, code_waits = 0, load_waits = 0, store_waits = 0;
+    std::uint64_t preload_asked = 0, preload_skipped = 0, preload_flushed = 0, preload_done = 0, preload_refused = 0, preload_programmed = 0;  // ArmPreload
 };
 
 class ArmMonitor {

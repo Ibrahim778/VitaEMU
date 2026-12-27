@@ -3,6 +3,7 @@
 // Nothing of Unicorn shows here: only src/cpu/arm includes its header.
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -39,6 +40,25 @@ struct ArmInstruction {
 // clock (ArmCore::kParts), 1 to 4095, or ArmCore::hinted of that. Asked when the code is translated. It may go by the code around
 // the instruction and by nothing else; when only that changes, the answer may stay as it was.
 using ArmCost = unsigned (*)(const ArmInstruction& at);
+
+// A place where the program did not just go on to the next instruction, or could have: what a core remembers
+// of it (ArmCore::set_watch). Bit 0 of an address is 1 for Thumb code.
+struct ArmWay {
+    enum class Kind : std::uint8_t { None, Branch, Indirect, Barrier, Exception } kind = Kind::None;  // Branch: to an address in the instruction
+    bool link = false;   // it leaves a return address
+    bool wide = false;   // a Thumb instruction in two halves
+    bool taken = false;  // its condition held
+    std::uint8_t exception = 0;  // 1 undefined instruction, 2 svc, 3 prefetch abort, 4 data abort, 5 IRQ, 6 FIQ, 7 bkpt, 13 smc
+    std::uint32_t from = 0;      // the instruction; of an exception: where the program was to go on
+    std::uint32_t to = 0;        // where it went on; of a Branch that was not taken: where it leads
+    std::uint32_t space = 0;     // CONTEXTIDR
+    bool operator==(const ArmWay&) const = default;
+};
+struct ArmWays {
+    std::array<ArmWay, 32> all;
+    unsigned last = 0;  // which of them is; the one after it is the oldest
+    bool on = false;    // more are to come
+};
 
 class ArmCaches;
 struct ArmHint;
@@ -124,6 +144,18 @@ public:
     // an answer of the cost may have the hint of `hinted` with it. Data are never late, only the time is.
     // They stay the caller's. A run may end with a wait and no instruction: with a result of 0 cycles.
     void set_caches(ArmCaches* caches);
+    // From the next run on, all cores with this one's code can remember their last branches and tell of
+    // floating-point flags. It costs a little at every branch and every such instruction.
+    void set_watch(bool on);
+    // This core forgets its branches and begins to remember, or stops and keeps what it has. An exception
+    // stops it too, and is the last one then. Nothing is remembered before the first call.
+    void watch_ways(bool on);
+    ArmWays ways() const;
+    // on_float is told after each instruction that leaves one of these flags of the FPSCR (0x0800009F) set,
+    // from inside run; 0: never. The answer: those that are set already, of which nobody is told. Both this
+    // and watch_ways may be called by a device the core is accessing, and from on_float.
+    std::uint32_t watch_float(std::uint32_t flags);
+    std::function<void(std::uint32_t flags)> on_float;
     // A cost with what ArmCaches goes by.
     static unsigned hinted(unsigned cost, const ArmHint& hint);
     unsigned index() const;
