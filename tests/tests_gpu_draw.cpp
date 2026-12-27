@@ -1861,22 +1861,26 @@ void gpu_picture_which_samples() {
                     out.push_back(samples == 4 ? s.memory().word(s.picture + 4 * ((2 * y + k / 2) * 2 * Scene::kWidth + 2 * x + k % 2)) : s.at(x, y));
         return out;
     };
-    const Words four = drawn(4, true), alike = drawn(4, false), two = drawn(2, true), one = drawn(1, true);
-    unsigned split = 0;
-    for (unsigned y = 0; y < Scene::kHeight; y++)
-        for (unsigned x = 0; x < Scene::kWidth; x++) {
-            // On which side of the first shapes' common side a place is
-            const auto above = [&](unsigned right, unsigned down) { return (16 * x + right) * Scene::kHeight > (16 * y + down) * Scene::kWidth; };
-            const bool parted = !(above(6, 2) == above(14, 6) && above(6, 2) == above(2, 10) && above(6, 2) == above(10, 14));
-            split += parted && x < 60;
-            const std::size_t at = 4 * (std::size_t{y} * Scene::kWidth + x);
-            for (unsigned k = 0; k < 4; k++) {
-                const std::uint32_t whole = x < 60 ? 15 : x == 60 && k == 2 ? 4 : 0;  // at 2 sixteenths is only the third
-                CHECK(alike[at + k] == whole && four[at + k] == (parted && x < 60 ? 1u << k : whole));
+    for (const bool at_once : {true, false}) {  // eight lanes at once or not is the same
+        allow_eights(at_once);
+        const Words four = drawn(4, true), alike = drawn(4, false), two = drawn(2, true), one = drawn(1, true);
+        unsigned split = 0;
+        for (unsigned y = 0; y < Scene::kHeight; y++)
+            for (unsigned x = 0; x < Scene::kWidth; x++) {
+                // On which side of the first shapes' common side a place is
+                const auto above = [&](unsigned right, unsigned down) { return (16 * x + right) * Scene::kHeight > (16 * y + down) * Scene::kWidth; };
+                const bool parted = !(above(6, 2) == above(14, 6) && above(6, 2) == above(2, 10) && above(6, 2) == above(10, 14));
+                split += parted && x < 60;
+                const std::size_t at = 4 * (std::size_t{y} * Scene::kWidth + x);
+                for (unsigned k = 0; k < 4; k++) {
+                    const std::uint32_t whole = x < 60 ? 15 : x == 60 && k == 2 ? 4 : 0;  // at 2 sixteenths is only the third
+                    CHECK(alike[at + k] == whole && four[at + k] == (parted && x < 60 ? 1u << k : whole));
+                }
+                CHECK(two[at / 4] == (x < 60 ? above(4, 4) == above(12, 12) ? 3u : 1u : 0u) && one[at / 4] == (x < 60 ? 1u : 0u));  // memory gets the mean, cut off
             }
-            CHECK(two[at / 4] == (x < 60 ? above(4, 4) == above(12, 12) ? 3u : 1u : 0u) && one[at / 4] == (x < 60 ? 1u : 0u));  // memory gets the mean, cut off
-        }
-    CHECK(split == 36);
+        CHECK(split == 36);
+    }
+    allow_eights(true);
 }
 
 // Positions that are on the screen already.

@@ -498,7 +498,7 @@ void UsseMachine::prepare(UsseProgram& program) {
     program.sames.clear();
     program.results = {};
     program.direct = false;
-    if (eights() && !changes) {
+    if (!changes) {  // on a PC that cannot run them they still tell what the program does
         program.eights.resize(program.instructions.size());
         program.direct = !program.splits;
         for (std::size_t n = 0; n < program.instructions.size(); n++) {
@@ -510,6 +510,14 @@ void UsseMachine::prepare(UsseProgram& program) {
             program.steps = program.eights;
     }
     find_results(program, false);
+    if (!eights()) {
+        program.eights.clear();
+        program.steps.clear();
+        program.sames.clear();
+        program.direct = false;
+        for (UsseProgram::Result& result : program.results)
+            result = {.at = result.at, .needs_there = result.needs_there};
+    }
     program.runs = program.eights.empty() ? nullptr : std::make_shared<UsseRuns>();
 }
 

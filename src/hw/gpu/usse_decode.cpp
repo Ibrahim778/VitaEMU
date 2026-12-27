@@ -659,9 +659,10 @@ struct Decoder {
         i.target = counts_pairs(i.to) ? target(h(19), h(1, 0), l(27, 21), false) : whole_target();
         i.target.twos = counts_pairs(i.to);
         const bool wide = i.from == UsseFormat::F32;
-        // From float to float each channel has its own; else one for each channel that is written, in their order.
+        // From float to float, and where a number is normalized, each channel has its own; else one for each channel that
+        // is written, in their order.
         const auto is_float = [](UsseFormat f) { return f == UsseFormat::F16 || f == UsseFormat::F32; };
-        const bool own = is_float(i.from) && is_float(i.to);
+        const bool own = i.normalize || (is_float(i.from) && is_float(i.to));
         const Swizzle named = {static_cast<std::uint8_t>(wide ? l(7, 7) << 1 | l(0, 0) : l(1, 0)), static_cast<std::uint8_t>(l(17, 16)),
                                static_cast<std::uint8_t>(l(15, 14)), static_cast<std::uint8_t>(l(20, 19))};
         Swizzle parts{};
