@@ -70,7 +70,7 @@ void usage(std::FILE* to) {
         "              [--scene room] [--keep-writes] [--resume <file>]\n"
         "              [--cp-time <seconds>] [--kit-port <n>] [--battery <percent>]\n"
         "              [--gpu-model] [--mixer-model] [--arm-caches] [--device-times] [--media-times] [--psp-times] [--psp-exact] [--accurate]\n"
-        "              [--interpreter <processors>] [--measure]\n"
+        "              [--retail-memory] [--interpreter <processors>] [--measure]\n"
         "\n"
         "run    starts the security processor where its boot ROM would hand over to\n"
         "       second_loader, goes on into the four ARM cores when second_loader releases them, and\n"
@@ -186,10 +186,11 @@ void usage(std::FILE* to) {
         "--arm-caches has the ARM cores wait for their caches, their memory and wrongly guessed\n"
         "       branches as the console's do, instead of a flat share for each instruction. Programs\n"
         "       then take the time they take there; the run takes the PC longer.\n"
-        "--device-times has what the smaller buses send take the time that their clocks say,\n"
-        "       and so do the oscillators, dividers and converters of the two small controllers, the\n"
-        "       system controller's flash memory, and commands and what is written to the storage. It\n"
-        "       is all done at once otherwise.\n"
+        "--device-times has what the smaller buses and the USB cable send take the time that their\n"
+        "       clocks say, and so do the oscillators, dividers and converters of the two small\n"
+        "       controllers, the system controller's flash memory, commands and what is written to\n"
+        "       the storage, a network adapter's link, and the security processor's waits. It is all\n"
+        "       done at once otherwise.\n"
         "--media-times has the processors for sound, pictures and films wait for memory and for\n"
         "       their results as the console's do. They then take the time they take there; a film\n"
         "       takes the PC nearly twice as long.\n"
@@ -200,6 +201,8 @@ void usage(std::FILE* to) {
         "       the bit where they are known. That is slower.\n"
         "--accurate is --arm-caches, --device-times, --media-times, --psp-times and --psp-exact\n"
         "       together.\n"
+        "--retail-memory gives the console the 512 MiB of one from a shop instead of the gigabyte of\n"
+        "       a development kit. The consumer firmware needs a console made with --release for it.\n"
         "--interpreter has these processors interpreted instead of translated into the PC's own code,\n"
         "       which is slower and otherwise the same: mep (the security processor and those for\n"
         "       sound and video), syscon (the system controller), mixers (those of the sound),\n"
@@ -231,7 +234,7 @@ using Options = std::map<std::string, std::string>;
 const std::map<std::string, bool> kOptions = {
     {"console", true}, {"image", true},     {"pup", true},        {"overlay", true},   {"keys", true}, {"trace", true},
     {"syscon", true}, {"picture", true}, {"sound", true}, {"microphone", true}, {"seconds", true}, {"keep-writes", false}, {"resume", true}, {"window", false}, {"input", true},
-    {"max-instructions", true}, {"until", true}, {"arm-slice", true}, {"arm-fresh", false}, {"measure", false}, {"mixer-model", false}, {"arm-caches", false}, {"device-times", false}, {"media-times", false}, {"psp-times", false}, {"psp-exact", false}, {"accurate", false}, {"interpreter", true}, {"usb", true}, {"cp-time", true}, {"kit-port", true}, {"network", true}, {"network-lan", false}, {"network-imported", false}, {"network-record", true}, {"usb-hub", false}, {"network-adapter", true}, {"battery", true}, {"hdmi", true}, {"memory-stick", true}, {"sd-card", true}, {"sd-adapter", true}, {"sd-wiring", true}, {"sd-driver", false}, {"memory-card", true}, {"scene", true}, {"gpu-model", false}
+    {"max-instructions", true}, {"until", true}, {"arm-slice", true}, {"arm-fresh", false}, {"measure", false}, {"mixer-model", false}, {"arm-caches", false}, {"device-times", false}, {"media-times", false}, {"psp-times", false}, {"psp-exact", false}, {"accurate", false}, {"retail-memory", false}, {"interpreter", true}, {"usb", true}, {"cp-time", true}, {"kit-port", true}, {"network", true}, {"network-lan", false}, {"network-imported", false}, {"network-record", true}, {"usb-hub", false}, {"network-adapter", true}, {"battery", true}, {"hdmi", true}, {"memory-stick", true}, {"sd-card", true}, {"sd-adapter", true}, {"sd-wiring", true}, {"sd-driver", false}, {"memory-card", true}, {"scene", true}, {"gpu-model", false}
 };
 
 const std::string& need(const Options& options, const char* name) {
@@ -493,6 +496,8 @@ int run(const Options& options) {
     request.sd_card = options.count("sd-card") != 0;
     request.gpu_model = options.count("gpu-model") != 0;
     const bool accurate = options.count("accurate") != 0;
+    if (options.count("retail-memory"))
+        request.machine.have_retail_memory();
     request.arm_caches = accurate || options.count("arm-caches") != 0;
     request.device_times = accurate || options.count("device-times") != 0;
     request.media_times = accurate || options.count("media-times") != 0;

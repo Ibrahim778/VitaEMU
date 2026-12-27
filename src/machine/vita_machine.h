@@ -370,6 +370,7 @@ private:
     void map_devkit();
     void map_usb();
     void map_msif();
+    void wire_resets();
     void map_psp();
     void on_psp_words();  // pervasive's words for the PSP's core
     void on_sev(unsigned sender);
@@ -406,12 +407,21 @@ private:
     std::shared_ptr<Pl310> pl310_;
     std::unique_ptr<ArmCaches> arm_caches_;  // the cores go before it
     std::unique_ptr<Gic> gic_;
-    std::shared_ptr<Ram> dram2_, compat_ram_, video_ram_;
+    std::shared_ptr<Ram> dram2_, compat_ram_, video_ram_;  // the first is null where there is no second bank
+    // The memory that everybody shares, as a list of what a processor's class calls memory.
+    template <class Memory>
+    std::vector<Memory> drams() const {
+        std::vector<Memory> out{{armmap::dram, cmep.dram()}, {armmap::video_ram, video_ram_}};
+        if (dram2_)
+            out.push_back({armmap::dram2, dram2_});
+        return out;
+    }
     Random random_;                       // DMA controller 5's
     std::array<std::shared_ptr<I2c>, 2> i2c_;
     std::shared_ptr<OledPanel> oled_;
     std::shared_ptr<AudioCodec> codec_;
     std::shared_ptr<AudioPath> sound_;
+    std::function<void()> catch_up_sound_;  // all that has been heard until now is made
     std::unique_ptr<HdmiTransmitter> hdmi_;
     std::shared_ptr<Msif> msif_;
     void slot_is_free() const;  // std::logic_error if it is not

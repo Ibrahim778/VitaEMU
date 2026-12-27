@@ -19,6 +19,8 @@ constexpr Picoseconds kAddressRecovery = 2 * kMillisecond;
 constexpr Picoseconds kPacket = 10 * kMicrosecond;
 constexpr Picoseconds kBusyRetry = kMillisecond;
 constexpr Picoseconds kMicroframe = 125 * kMicrosecond;
+// USB 2.0, 5.8.4: a microframe holds 7500 bytes, and a bulk packet takes 55 of them besides its data.
+constexpr unsigned kMicroframeBytes = 7500, kPacketBytes = 55;
 
 constexpr std::uint16_t kSony = 0x054C, kConsole = 0x04E4;  // psp2 usbmtp
 constexpr std::uint8_t kGetDescriptor = 6, kSetAddress = 5, kSetConfiguration = 9;
@@ -79,7 +81,11 @@ UsbHost::~UsbHost() {
 }
 
 // Called from inside the device: only schedules.
-void UsbHost::changed() { wake(kPacket); }
+void UsbHost::changed() { wake(packet(0)); }
+
+Picoseconds UsbHost::packet(std::size_t bytes) const {
+    return by_bytes_ ? (kPacketBytes + bytes) * kMicroframe / kMicroframeBytes : kPacket;
+}
 
 void UsbHost::wake(Picoseconds delay) {
     if (wake_)
@@ -135,13 +141,13 @@ void UsbHost::service() {
     if (state_ == State::Configured) {
         switch (pipe_->step()) {
         case MtpPipe::Step::Idle: break;
-        case MtpPipe::Step::Moved: wake(kPacket); break;
+        case MtpPipe::Step::Moved: wake(packet(pipe_->moved())); break;
         case MtpPipe::Step::Later: after(kBusyRetry, &UsbHost::service); break;
         }
     } else if (state_ >= State::DeviceStart && state_ < State::Configured) {
         switch (control_.step(device_)) {
         case UsbControl::Step::Wait: break;
-        case UsbControl::Step::Moved: wake(kPacket); break;
+        case UsbControl::Step::Moved: wake(packet(control_.moved())); break;
         case UsbControl::Step::Done: answered(); break;
         case UsbControl::Step::Failed: refuse("it stalled or garbled a request while being set up"); break;
         }
@@ -169,7 +175,7 @@ void UsbHost::start_enumeration() {
 void UsbHost::request(State state, std::uint8_t type, std::uint8_t code, std::uint16_t value, std::uint16_t length) {
     state_ = state;
     control_.start(type, code, value, 0, length, packet_size_);
-    wake(kPacket);
+    wake(packet(0));
 }
 
 void UsbHost::answered() {
@@ -209,9 +215,9 @@ void UsbHost::answered() {
     case State::SetConfiguration:
         state_ = State::Configured;
         log_("usb: a console at high speed, " + ids(vendor_, product_) + ", configured");
-        pipe_ = std::make_unique<MtpPipe>(device_, program_, log_, endpoints_, [this] { wake(kPacket); });
+        pipe_ = std::make_unique<MtpPipe>(device_, program_, log_, endpoints_, [this] { wake(packet(0)); });
         // The interrupt endpoint is listened to from now on.
-        wake(kPacket);
+        wake(packet(0));
         program_.attached(*pipe_);
         return;
     default: return;

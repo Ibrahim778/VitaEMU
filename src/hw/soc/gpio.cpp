@@ -14,7 +14,6 @@ Gpio::Gpio(unsigned port, EventSink events) : port_(port), events_(std::move(eve
 void Gpio::reset() {
     direction_ = outputs_ = 0;
     enable_ = 0;
-    inputs_ = 0;  // whoever drives a line drives it again after a reset
     int_mode_.fill(0);
     int_mask_.fill(~0u);  // everything masked (docs/STANDINS.md, 94)
     status_.fill(0);

@@ -179,4 +179,9 @@ const char* Bus::region_name(Addr addr) const {
     return r ? r->name : "unmapped";
 }
 
+Device* Bus::device(Addr addr) const {
+    const Region* r = find(addr, 1);
+    return r ? r->device.get() : nullptr;
+}
+
 }  // namespace vitaemu

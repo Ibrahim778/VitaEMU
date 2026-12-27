@@ -29,6 +29,7 @@ public:
     // The one device at the port, or nullptr. It stays there over a reset of the unit, and
     // outlives it or is taken out first. The controller uses its on_change.
     void plug(UsbLink* device);
+    void count_bytes() { lists_.count_bytes(); }  // EhciLists
 
     std::function<void(bool level)> on_ehci_interrupt, on_ohci_interrupt;
     std::function<void()> on_alarm_set;  // an event was put into the scheduler

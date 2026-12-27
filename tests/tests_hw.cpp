@@ -763,6 +763,23 @@ void pervasive_readback() {
     CHECK(p.read(0x124, 4) == 0);
 }
 
+void pervasive_pulls_resets() {
+    Diagnostics diag;
+    Pervasive p(diag, {}, 0x42);
+    std::vector<Addr> pulled;
+    p.on_block_reset = [&](Addr word) { pulled.push_back(word); };
+    const auto said = [&](std::vector<Addr> what) { return std::exchange(pulled, {}) == what; };
+    p.write(0x1050, 4, 1);
+    CHECK(said({0x1050}));
+    p.write(0x1050, 4, 1);  // held already
+    p.write(0x1050, 4, 0);
+    p.write(0x2050, 4, 1);  // its clock
+    p.write(0x10A0, 4, 0);
+    CHECK(said({}));
+    p.write(0x1050, 4, 1), p.write(0x1124, 4, 1);
+    CHECK(said({0x1050, 0x1124}));
+}
+
 void pervasive_live() {
     Diagnostics diag;
     Events ev;
@@ -1614,11 +1631,13 @@ void emmc_engine_status_reads_zero() {
 void scu_registers() {
     Scu scu;
     CHECK(std::string(scu.name()) == "scu");
-    for (Addr o : {Addr{0x00}, Addr{0x0C}, Addr{0x30}, Addr{0x50}, Addr{0x54}}) {
-        CHECK(scu.read(o, 4) == 0);
+    for (Addr o : {Addr{0x00}, Addr{0x30}, Addr{0x50}, Addr{0x54}}) {
+        CHECK(scu.read(o, 4) == (o == 0x50 ? 0xFu : 0u));
         scu.write(o, 4, 0xA5A50000 | o);
         CHECK(scu.read(o, 4) == (0xA5A50000 | o));
     }
+    scu.write(0x0C, 4, 0xFFFF);  // write only
+    CHECK(scu.read(0x0C, 4) == 0);
     // The reset code's sequence: off, invalidate, access for every core, erratum bit, on.
     scu.reset();
     scu.write(0x00, 4, 0);
@@ -1972,6 +1991,10 @@ void gpio_arm_side() {
     g.write(0x00, 4, 0x80);
     g.write(0x00, 4, g.read(0x00, 4) | 0xFF0000);
     CHECK(g.read(0x00, 4) == 0xFF0080 && g.read(0x10, 4) == 0);
+    // Who drives a pin from outside does not see the block's reset.
+    g.set_input(3, true);
+    g.reset();
+    CHECK(g.read(0x00, 4) == 0 && g.level(3));
     // Only port 0's enable word is known to be used.
     Gpio g1(1, ev.sink());
     CHECK(throws<UnmappedOffset>([&] { (void)g1.read(0x10, 4); }));
@@ -2112,6 +2135,7 @@ void register_hw_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["keyring_readout"] = keyring_readout;
     tests["keyring_resets"] = keyring_resets;
     tests["pervasive_readback"] = pervasive_readback;
+    tests["pervasive_pulls_resets"] = pervasive_pulls_resets;
     tests["pervasive_live"] = pervasive_live;
     tests["ddrc_table_readback"] = ddrc_table_readback;
     tests["ddrc_channel_states"] = ddrc_channel_states;

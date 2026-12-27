@@ -29,6 +29,9 @@ public:
     Answer in(unsigned endpoint, Bytes& packet) override;
     Answer out(unsigned endpoint, ByteSpan packet) override;
 
+protected:
+    void have_agreed() override;
+
 private:
     struct State;
     std::unique_ptr<State> s_;

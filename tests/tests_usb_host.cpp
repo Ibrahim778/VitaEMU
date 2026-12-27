@@ -329,6 +329,29 @@ void nak() {
     CHECK(w.result && w.result->response.code == 0x2001 && !w.program.link->busy() && w.quiet());
 }
 
+// 64 KiB from the console: 128 packets and an empty one at 10 us each, or by their bytes, 55 and 512 of the 7500 that
+// a microframe holds.
+void packets_take_time() {
+    const auto takes = [](bool by_bytes) {
+        World w;
+        if (by_bytes)
+            w.host->time_packets();
+        w.configure();
+        w.begin(0x1009, 1);
+        w.run(kMs);
+        const Picoseconds began = w.scheduler.now();
+        w.console.send(container(2, 0x1009, 1, pattern(0x10000 - 12)));
+        w.console.send(container(3, 0x2001, 1));
+        w.run(10 * kMs);
+        CHECK(w.result && w.result->response.code == 0x2001 && w.result->data.size() == 0x10000 - 12);
+        return w.done_at - began;
+    };
+    constexpr Picoseconds kMicrosecond = 1'000'000;
+    CHECK(takes(false) == 130 * 10 * kMicrosecond);
+    const Picoseconds timed = takes(true);  // the first look, 128 full packets, the empty one
+    CHECK(timed / kMicrosecond == (55 + 128 * (55 + 512) + 55) * 125 / 7500);
+}
+
 void stranger() {
     for (int which = 0; which < 3; which++) {
         World w;
@@ -684,6 +707,7 @@ void repeatable() {
 void register_usb_host_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["usb_host_enumerates"] = enumerates;
     tests["usb_host_nak"] = nak;
+    tests["usb_host_packets_take_time"] = packets_take_time;
     tests["usb_host_stranger"] = stranger;
     tests["usb_host_unplug"] = unplug;
     tests["usb_host_frames"] = frames;

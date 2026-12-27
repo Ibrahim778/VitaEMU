@@ -96,6 +96,7 @@ void Sgx::reset() {
     control_ = 0;
     if (units_)
         units_->reset();
+    update();
 }
 
 std::uint32_t& Sgx::reg(Addr offset) {

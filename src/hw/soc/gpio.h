@@ -17,7 +17,7 @@ public:
     const char* name() const override { return port_ == 0 ? "gpio0" : "gpio1"; }
     std::uint32_t read(Addr offset, unsigned size) override;
     void write(Addr offset, unsigned size, std::uint32_t value) override;
-    void reset() override;
+    void reset() override;  // what drives its pins from outside goes on
 
     // A line driven from outside. An edge latches the pin's status bits when the pin's
     // interrupt mode asks for it: 2 rising, 3 falling. In the modes 0 and 1 the bits are

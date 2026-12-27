@@ -110,6 +110,7 @@ constexpr Picoseconds kSecond = 1'000'000'000'000ull;
 constexpr std::uint64_t kVipMhz[] = {0, 41, 55, 83, 111, 166, 222};
 constexpr Picoseconds kIdleSyscon = kSecond / 1000;    // how far it may be behind while no frame is open
 constexpr unsigned kCardInterrupt = 60, kMsifInterrupt = 61;  // something went into the memory card slot or came out; its controller
+constexpr Addr kDmac[] = {0xE3000000, 0xE3010000, 0xE5000000, 0xE5010000, 0xE0400000, armmap::dmac5, 0xE50C0000};
 constexpr unsigned kHdmiLine = 13;  // GPIO 0's pin from the HDMI transmitter
 constexpr unsigned kMotionSelect = 27, kMotionLine = 28;  // GPIO 0's pins to the motion sensor chip
 constexpr Picoseconds kSocPatience = 5 * kSecond;  // the syscon lets the SoC go after 1.77 s
@@ -128,8 +129,10 @@ VitaMachine::VitaMachine(const MachineOptions& options)
     arm_bus.map_ram(armmap::scratch, scratch, 0, scratch->bytes().size(), "scratch buffer");
     arm_bus.map_ram(armmap::scratch_alias, scratch, 0, scratch->bytes().size(), "scratch buffer (0x1F000000)");
     arm_bus.map_ram(armmap::dram, dram, 0, dram->bytes().size(), "dram");
-    dram2_ = options.kept.dram2 ? options.kept.dram2 : std::make_shared<Ram>(options.dram2_bytes, Ram::Kind::Gated);
-    arm_bus.map_ram(armmap::dram2, dram2_, 0, dram2_->bytes().size(), "dram, second bank");
+    if (options.dram2_bytes)
+        dram2_ = options.kept.dram2 ? options.kept.dram2 : std::make_shared<Ram>(options.dram2_bytes, Ram::Kind::Gated);
+    if (dram2_)
+        arm_bus.map_ram(armmap::dram2, dram2_, 0, dram2_->bytes().size(), "dram, second bank");
     compat_ram_ = std::make_shared<Ram>(armmap::compat_ram_size);
     arm_bus.map_ram(armmap::compat_ram, compat_ram_, 0, armmap::compat_ram_size, "compat ram");
     video_ram_ = options.kept.video_ram ? options.kept.video_ram : std::make_shared<Ram>(armmap::video_ram_size, Ram::Kind::Gated);
@@ -147,7 +150,8 @@ VitaMachine::VitaMachine(const MachineOptions& options)
         arm_bus.map_device(armmap::uart0 + 0x10000 * port, 0x100, cmep.uart_ptr(port));
     arm_bus.map_device(armmap::pervasive, 0x11000, cmep.pervasive_ptr());
     arm_bus.map_device(armmap::ddrc0, 0x10000, cmep.ddrc_ptr());
-    arm_bus.map_device(armmap::ddrc1, 0x10000, std::make_shared<Ddrc>(std::uint8_t{0x01}, std::uint8_t{0x14}, "ddrc 1"));
+    if (dram2_)
+        arm_bus.map_device(armmap::ddrc1, 0x10000, std::make_shared<Ddrc>(std::uint8_t{0x01}, std::uint8_t{0x14}, "ddrc 1"));
     // The eMMC's controller goes on writing through the Cmep's bus. The other two, for the
     // game card and the Wi-Fi chip, have nothing in them.
     arm_bus.map_device(armmap::sdif0, 0x100, cmep.sdif_ptr());
@@ -185,6 +189,7 @@ VitaMachine::VitaMachine(const MachineOptions& options)
     map_devkit();
     map_psp();
     map_usb();
+    wire_resets();
     arm_bus.set_observer(&cmep.diag);
 
     cmep.diag.name_processor(kCmep, "cmep");
@@ -193,7 +198,8 @@ VitaMachine::VitaMachine(const MachineOptions& options)
         cores_[n]->map_ram(armmap::scratch, scratch->bytes().data(), scratch->bytes().size());
         cores_[n]->map_ram(armmap::scratch_alias, scratch->bytes().data(), scratch->bytes().size());
         cores_[n]->map_ram(armmap::dram, dram->bytes().data(), dram->bytes().size());
-        cores_[n]->map_ram(armmap::dram2, dram2_->bytes().data(), dram2_->bytes().size());
+        if (dram2_)
+            cores_[n]->map_ram(armmap::dram2, dram2_->bytes().data(), dram2_->bytes().size());
         cores_[n]->map_ram(armmap::compat_ram, compat_ram_->bytes().data(), compat_ram_->bytes().size());
         cores_[n]->map_ram(armmap::video_ram, video_ram_->bytes().data(), video_ram_->bytes().size());
         cores_[n]->map_ram(armmap::venezia_ram, venezia_ram->bytes().data(), venezia_ram->bytes().size());
@@ -262,8 +268,9 @@ void VitaMachine::map_lowio() {
         i2c_[n]->take_time(scheduler, [this] { return now(); }, [this] { wake_ends_slice(); });
         arm_bus.map_device(armmap::i2c0 + 0x10000 * n, 0x1000, i2c_[n]);
     }
-    venezia_ = std::make_shared<Venezia>(std::vector<Venezia::Memory>{{armmap::venezia_ram, cmep.secure_ram1()}, {armmap::dram, cmep.dram()}, {armmap::dram2, dram2_}, {armmap::video_ram, video_ram_}},
-                                         cmep.diag, kVenezia0);
+    std::vector<Venezia::Memory> of_venezia = drams<Venezia::Memory>();
+    of_venezia.insert(of_venezia.begin(), {armmap::venezia_ram, cmep.secure_ram1()});
+    venezia_ = std::make_shared<Venezia>(std::move(of_venezia), cmep.diag, kVenezia0);
     venezia_->on_interrupt = [this](unsigned slot, bool level) { gic_->set_line(80 + slot, level); };
     venezia_->on_work = [this] { wake_ends_slice(); };
     venezia_->clock = [this] { return venezia_count(now()); };
@@ -335,7 +342,6 @@ void VitaMachine::map_lowio() {
         arm_bus.map_device(armmap::csi0 + 0x10000 * n, 0x1000, receiver);
     }
     arm_bus.map_device(cmepmap::dmac5_keyring, 0x1000, cmep.dma_keyring->arm_side());
-    static constexpr Addr kDmac[] = {0xE3000000, 0xE3010000, 0xE5000000, 0xE5010000, 0xE0400000, armmap::dmac5, 0xE50C0000};
     for (unsigned n = 0; n < std::size(kDmac); n++) {
         const auto dmac = std::make_shared<Dmac>(n, arm_bus, cmep.diag, scheduler, [this] { return now(); }, n == 5 ? &random_ : nullptr);
         dmac->takes_time = n < 4;
@@ -347,7 +353,7 @@ void VitaMachine::map_lowio() {
                 all->catch_up_sound();
                 path->finish();
             };
-            codec->before_change = clocks->before_write = speakers->before_write = catch_up;
+            catch_up_sound_ = codec->before_change = clocks->before_write = speakers->before_write = catch_up;
             for (const auto& mixer : sound->mixers)
                 mixer->before_change = catch_up;
         }
@@ -399,7 +405,7 @@ void VitaMachine::map_display() {
 }
 
 void VitaMachine::map_vip() {
-    vip_ = std::make_shared<Vip>(std::vector<Vip::Memory>{{armmap::dram, cmep.dram()}, {armmap::dram2, dram2_}, {armmap::video_ram, video_ram_}}, cmep.diag, kVip0);
+    vip_ = std::make_shared<Vip>(drams<Vip::Memory>(), cmep.diag, kVip0);
     Pervasive& p = cmep.pervasive();
     vip_->on_interrupt = [this](unsigned core, bool level) { gic_->set_line(56 + core, level); };
     vip_->on_work = [this] { wake_ends_slice(); };
@@ -446,6 +452,11 @@ void VitaMachine::model_mixers() { sound_->run_programs(false); }
 
 void VitaMachine::time_devices() {
     timed_devices_ = true;
+    cmep.take_time();
+    if (usb_host_)
+        usb_host_->time_packets();
+    for (const auto& ports : usb_ports_)
+        ports->count_bytes();
     if (motion_)
         motion_->take_time();
     if (EmmcCard* const card = cmep.emmc_card())
@@ -580,6 +591,8 @@ VitaMachine::Adapter::Adapter(VitaMachine& machine, UsbHostPorts& in, NetLink& t
     chip->on_send = [this](ByteSpan frame) { network.send(frame); };
     network.on_frame = [this](ByteSpan frame) { chip->receive(frame); };
     network.attached(machine.scheduler, {[&machine] { return machine.now(); }, [&machine] { machine.wake_ends_slice(); }});
+    if (machine.timed_devices_)
+        chip->take_time(machine.scheduler, [&machine] { return machine.now(); }, [&machine] { machine.wake_ends_slice(); });
     chip->set_cable(true);
     chip->set_powered(true);
     if (machine.through_hub_) {
@@ -610,8 +623,7 @@ void VitaMachine::set_network_adapter(bool in) {
 }
 
 void VitaMachine::map_psp() {
-    kermit_ = std::make_unique<Kermit>(scheduler, cmep.diag, compat_ram_,
-                                       std::vector<PspBus::Memory>{{armmap::video_ram, video_ram_}, {armmap::dram, cmep.dram()}, {armmap::dram2, dram2_}});
+    kermit_ = std::make_unique<Kermit>(scheduler, cmep.diag, compat_ram_, drams<PspBus::Memory>());
     arm_bus.map_device(armmap::sonyregbus, 0x1000, kermit_->arm_regbus());
     arm_bus.map_device(armmap::grab, 0x1000, kermit_->arm_grab());
     arm_bus.map_device(armmap::grab + 0x1000, 0x1000, kermit_->arm_grab_ports());
@@ -674,6 +686,40 @@ void VitaMachine::map_msif() {
     };
     cmep.pervasive().on_memory_card = [this](bool level) { gic_->set_line(kCardInterrupt, level); };
     arm_bus.map_device(armmap::msif, 0x1000, msif_);
+}
+
+// The blocks behind pervasive's reset words (docs/hardware/pervasive.md, "The reset lines"); those with a rule of their
+// own are wired where they are made. The firewalls and a few blocks whose word is not certain are left out.
+void VitaMachine::wire_resets() {
+    std::map<Addr, std::vector<Addr>> behind = {
+        {0x1010, {armmap::gpu}}, {0x1070, {armmap::csi0}}, {0x1074, {armmap::csi0 + 0x10000}},
+        {0x1080, {armmap::dsi0}}, {0x1084, {armmap::dsi0 + 0x10000}},
+        {0x1088, {armmap::iftu0, armmap::iftu0 + 0x10000, armmap::iftu0 + 0x20000}},
+        {0x10A0, {armmap::sdif0}}, {0x10A4, {armmap::sdif1}}, {0x10A8, {armmap::sdif2}},
+        {0x10DC, {0xE0490000}}, {0x10F0, {0xE04D0000, 0xE04D2000}},
+        {0x1100, {armmap::gpio0}}, {0x1110, {armmap::i2c0}}, {0x1114, {armmap::i2c0 + 0x10000}},
+        {0x1160, {armmap::ddrc0}}, {0x1164, {armmap::ddrc1}},
+    };
+    for (Addr n = 0; n < std::size(kDmac); n++)
+        behind[0x1050 + 4 * n] = {kDmac[n]};
+    for (Addr n = 0; n < 4; n++)
+        behind[0x10C0 + 4 * n] = {0xE0420000 + 0x10000 * n};
+    for (Addr n = 0; n < 3; n++) {
+        behind[0x10E0 + 4 * n] = {0xE04A0000 + 0x10000 * n};
+        behind[0x1104 + 4 * n] = {armmap::spi0 + 0x10000 * n};
+    }
+    for (Addr n = 0; n < cmepmap::uart_ports; n++)
+        behind[0x1120 + 4 * n] = {armmap::uart0 + 0x10000 * n};
+    cmep.pervasive().on_block_reset = [this, behind = std::move(behind)](Addr word) {
+        const auto it = behind.find(word);
+        if (it == behind.end())
+            return;
+        if (word == 0x1060 || (word >= 0x10C0 && word <= 0x10F0))
+            catch_up_sound_();
+        for (const Addr at : it->second)
+            if (Device* const block = arm_bus.device(at))
+                block->reset();
+    };
 }
 
 void VitaMachine::slot_is_free() const {
@@ -1516,7 +1562,11 @@ VitaMachine::End VitaMachine::run_loop(std::uint64_t max_instructions) {
 
 std::vector<ByteSpan> VitaMachine::memory() const {
     const auto bytes = [](const Ram& ram) { return ram.bytes(); };
-    std::vector<ByteSpan> out = {bytes(*cmep.secure_ram0()), bytes(*cmep.secure_ram1()), bytes(*cmep.dram()), bytes(*dram2_), bytes(*compat_ram_), bytes(*video_ram_)};
+    std::vector<ByteSpan> out = {bytes(*cmep.secure_ram0()), bytes(*cmep.secure_ram1()), bytes(*cmep.dram())};
+    if (dram2_)
+        out.push_back(bytes(*dram2_));
+    out.push_back(bytes(*compat_ram_));
+    out.push_back(bytes(*video_ram_));
     if (psp_started_) {  // until then it holds nothing that a run could differ in
         out.push_back(bytes(*kermit_->bus().sram()));
         out.push_back(bytes(*kermit_->bus().scratchpad()));

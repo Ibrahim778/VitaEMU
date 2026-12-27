@@ -53,8 +53,8 @@ void EhciLists::store(Addr at, std::uint32_t value) {
 
 // Round and round, one packet for each queue head in turn, until nothing answers or the microframe is full.
 void EhciLists::asynchronous(Addr head, UsbLink* device, Pass& pass) {
-    for (unsigned before = pass.packets + 1; pass.packets && pass.packets != before;) {
-        before = pass.packets;
+    for (unsigned before = pass.left + 1; pass.left && pass.left != before;) {
+        before = pass.left;
         Addr at = head;
         bool marked = false;
         unsigned count = 0;
@@ -111,7 +111,7 @@ void EhciLists::periodic(Addr entry, UsbLink* device, Pass& pass) {
 void EhciLists::serve(Addr at, bool periodic, UsbLink* device, Pass& pass) {
     auto head = words<12>(at);
     const auto before = head;
-    if (head[kToken] & kHalted || !pass.packets)
+    if (head[kToken] & kHalted || pass.left < cost(head[kCharacteristics] >> 16 & 0x7FF))
         return;
     if (!(head[kToken] & kActive)) {
         // After a short packet the other way, if there is one.
@@ -194,7 +194,7 @@ void EhciLists::transact(std::array<std::uint32_t, 12>& head, bool periodic, Usb
     UsbNode* const node = node_.find(what & 0x7F);
     if (!node) {
         // No answer: the error count runs down, unless it began at 0.
-        pass.packets--;
+        pass.left -= cost(0);
         pass.moved = true;
         head[kToken] |= kTransactionError;
         if (const std::uint32_t errors = token >> 10 & 3) {
@@ -233,7 +233,7 @@ void EhciLists::transact(std::array<std::uint32_t, 12>& head, bool periodic, Usb
         }
         if (answer == UsbLink::Answer::Nak)
             return;
-        pass.packets--;
+        pass.left -= cost(answer == UsbLink::Answer::Ack ? data.size() : 0);
         pass.moved = true;
         if (answer == UsbLink::Answer::Stall)
             head[kToken] = (head[kToken] & ~kActive) | kHalted, finished = true;

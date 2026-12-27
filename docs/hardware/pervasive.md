@@ -11,7 +11,7 @@ be mistaken for one that reads zero.
 
 | Offset | Name | Use by the boot code |
 |---|---|---|
-| `0x0000` | revision | Read-only. Must be at least `0x42` in its low 24 bits; bit 31 selects how bits 29:28 give the DDR channel count; `0x30` and `0x32` skip a write to the eMMC engine. The emulator returns `0x00000042` |
+| `0x0000` | revision | Read-only. Must be at least `0x42` in its low 24 bits; bit 31 selects how bits 29:28 give the DDR channel count; `0x30` and `0x32` skip a write to the eMMC engine. The emulator returns `0x00000042`, or `0x80000042` with `--retail-memory` |
 | `0x0004` | cache status | Read-only. Bit 1 says the level 2 cache is defective; the ARM boot loader reads the word beside the revision and only prints a line if the bit is set. The emulator returns 0 unless the device is built with another value (`docs/STANDINS.md`, 54) |
 | `0x0030`, `0x0050`, `0x0180` | unnamed | written during ARM start and early boot |
 | `0x0044` | DDR isolation | DDR bring-up |
@@ -59,6 +59,32 @@ is what a working console shows.
 | `0x00C0` | bus status. Bit 0 reads 1 until 1 is written to it, then 0: a handshake in the ARM clock sequence. Bits 3 and 4: see below. Writing a one clears that bit |
 | `0x1004`, `0x2004` | DSP reset and gate: storage |
 | `0x4000`-`0x4014`, `0x40A4`-`0x40AC` | voltage calibration words, read-only. They read 0 here ("not calibrated") |
+
+## The reset lines
+
+Bit 0 of a word from `0x1000` on holds one block in reset. When it goes from 0 to 1 the block forgets its settings, and what it was
+doing ends. The blocks are those of the wiki's table that are certain there and exist here:
+
+| Word | Block |
+|---|---|
+| `0x1010` | the GPU ([gpu.md](gpu.md)) |
+| `0x1020`, `0x1024` | the PSP's processor and its register bus ([psp.md](psp.md)) |
+| `0x1030`, `0x1034` | Venezia, the VIP |
+| `0x1050`-`0x1068` | DMA controllers 0 to 6 |
+| `0x1070`, `0x1074` | the receivers of the two cameras |
+| `0x1080`, `0x1084`, `0x1088` | DSI 0 and 1; both display heads with the converter |
+| `0x1090`-`0x1098` | the USB ports: bit 0 the host, bit 1 the device controller |
+| `0x10A0`-`0x10A8`, `0x10B0` | the storage controllers, the memory card slot's |
+| `0x10C0`-`0x10CC`, `0x10DC` | I2S 0 to 3 and 7 |
+| `0x10E0`-`0x10E8`, `0x10F0` | the audio mixers, S/PDIF |
+| `0x1100`, `0x1104`-`0x110C`, `0x1110`, `0x1114` | GPIO 0, SPI 0 to 2, I2C 0 and 1 |
+| `0x1120`-`0x1138` | UART 0 to 6 |
+| `0x1160`, `0x1164` | the DDR controllers. The memory keeps what it holds |
+
+Not wired: `0x1190`, which one source calls Bigmac's and another gives to either Bigmac or the eMMC's cipher, the timers' and the debug bus's words, and the two I2S
+blocks whose order is not known. A start of the firmware pulls the lines of the DMA, storage and memory card controllers, UART 1 and
+I2S 3 and 7; what it then finds and does is the same as without, to the last bit of memory. What a block answers *while* it is held, or
+without its clock, is not modelled. Tested by `pervasive_pulls_resets` and `vita_machine_resets_blocks`.
 
 ## What SKBL uses between 0x83 and 0x88
 

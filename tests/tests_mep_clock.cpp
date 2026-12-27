@@ -11,6 +11,7 @@
 #include "core/diagnostics.h"
 #include "cpu/mep/mep.h"
 #include "cpu/mep/mep_clock.h"
+#include "machine/cmep_machine.h"
 #include "mep_asm.h"
 #include "test_util.h"
 
@@ -258,6 +259,29 @@ void mep_clock_uses() {
     }
     CHECK(times.size() > 140);
 }
+
+// The security processor, once it is asked to: its own memory at both of its places is at hand, everything else is
+// far, by its clock.
+void cmep_takes_time() {
+    MachineOptions options;
+    options.dram_bytes = 0x1000;
+    const auto clocks = [&](std::uint32_t at, bool timed, unsigned mhz = 0) {
+        CmepMachine m(options);
+        m.power_on();
+        if (timed)
+            m.take_time();
+        if (mhz)
+            m.pervasive().on_cmep_clock(mhz);
+        CHECK(m.bus.write_block(kMain, program([&](Asm& a) { a.li(r1, at), a.lw(r2, r1), a.addi(r2, 1), a.sw(r2, r1); }).bytes()));
+        m.cpu.set_pc(kMain);
+        CHECK(m.cpu.run(10'000).reason == StopReason::Sleep);
+        return m.cpu.instructions() - 1;
+    };
+    CHECK(clocks(kData, false) == 5 && clocks(cmepmap::dram, false) == 5);
+    CHECK(clocks(kData, true) == 6 && clocks(cmepmap::sram + 0x10000, true) == 6);  // the load's result
+    CHECK(clocks(cmepmap::dram, true) == 6 + 2 * 20);  // 0.36 us at 56 MHz
+    CHECK(clocks(cmepmap::dram, true, 166) == 6 + 2 * 59);
+}
 }  // namespace
 
 void register_mep_clock_tests(std::map<std::string, std::function<void()>>& tests) {
@@ -266,4 +290,5 @@ void register_mep_clock_tests(std::map<std::string, std::function<void()>>& test
     tests["mep_clock_memory"] = mep_clock_memory;
     tests["mep_clock_turns"] = mep_clock_turns;
     tests["mep_clock_uses"] = mep_clock_uses;
+    tests["cmep_takes_time"] = cmep_takes_time;
 }

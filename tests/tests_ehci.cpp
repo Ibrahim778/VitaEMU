@@ -609,6 +609,18 @@ void budget() {
         }
         CHECK(!(g.get(kTransfers + 0x48) & kActive) && g.read(kData + 0x4000 + 31 * 512, 512) == pattern(512, 63));
     }
+    // With bytes counted it is 13 of 512 too, but 63 of 64: as the standard's table has it (USB 2.0, 5.8.4).
+    for (const unsigned size : {512u, 64u}) {
+        Rig g;
+        g.p.count_bytes();
+        g.attach();
+        g.transfer(kTransfers, kActive | kIn | kThree | bytes(0x4000), kData);
+        g.pipe(0, 1, size, 0, kTransfers);
+        for (unsigned i = 0; i < 100; i++)
+            g.toy.to_host[1].push_back(pattern(size, i));
+        g.run(kMicroframe);
+        CHECK(g.toy.to_host[1].size() == 100 - (size == 512 ? 13 : 63));
+    }
     {  // Queue heads take turns; one that is not answered costs nothing.
         Rig g;
         g.attach();

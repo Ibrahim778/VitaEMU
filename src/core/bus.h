@@ -88,6 +88,7 @@ public:
     std::uint64_t version() const { return version_; }
 
     const char* region_name(Addr addr) const;  // "unmapped" if none
+    Device* device(Addr addr) const;           // nullptr if there is none
 
     void set_observer(BusObserver* observer) { observer_ = observer; }
     void set_pc(std::uint32_t pc) { pc_ = pc; }  // the CPU says where it is, for the observer

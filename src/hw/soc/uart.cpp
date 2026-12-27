@@ -21,7 +21,6 @@ void Uart::take_time(std::function<Picoseconds()> now, std::function<Picoseconds
 void Uart::reset() {
     busy_until_ = 0;
     regs_.clear();
-    line_.clear();
 }
 
 std::uint32_t Uart::read(Addr offset, unsigned size) {

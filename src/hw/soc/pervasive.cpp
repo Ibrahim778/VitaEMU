@@ -77,6 +77,7 @@ bool is_quiet_state(Addr o) { return o == 0x10F34; }
 constexpr Addr kCard = 0x10F40, kCardEvents = 0x10F44, kMsifReset = 0x10B0;
 constexpr Addr kUsbReady = 0x10F30, kUsbReset = 0x1090, kUsbGate = 0x2090, kVbus = 0x10F50, kVbusEvents = 0x10F54, kVbusMask = 0x10F58;
 constexpr unsigned kUsbPorts = 3;
+constexpr Addr kResets = 0x1000;
 constexpr Addr kVeneziaReset = 0x1030, kVeneziaDoorbells = 0x6000;
 constexpr Addr kArmClock = 0x3000, kArmDivider = 0x3004, kVipReset = 0x1034, kVipClock = 0x3030, kLocks = 0x8000, kLocksEnd = 0x10000;
 constexpr unsigned kVipLevels = 6;
@@ -275,7 +276,10 @@ void Pervasive::write(Addr offset, unsigned size, std::uint32_t value) {
     }
     if (offset == kVeneziaClock && value >= std::size(kVeneziaMhz))
         return diag_.stop("unknown clock setting", "Venezia's clock register written with " + hex32(value));
+    const bool pulled = offset >= kResets && offset < kResets + 0x200 && value & ~peek(offset) & 1;
     regs_[offset] = value;
+    if (pulled && on_block_reset)
+        on_block_reset(offset);
     if (offset == kVbusMask)
         tell_vbus();
     for (unsigned n = 0; n < kUsbPorts; n++)

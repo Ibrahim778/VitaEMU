@@ -225,7 +225,7 @@ vitaemu run --console <dir> (--image <file> | --pup <PUP> --overlay <file>)
             [--microphone <file>]
             [--seconds <n>] [--input <file>] [--keep-writes [--resume <file>]] [--measure] [--cp-time <seconds>]
             [--gpu-model] [--mixer-model] [--arm-caches] [--device-times] [--media-times]
-            [--psp-times] [--psp-exact] [--accurate]
+            [--psp-times] [--psp-exact] [--accurate] [--retail-memory]
             [--interpreter <processors>]
             [--kit-port <n>] [--usb qcma|<folder>]
             [--network test|internet|<recording> [--network-lan] [--network-imported] [--network-record <file>]
@@ -270,9 +270,11 @@ does not come back can also be the PC's own: Windows notes hardware errors in it
 - `--arm-caches` has the ARM cores wait for their caches, their memory and wrongly guessed branches as a dev kit's were measured to,
   instead of a flat share for each instruction. Programs then take the time they take there, to about a tenth
   ([cortex-a9.md](docs/hardware/cortex-a9.md#the-caches)); the run takes the PC up to two and a half times as long.
-- `--device-times` has what goes over the smaller buses (to the motion sensors' chip, the panel, the serial ports) take the time
+- `--device-times` has what goes over the smaller buses (to the motion sensors' chip, the panel, the serial ports) and the USB cable take the time
   that their clocks say, and so does what the two small controllers (the system controller and that of the motion sensors) wait for: oscillators, the divider,
-  the converters, the system controller's flash memory. The storage takes its time for commands and to write. The times are those of the makers' manuals and data sheets.
+  the converters, the system controller's flash memory. The storage takes its time for commands and to write, a network adapter to agree with the
+  other end on the link, and the security processor waits for its results and for memory. The times are those of the makers' manuals and data sheets, of the
+  USB and Ethernet standards, and for the security processor's memory a value between those measured for two others like it.
   Without it that is done at once.
 - `--media-times` has the processors for sound, pictures and films wait for memory and for their results, by what fits a dev kit's times: they
   then take as long as there to about 5 % ([venezia.md](docs/hardware/venezia.md#with---media-times), [vip.md](docs/hardware/vip.md#with---media-times)).
@@ -284,6 +286,8 @@ does not come back can also be the PC's own: Windows notes hardware errors in it
   have measured them ([psp.md](docs/hardware/psp.md#with---psp-exact)). Without it both are off in their lowest bits. `vitaemu-psp` has it too.
 - `--accurate` is `--arm-caches`, `--device-times`, `--media-times`, `--psp-times` and `--psp-exact` together. A second at the home screen then takes a fast PC about two, a second of a film
   nearly four.
+- `--retail-memory` gives the console the 512 MiB of one from a shop, instead of the gigabyte of a development kit, and none of the kit's second
+  bank ([ddrc.md](docs/hardware/ddrc.md#a-shop-consoles-memory)). The consumer firmware needs a console made with `--release` for it.
 - `--interpreter mep` has the security processor and the processors for sound and films interpreted instead
   of translated into the PC's own code, `--interpreter syscon` the system controller, `--interpreter mixers` those that mix the sound, `--interpreter motion` the motion sensors' chip,
   `--interpreter psp` the PSP's processor, `--interpreter gpu` the GPU's microkernel and the shader programs. That is slower and otherwise the

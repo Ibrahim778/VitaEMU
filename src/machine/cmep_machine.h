@@ -13,6 +13,7 @@
 #include "core/bus.h"
 #include "core/diagnostics.h"
 #include "cpu/mep/mep.h"
+#include "cpu/mep/mep_clock.h"
 #include "crypto/crypto.h"
 #include "hw/cmep/bigmac.h"
 #include "hw/cmep/cmep_io.h"
@@ -70,6 +71,13 @@ struct MachineOptions {
     std::uint64_t arm_together = 64;              // the same with another core awake
     std::uint64_t cmep_slice = 1000;              // the same for the Cmep, always
     std::size_t dram2_bytes = 0x1000000;          // the second bank, at 0x80000000 for the ARM: 16 MiB
+    // A console from a shop (docs/hardware/ddrc.md): its chip says that it has two channels of the same memory part,
+    // and that there is no second controller, whose bank is the kit's.
+    void have_retail_memory() {
+        dram_bytes = 0x20000000;
+        dram2_bytes = 0;
+        pervasive_revision = 0x80000042;
+    }
     // From the SoC's reset to its first instruction here: what its boot ROM and first loader take.
     std::uint64_t boot_rom_ps = 50'000'000'000;
     bool arm_fresh = false;                       // ArmCore::set_fresh, on every core: slow, for checking
@@ -157,6 +165,8 @@ public:
         Stopped,  // diagnostics stopped the run: diag.report() says why
     };
     End run(std::uint64_t max_instructions);
+    // Before it runs: the core waits for its results and for what is not its own memory, and is interpreted.
+    void take_time();
 
     // Power-on: every device and the processor reset, the keyring empty, no events.
     // Memory keeps what it has.
@@ -170,6 +180,8 @@ public:
     void event(const std::string& kind, const std::string& text);
 
 private:
+    void set_clock(std::uint64_t hz);
+
 
     Random random_;
     std::vector<MachineEvent> events_;
@@ -179,6 +191,7 @@ private:
     std::shared_ptr<StatusBlock> status_block_;
     std::shared_ptr<EmmcEngine> emmc_engine_;
     std::shared_ptr<Sdif> sdif_;
+    std::unique_ptr<MepClock> clock_;
     std::unique_ptr<EmmcCard> card_;
     std::shared_ptr<Spi> spi_;
     std::shared_ptr<Ddrc> ddrc_;

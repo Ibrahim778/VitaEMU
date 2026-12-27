@@ -138,7 +138,7 @@ network's adapter ([network.md](network.md)). The port shows it once it has powe
 While the port is enabled and a list is switched on, the controller looks at the lists by itself (`src/hw/usb/ehci_lists.*`): after a microframe
 (125 us) if something moved the last time, else after 1 ms, or sooner when the device has news. The kernel's driver
 writes no register for a new transfer, so there is no other sign of one. A look serves the queue heads of the ring in turn,
-one packet each, up to 13 packets of 512 bytes. The periodic list is walked once a frame. Nothing of a queue head is kept
+one packet each, up to 13 packets of 512 bytes; with `--device-times` as many as the 7500 bytes of a microframe hold, with 55 around each one's data. The periodic list is walked once a frame. Nothing of a queue head is kept
 between two looks: only its overlay in memory counts, as the specification has it, so the doorbell can be answered at once. Rung while the
 list does not run, it waits until the list does; the driver does that after a sleep.
 

@@ -44,15 +44,16 @@ public:
         std::uint32_t cache = 0;                    // the data cache's bytes, if it has one
         unsigned ways = 1;
         unsigned miss = 0;                          // the clocks a line takes to come
-        int (*reach)(std::uint32_t addr) = nullptr;  // those an address takes that the cache is not for, or kCached
+        int (*reach)(std::uint32_t addr) = nullptr;  // those an address takes that the cache is not for, or one of these
     };
-    static constexpr int kCached = -1;
+    static constexpr int kCached = -1, kFar = -2;
+    unsigned far_clocks = 0;  // those that kFar takes, for a core whose own clock changes
     explicit MepClock(const Kind& kind) : kind_(kind), lines_(kind.cache, kind.ways) {}
 
     // From inside an instruction: it reaches memory, and it is `cache` or `pref`.
     void reaches(std::uint32_t addr) {
         if (const int clocks = kind_.reach(addr); clocks != kCached)
-            waited_ += static_cast<unsigned>(clocks);
+            waited_ += clocks == kFar ? far_clocks : static_cast<unsigned>(clocks);
         else if (!lines_.use(addr))
             waited_ += kind_.miss;
     }

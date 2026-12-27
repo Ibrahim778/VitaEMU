@@ -286,7 +286,7 @@ void UsbHostPorts::visit() {
             sof_frame_ = frame;
             device->start_of_frame(frame & 0x7FF);
         }
-        EhciLists::Pass pass;
+        EhciLists::Pass pass = lists_.pass();
         try {
             if (ehci_.command & kPeriodic && frame != periodic_frame_) {
                 const std::uint32_t size = (ehci_.command & kListSize) >> 2;

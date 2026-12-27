@@ -131,7 +131,15 @@ struct Lan9500::State {
         waiting_in = waiting_interrupt = false;
     }
 
-    bool link() const { return powered && cable && !(phy.control & kPowerDown); }
+    // Someone is at the other end, and the two have agreed.
+    bool wired() const { return powered && cable && !(phy.control & kPowerDown); }
+    bool link() const { return wired() && self.agreed(); }
+    void negotiate(bool anew) {
+        if (wired() && phy.control & kAutoNegotiate)
+            self.negotiate(anew);
+        else
+            self.stop_negotiating();
+    }
 
     void phy_event(std::uint16_t sources) {
         phy.source |= sources;
@@ -145,9 +153,9 @@ struct Lan9500::State {
             phy.lost = true;
         phy_event(was ? kLinkDown : phy.control & kAutoNegotiate ? kEnergyOn | kNegotiated : kEnergyOn);
     }
-    // The link is up again at once: negotiating takes no time here.
     void reset_phy() {
         phy = {};
+        negotiate(true);
         if (link())
             phy_event(kEnergyOn | kNegotiated);
     }
@@ -190,7 +198,10 @@ struct Lan9500::State {
             if (value & ~(kSpeed100 | kAutoNegotiate | kPowerDown | kRestart | kDuplex))
                 return stop("PHY basic control " + hexed(value));
             const bool was = link();
-            phy.control = value & static_cast<std::uint16_t>(~kRestart);  // restarting is over at once
+            const unsigned before = phy.control;
+            phy.control = value & static_cast<std::uint16_t>(~kRestart);  // the bit clears itself at once
+            if (value & kRestart || (before ^ value) & (kAutoNegotiate | kPowerDown))
+                negotiate(true);
             link_changed(was);
             if (link() && (value & kRestart))
                 phy_event(kNegotiated);
@@ -589,9 +600,14 @@ void Lan9500::set_powered(bool on) {
 
 void Lan9500::set_cable(bool in) {
     const bool was = s_->link();
+    if (in == s_->cable)
+        return;
     s_->cable = in;
+    s_->negotiate(false);
     s_->link_changed(was);
 }
+
+void Lan9500::have_agreed() { s_->link_changed(false); }
 
 void Lan9500::receive(ByteSpan frame) { s_->receive(frame); }
 std::uint64_t Lan9500::dropped() const { return s_->dropped; }

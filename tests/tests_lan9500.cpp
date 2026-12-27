@@ -400,6 +400,60 @@ void phy() {
     CHECK(!rig.diag.stopped());
 }
 
+// If it takes time, the link comes up 1.284 s after the chip begins, and 84 ms after a cable that comes.
+void link_takes_time() {
+    constexpr Picoseconds kMs = 1'000'000'000;
+    Scheduler clock;
+    int alarms = 0;
+    {
+        Rig rig(false);
+        rig.chip.take_time(clock, [&] { return clock.now(); }, [&] { alarms++; });
+        rig.chip.set_cable(true);
+        CHECK(alarms == 0 && clock.until_next_event() == UINT64_MAX);
+        rig.chip.set_powered(true);
+        rig.enumerate();
+        rig.open();
+        rig.set(kIntEpCtl, 0x8000);
+        rig.phy(30, 0x50);
+        CHECK((alarms == 1 && rig.phy(1) == 0x7809 && rig.phy(29) == 0));
+        const Bytes f = padded(frame(100));
+        rig.chip.receive(f);
+        clock.advance(1283 * kMs);
+        CHECK(rig.phy(1) == 0x7809);
+        Bytes packet;
+        CHECK(rig.chip.in(3, packet) == Answer::Nak);
+        rig.changes = 0;
+        clock.advance(2 * kMs);
+        CHECK(rig.changes == 1 && rig.chip.in(3, packet) == Answer::Ack);
+        CHECK((rig.phy(1) == 0x782D && rig.phy(29) == 0xC0 && rig.phy(5) == 0x41E1));
+        // Asked to begin again, and in the middle of it once more.
+        rig.phy(0, 0x1200);
+        CHECK((rig.phy(1) == 0x7809 && rig.phy(29) == 0x10));
+        clock.advance(1000 * kMs);
+        rig.phy(0, 0x1200);
+        clock.advance(1000 * kMs);
+        CHECK(rig.phy(1) == 0x7809);
+        clock.advance(300 * kMs);
+        CHECK(rig.phy(1) == 0x782D);
+        // The cable. Out: nothing is waited for any more.
+        rig.chip.set_cable(false);
+        CHECK((rig.phy(1) == 0x7809 && clock.until_next_event() == UINT64_MAX));
+        rig.chip.set_cable(true);
+        rig.chip.set_cable(true);
+        clock.advance(83 * kMs);
+        CHECK(rig.phy(1) == 0x7809);
+        clock.advance(2 * kMs);
+        CHECK(rig.phy(1) == 0x782D);
+        // Without negotiation nobody waits; and nothing is left when the adapter goes.
+        rig.phy(0, 0x2100);
+        rig.phy(1);
+        CHECK(rig.phy(1) == 0x780D && clock.until_next_event() == UINT64_MAX);
+        rig.phy(0, 0x8000);
+        CHECK(clock.until_next_event() != UINT64_MAX && !rig.diag.stopped());
+    }
+    CHECK(clock.until_next_event() == UINT64_MAX);
+}
+
 void send() {
     Rig rig;
     rig.open();
@@ -856,6 +910,7 @@ void register_lan9500_tests(std::map<std::string, std::function<void()>>& tests)
     tests["lan9500_start"] = start;
     tests["lan9500_eeprom"] = eeprom;
     tests["lan9500_phy"] = phy;
+    tests["lan9500_link_takes_time"] = link_takes_time;
     tests["lan9500_send"] = send;
     tests["lan9500_receive"] = receive;
     tests["lan9500_filter"] = filter;

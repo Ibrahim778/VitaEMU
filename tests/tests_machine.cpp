@@ -2183,6 +2183,45 @@ void vita_machine_arm_reads_emmc() {
     }
 }
 
+// A block whose reset line is pulled forgets what it was told, and its neighbours do not.
+void vita_machine_resets_blocks() {
+    VitaMachine m(small());
+    std::uint32_t v = 0;
+    struct Block {
+        Addr word, at;
+        std::uint32_t value;
+    };
+    // The GPU's interrupts; GPIO 0's direction; the settings of I2C 0 and 1, I2S 7, UART 1, a DMA controller's channel, a storage controller's block.
+    static constexpr Block kBlocks[] = {{0x1010, armmap::gpu + 0x130, 0x4000}, {0x1100, armmap::gpio0, 0x80}, {0x10DC, 0xE0490010, 0x123}, {0x10C0, 0xE0420010, 0x45}, {0x10CC, 0xE0450010, 0x67},
+                                        {0x1124, armmap::uart0 + 0x10010, 0x1}, {0x1050, 0xE3000000, 0x1000}, {0x1054, 0xE3010000, 0x2000}};
+    for (const Block& b : kBlocks)
+        CHECK(m.arm_bus.write(b.at, 4, b.value) && m.arm_bus.read(b.at, 4, v) && v == b.value);
+    CHECK(m.arm_bus.write(armmap::sdif1 + 0x04, 2, 0x200) && m.arm_bus.read(armmap::sdif1 + 0x04, 2, v) && v == 0x200);
+    for (std::size_t n = 0; n < std::size(kBlocks); n++) {
+        CHECK(m.arm_bus.write(armmap::pervasive + kBlocks[n].word, 4, 1));
+        for (std::size_t other = 0; other < std::size(kBlocks); other++)
+            CHECK(m.arm_bus.read(kBlocks[other].at, 4, v) && v == (other <= n ? 0 : kBlocks[other].value));
+    }
+    CHECK(m.arm_bus.read(armmap::sdif1 + 0x04, 2, v) && v == 0x200);
+    CHECK(m.arm_bus.write(armmap::pervasive + 0x10A4, 4, 1) && m.arm_bus.read(armmap::sdif1 + 0x04, 2, v) && v == 0);
+}
+
+// A shop console's memory: half as much, no second bank and no controller for it, and the chip says so.
+void vita_machine_retail_memory() {
+    MachineOptions options;
+    options.have_retail_memory();
+    VitaMachine m(options);
+    std::uint32_t v = 0;
+    CHECK(m.arm_bus.write(0x5FFFFFFC, 4, 0x5FFF1234) && m.cmep.bus.read(0x5FFFFFFC, 4, v) && v == 0x5FFF1234);
+    CHECK(!m.arm_bus.read(0x60000000, 4, v) && !m.cmep.bus.read(0x60000000, 4, v));
+    CHECK(!m.arm_bus.read(armmap::dram2, 4, v) && !m.arm_bus.read(armmap::ddrc1, 4, v));
+    // Bit 31: no development kit, so the loader counts two channels of the same part (docs/hardware/ddrc.md).
+    CHECK(m.arm_bus.read(armmap::pervasive, 4, v) && v == 0x80000042);
+    CHECK(m.arm_bus.write(armmap::ddrc0 + 0x8120, 4, 8) && m.arm_bus.read(armmap::ddrc0 + 0x8120, 4, v));
+    CHECK(options.dram_bytes == std::size_t{2} * (0x800000u << ((v >> 10) & 0xF)));
+    CHECK(m.memory().size() + 1 == VitaMachine(MachineOptions{}).memory().size());
+}
+
 // All of a development kit's memory: one gigabyte, the same for the Cmep, its DMA and
 // the ARM, and nothing after it that is not the ARM's second bank.
 void vita_machine_whole_dram() {
@@ -5524,6 +5563,8 @@ void register_machine_tests(std::map<std::string, std::function<void()>>& tests)
     tests["vita_machine_venezia_clock"] = vita_machine_venezia_clock;
     tests["vita_machine_arm_reads_emmc"] = vita_machine_arm_reads_emmc;
     tests["vita_machine_whole_dram"] = vita_machine_whole_dram;
+    tests["vita_machine_retail_memory"] = vita_machine_retail_memory;
+    tests["vita_machine_resets_blocks"] = vita_machine_resets_blocks;
     tests["vita_machine_set_up_blocks"] = vita_machine_set_up_blocks;
     tests["vita_machine_soc_map"] = vita_machine_soc_map;
     tests["vita_machine_debug_sdio"] = vita_machine_debug_sdio;

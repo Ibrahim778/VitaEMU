@@ -520,7 +520,7 @@ set(ehci_tests
     )
 
 set(lan9500_tests
-    lan9500_descriptors lan9500_start lan9500_eeprom lan9500_phy lan9500_send
+    lan9500_descriptors lan9500_start lan9500_eeprom lan9500_phy lan9500_link_takes_time lan9500_send
     lan9500_receive lan9500_filter lan9500_queue lan9500_full_speed lan9500_unknown lan9500_power)
 
 set(rtl8152_tests
@@ -595,14 +595,14 @@ foreach(t
         machine_syscon_over_spi ddrc_table_readback ddrc_channel_states ddrc_mode_registers ddrc_unknown_register_stops
         pervasive_bus_idle_handshake emmc_engine_status_reads_zero
         stage0_boot_parameters_normal_boot timer_compare_not_above_count stuck_wait_sees_poll_with_delay stuck_wait_ignores_changing_value stuck_wait_allows_long_delay
-        pervasive_readback pervasive_live gpio_pins uart_text cmep_io_words
+        pervasive_readback pervasive_pulls_resets pervasive_live gpio_pins uart_text cmep_io_words
         key_policy_commands_order swap_smi_modulus_cases machine_memory_map machine_guest_sequence
         machine_stage0_synthetic machine_trace_masked machine_stage0_smi_swap second_loader_reaches_success run_command_synthetic run_command_exit_status run_command_until run_command_arm_trace
         mailbox_arm_words mailbox_arm_side mailbox_second_word mailbox_unused_words cmep_control_registers soc_timer_counts soc_timer_interrupts soc_timer_unknown_settings soc_timer_repeats_without_limit vita_machine_alarm bigmac_channel_word machine_int8_wakes_sleeper machine_idle_vs_waiting machine_cmep_reset machine_stage0_reload_synthetic
         machine_stage0_reload_refusals secure_kernel_handover_state
         run_command_arm_fresh input_script_reads input_script_fingers input_script_headphones mouse_is_fingers gamepad_joins_keys gamepad_xbox gamepad_sony pace_follows_the_clock run_command_tells_its_time connector_takes_one_plug run_command_ends_in_time sleeping_console_file run_command_counts_core_0 secure_kernel_refuses_wrong_state secure_kernel_refuses_wrong_flags
         second_loader_fails_on_other_console second_loader_rejects_unsealed_console second_loader_sd_mode_is_one_bit syscon_keyset_matches_image stage3_traces_masked
-        mep_moves_arith mep_load_store mep_branches mep_optional_groups mep_ctrl_regs mep_unknown_stops mep_fetch_fault mep_code_at_hand jit_arithmetic jit_memory jit_vectors jit_calls jit_room mep_runs_core mep_runs_bundles mep_runs_swapped_lanes mep_runs_from_zero mep_translated_core mep_translated_bundles mep_translated_swapped_lanes mep_translated_every_instruction mep_translated_vector_unit mep_decode_total mep_clock_lines mep_clock_waits mep_clock_memory mep_clock_turns mep_clock_uses
+        mep_moves_arith mep_load_store mep_branches mep_optional_groups mep_ctrl_regs mep_unknown_stops mep_fetch_fault mep_code_at_hand jit_arithmetic jit_memory jit_vectors jit_calls jit_room mep_runs_core mep_runs_bundles mep_runs_swapped_lanes mep_runs_from_zero mep_translated_core mep_translated_bundles mep_translated_swapped_lanes mep_translated_every_instruction mep_translated_vector_unit mep_decode_total mep_clock_lines mep_clock_waits mep_clock_memory mep_clock_turns mep_clock_uses cmep_takes_time
         mep_stuck_wait mep_trace_masked mep_exception_ri mep_exception_zdiv mep_swi mep_irq_basic mep_irq_priority mep_irq_active_number
         k0r_table_counts k0r_table_rows k0r_reset k0r_transfers k0r_arithmetic k0r_bits k0r_flow k0r_skips k0r_every_opcode_has_a_case k0r_interrupt_entry k0r_interrupt_levels k0r_interrupt_holds k0r_halt k0r_register_waits k0r_brk_and_ff k0r_same_in_slices k0r_real_start k0r_register_devices k0r_addresses k0r_stops k0r_rom_call k0r_rom_call_takes_time k0r_translated_programs k0r_translated_flags k0r_translated_programs_on_a_board k0r_translated_programs_that_wait k0r_translated_every_instruction k0r_translated_flash_changes
         nvs_journal_layout nvs_journal_reads_back kept_ram_layout k0r_register_table k0r_interrupt_registers k0r_pin_edges
@@ -687,7 +687,7 @@ foreach(t
         ddrc_second_controller gpio_arm_side uart_idle_status uart_takes_time pervasive_arm_side pervasive_storage_controllers
         vita_machine_four_cores_start vita_machine_sev_wakes vita_machine_barrier vita_machine_meeting vita_machine_close_turns vita_machine_looked vita_machine_event_for_nobody vita_machine_woken_together vita_machine_arm_clock vita_machine_deadlock_reported
         vita_machine_code_rewritten vita_machine_tlb_broadcast vita_machine_repeating_event_ends
-        vita_machine_soc_map vita_machine_debug_sdio vita_machine_set_up_blocks vita_machine_memory_map vita_machine_video_ram vita_machine_vip vita_machine_venezia_clock vita_machine_usb vita_machine_usb_hosts vita_machine_arm_reads_emmc vita_machine_whole_dram vita_machine_arm_held_until_release vita_machine_progress_from_arm
+        vita_machine_soc_map vita_machine_debug_sdio vita_machine_set_up_blocks vita_machine_memory_map vita_machine_video_ram vita_machine_vip vita_machine_venezia_clock vita_machine_usb vita_machine_usb_hosts vita_machine_arm_reads_emmc vita_machine_whole_dram vita_machine_retail_memory vita_machine_resets_blocks vita_machine_arm_held_until_release vita_machine_progress_from_arm
         vita_machine_interleave_repeatable vita_machine_slice_with_cmep_awake vita_machine_clock vita_machine_cmep_handshake vita_machine_cmep_image_refused
         vita_machine_sgi_wakes vita_machine_mailbox_interrupt vita_machine_second_mailbox vita_machine_gic_worlds vita_machine_timer vita_machine_dmac_keyring_masked vita_machine_records vita_machine_unmodelled_register_stops
         vita_machine_cmep_line_in_time
@@ -698,7 +698,7 @@ foreach(t
         h264_transforms h264_cavlc_round_trip h264_cabac_engine h264_cabac_tables h264_field_pictures h264_macroblock_pairs h264_field_deblocking h264_entropy_macroblocks h264_intra_modes
         h264_sub_pixels h264_p_and_b h264_deblocking h264_broken_slices
         usb_ports_ehci usb_ports_ohci usb_ports_unknown udc_unknown_stops udc_commands udc_enumerates udc_bulk_in udc_bulk_out udc_stall_and_reset udc_unplug
-        usb_host_enumerates usb_host_nak usb_host_stranger usb_host_unplug usb_host_frames mtp_pipe_split mtp_pipe_event mtp_pipe_stall mtp_pipe_malformed mtp_pipe_repeatable
+        usb_host_enumerates usb_host_nak usb_host_packets_take_time usb_host_stranger usb_host_unplug usb_host_frames mtp_pipe_split mtp_pipe_event mtp_pipe_stall mtp_pipe_malformed mtp_pipe_repeatable
         net_socket_loopback qcma_bridge_session qcma_bridge_refused qcma_bridge_large qcma_bridge_malformed
         folder_host_connects folder_host_lists folder_host_sends_object folder_host_receives_object folder_host_mixed_lists folder_host_flat folder_host_cannot_write folder_host_unknown_event folder_host_paths folder_host_repeatable folder_host_parsers)
     add_test(NAME ${t} COMMAND vitaemu_tests ${t})

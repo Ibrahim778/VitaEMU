@@ -170,7 +170,15 @@ struct Rtl8152::State {
 
     // ---- The PHY
 
-    bool link() const { return powered && cable && !(chip.control & kPowerDown); }
+    // Someone is at the other end, and the two have agreed.
+    bool wired() const { return powered && cable && !(chip.control & kPowerDown); }
+    bool link() const { return wired() && self.agreed(); }
+    void negotiate(bool anew) {
+        if (wired() && chip.control & kAutoNegotiate)
+            self.negotiate(anew);
+        else
+            self.stop_negotiating();
+    }
     void link_changed(bool was) { chip.lost |= was && !link(); }
 
     std::uint16_t phy_read(unsigned number) {
@@ -193,7 +201,8 @@ struct Rtl8152::State {
     void phy_write(unsigned number, std::uint16_t value) {
         const bool was = link();
         switch (number) {
-        case 0:
+        case 0: {
+            const unsigned before = chip.control;
             if (value & kPhyReset) {
                 chip.control = kSpeed100 | kAutoNegotiate | kDuplex;
                 chip.advertise = 0x01E1;
@@ -201,10 +210,13 @@ struct Rtl8152::State {
             } else if (value & ~(kSpeed100 | kAutoNegotiate | kPowerDown | kRestart | kDuplex)) {
                 return stop("PHY basic control " + hexed(value));
             } else {
-                chip.control = value & static_cast<std::uint16_t>(~kRestart);  // restarting is over at once
+                chip.control = value & static_cast<std::uint16_t>(~kRestart);  // the bit clears itself at once
             }
+            if (value & (kPhyReset | kRestart) || (before ^ value) & (kAutoNegotiate | kPowerDown))
+                negotiate(true);
             link_changed(was);
             break;
+        }
         case 4: chip.advertise = value; break;
         case 30: chip.mask = value; break;
         default: stop("write of PHY register " + std::to_string(number)); break;
@@ -547,15 +559,21 @@ void Rtl8152::set_powered(bool on) {
     s.powered = on;
     s.dropped = 0;
     s.chip = s.fresh();
+    s.negotiate(true);
     s.forget_host();
     s.changed();
 }
 
 void Rtl8152::set_cable(bool in) {
     const bool was = s_->link();
+    if (in == s_->cable)
+        return;
     s_->cable = in;
+    s_->negotiate(false);
     s_->link_changed(was);
 }
+
+void Rtl8152::have_agreed() {}  // its driver asks
 
 void Rtl8152::receive(ByteSpan frame) { s_->receive(frame); }
 std::uint64_t Rtl8152::dropped() const { return s_->dropped; }

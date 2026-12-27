@@ -61,19 +61,18 @@ void UsbControl::start(std::uint8_t type, std::uint8_t request, std::uint16_t va
 
 UsbControl::Step UsbControl::step(UsbLink& device) {
     UsbLink::Answer answer = UsbLink::Answer::Ack;
+    packet_.clear();
     switch (stage_) {
     case Stage::Setup: answer = device.setup(setup_); break;
     case Stage::DataIn:
-    case Stage::StatusIn:
-        packet_.clear();
-        answer = device.in(0, packet_);
-        break;
+    case Stage::StatusIn: answer = device.in(0, packet_); break;
     case Stage::StatusOut: answer = device.out(0, {}); break;
     }
     if (answer == UsbLink::Answer::Nak)
         return Step::Wait;
     if (answer == UsbLink::Answer::Stall)
         return Step::Failed;
+    moved_ = stage_ == Stage::Setup ? setup_.size() : packet_.size();
     switch (stage_) {
     case Stage::Setup: stage_ = length_ ? Stage::DataIn : Stage::StatusIn; break;
     case Stage::DataIn:
@@ -161,8 +160,10 @@ MtpPipe::Step MtpPipe::events() {
         // The console's driver never halts this one on purpose.
         events_stalled_ = true;
         log_("usb: the event endpoint is halted; no more events");
+        moved_ = 0;
         return Step::Moved;
     }
+    moved_ = packet_.size();
     MtpMessage event;
     if (!message(packet_, kEvent, event))
         fail("a malformed event");
@@ -172,7 +173,7 @@ MtpPipe::Step MtpPipe::events() {
 }
 
 MtpPipe::Step MtpPipe::send() {
-    const std::size_t size = std::min<std::size_t>(ep_.out_size, send_.size() - sent_);
+    const std::size_t size = moved_ = std::min<std::size_t>(ep_.out_size, send_.size() - sent_);
     switch (device_.out(ep_.out, ByteSpan(send_).subspan(sent_, size))) {
     case UsbLink::Answer::Nak:
         // The console may answer without taking all of it, so look at what it says.
@@ -203,6 +204,7 @@ MtpPipe::Step MtpPipe::receive() {
     case UsbLink::Answer::Stall: stalled(0x80 | ep_.in); return Step::Moved;
     case UsbLink::Answer::Ack: break;
     }
+    moved_ = packet_.size();
     if (packet_.size() > ep_.in_size)
         fail("a packet longer than the endpoint's");
     else
@@ -289,7 +291,9 @@ void MtpPipe::stalled(unsigned address) {
 }
 
 MtpPipe::Step MtpPipe::recover() {
-    switch (control_.step(device_)) {
+    const UsbControl::Step step = control_.step(device_);
+    moved_ = control_.moved();
+    switch (step) {
     case UsbControl::Step::Wait: return Step::Idle;
     case UsbControl::Step::Moved: return Step::Moved;
     case UsbControl::Step::Failed: fail("the console refused to recover from a halt"); return Step::Moved;

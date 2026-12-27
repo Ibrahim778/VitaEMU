@@ -570,7 +570,7 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
     bool reached_last_known = false;
     // Its syscon goes on where it was, a little later on its clock, and somebody presses its button.
     const auto wake = [&](SleepingConsole it) {
-        const auto same = [](const std::shared_ptr<Ram>& ram, std::size_t size) { return ram && ram->bytes().size() == size; };
+        const auto same = [](const std::shared_ptr<Ram>& ram, std::size_t size) { return (ram ? ram->bytes().size() : 0) == size; };
         if (!same(it.memory.dram, options.dram_bytes) || !same(it.memory.dram2, options.dram2_bytes) || !same(it.memory.video_ram, armmap::video_ram_size))
             throw FormatError("it has another memory");
         const std::uint32_t slept = cp_clock.seconds - std::min(cp_clock.seconds, it.cp_clock.seconds);

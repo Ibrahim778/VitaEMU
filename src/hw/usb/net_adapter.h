@@ -8,6 +8,7 @@
 #include <memory>
 
 #include "core/diagnostics.h"
+#include "core/scheduler.h"
 #include "hw/usb/usb_link.h"
 
 namespace vitaemu {
@@ -23,6 +24,26 @@ public:
     std::function<void(ByteSpan frame)> on_send;  // to the wire, without its check sequence
     virtual void receive(ByteSpan frame) = 0;     // from the wire, the same
     virtual std::uint64_t dropped() const = 0;    // received frames the full queue has lost
+
+    // Before anything else: the two ends of the cable take time to agree on how they talk. Without this they have
+    // agreed at once. For a chip that a processor drives in the middle of its turn, `now` is that processor's time,
+    // and `on_alarm_set` is told that something is due soon.
+    void take_time(Scheduler& scheduler, std::function<Picoseconds()> now, std::function<void()> on_alarm_set);
+    ~NetAdapter() override;
+
+protected:
+    // IEEE 802.3, clause 28. `anew`: the chip falls silent so that the other end begins again too; else the other end
+    // has just come.
+    void negotiate(bool anew);
+    void stop_negotiating();  // it is off, or the cable is out
+    bool agreed() const { return !negotiation_; }
+    virtual void have_agreed() = 0;  // some time after negotiate, if there is time
+
+private:
+    Scheduler* scheduler_ = nullptr;
+    std::function<Picoseconds()> now_;
+    std::function<void()> on_alarm_set_;
+    std::uint64_t negotiation_ = 0;  // the event of its end
 };
 
 // `mac`: the hardware address the adapter was made with.

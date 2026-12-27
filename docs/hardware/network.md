@@ -55,7 +55,8 @@ driver decides which matter. An unknown register, request or bit stops the run.
 With `--usb-hub` a USB 1.1 hub is between the console and the adapter, which then runs at full speed, 12 Mbit/s, over the OHCI controller
 ([usb.md](usb.md)).
 
-Resets, the PHY and the EEPROM answer at once. Received frames wait in a queue of 20 KB; what does not fit is lost, as on the
+Resets, the PHY and the EEPROM answer at once. With `--device-times` the link comes up only once the two ends have agreed on it, 84 ms
+after the cable goes in and 1.3 s after the chip begins anew, as IEEE 802.3 (clause 28) has it. Received frames wait in a queue of 20 KB; what does not fit is lost, as on the
 real chip.
 
 ## Realtek's adapter: RTL8152

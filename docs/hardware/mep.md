@@ -156,7 +156,9 @@ Stand-ins 18-22 in `docs/STANDINS.md`: no cache, coprocessor or debug unit; `$id
 instruction; a minimal timer and controller; no NMI source. The clock rate
 (`set_clock_hz`, default 56 MHz) is carried for the machine to convert time; the core
 itself counts instructions. A core that is given a `MepClock` counts clocks instead, with its waits for results and for memory;
-those of Venezia and the VIP are with `--media-times` ([venezia.md](venezia.md#with---media-times)). Nobody has timed the Cmep, so it has none.
+those of Venezia and the VIP are with `--media-times` ([venezia.md](venezia.md#with---media-times)). The Cmep has one with
+`--device-times`. Its waits for results are those of the MeP. Its own memory costs nothing, and everything else 0.36 us an access: nobody has
+timed that, so it is a value between those measured for the VIP (0.32) and Venezia (0.40).
 
 The programs are translated into the PC's machine code; the interpreter that this page describes is the
 reference and the choice of `--interpreter mep` ([translators.md](../translators.md)).

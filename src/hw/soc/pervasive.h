@@ -53,6 +53,8 @@ public:
     void set_memory_card(bool in);
     std::function<void(bool level)> on_memory_card;
     std::function<void(bool held)> on_msif_reset;  // of its controller
+    // Bit 0 of one of the reset words from 0x1000 went up, but for those above.
+    std::function<void(Addr word)> on_block_reset;
     // One of the PSP's words was written, or this device was reset.
     std::function<void()> on_psp;
 

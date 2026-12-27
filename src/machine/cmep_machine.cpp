@@ -9,6 +9,9 @@ Random seeded(std::uint64_t seed) {
         bytes.push_back(static_cast<std::uint8_t>(seed >> (8 * i)));
     return Random::from_seed(bytes);
 }
+// What memory and devices take a MeP core here: Venezia's cores wait 0.40 us for memory and the VIP's 0.32, measured
+// on a dev kit (docs/hardware/venezia.md, vip.md). For the Cmep it is assumed to be the same.
+constexpr std::uint64_t kFarNs = 360;
 }  // namespace
 
 CmepMachine::CmepMachine(const MachineOptions& options)
@@ -33,7 +36,7 @@ CmepMachine::CmepMachine(const MachineOptions& options)
     emmc_engine_ = std::make_shared<EmmcEngine>();
     bigmac_ = std::make_shared<Bigmac>(bus, keyring, diag, random_, sink);
     pervasive_ = std::make_shared<Pervasive>(diag, sink, options.pervasive_revision);
-    pervasive_->on_cmep_clock = [this](unsigned mhz) { cpu.set_clock_hz(std::uint64_t{mhz} * 1'000'000); };
+    pervasive_->on_cmep_clock = [this](unsigned mhz) { set_clock(std::uint64_t{mhz} * 1'000'000); };
     gpios_[0] = std::make_shared<Gpio>(0, sink);
     gpios_[1] = std::make_shared<Gpio>(1, sink);
     sdif_ = std::make_shared<Sdif>(bus, diag);
@@ -150,7 +153,7 @@ void CmepMachine::power_on() {
     cpu.reset();
     for (std::uint32_t& r : cpu.gpr)
         r = 0;
-    cpu.set_clock_hz(56'000'000);
+    set_clock(56'000'000);
 }
 
 void CmepMachine::cmep_reset() {
@@ -163,7 +166,7 @@ void CmepMachine::cmep_reset() {
     cpu.reset();
     for (std::uint32_t& r : cpu.gpr)
         r = 0;
-    cpu.set_clock_hz(56'000'000);
+    set_clock(56'000'000);
     // The ARM's word is still there, and the interrupt lines belong to the devices that
     // drive them: a request posted before the reset still asks after it.
     event("cmep reset", "the ARM side reset the Cmep");
@@ -182,6 +185,21 @@ void CmepMachine::event(const std::string& kind, const std::string& text) {
                (annotate ? events_.back().source + ": " : std::string()) + kind + ": " + text);
     if (on_event)
         on_event(events_.back());
+}
+
+void CmepMachine::set_clock(std::uint64_t hz) {
+    cpu.set_clock_hz(hz);
+    if (clock_)
+        clock_->far_clocks = static_cast<unsigned>(hz * kFarNs / 1'000'000'000);
+}
+
+void CmepMachine::take_time() {
+    clock_ = std::make_unique<MepClock>(MepClock::Kind{.reach = [](std::uint32_t addr) {
+        const auto in = [addr](Addr at) { return addr >= at && addr - at < cmepmap::sram_size; };
+        return in(cmepmap::sram) || in(cmepmap::sram_cached) ? 0 : MepClock::kFar;
+    }});
+    cpu.clock = clock_.get();
+    set_clock(cpu.clock_hz());
 }
 
 CmepMachine::End CmepMachine::run(std::uint64_t max_instructions) {

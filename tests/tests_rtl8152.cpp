@@ -366,6 +366,28 @@ void phy() {
     CHECK(rig.phy(1) == 0x7809);
     rig.phy(0, 0xB300);  // reset
     CHECK((rig.phy(0) == 0x3100 && rig.phy(4) == 0x1E1 && rig.phy(30) == 0));
+
+    // If the link takes time: 1.284 s, and 84 ms after a cable that comes.
+    constexpr Picoseconds kMs = 1'000'000'000;
+    Scheduler clock;
+    Rig slow(false);
+    slow.chip.take_time(clock, [&] { return clock.now(); }, [] {});
+    slow.chip.set_powered(true);
+    slow.chip.set_cable(true);
+    slow.enumerate();
+    clock.advance(83 * kMs);
+    CHECK(slow.phy(1) == 0x7809);
+    clock.advance(2 * kMs);
+    CHECK(slow.phy(1) == 0x782D);
+    for (const std::uint16_t again : {std::uint16_t{0x1200}, std::uint16_t{0x8000}}) {
+        slow.phy(0, again);
+        clock.advance(1283 * kMs);
+        CHECK(slow.phy(1) == 0x7809);
+        clock.advance(2 * kMs);
+        CHECK(slow.phy(1) == 0x782D);
+    }
+    slow.chip.set_powered(false);
+    CHECK(clock.until_next_event() == UINT64_MAX);
     CHECK(rig.phy(1) == 0x782D);
     CHECK(!rig.diag.stopped());
 }
