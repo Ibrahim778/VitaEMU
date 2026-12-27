@@ -649,6 +649,78 @@ void scratch_block_device() {
     CHECK(kept == Bytes(512, 0) && scratch.changed_sectors() == 1 && scratch.sector_count() == 8);
 }
 
+// With time_commands a command and its answer take their bits: nothing is there before.
+void sdif_commands_take_time() {
+    HostRig rig;
+    Scheduler scheduler;
+    unsigned alarms = 0;
+    rig.host->take_time(scheduler, [&] { return scheduler.now(); }, [&] { alarms++; });
+    rig.host->time_commands();
+    rig.w(0x2C, 2, 0x3C07);  // 48 MHz over 120: the 400 kHz at which cards start
+    rig.w(0x38, 2, 0xFFFF), rig.w(0x3A, 2, 0xFFFF);
+    const auto takes = [&](std::uint32_t status) {
+        CHECK(rig.r(0x30, 2) == 0 && (rig.r(0x24, 4) & 1) == 1);
+        const Picoseconds from = scheduler.now(), left = scheduler.until_next_event();
+        CHECK(left != UINT64_MAX);
+        scheduler.advance(left - 1);
+        CHECK(rig.r(0x30, 2) == 0);
+        scheduler.advance(1);
+        CHECK(rig.r(0x30, 2) == status && !(rig.r(0x24, 4) & 1));
+        rig.ack();
+        return (scheduler.now() - from) * 2 / 5'000'000;  // clocks
+    };
+    rig.cmd(0, 0, 0);
+    CHECK(takes(1) == 48);  // nobody answers
+    rig.cmd(1, 0x40FF8080, 2);
+    CHECK(rig.r(0x10, 4) == 0);
+    CHECK(takes(1) == 48 + 8 + 48 && rig.r(0x10, 4) == 0xC0FF8080);
+    rig.cmd(2, 0, 1);
+    CHECK(takes(1) == 48 + 8 + 136);
+    rig.cmd(3, 0x10000, 2);
+    CHECK(takes(1) == 48 + 8 + 48);
+    rig.cmd(7, 0x10000, 2);
+    CHECK(takes(1) == 48 + 8 + 48 && alarms == 5);
+    // Data begin behind the answer.
+    rig.w(0x2C, 2, 0x0007);
+    rig.w(0x28, 1, 0x34);
+    const Addr table = kRam + 0x400;
+    rig.descriptor(table, 0, kRam + 0x1000, 0x200, 0x23);
+    const Picoseconds from = scheduler.now();
+    rig.adma_read(table, 5, 1);
+    CHECK((rig.r(0x24, 4) & 0x307) == 0x207);
+    scheduler.advance(scheduler.until_next_event());
+    CHECK(rig.r(0x30, 2) == 1 && (rig.r(0x24, 4) & 0x307) == 0x206);
+    CHECK((scheduler.now() - from) / 1000 == 104 * 1000 / 48);
+    scheduler.advance(scheduler.until_next_event());
+    CHECK(rig.r(0x30, 2) == 3 && (scheduler.now() - from) / 1000 == 104 * 1000 / 48 + 230'000 + 25'600);
+    rig.ack();
+    // By hand to the card: it is asked for with the answer.
+    rig.w(0x08, 4, 9);
+    rig.w(0x0C, 2, 0);
+    rig.w(0x0E, 2, 24 << 8 | 0x3A);
+    CHECK(!(rig.r(0x24, 4) & 0x400));
+    scheduler.advance(scheduler.until_next_event());
+    CHECK(rig.r(0x30, 2) == 0x11 && (rig.r(0x24, 4) & 0x400));
+    // Given up, nothing comes any more. Nobody there: 64 clocks later. Two at once: nobody does that.
+    rig.w(0x2F, 1, 6);
+    rig.ack();
+    rig.cmd(13, 0x10000, 2);
+    rig.w(0x2F, 1, 2);
+    CHECK(scheduler.until_next_event() == UINT64_MAX && !(rig.r(0x24, 4) & 1));
+    CHECK(!rig.diag.stopped());
+    rig.cmd(13, 0x10000, 2), rig.cmd(13, 0x10000, 2);
+    CHECK(rig.diag.stopped());
+    HostRig empty(false);
+    Scheduler alone;
+    empty.host->take_time(alone, [&] { return alone.now(); }, [] {});
+    empty.host->time_commands();
+    empty.w(0x2C, 2, 0x0007);
+    empty.cmd(1, 0, 2);
+    CHECK(empty.r(0x32, 2) == 0);
+    alone.advance(alone.until_next_event());
+    CHECK(empty.r(0x32, 2) == 1 && alone.now() / 1000 == 112 * 1000 / 48);
+}
+
 void sdif_adma_bad_table() {
     const auto stops = [](const char* text, auto&& prepare, std::uint32_t count) {
         HostRig rig;
@@ -752,6 +824,7 @@ void register_storage_hw_tests(std::map<std::string, std::function<void()>>& tes
     tests["sdif_adma_read"] = sdif_adma_read;
     tests["sdif_writes"] = sdif_writes;
     tests["sdif_takes_time"] = sdif_takes_time;
+    tests["sdif_commands_take_time"] = sdif_commands_take_time;
     tests["scratch_block_device"] = scratch_block_device;
     tests["sdif_adma_bad_table"] = sdif_adma_bad_table;
     tests["sdif_unknown_register_stops"] = sdif_unknown_register_stops;

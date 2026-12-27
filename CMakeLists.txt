@@ -681,7 +681,7 @@ foreach(t
         ivc2_elements ivc2_flags ivc2_shuffles ivc2_accumulators ivc2_products ivc2_slots ivc2_bundles ivc2_mode_changes
         ivc2_memory ivc2_rings ivc2_pitch_shifter ivc2_stops bit_reader_moves_bits bit_reader_watches_zeros bit_reader_instruction
         m4v_intra m4v_predicts m4v_dc_as_tcoef m4v_inter m4v_short_header m4v_stops m4v_reset
-        sdif_writes sdif_takes_time scratch_block_device soc_timer_modes soc_timer_clocks gpio_interrupts gpio_level_interrupts gic_edges gic_private_edge gic_clear_pending k0r_adc k0r_adc_speeds k0r_multiplier k0r_division_takes_time k0r_serial snvs_package_versions
+        sdif_writes sdif_takes_time sdif_commands_take_time scratch_block_device soc_timer_modes soc_timer_clocks gpio_interrupts gpio_level_interrupts gic_edges gic_private_edge gic_clear_pending k0r_adc k0r_adc_speeds k0r_multiplier k0r_division_takes_time k0r_serial snvs_package_versions
         gic_registers gic_unaligned gic_views gic_delivery gic_preemption gic_sgi gic_pending gic_special_ids gic_bad_end gic_end_after_reset
         scu_registers pl310_registers register_list_kinds pervasive_bus_operations pervasive_usb_ports pervasive_kept_words pervasive_told pervasive_skbl_registers
         ddrc_second_controller gpio_arm_side uart_idle_status uart_takes_time pervasive_arm_side pervasive_storage_controllers

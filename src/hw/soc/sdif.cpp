@@ -18,10 +18,13 @@ constexpr std::uint16_t kErrorSummary = 0x8000;
 // Error status bits.
 constexpr std::uint16_t kCommandTimeout = 0x0001;
 // Bits of the present state: no other command with data, the data lines are in use, and which way.
-constexpr std::uint32_t kDataInhibit = 0x0006, kWriting = 0x0100, kReading = 0x0200;
+constexpr std::uint32_t kCommandInhibit = 0x0001, kDataInhibit = 0x0006, kWriting = 0x0100, kReading = 0x0200;
 constexpr std::uint16_t kCardClock = 0x0004;  // of the clock register: the card gets it
 constexpr std::uint64_t kBaseClock = 48'000'000;
 constexpr unsigned kAskStatus = 13;
+// Bits of a command and of a short answer, of a long one, clocks between the two (2 to 64 are allowed) and those
+// after which the host waits no longer.
+constexpr unsigned kCommandBits = 48, kLongBits = 136, kUntilAnswer = 8, kNoAnswer = 64;
 
 std::string hex32(std::uint32_t v) {
     char buf[12];
@@ -43,26 +46,46 @@ void Sdif::take_time(Scheduler& scheduler, std::function<Picoseconds()> now, std
 Picoseconds Sdif::on_the_bus(std::size_t size) const {
     const unsigned width = host_control_ & 0x20 ? 8 : host_control_ & 0x02 ? 4 : 1;
     const std::size_t block = block_size_ & 0xFFF, blocks = block ? size / block : 0;
-    const std::uint64_t clocks = size * 8 / width + blocks * 18;
+    return clocks(size * 8 / width + blocks * 18);
+}
+
+Picoseconds Sdif::clocks(std::uint64_t n) const {
     const unsigned divider = clock_ >> 8;  // 0: the base clock as it is, else over twice this
-    return clocks * (divider ? 2 * divider : 1) * 1'000'000 / (kBaseClock / 1'000'000);
+    return n * (divider ? 2 * divider : 1) * 1'000'000 / (kBaseClock / 1'000'000);
+}
+
+std::uint64_t Sdif::schedule(Picoseconds time, std::function<void()> then) {
+    const Picoseconds clock = scheduler_->now(), ends = now_() + time;
+    const std::uint64_t event = scheduler_->schedule(std::max(ends, clock) - clock, std::move(then));
+    alarm_set_();
+    return event;
 }
 
 void Sdif::finish_after(Picoseconds time, bool to_card, std::uint16_t status) {
     if (!scheduler_)
         return raise(status);
     to_card_ = to_card;
-    const Picoseconds clock = scheduler_->now(), ends = now_() + time;
-    event_ = scheduler_->schedule(std::max(ends, clock) - clock, [this, status] {
+    event_ = schedule(time, [this, status] {
         event_ = 0;
         raise(status);
     });
-    alarm_set_();
+}
+
+// What a command's answer brings: now, or once it is there.
+void Sdif::answer_after(Picoseconds time, std::function<void()> then) {
+    if (!time)
+        return then();
+    command_ = schedule(time, [this, then = std::move(then)] {
+        command_ = 0;
+        then();
+    });
 }
 
 void Sdif::give_up_data() {
     if (event_)
         scheduler_->cancel(std::exchange(event_, 0));
+    if (command_)
+        scheduler_->cancel(std::exchange(command_, 0));
     fifo_.clear();
     fifo_block_left_ = 0;
     outgoing_.clear();
@@ -134,6 +157,8 @@ std::uint32_t Sdif::read(Addr offset, unsigned size) {
         std::uint32_t state = 0x00020000;
         if (card_)
             state |= 0x00050000;
+        if (command_)
+            state |= kCommandInhibit;
         if (event_)
             state |= kDataInhibit | (to_card_ ? kWriting : kReading);
         else if (!fifo_.empty())
@@ -226,6 +251,11 @@ void Sdif::run_command(std::uint16_t command) {
         diag_.stop("sdif", "CMD" + std::to_string(index) + ": the card has no clock");
         return;
     }
+    if (command_) {
+        diag_.stop("sdif", "CMD" + std::to_string(index) + ": sent while another command is on its way");
+        return;
+    }
+    const bool timed = scheduler_ && timed_commands_;
     if (!event_) {
         give_up_data();
     } else if (index != kAskStatus) {
@@ -235,12 +265,14 @@ void Sdif::run_command(std::uint16_t command) {
 
     EmmcCard::Reply reply;
     if (!card_ || !card_->command(index, argument_, reply)) {
-        raise(0, kCommandTimeout);  // nobody answered
-        return;
+        return answer_after(timed ? clocks(kCommandBits + kNoAnswer) : 0, [this] { raise(0, kCommandTimeout); });  // nobody answered
     }
 
+    const unsigned bits = reply.kind == EmmcCard::Kind::None ? 0 : reply.kind == EmmcCard::Kind::R2 ? kLongBits : kCommandBits;
+    const Picoseconds answered = timed ? clocks(kCommandBits + (bits ? kUntilAnswer + bits : 0)) : 0;
     // The response registers. A long response arrives without its checksum byte, so it
     // sits eight bits down from where the card's register has it.
+    std::array<std::uint32_t, 4> response = response_;
     if (reply.kind == EmmcCard::Kind::R2) {
         for (unsigned i = 0; i < 4; i++) {
             std::uint32_t word = 0;
@@ -249,10 +281,10 @@ void Sdif::run_command(std::uint16_t command) {
                 if (byte < 16)
                     word |= static_cast<std::uint32_t>(reply.wide[byte]) << (8 * k);
             }
-            response_[i] = word;
+            response[i] = word;
         }
     } else if (reply.kind != EmmcCard::Kind::None) {
-        response_[0] = reply.word;
+        response[0] = reply.word;
     }
     std::uint16_t raised = kCommandComplete;
     if (response_type == 3)
@@ -266,6 +298,7 @@ void Sdif::run_command(std::uint16_t command) {
     }
     std::optional<Picoseconds> time;  // until the data are over
     std::uint16_t then = 0;
+    std::size_t wanted = 0;  // by PIO
     if (data_present) {
         if (to_card != !(transfer_mode_ & 0x10)) {
             diag_.stop("sdif", "CMD" + std::to_string(index) + ": the host and the card disagree about the way the data goes");
@@ -302,7 +335,7 @@ void Sdif::run_command(std::uint16_t command) {
             time = reply.access + std::max({reply.reading, reply.writing, on_the_bus(size)});
             then = kTransferComplete;
         } else if (to_card) {
-            outgoing_wanted_ = size;
+            wanted = size;
             outgoing_writing_ = reply.writing;
             raised |= kBufferWriteReady;
         } else {
@@ -312,12 +345,16 @@ void Sdif::run_command(std::uint16_t command) {
             then = kBufferReadReady;
         }
     }
-    if (!time)
-        return raise(raised);
-    if (!scheduler_)
-        return raise(raised | then);
-    raise(raised);
-    finish_after(*time, to_card, then);
+    if (time && !scheduler_)
+        raised |= then;
+    answer_after(answered, [this, raised, response, wanted] {
+        response_ = response;
+        if (wanted)
+            outgoing_wanted_ = wanted;
+        raise(raised);
+    });
+    if (time && scheduler_)
+        finish_after(answered + *time, to_card, then);
 }
 
 // Walks the ADMA2 descriptor table: where `size` bytes are, or go. Everything is checked

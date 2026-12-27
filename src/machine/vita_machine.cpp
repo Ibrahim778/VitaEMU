@@ -450,6 +450,7 @@ void VitaMachine::time_devices() {
         motion_->take_time();
     if (EmmcCard* const card = cmep.emmc_card())
         card->take_time();
+    cmep.sdif().time_commands();
     for (SpiMaster* const spi : {motion_spi_.get(), panel_spi_.get()})
         spi->take_time(scheduler, [this] { return now(); }, [this] { wake_ends_slice(); });
     for (unsigned port = 0; port < cmepmap::uart_ports; port++)

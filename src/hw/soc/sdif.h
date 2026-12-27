@@ -29,6 +29,8 @@ public:
     // `now` is where the machine is inside its slice, which `scheduler` learns at the end;
     // `alarm_set`: an event was scheduled. Without this all is done at once.
     void take_time(Scheduler& scheduler, std::function<Picoseconds()> now, std::function<void()> alarm_set);
+    // With that, a command and its answer take the time of their bits too.
+    void time_commands() { timed_commands_ = true; }
 
     const char* name() const override { return name_; }
     std::uint32_t read(Addr offset, unsigned size) override;
@@ -42,7 +44,10 @@ private:
     using Parts = std::vector<std::pair<Addr, std::size_t>>;
     bool adma_parts(std::size_t size, Parts& parts);
     Picoseconds on_the_bus(std::size_t size) const;
+    Picoseconds clocks(std::uint64_t n) const;  // of the card's clock
+    std::uint64_t schedule(Picoseconds time, std::function<void()> then);
     void finish_after(Picoseconds time, bool to_card, std::uint16_t status);
+    void answer_after(Picoseconds time, std::function<void()> then);
     void give_up_data();
     void raise(std::uint16_t normal, std::uint16_t errors = 0);
     void line();
@@ -70,6 +75,8 @@ private:
     std::function<void()> alarm_set_;
     std::uint64_t event_ = 0;                 // not 0: data are on their way
     bool to_card_ = false;                    // that way
+    bool timed_commands_ = false;
+    std::uint64_t command_ = 0;               // not 0: a command or its answer is on its way
     bool level_ = false;
     std::uint64_t commands_ = 0;
 };
