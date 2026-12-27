@@ -1,6 +1,6 @@
 // The ARM's DMA controllers: copy, fill, and for controller 5 random numbers. An operation
 // is one set of registers, or a chain of tags in memory; controller 5 also has ciphers and
-// hashes. An operation is done as it is started, unless
+// hashes. An operation is done as it is started, unless `takes_time` is set or
 // a sound device asks for each piece: that one takes the time the sound takes.
 // docs/hardware/dmac.md.
 #pragma once
@@ -49,6 +49,10 @@ public:
     Dmac(unsigned number, Bus& bus, Diagnostics& diag, Scheduler& scheduler, std::function<Picoseconds()> now,
          Random* random = nullptr);
     ~Dmac() override;
+
+    // Copies and fills take the time that a dev kit's did, by the kinds of memory, and are done as it ends.
+    bool takes_time = false;
+    static Picoseconds time_of(std::uint32_t command, Addr from, Addr to, std::uint32_t length);
 
     std::shared_ptr<const DmaKeyring> keys;                       // of the controller with ciphers: number 5
 
@@ -101,7 +105,9 @@ private:
     void catch_up(Picoseconds until, const Channel* over);
     bool move(Channel& channel, std::uint32_t until);
     void start(Channel& channel, const Tag& tag);
-    void chain(Channel& channel, std::uint32_t first);
+    void begin(Channel& channel, const Tag& tag, Picoseconds at, bool chained);
+    void chain(Channel& channel, std::uint32_t first, std::optional<Picoseconds> goes_on = {});
+    std::uint32_t next(const Channel& channel) const;
     void cancel(Channel& channel);
     void stop(const Tag& tag, const char* why);
     void lines();

@@ -112,8 +112,8 @@ tag.
 
 Bigmac, and `Dmac` for controllers 0 to 6: copy and fill, one at a time or in a chain, with
 their interrupts (`docs/STANDINS.md`, 108). Controller 5 has random numbers as well, and the
-ciphers and hashes of the next section. All are done as
-they are started. Anything else, and addresses that wrap, stop the
+ciphers and hashes of the next section. Copies and fills of controllers 0 to 3 take their time (below); those of
+4 and 6, and all that 5 does, are done as they are started. Anything else, and addresses that wrap, stop the
 run, with the command in the message; so does an address that is not memory.
 
 A command of controller 4 with a device's number in bits 14-23 is a sound transfer, which takes
@@ -128,6 +128,28 @@ Tested by `dmac_copies_and_fills`, `dmac_ciphers_and_hashes`, `dmac_counter_mode
 `dmac_chains_ciphers`, `dma_keyring_words`, `vita_machine_dmac_keyring_masked` and `dmac_paces_sound`.
 `dmac_driver_ciphers` and `dmac_driver_hashes` run the user's own `ss_mgr` on an ARM core with the rest of the
 kernel made up: its functions, given the published examples, have to bring the published answers.
+
+## Time
+
+Measured on a dev kit on 2026-12-26 with a program of our own that calls `sceDmacMemcpy` and `sceDmacMemset`: 4 bytes to
+4 MiB, 40 times each, with the bus at 222 MHz and the crossbar at 111 MHz. From 16 KiB on the times are straight lines, in
+nanoseconds a byte:
+
+| From | To main memory, cached | To main memory, not cached | To video memory |
+|---|---|---|---|
+| a fill | 1.03 | 0.40 | 0.41 |
+| main memory, cached | 5.66 | 5.30 | 3.83 |
+| main memory, not cached | 2.57 | 1.00 | 1.41 |
+| video memory | 1.03 | 1.64 | 0.92 |
+
+"Cached" is a tag with the coherent bit of that end: then the controller looks into the ARM's caches. The driver gives a copy to controller
+2 or 3 if its source is video memory, or if the source is cached and the target is video memory, and to 0 or 1 otherwise, so the
+table has that choice in it: what the other pair would need is not known. A call takes 53 to 59 us however short it is, nearly all
+of which is the driver; the 0.2 us for the start of a tag here is an assumption.
+
+The memory changes at the end of a tag's time, all at once, and what a tag copies is read then. In between the
+channel is busy, and writing 0 to `ctrl` leaves nothing done. Other clocks, two channels at a time and a CPU that uses the memory
+meanwhile would change the times on hardware; here they do not. Tested by `dmac_takes_time`.
 
 ## The driver's modes
 

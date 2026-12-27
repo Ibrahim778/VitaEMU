@@ -339,6 +339,7 @@ void VitaMachine::map_lowio() {
     static constexpr Addr kDmac[] = {0xE3000000, 0xE3010000, 0xE5000000, 0xE5010000, 0xE0400000, armmap::dmac5, 0xE50C0000};
     for (unsigned n = 0; n < std::size(kDmac); n++) {
         const auto dmac = std::make_shared<Dmac>(n, arm_bus, cmep.diag, scheduler, [this] { return now(); }, n == 5 ? &random_ : nullptr);
+        dmac->takes_time = n < 4;
         if (n == 5)
             dmac->keys = cmep.dma_keyring;
         if (n == 4) {

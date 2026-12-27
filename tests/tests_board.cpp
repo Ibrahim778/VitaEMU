@@ -523,6 +523,66 @@ void dmac_copies_and_fills() {
     CHECK((other.word(0x1000'0000) | other.word(0x1000'0004)) != 0 && !other.diag.stopped());
 }
 
+// Where it takes its time, a piece of a chain is there and told of as its time is over, and the next one begins.
+void dmac_takes_time() {
+    Dma d(2);
+    unsigned alarms = 0;
+    d.dmac.on_alarm_set = [&] { alarms++; };
+    d.dmac.takes_time = true;
+    const auto passes = [&](Picoseconds time) { d.scheduler.advance(time); };
+    for (Addr n = 0; n < 0x400; n += 4)
+        d.bus.write(0x1000'0000 + n, 4, 0x0101'0101 * (n / 4 % 251));
+    const auto time = [&](std::uint32_t command, std::uint32_t length) { return Dmac::time_of(command, 0x1000'0000, 0x1000'4000, length); };
+    CHECK(time(0x1000, 0x400) > time(0x1000, 0x200) && time(0x1000, 0x200) > 0 && time(0x0C, 0x400) > 0);
+    // 4 MiB as a dev kit had them, in microseconds with the driver's own 57 (52 for a fill): main memory through the
+    // caches, main memory, video memory
+    static constexpr struct { std::uint32_t command; Addr from, to; unsigned kit; } kKit[] = {
+        {0x0200'100C, 0, 0x4000'0000, 4350}, {0x100C, 0, 0x4000'0000, 1724}, {0x100C, 0, 0x2000'0000, 1748},
+        {0x0300'1000, 0x4000'0000, 0x5000'0000, 23843}, {0x0100'1000, 0x4000'0000, 0x5000'0000, 22294}, {0x0100'1000, 0x4000'0000, 0x2000'0000, 16097},
+        {0x0200'1000, 0x4000'0000, 0x5000'0000, 10927}, {0x1000, 0x4000'0000, 0x5000'0000, 4242}, {0x1000, 0x4000'0000, 0x2000'0000, 5978},
+        {0x0200'1000, 0x2000'0000, 0x5000'0000, 4372}, {0x1000, 0x2000'0000, 0x5000'0000, 6936}, {0x1000, 0x2000'0000, 0x2400'0000, 3929}};
+    for (const auto& k : kKit) {
+        const double here = Dmac::time_of(k.command, k.from, k.to, 4 << 20) / 1e6 + (k.command & 0x0C ? 52 : 57);
+        CHECK((here > k.kit * 0.98 && here < k.kit * 1.02));
+    }
+    // By itself
+    d.dmac.write(0x00, 4, 0x1000'0000);
+    d.dmac.write(0x04, 4, 0x1000'4000);
+    d.dmac.write(0x08, 4, 0x400);
+    d.dmac.write(0x0C, 4, 0x1000);
+    d.dmac.write(0x1C, 4, 1);
+    passes(time(0x1000, 0x400) - 1);
+    CHECK(d.dmac.read(0x24, 4) == 1 && d.line.empty() && d.word(0x1000'43FC) == 0 && alarms == 1);
+    passes(1);
+    CHECK(d.dmac.read(0x24, 4) == 0 && d.line.size() == 1 && d.word(0x1000'43FC) == d.word(0x1000'03FC) && d.word(0x1000'43FC) != 0);
+    d.dmac.write(0x28, 4, 1);
+    // A chain, with a piece put behind it while it runs
+    d.dmac.write(0x34, 4, 0xAABB'CCDD);
+    d.tag(0x1000'1000, 0, 0x1000'5000, 0x100, 0x0C, 0x1000'1020);
+    d.tag(0x1000'1020, 0x1000'5000, 0x1000'6000, 0x100, 0x1000, 0xFFFF'FFFF);
+    d.dmac.write(0x20, 4, 0x1000'1000);
+    passes(time(0x0C, 0x100));
+    CHECK(d.word(0x1000'50FC) == 0xAABB'CCDD && d.word(0x1000'6000) == 0 && d.dmac.read(0x24, 4) == 1 && d.dmac.read(0x4C, 4) == 0x1000'1020 && d.line.size() == 2);
+    d.tag(0x1000'1040, 0x1000'0004, 0x1000'7000, 4, 0x1000, 0xFFFF'FFFF);
+    d.bus.write(0x1000'103C, 4, 0x1000'1040);
+    passes(time(0x1000, 0x100));
+    CHECK(d.word(0x1000'60FC) == 0xAABB'CCDD && d.line.size() == 3 && d.dmac.read(0x24, 4) == 1);
+    passes(time(0x1000, 4));
+    CHECK(d.word(0x1000'7000) == 0x0101'0101 && d.dmac.read(0x24, 4) == 0 && !d.scheduler.events());
+    // Given up on the way
+    d.dmac.write(0x04, 4, 0x1000'8000);
+    d.dmac.write(0x1C, 4, 1);
+    d.dmac.write(0x1C, 4, 0);
+    passes(time(0x1000, 0x400));
+    CHECK(d.word(0x1000'8000) == 0 && d.dmac.read(0x24, 4) == 0 && !d.scheduler.events() && !d.diag.stopped());
+    // The other channel does not wait for it
+    d.dmac.write(0x1C, 4, 1);
+    d.tag(0x1000'1000, 0, 0x1000'9000, 4, 0x0C, 0xFFFF'FFFF);
+    d.dmac.write(0x80 + 0x20, 4, 0x1000'1000);
+    passes(time(0x0C, 4));
+    CHECK(d.dmac.read(0x80 + 0x24, 4) == 0 && d.dmac.read(0x24, 4) == 1 && d.dmac.read(0x80 + 0x4C, 4) == 0x1000'1000);
+}
+
 // Published examples: FIPS 197, SP 800-38A's counter form of it, FIPS 180, RFC 2202 and RFC 4231.
 void dmac_ciphers_and_hashes() {
     constexpr Addr kIn = 0x1000'0000, kOut = 0x1000'0400, kState = 0x1000'0800;
@@ -1271,6 +1331,7 @@ void register_board_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["audio_codec_hears_headset"] = audio_codec_hears_headset;
     tests["microphone_plays_file"] = microphone_plays_file;
     tests["dmac_copies_and_fills"] = dmac_copies_and_fills;
+    tests["dmac_takes_time"] = dmac_takes_time;
     tests["dmac_ciphers_and_hashes"] = dmac_ciphers_and_hashes;
     tests["dmac_counter_mode"] = dmac_counter_mode;
     tests["dmac_des"] = dmac_des;

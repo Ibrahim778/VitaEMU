@@ -42,6 +42,16 @@ Dmac::~Dmac() {
 std::optional<Addr> Dmac::source_port(const Tag& tag) { return tag.length >> 24 & 0xF ? std::optional<Addr>(tag.src) : std::nullopt; }
 std::optional<Addr> Dmac::target_port(const Tag& tag) { return tag.length >> 28 ? std::optional<Addr>(tag.dst) : std::nullopt; }
 
+Picoseconds Dmac::time_of(std::uint32_t command, Addr from, Addr to, std::uint32_t length) {
+    // Measured on a dev kit with the driver's own copies and fills; the start is an assumption, too short to be seen there
+    enum { cached, memory, video };
+    static constexpr unsigned kFill[3] = {1028, 399, 405}, kCopy[3][3] = {{5657, 5295, 3827}, {2569, 999, 1413}, {1030, 1641, 923}};
+    static constexpr Picoseconds kStart = 200'000;
+    const auto kind = [](Addr at, bool coherent) { return at >> 27 == 0x2000'0000 >> 27 ? video : coherent ? cached : memory; };
+    const auto target = kind(to, command & 0x0200'0000);
+    return kStart + Picoseconds{length} * ((command & 0x7F) == 0x0C ? kFill[target] : kCopy[kind(from, command & 0x0100'0000)][target]);
+}
+
 void Dmac::cancel(Channel& channel) {
     if (channel.event)
         scheduler_.cancel(std::exchange(channel.event, 0));
@@ -324,12 +334,26 @@ void Dmac::start(Channel& channel, const Tag& tag) {
             return;
         if (tag.command & kInterrupt)
             channel.interrupt |= 1;
-        std::uint32_t next = kEnd;
-        std::uint8_t word[4];
-        // It may have been added while this one was going on.
-        if (bus_.read_block((channel.current & ~std::uint32_t{0x1F}) + 0x1C, word))
-            next = rd32(ByteSpan(word, sizeof word), 0);
-        chain(channel, next);
+        chain(channel, next(channel));
+        lines();
+    });
+    if (on_alarm_set)
+        on_alarm_set();
+}
+
+// The tag behind the present one, which may have been added while that one was going on
+std::uint32_t Dmac::next(const Channel& channel) const {
+    std::uint8_t word[4];
+    return bus_.read_block((channel.current & ~std::uint32_t{0x1F}) + 0x1C, word) ? rd32(ByteSpan(word, sizeof word), 0) : kEnd;
+}
+
+void Dmac::begin(Channel& channel, const Tag& tag, Picoseconds at, bool chained) {
+    channel.ends = at + time_of(tag.command, tag.src, tag.dst, tag.length & kLength);
+    const Picoseconds clock = scheduler_.now();
+    channel.event = scheduler_.schedule(std::max(channel.ends, clock) - clock, [this, &channel, tag, chained] {
+        channel.event = 0;
+        if (run(channel, tag) && chained)
+            chain(channel, next(channel), channel.ends);
         lines();
     });
     if (on_alarm_set)
@@ -337,7 +361,7 @@ void Dmac::start(Channel& channel, const Tag& tag) {
 }
 
 // Bit 0 of a tag's address is set by the driver; it looks for the address as it wrote it.
-void Dmac::chain(Channel& channel, std::uint32_t first) {
+void Dmac::chain(Channel& channel, std::uint32_t first, std::optional<Picoseconds> goes_on) {
     unsigned tags = 0;
     for (std::uint32_t at = first; at != kEnd; tags++) {
         std::uint8_t raw[0x20];
@@ -351,6 +375,8 @@ void Dmac::chain(Channel& channel, std::uint32_t first) {
         channel.current = at;
         if (paced(tag))
             return start(channel, tag);
+        if (takes_time)
+            return begin(channel, tag, goes_on.value_or(now_()), true);
         if (!run(channel, tag))
             break;
         at = tag.next;
@@ -416,6 +442,8 @@ void Dmac::write(Addr offset, unsigned size, std::uint32_t value) {
             cancel(c);
             if ((value & 1) && paced(c.tag))
                 stop(c.tag, "what a device asks for is modelled in a chain only");
+            else if ((value & 1) && takes_time)
+                begin(c, c.tag, now_(), false);
             else if (value & 1)
                 run(c, c.tag);
             return lines();
