@@ -12,8 +12,9 @@
 #include "hw/psp/kermit.h"
 #include "test_util.h"
 
-using namespace vitaemu;
-using namespace vitaemu::allegrexasm;
+namespace vitaemu {
+
+using namespace allegrexasm;
 
 namespace {
 
@@ -75,17 +76,14 @@ struct Rig {
         CHECK(kermit.bus().bus().write_block(pspmap::sram, a.bytes()));
         kermit.set_reset(false);
     }
-    void healthy() {
+    void healthy() const {
         if (diag.stopped())
             throw TestFailure("stopped: " + diag.report().kind + ": " + diag.report().detail);
     }
     // True if this stopped the run; the report's detail must say `about`.
-    bool stops(const std::function<void()>& f, const std::string& about) {
+    bool stops(const std::function<void()>& f, const std::string& about) const {
         CHECK(!diag.stopped());
-        try {
-            f();
-        } catch (const TestFailure&) {
-        }
+        (void)throws<TestFailure>(f);  // a check in f may fail, as the run has stopped
         return diag.stopped() && diag.report().detail.find(about) != std::string::npos;
     }
 };
@@ -362,7 +360,10 @@ TEST(psp_serial) {
         const std::uint64_t low = r.pr(pspmap::sysreg + 0x90);
         return low | std::uint64_t{r.pr(pspmap::sysreg + 0x94)} << 32;
     };
-    Rig a, b, c, none;
+    Rig a;
+    Rig b;
+    Rig c;
+    Rig none;
     const std::uint64_t one = of(a, 0x5A);
     CHECK(one != 0 && one >> 32 != 0 && (one & 0xFFFFFFFF) != 0 && (one >> 32) != (one & 0xFFFFFFFF));
     CHECK(of(b, 0x5A) == one && of(c, 0x5B) != one);
@@ -433,7 +434,8 @@ TEST(psp_lines) {
 
 TEST(psp_timers) {
     Rig rig;
-    const Addr t2 = pspmap::timers + 0x20, copy = pspmap::timers + 0x120;
+    const Addr t2 = pspmap::timers + 0x20;
+    const Addr copy = pspmap::timers + 0x120;
     rig.pw(t2, 0x80000000);  // as the driver takes a timer
     rig.pw(t2 + 8, 1);
     rig.pw(t2 + 12, 48);                                 // a tick a microsecond
@@ -570,7 +572,8 @@ TEST(psp_system_time) {
 TEST(psp_mirrors) {
     Rig rig;
     rig.banks();
-    constexpr Addr kOdd = pspmap::edram + pspmap::edram_size, kWide = pspmap::edram + 3 * pspmap::edram_size;
+    constexpr Addr kOdd = pspmap::edram + pspmap::edram_size;
+    constexpr Addr kWide = pspmap::edram + 3 * pspmap::edram_size;
     rig.pw(kOdd + 0x40, 5);
     CHECK(rig.pr(pspmap::edram + 0x40) == 5);  // all alike to begin with
     rig.kermit.be_exact();
@@ -622,7 +625,9 @@ TEST(psp_mirrors) {
 TEST(psp_dma) {
     Rig rig;
     rig.banks();
-    const Addr list = pspmap::main + 0x1000, src = pspmap::main + 0x2000, dst = pspmap::main + 0x8000;
+    const Addr list = pspmap::main + 0x1000;
+    const Addr src = pspmap::main + 0x2000;
+    const Addr dst = pspmap::main + 0x8000;
     for (std::uint32_t i = 0; i < 256; i++)
         rig.pw(src + 4 * i, i * 3 + 1);
     const std::uint32_t words = 2u << 18 | 2u << 21 | 1u << 26 | 1u << 27;
@@ -648,7 +653,8 @@ TEST(psp_dma) {
     CHECK((rig.pr(pspmap::dmacplus + 0x1D0) & 1) == 0);
 
     // A general controller: it does nothing until the controller is enabled.
-    const Addr dmac = pspmap::dmac1, c3 = dmac + 0x160;
+    const Addr dmac = pspmap::dmac1;
+    const Addr c3 = dmac + 0x160;
     rig.pw(pspmap::interrupts + 0x08, 1u << 23);
     rig.pw(c3, src);
     rig.pw(c3 + 4, dst + 0x1000);
@@ -682,8 +688,10 @@ TEST(psp_dma_takes_time) {
     rig.pw(pspmap::dividers, 340 << 16 | 511);      // of 333 MHz: 222
     rig.pw(pspmap::dividers + 4, 340 << 16 | 511);  // and 111
     CHECK(rig.kermit.bus_hz() / 100'000 == 1107 || rig.kermit.bus_hz() / 100'000 == 1108);
-    const std::uint32_t kBytes = 0x3000, words = 2u << 18 | 2u << 21 | 1u << 26 | 1u << 27 | 1u << 31 | kBytes / 4;
-    const Addr main = pspmap::main + 0x2000, video = pspmap::edram + 0x2000;
+    const std::uint32_t kBytes = 0x3000;
+    const std::uint32_t words = 2u << 18 | 2u << 21 | 1u << 26 | 1u << 27 | 1u << 31 | kBytes / 4;
+    const Addr main = pspmap::main + 0x2000;
+    const Addr video = pspmap::edram + 0x2000;
     rig.pw(pspmap::dmac0 + 0x30, 1);
     rig.pw(pspmap::interrupts + 0x08, 1u << 21 | 1u << 22);
     struct Way {
@@ -693,11 +701,12 @@ TEST(psp_dma_takes_time) {
     for (const Way way : {Way{main, main + 0x10000, 126e6},
                           {main, video, 222e6},
                           {video, main, 308e6},
-                          {video, video + 0x10000, 240e6}})
+                          {video, video + 0x10000, 240e6}}) {
         for (const bool plus : {true, false}) {
-            const Addr c = plus ? pspmap::dmacplus + 0x1C0 : pspmap::dmac0 + 0x140,
-                       controller = plus ? pspmap::dmacplus : pspmap::dmac0;
-            const std::uint32_t channel = plus ? 1u << 4 : 1u << 2, line = plus ? 1u << 21 : 1u << 22;
+            const Addr c = plus ? pspmap::dmacplus + 0x1C0 : pspmap::dmac0 + 0x140;
+            const Addr controller = plus ? pspmap::dmacplus : pspmap::dmac0;
+            const std::uint32_t channel = plus ? 1u << 4 : 1u << 2;
+            const std::uint32_t line = plus ? 1u << 21 : 1u << 22;
             rig.pw(way.from, rig.pr(way.from) + 77);
             rig.pw(c, way.from);
             rig.pw(c + 4, way.to);
@@ -718,6 +727,7 @@ TEST(psp_dma_takes_time) {
             CHECK(rig.pr(way.to) == rig.pr(way.from) && (plus || rig.pr(controller + 0x1C) == 0));
             rig.pw(controller + 0x08, channel);
         }
+    }
     // One that is taken back tells nothing, and neither does one that a reset ends.
     const Addr c = pspmap::dmac0 + 0x140;
     for (const bool reset : {false, true}) {
@@ -731,8 +741,9 @@ TEST(psp_dma_takes_time) {
         if (reset) {
             rig.kermit.set_reset(false);
             rig.kermit.set_reset(true);
-        } else
+        } else {
             rig.pw(c + 16, 0xC000);
+        }
         rig.kermit.run(1'000'000'000);
         CHECK(rig.pr(pspmap::dmac0 + 0x14) == 0 && !(rig.pr(c + 16) & 1));
     }
@@ -829,7 +840,7 @@ TEST(psp_ports) {
     std::uint32_t before = rig.ar(kVideo);
     CHECK(before > 1000);
     // Each of its ports, for reading and for writing, holds it; the GPU's do not.
-    for (const Addr word : {0x200u, 0x204u})
+    for (const Addr word : {0x200u, 0x204u}) {
         for (const std::uint32_t port : {0x40u, 0x80u, 0xFFFu}) {
             rig.aw(kGrabPorts + word, port);
             CHECK(rig.ar(kGrabPorts + word) == port);
@@ -846,6 +857,7 @@ TEST(psp_ports) {
             CHECK(after > before + 3300 && after < before + 3340);
             before = after;
         }
+    }
     CHECK(let_go == 7);
     rig.aw(kGrabPorts + 0x204, 0xF00);
     CHECK(rig.kermit.running());
@@ -878,7 +890,8 @@ TEST(psp_ports) {
 TEST(psp_display) {
     Rig rig;
     rig.banks();
-    const Addr picture = pspmap::main + 0x100000, buffer = kDram + 0x1000;
+    const Addr picture = pspmap::main + 0x100000;
+    const Addr buffer = kDram + 0x1000;
     lcd_dma_start(rig, buffer);
     CHECK(rig.ar(kLcdDma + 0xC0) & 0x1000000);
     CHECK((rig.ar(kLcdDma + 0x30) & 3) == 0);
@@ -1014,9 +1027,10 @@ TEST(psp_picture_to_arm) {
     const Addr buffer = kDram;
     // A hand-made picture at PSP address 0x08200000, 5-6-5, lines of 512.
     const auto colour = [](std::uint32_t x, std::uint32_t y) { return ((x / 16) & 31) | (y & 63) << 5 | 0x0800; };
-    for (std::uint32_t y = 0; y < 272; y++)
+    for (std::uint32_t y = 0; y < 272; y++) {
         for (std::uint32_t x = 0; x < 480; x++)
             CHECK(rig.arm.write(kVideo + 0x200000 + (y * 512 + x) * 2, 2, colour(x, y)));
+    }
 
     Asm a(kBoot);
     const std::uint32_t timing[8] = {123, 6, 6, 1440, 2, 1, 10, 273};
@@ -1040,12 +1054,14 @@ TEST(psp_picture_to_arm) {
     rig.kermit.run(kMillisecond * 1001);  // 60 frames of 59.94 a second
     rig.healthy();
     CHECK(rig.pictures == 60);
-    for (std::uint32_t y = 0; y < 272; y += 17)
+    for (std::uint32_t y = 0; y < 272; y += 17) {
         for (std::uint32_t x = 0; x < 480; x += 19) {
-            const std::uint32_t r = (x / 16) & 31, g = y & 63;
+            const std::uint32_t r = (x / 16) & 31;
+            const std::uint32_t g = y & 63;
             const std::uint32_t expected = (r << 3 | r >> 2) | (g << 2 | g >> 4) << 8 | 8u << 16 | 0xFF000000u;
             CHECK(rig.ar(buffer + y * 2048 + x * 4) == expected);
         }
+    }
     // A picture changed by the ARM is in the buffer a frame later.
     CHECK(rig.arm.write(kVideo + 0x200000, 2, 0xFFFF));
     rig.kermit.run(kMillisecond * 17);
@@ -1053,3 +1069,5 @@ TEST(psp_picture_to_arm) {
 }
 
 }  // namespace
+
+}  // namespace vitaemu

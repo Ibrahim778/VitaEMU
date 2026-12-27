@@ -10,8 +10,9 @@
 #include "cpu/jit/x64_emitter.h"
 #include "test_util.h"
 
-using namespace vitaemu;
-using namespace vitaemu::x64;
+namespace vitaemu {
+
+using namespace x64;
 
 namespace {
 
@@ -22,7 +23,7 @@ struct Host {
 
     // Runs what `body` writes: with rbx at `data`; the result is eax and r15d as they are at its end.
     template <class F>
-    CodeMemory::Out run(std::uint64_t left, F&& body) {
+    CodeMemory::Out run(std::uint64_t left, const F& body) {
         Emitter e(at, memory.end());
         body(e);
         e.jump_to(memory.leave());
@@ -53,12 +54,14 @@ TEST(jit_arithmetic) {
         });
         return h.data[2];
     };
-    for (Reg a : kFree)
+    for (Reg a : kFree) {
         for (Reg b : kFree) {
             if (a == b)
                 continue;
-            const std::uint64_t x = random(), y = random();
-            const auto x32 = static_cast<std::uint32_t>(x), y32 = static_cast<std::uint32_t>(y);
+            const std::uint64_t x = random();
+            const std::uint64_t y = random();
+            const auto x32 = static_cast<std::uint32_t>(x);
+            const auto y32 = static_cast<std::uint32_t>(y);
             CHECK(two(a, b, x, y, [&](Emitter& e) { e.alu(Alu::Add, a, b); }) == static_cast<std::uint32_t>(x32 + y32));
             CHECK(two(a, b, x, y, [&](Emitter& e) { e.alu64(Alu::Sub, a, b); }) == x - y);
             CHECK(two(a, b, x, y, [&](Emitter& e) {
@@ -92,8 +95,9 @@ TEST(jit_arithmetic) {
                        }) &
                    0xFF) == ((x + (y >> 13 & 1)) & 0xFF));
             if (a == rax) {  // sign, zero, half carry, parity, carry
-                const unsigned d = (x - y) & 0xFF, f = (d & 0x80) | (d ? 0 : 0x40) | ((x ^ y ^ d) & 0x10) |
-                                                       (std::popcount(d) & 1 ? 0 : 4) | 2 | ((x & 0xFF) < (y & 0xFF));
+                const unsigned d = (x - y) & 0xFF;
+                const unsigned f = (d & 0x80) | (d ? 0 : 0x40) | ((x ^ y ^ d) & 0x10) | (std::popcount(d) & 1 ? 0 : 4) |
+                                   2 | ((x & 0xFF) < (y & 0xFF));
                 CHECK(two(a, b, x, y, [&](Emitter& e) {
                           e.alu8(Alu::Sub, a, b);
                           e.flags_into_eax();
@@ -108,11 +112,12 @@ TEST(jit_arithmetic) {
                   static_cast<std::uint32_t>(x32 + 100 + 4 * y32));
             CHECK(two(a, b, x, y, [&](Emitter& e) { e.lea64(a, Mem{b, -3}); }) == y - 3);
             CHECK(two(a, b, x, y, [&](Emitter& e) { e.swap(a, b); }) == y32);
-            if (a != rcx && b != rcx)
+            if (a != rcx && b != rcx) {
                 CHECK(two(a, b, x, y, [&](Emitter& e) {
                           e.mov(rcx, b);
                           e.shift_cl(Shift::Shl, a);
                       }) == static_cast<std::uint32_t>(x32 << (y32 & 31)));
+            }
             for (const auto& [c, holds] :
                  {std::pair{If::Below, x32 < y32},
                   {If::Above, x32 > y32},
@@ -138,6 +143,7 @@ TEST(jit_arithmetic) {
                       }) == (holds ? 1u : 0u));
             }
         }
+    }
     h.data[0] = 1'000'000'007;
     h.data[1] = 1234;
     const auto r = h.run(5, [&](Emitter& e) {
@@ -159,8 +165,8 @@ TEST(jit_memory) {
     std::uint8_t bytes[512];
     for (unsigned n = 0; n < sizeof bytes; n++)
         bytes[n] = static_cast<std::uint8_t>(n * 37 + 11);
-    for (Reg base : kFree)
-        for (Reg to : kFree)
+    for (Reg base : kFree) {
+        for (Reg to : kFree) {
             for (std::int32_t disp : {0, 8, 200, -16}) {
                 const Reg index = base == r12 || to == r12 ? rsi : r12;
                 if (index == base || index == to)
@@ -191,7 +197,8 @@ TEST(jit_memory) {
                 CHECK(get([&](Emitter& e) { e.load64(to, Mem{base, disp}); }) == there(std::uint64_t{}, disp));
                 if (to == base)
                     continue;
-                std::uint8_t before[512], wanted[512];
+                std::uint8_t before[512];
+                std::uint8_t wanted[512];
                 std::memcpy(before, bytes, sizeof bytes);
                 const std::uint64_t v = 0x8877665544332211;
                 for (unsigned size : {1u, 2u, 4u, 8u}) {
@@ -201,15 +208,19 @@ TEST(jit_memory) {
                         e.load64(base, Mem{rbx, 0});
                         e.mov64(to, v);
                         const Mem m{base, disp};
-                        size == 1   ? e.store8(m, to)
-                        : size == 2 ? e.store16(m, to)
-                        : size == 4 ? e.store(m, to)
-                                    : e.store64(m, to);
+                        switch (size) {
+                        case 1: e.store8(m, to); break;
+                        case 2: e.store16(m, to); break;
+                        case 4: e.store(m, to); break;
+                        default: e.store64(m, to);
+                        }
                     });
                     CHECK(std::memcmp(bytes, wanted, sizeof bytes) == 0);
                     std::memcpy(bytes, before, sizeof bytes);
                 }
             }
+        }
+    }
     h.run(0, [&](Emitter& e) {
         e.store(Mem{rbx, 24}, 0x12345678u);
         e.store8(Mem{rbx, 28}, 0x9A);
@@ -226,11 +237,12 @@ TEST(jit_vectors) {
     Host h;
     h.data[0] = 0x0102030405060708;
     h.data[1] = 0x1020304050607080;
-    for (unsigned a = 0; a < 16; a++)
+    for (unsigned a = 0; a < 16; a++) {
         for (unsigned b = 0; b < 16; b++) {
             if (a == b)
                 continue;
-            const Xmm x = static_cast<Xmm>(a), y = static_cast<Xmm>(b);
+            const Xmm x = static_cast<Xmm>(a);
+            const Xmm y = static_cast<Xmm>(b);
             h.run(0, [&](Emitter& e) {
                 e.load64(x, Mem{rbx, 0});
                 e.load64(y, Mem{rbx, 8});
@@ -246,6 +258,7 @@ TEST(jit_vectors) {
             });
             CHECK(h.data[2] == 0x1122334455667788 && h.data[3] == 0x0011223344556677 && h.data[4] == 0x1132537495b6d7f);
         }
+    }
 }
 
 // Translated code calls functions of the program, and an exception from one goes through it.
@@ -283,10 +296,12 @@ TEST(jit_room) {
     std::uint8_t few[8];
     Emitter e(few, few + sizeof few);
     CHECK(throws<Emitter::OutOfRoom>([&] {
-              for (int n = 0; n < 9; n++)
-                  e.byte(0x90);
-          }) &&
-          e.here() == few + 8);
+        for (int n = 0; n < 9; n++)
+            e.byte(0x90);
+    }));
+    CHECK(e.here() == few + 8);
 }
 
 }  // namespace
+
+}  // namespace vitaemu

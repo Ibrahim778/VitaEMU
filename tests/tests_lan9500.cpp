@@ -6,7 +6,7 @@
 #include "hw/usb/lan9500.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 
@@ -57,7 +57,8 @@ struct Rig {
     }
     Bytes read(unsigned type, unsigned request, unsigned value, unsigned index, unsigned length) {
         CHECK(setup(type, request, value, index, length) == Answer::Ack);
-        Bytes all, packet;
+        Bytes all;
+        Bytes packet;
         do {
             CHECK(chip.in(0, packet) == Answer::Ack);
             all.insert(all.end(), packet.begin(), packet.end());
@@ -107,7 +108,8 @@ struct Rig {
     }
     // One whole bulk IN transfer; `packets` counts them, the one that ends it included.
     Bytes transfer(int* packets = nullptr) {
-        Bytes all, packet;
+        Bytes all;
+        Bytes packet;
         int count = 0;
         for (;;) {
             CHECK(chip.in(1, packet) == Answer::Ack);
@@ -121,7 +123,7 @@ struct Rig {
             *packets = count;
         return all;
     }
-    bool stopped_for(const char* part) {
+    bool stopped_for(const char* part) const {
         return diag.stopped() && diag.report().detail.find(part) != std::string::npos;
     }
 };
@@ -131,7 +133,7 @@ Bytes frame(std::size_t size, unsigned type = 0x0800, const Lan9500::Mac& to = k
     Bytes f(size);
     for (std::size_t i = 0; i < size; i++)
         f[i] = static_cast<std::uint8_t>(i * 7 + seed);
-    std::copy(to.begin(), to.end(), f.begin());
+    std::ranges::copy(to, f.begin());
     f[12] = static_cast<std::uint8_t>(type >> 8);
     f[13] = static_cast<std::uint8_t>(type);
     return f;
@@ -163,11 +165,12 @@ Bytes command(const Bytes& data) {
 // The CRC-32 as Ethernet defines it, high bit first; `reflect` turns it into the check sequence's byte order.
 std::uint32_t wire_crc(const Bytes& data) {
     std::uint32_t crc = ~0u;
-    for (const std::uint8_t byte : data)
+    for (const std::uint8_t byte : data) {
         for (int bit = 0; bit < 8; bit++) {
             const std::uint32_t top = (crc >> 31) ^ (byte >> bit & 1);
             crc = crc << 1 ^ (top ? 0x04C11DB7 : 0);
         }
+    }
     return crc;
 }
 std::uint32_t check_sequence(const Bytes& data) {
@@ -197,7 +200,8 @@ std::vector<Got> parse(const Bytes& data, unsigned offset = 2, unsigned checked 
     std::vector<Got> out;
     for (std::size_t at = 0; at < data.size();) {
         const std::uint32_t status = rd32(data, at);
-        const std::size_t length = status >> 16 & 0x3FFF, size = length - 4 - checked;
+        const std::size_t length = status >> 16 & 0x3FFF;
+        const std::size_t size = length - 4 - checked;
         const ByteSpan body = sub(data, at + 4 + offset, length);
         Got got{status, Bytes(body.begin(), body.begin() + static_cast<std::ptrdiff_t>(size)), rd32(body, size),
                 Bytes(body.end() - checked, body.end())};
@@ -333,11 +337,11 @@ TEST(lan9500_start) {
         {'r', kRxCfg, 0, 1},
     };
     for (const Step& s : steps) {
-        if (s.what == 'w')
+        if (s.what == 'w') {
             rig.set(s.reg, s.value);
-        else if (s.what == 'p')
+        } else if (s.what == 'p') {
             rig.phy(s.reg, static_cast<std::uint16_t>(s.value));
-        else {
+        } else {
             const std::uint32_t got = s.what == 'r' ? rig.get(s.reg) : rig.phy(s.reg);
             if ((got & (s.what == 'q' && !s.mask ? 0 : s.mask)) != s.value)
                 throw TestFailure("step " + std::to_string(&s - steps) + " read " + std::to_string(got));
@@ -528,7 +532,7 @@ TEST(lan9500_send) {
     }
 
     // Exact multiples of 512, with and without the empty packet; the next transfer follows.
-    for (bool empty : {true, false})
+    for (bool empty : {true, false}) {
         for (std::size_t size : {504, 1016}) {
             rig.sent.clear();
             rig.send(command(frame(size)), empty);
@@ -536,6 +540,7 @@ TEST(lan9500_send) {
             rig.send(command(frame(61)), empty);
             CHECK((rig.sent.size() == 2 && rig.sent[1] == frame(61)));
         }
+    }
     // A multiple of 512 made of padding behind the last frame.
     transfer = command(frame(501));
     transfer.resize(512);
@@ -563,7 +568,7 @@ TEST(lan9500_send) {
         command(transfer, data, 0x3000, 0x4000);
         rig.sent.clear();
         rig.send(transfer);
-        const std::uint16_t value = static_cast<std::uint16_t>(~sum_of(f, 34));
+        const auto value = static_cast<std::uint16_t>(~sum_of(f, 34));
         f[50] = static_cast<std::uint8_t>(value >> 8);
         f[51] = static_cast<std::uint8_t>(value);
         CHECK((rig.sent.size() == 1 && rig.sent[0] == padded(f)));
@@ -725,8 +730,9 @@ void allow(std::uint32_t (&table)[2], const Lan9500::Mac& address) {
 }
 
 TEST(lan9500_filter) {
-    const Lan9500::Mac other = {0x02, 0x11, 0x22, 0x33, 0x44, 0x56}, high = {0x02, 0x11, 0x22, 0x33, 0x45, 0x55},
-                       all = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+    const Lan9500::Mac other = {0x02, 0x11, 0x22, 0x33, 0x44, 0x56};
+    const Lan9500::Mac high = {0x02, 0x11, 0x22, 0x33, 0x45, 0x55};
+    const Lan9500::Mac all = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
     std::vector<Lan9500::Mac> groups;
     for (std::uint8_t i = 1; i <= 40; i++)
         groups.push_back({0x01, 0x00, 0x5E, 0, 0, i});
@@ -820,9 +826,10 @@ TEST(lan9500_unknown) {
     const auto stops = [](const char* why, const std::function<void(Rig&)>& what) {
         Rig rig;
         what(rig);
-        if (!rig.stopped_for(why))
+        if (!rig.stopped_for(why)) {
             throw TestFailure(std::string("no stop for ") + why +
                               (rig.diag.stopped() ? ": " + rig.diag.report().detail : ""));
+        }
         CHECK(rig.diag.report().detail.find("lan9500") != std::string::npos);
     };
     stops("read of register 0x44", [](Rig& r) { r.get(0x44); });
@@ -935,7 +942,7 @@ TEST(lan9500_full_speed) {
         int packets = 0;
         const Bytes got = rig.transfer(&packets);
         CHECK((got.size() >= size + 4 && packets == int(got.size() / 64) + 1));
-        CHECK(std::search(got.begin(), got.end(), f.begin(), f.end()) != got.end());
+        CHECK(!std::ranges::search(got, f).empty());
     }
     // A burst is at most the driver's buffer.
     for (int i = 0; i < 8; i++)
@@ -949,3 +956,5 @@ TEST(lan9500_full_speed) {
 }
 
 }  // namespace
+
+}  // namespace vitaemu

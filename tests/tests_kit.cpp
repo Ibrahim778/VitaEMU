@@ -1,4 +1,5 @@
 // The PC's side of a development kit: its file service and its program loader (docs/kit.md).
+#include <algorithm>
 #include <fstream>
 #include <string>
 #include <vector>
@@ -10,7 +11,7 @@
 #include "hw/devkit/deci4p.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 
@@ -34,16 +35,16 @@ struct Program {
     static void put(const std::filesystem::path& at, const std::string& text) {
         write_file(at, Bytes(text.begin(), text.end()));
     }
-    std::string text(const std::string& name) {
+    std::string text(const std::string& name) const {
         const Bytes b = read_file(dir / "game" / name);
-        return std::string(b.begin(), b.end());
+        return {b.begin(), b.end()};
     }
 
     Bytes request(std::uint32_t code, const Bytes& body) {
         Bytes p = deci4p::packet(24 + body.size(), 0xA000, 0x4000, 0x11100);
         wr32(p, 16, code);
         wr16(p, 20, ++number);
-        std::copy(body.begin(), body.end(), p.begin() + 24);
+        std::ranges::copy(body, p.begin() + 24);
         return p;
     }
     // One answer, whole: its number, its length, and from whom to whom.
@@ -273,7 +274,7 @@ TEST(loadp_spawn_packet) {
     const auto news = [](std::uint8_t order, const Bytes& body) {
         Bytes q = deci4p::packet(20 + body.size(), 0xA000, 0x4000, 0x24000);
         q[17] = order;
-        std::copy(body.begin(), body.end(), q.begin() + 20);
+        std::ranges::copy(body, q.begin() + 20);
         return loader_news(q);
     };
     const auto is = [](const std::optional<LoaderNews>& got, Kind kind, std::uint32_t process, std::uint32_t value) {
@@ -293,7 +294,7 @@ TEST(loadp_spawn_packet) {
 
 Bytes from_kit(std::uint32_t protocol, const Bytes& body) {
     Bytes p = deci4p::packet(16 + body.size(), 0xA000, 0x4000, protocol);
-    std::copy(body.begin(), body.end(), p.begin() + 16);
+    std::ranges::copy(body, p.begin() + 16);
     return p;
 }
 
@@ -301,7 +302,8 @@ Bytes from_kit(std::uint32_t protocol, const Bytes& body) {
 TEST(kit_tool_runs) {
     const std::filesystem::path dir = scratch_dir("kit_tool_runs");
     Program::fill(dir);
-    std::vector<std::string> lines, notes;
+    std::vector<std::string> lines;
+    std::vector<std::string> notes;
     const auto make = [&] {
         lines.clear();
         notes.clear();
@@ -364,3 +366,5 @@ TEST(kit_tool_runs) {
 }
 
 }  // namespace
+
+}  // namespace vitaemu

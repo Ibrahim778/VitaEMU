@@ -3,10 +3,13 @@
 #include <algorithm>
 #include <cstdio>
 #include <filesystem>
+#include <initializer_list>
 #include <memory>
 #include <numeric>
 #include <random>
+#include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -37,7 +40,7 @@
 #include "mep_asm.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 
@@ -49,16 +52,20 @@ Bytes ramp(std::size_t n, unsigned first = 0) {
 }
 Bytes part(ByteSpan data, std::size_t offset, std::size_t size) {
     const ByteSpan s = sub(data, offset, size);
-    return Bytes(s.begin(), s.end());
+    return {s.begin(), s.end()};
 }
 bool erased(ByteSpan data) {
-    return std::all_of(data.begin(), data.end(), [](std::uint8_t b) { return b == 0xFF; });
+    return std::ranges::all_of(data, [](std::uint8_t b) { return b == 0xFF; });
 }
+// Times of the emulation, as the lines that are printed have them
+double in_ms(Picoseconds t) { return static_cast<double>(t) / 1e9; }
+double in_s(Picoseconds t) { return static_cast<double>(t) / 1e12; }
 
 // --- storage -------------------------------------------------------------------------
 
 TEST(nvs_journal_layout) {
-    const Bytes nvs = ramp(0xB60, 7), j = make_nvs_journal(nvs);
+    const Bytes nvs = ramp(0xB60, 7);
+    const Bytes j = make_nvs_journal(nvs);
     CHECK(j.size() == 0x4000);
     CHECK(rd32(j, 0) == 0x55555500 && rd32(j, 0x400) == 0x55555555 && rd32(j, 0x800) == 0x55555555 &&
           rd32(j, 0xC00) == 0x55555555);
@@ -80,7 +87,7 @@ TEST(nvs_journal_layout) {
     Bytes with_own = nvs;
     with_own.resize(kNvsStoreSize, 0xFF);
     const Bytes own = ramp(0x40, 99);
-    std::copy(own.begin(), own.end(), with_own.begin() + 0xF40);
+    std::ranges::copy(own, with_own.begin() + 0xF40);
     CHECK(read_nvs_journal(make_nvs_journal(nvs, own)) == with_own);
 }
 
@@ -93,7 +100,7 @@ TEST(nvs_journal_reads_back) {
     const auto entry = [&](std::size_t block, std::size_t n, unsigned record, std::uint8_t fill, bool written) {
         const std::size_t at = block * 0x400 + 8 + n * 40;
         wr16(j, at, static_cast<std::uint16_t>(record));
-        std::fill_n(j.begin() + at + 4, 32, fill);
+        std::ranges::fill(std::span(j).subspan(at + 4, 32), fill);
         if (written)
             wr32(j, at + 36, 0xFF00FFFF);
     };
@@ -115,7 +122,8 @@ TEST(nvs_journal_reads_back) {
 }
 
 TEST(kept_ram_layout) {
-    const Bytes pad = ramp(0x100, 3), kept = make_kept_ram(pad);
+    const Bytes pad = ramp(0x100, 3);
+    const Bytes kept = make_kept_ram(pad);
     CHECK(kept.size() == 0x10E && rd16(kept, 0) == 0xA55A);
     CHECK(std::equal(pad.begin(), pad.end(), kept.begin() + 0x0E));
     CHECK(std::all_of(kept.begin() + 4, kept.begin() + 0x0E, [](std::uint8_t b) { return b == 0; }));
@@ -145,6 +153,10 @@ struct ChipRig {
         registers.map(bus);
     }
     ChipRig(const ChipRig&) = delete;
+    ChipRig& operator=(const ChipRig&) = delete;
+    ChipRig(ChipRig&&) = delete;
+    ChipRig& operator=(ChipRig&&) = delete;
+    ~ChipRig() = default;
     std::uint32_t r(std::uint32_t addr, unsigned size = 1) {
         std::uint32_t v = 0;
         CHECK(bus.read(addr, size, v));
@@ -155,7 +167,7 @@ struct ChipRig {
         std::uint32_t v = 0;
         return bus.read(addr, size, v);
     }
-    bool requested(std::uint16_t vector) {
+    bool requested(std::uint16_t vector) const {
         const unsigned bit = (vector - 4u) / 2;
         const std::uint32_t words[] = {0xFFFE0, 0xFFFE2, 0xFFFD0};
         return registers.value(words[bit / 16]) >> bit % 16 & 1;
@@ -302,7 +314,7 @@ struct DeviceRig : ChipRig {
         return n;
     }
     bool stopped_at(const char* name) {
-        return diag.stopped() && diag.report().detail.rfind(std::string(name) + ": ", 0) == 0;
+        return diag.stopped() && diag.report().detail.starts_with(std::string(name) + ": ");
     }
 };
 
@@ -518,7 +530,8 @@ TEST(power_chips) {
         chip.start(false);
         chip.write(number);
         chip.start(true);
-        const unsigned a = chip.read(), b = chip.read();
+        const unsigned a = chip.read();
+        const unsigned b = chip.read();
         chip.stop();
         return std::make_pair(a, b);
     };
@@ -783,7 +796,7 @@ struct LinkRig : ChipRig {
         w(0xFFFBA + n, mode);
     }
     bool stopped_at(const char* name) {
-        return diag.stopped() && diag.report().detail.rfind(std::string(name) + ": ", 0) == 0;
+        return diag.stopped() && diag.report().detail.starts_with(std::string(name) + ": ");
     }
 };
 
@@ -815,7 +828,7 @@ TEST(k0r_link_dma) {
     LinkRig rig;
     rig.open();
     const Bytes out = {1, 2, 3, 4, 5};
-    std::copy(out.begin(), out.end(), rig.ram.begin() + 0x100);
+    std::ranges::copy(out, rig.ram.begin() + 0x100);
     rig.channel(0, 0xCF00 + 0x200, 5, 0x06);
     rig.channel(1, 0xCF00 + 0x100, 5, 0x46);
     rig.w(0xFFFBC, 0x81);
@@ -922,7 +935,7 @@ TEST(flash_library_commands) {
     rig.flash[0x3C3FF] = 0xFE;
     CHECK(rig.block(8, 240) == 0x1B && rig.block(6, 240) == 0 && rig.block(8, 241) == 0);
     const Bytes data = ramp(8, 0x30);
-    std::copy(data.begin(), data.end(), rig.ram.begin() + (0xFE07C - K0rCpu::kRamBase));
+    std::ranges::copy(data, rig.ram.begin() + (0xFE07C - K0rCpu::kRamBase));
     CHECK(rig.block(8, 248) == 0 && rig.write(0x3E008, 2, 0xE07C) == 0);
     CHECK(sub(rig.flash, 0x3E008, 8)[0] == data[0] &&
           std::equal(data.begin(), data.end(), rig.flash.begin() + 0x3E008));
@@ -937,7 +950,7 @@ TEST(flash_library_refusals) {
     const auto refused = [](const char* what, const std::function<void(FlashRig&)>& act) {
         FlashRig rig;
         rig.mode(0x1D);
-        std::fill(rig.ram.begin(), rig.ram.end(), std::uint8_t{0x5A});
+        std::ranges::fill(rig.ram, std::uint8_t{0x5A});
         rig.flash[0x3E010] = 0xA7;
         (void)rig.call(0);
         const Bytes before = rig.flash;
@@ -1022,7 +1035,7 @@ ErnieConfig program(const std::string& code, std::initializer_list<std::pair<uns
     put(config.flash, 0, hex("0010"));
     for (const auto& [entry, handler] : vectors)
         wr16(config.flash, entry, static_cast<std::uint16_t>(handler));
-    put(config.flash, 0x1000, hex(code.c_str()));
+    put(config.flash, 0x1000, hex(code));
     return config;
 }
 
@@ -1036,7 +1049,7 @@ struct BoardRig {
         diag.set_sink([this](const std::string& line) { trace.push_back(line); });
         return diag;
     }
-    std::uint8_t ram(std::uint32_t addr) { return board.ram()[addr - K0rCpu::kRamBase]; }
+    std::uint8_t ram(std::uint32_t addr) const { return board.ram()[addr - K0rCpu::kRamBase]; }
     void until(Picoseconds time) {
         while (board.now() < time && board.step()) {
         }
@@ -1048,6 +1061,13 @@ struct BoardRig {
     }
 };
 
+// The pieces of a program, one after another
+std::string joined(std::initializer_list<std::string_view> pieces) {
+    std::string out;
+    for (const std::string_view piece : pieces)
+        out += piece;
+    return out;
+}
 const std::string kStack = "CBF800FE";                                                           // MOVW SP, #0FE00H
 std::string mov(const char* sfr, const char* value) { return std::string("CE") + sfr + value; }  // MOV sfr, #value
 std::string movx(const char* low, const char* high, const char* value) {
@@ -1101,13 +1121,14 @@ TEST(ernie_plain_registers) {
     for (unsigned n = 0; n < std::size(registers); n++, at += 4) {
         const Register& r = registers[n];
         const std::string there = word(r.address);
-        if (r.size == 2)  // MOVW AX, !there; MOVW !at, AX; MOVW AX, #value; MOVW !there, AX; CLRW AX; MOVW AX, !there;
-                          // MOVW !at + 2, AX
-            code += "AF" + there + "BF" + word(at) + "30" + word(value(n)) + "BF" + there + "F6" + "AF" + there + "BF" +
-                    word(at + 2);
-        else  // the same with A
-            code += "8F" + there + "9F" + word(at) + "51" + word(value(n)).substr(0, 2) + "9F" + there + "F1" + "8F" +
-                    there + "9F" + word(at + 2);
+        if (r.size == 2) {  // MOVW AX, !there; MOVW !at, AX; MOVW AX, #value; MOVW !there, AX; CLRW AX; MOVW AX,
+                            // !there; MOVW !at + 2, AX
+            code += joined({"AF", there, "BF", word(at), "30", word(value(n)), "BF", there, "F6", "AF", there, "BF",
+                            word(at + 2)});
+        } else {  // the same with A
+            code += joined({"8F", there, "9F", word(at), "51", word(value(n)).substr(0, 2), "9F", there, "F1", "8F",
+                            there, "9F", word(at + 2)});
+        }
     }
     BoardRig rig(program(code + "EFFE"));
     rig.until(kMs);
@@ -1159,8 +1180,10 @@ TEST(ernie_clock_takes_time) {
     CHECK(step(rig) == 2 * kFast);
     CHECK(step(rig) == 2 * kFast + 281 * kFast);  // OSMC's FSEL: it waits for 140.5 clocks
     CHECK(step(rig) == 2 * kFast);
-    CHECK(step(rig) == 2 * kFast && step(rig) == kFast);  // CKC: X1, not divided
-    CHECK(step(rig) == 2 * kFast && step(rig) == kFast);  // HL is written, and an address right after it
+    CHECK(step(rig) == 2 * kFast);  // CKC: X1, not divided
+    CHECK(step(rig) == kFast);
+    CHECK(step(rig) == 2 * kFast);  // HL is written, and an address right after it
+    CHECK(step(rig) == kFast);
     BoardRig at_once(program("00" + movx("F3", "00", "01") + mov("A4", "18") +
                              "3620FE"
                              "8B"
@@ -1209,9 +1232,10 @@ TEST(ernie_event_at_the_edge_of_halt) {
         BoardRig rig(std::move(config));
         for (int i = 0; i < 200 && rig.board.step(); ++i) {
         }
-        if (rig.ram(0xFFE20) != 1)
+        if (rig.ram(0xFFE20) != 1) {
             std::printf("%u: %u times, %s, %s\n", count, rig.ram(0xFFE20), rig.diag.report().kind.c_str(),
                         rig.diag.report().detail.c_str());
+        }
         CHECK(rig.diag.report().kind == "syscon asleep" && rig.ram(0xFFE20) == 1);
     }
 }
@@ -1303,11 +1327,12 @@ std::unique_ptr<VitaMachine> machine_with(std::variant<ErnieConfig, std::unique_
     auto m = std::make_unique<VitaMachine>(options);
     m->cmep.power_on();
     mepasm::Asm a(cmepmap::sram);
-    if (cmep_sleeps)
+    if (cmep_sleeps) {
         a.sleep();
-    else
+    } else {
         for (int i = 0; i < 0x400; ++i)
             a.nop();
+    }
     CHECK(m->cmep.bus.write_block(cmepmap::sram, a.bytes()));
     m->cmep.cpu.reset();
     m->cmep.cpu.set_pc(cmepmap::sram);
@@ -1325,11 +1350,10 @@ ErnieConfig frames() {
                               movx("22", "01", "01") + "CD5011CD5112CD5213CD5314CD5415" + kOpenLink;
     ErnieConfig config = program(setup + "61EDEFFC", {{0x12, 0x2000}, {0x1A, 0x2100}});
     put(config.flash, 0x2000,
-        hex((mov("05", "40") + mov("BC", "80") + mov("B0", "10") + "CBB240FE" + "CBB60500" + mov("BA", "06") +
-             mov("BD", "80") + mov("B1", "10") + "CBB450FE" + "CBB80500" + mov("BB", "46") + mov("BC", "81") +
-             mov("BD", "81") + mov("BB", "C6") + "61FC")
-                .c_str()));
-    put(config.flash, 0x2100, hex((mov("05", "C0") + "61FC").c_str()));
+        hex(mov("05", "40") + mov("BC", "80") + mov("B0", "10") + "CBB240FE" + "CBB60500" + mov("BA", "06") +
+            mov("BD", "80") + mov("B1", "10") + "CBB450FE" + "CBB80500" + mov("BB", "46") + mov("BC", "81") +
+            mov("BD", "81") + mov("BB", "C6") + "61FC"));
+    put(config.flash, 0x2100, hex(mov("05", "C0") + "61FC"));
     return config;
 }
 
@@ -1431,16 +1455,17 @@ TEST(ernie_machine_cp_power) {
 // switched on next finds what the first one left there. Everything on the SoC is gone.
 TEST(ernie_machine_sleep) {
     const std::string count =
-                          "5300"
-                          "93"
-                          "DFFD",
-                      hold = mov("29", "FD"), let_go = mov("09", "00");  // P9.1 an output
+        "5300"
+        "93"
+        "DFFD";
+    const std::string hold = mov("29", "FD");
+    const std::string let_go = mov("09", "00");  // P9.1 an output
     for (const bool sleeps : {true, false}) {
         MachineOptions options;
         options.diagnostics = std::make_shared<Diagnostics>();
         const std::string off = (sleeps ? mov("09", "02") : let_go) + mov("01", "00");
         auto first = machine_with(
-            program(kStack + kOpenLink + let_go + hold + count + off + count + mov("01", "80") + let_go + "61EDEFFC"),
+            program(joined({kStack, kOpenLink, let_go, hold, count, off, count, mov("01", "80"), let_go, "61EDEFFC"})),
             false, options);
         CHECK(first->arm_bus.write(armmap::dram + 0x1234, 4, 0x11223344) &&
               first->arm_bus.write(armmap::dram2 + 0x20, 4, 0x55667788) &&
@@ -1496,7 +1521,9 @@ TEST(ernie_machine_frame) {
     CHECK(m->run(100) == VitaMachine::End::Asleep && !c.diag.stopped());
     CHECK(m->scheduler.now() - asked >= 5 * 32 * kK0rClock && m->scheduler.now() - asked < kMs);
     CHECK((r(cmepmap::gpio0 + 0x38) & 0x10) && r(cmepmap::spi0 + 0x2C) == 0 && r(cmepmap::spi0 + 0x28) == 3);
-    CHECK(r(cmepmap::spi0) == 0x1211 && r(cmepmap::spi0) == 0x1413 && r(cmepmap::spi0) == 0xFF15);
+    CHECK(r(cmepmap::spi0) == 0x1211);
+    CHECK(r(cmepmap::spi0) == 0x1413);
+    CHECK(r(cmepmap::spi0) == 0xFF15);
     // The SoC's bytes in the syscon's RAM; the fifth is the idle line.
     const ByteSpan ram = m->ernie()->ram();
     CHECK(part(ram, 0xFFE40 - K0rCpu::kRamBase, 5) == (Bytes{1, 2, 3, 4, 0xFF}));
@@ -1540,8 +1567,9 @@ TEST(ernie_kept_ram) {
         CHECK((i >= at && i < at + kept.size()) || ram[i] == 0);
 
     ErnieConfig config = program("EFFE");
-    const Bytes nvs = ramp(0xB60, 7), journal = make_nvs_journal(nvs);
-    std::copy(journal.begin(), journal.end(), config.flash.begin() + kNvsJournalBase);
+    const Bytes nvs = ramp(0xB60, 7);
+    const Bytes journal = make_nvs_journal(nvs);
+    std::ranges::copy(journal, config.flash.begin() + kNvsJournalBase);
     config.scratchpad = ramp(0x100);
     config.clock = 77;
     const BoardRig again(std::move(config));
@@ -1554,12 +1582,14 @@ TEST(ernie_kept_ram) {
 
 const Bytes& real_image() {
     static const Bytes image = [] {
-        const std::filesystem::path firmware = env_or_skip("VITAEMU_FW_365"), keys = env_or_skip("VITAEMU_KEYS");
+        const std::filesystem::path firmware = env_or_skip("VITAEMU_FW_365");
+        const std::filesystem::path keys = env_or_skip("VITAEMU_KEYS");
         const KeysPage page = KeysPage::load(keys / "keys_page.txt");
         const PupImages pup = unpack_pup_to_memory(firmware / "PSP2UPDAT.PUP", KeyStore::load_sceutils_dir(keys));
-        for (const Bytes& package : pup.syscon_updates)
+        for (const Bytes& package : pup.syscon_updates) {
             if (syscon_update_header(package).hardware_info == kSysconBoard)
                 return syscon_flash_image(decrypt_syscon_update(package, page.syscon_update_key(kSysconBoard)));
+        }
         throw TestFailure("no syscon firmware for this board");
     }();
     return image;
@@ -1567,18 +1597,19 @@ const Bytes& real_image() {
 
 ErnieConfig real(ByteSpan journal, bool button) {
     ErnieConfig config{real_image(), ramp(0x100, 9), button};
-    std::copy(journal.begin(), journal.end(), config.flash.begin() + kNvsJournalBase);
+    std::ranges::copy(journal, config.flash.begin() + kNvsJournalBase);
     return config;
 }
 Bytes journal_of(const BoardRig& rig) {
     const ByteSpan j = rig.board.flash().subspan(kNvsJournalBase, kNvsJournalSize);
-    return Bytes(j.begin(), j.end());
+    return {j.begin(), j.end()};
 }
 void must_run(BoardRig& rig, Picoseconds time) {
     rig.until(time);
-    if (rig.diag.stopped())
+    if (rig.diag.stopped()) {
         throw TestFailure(rig.diag.report().kind + " at " + std::to_string(rig.diag.report().pc) + ": " +
                           rig.diag.report().detail);
+    }
 }
 
 TEST(ernie_real_button_up) {
@@ -1592,7 +1623,8 @@ TEST(ernie_real_button_up) {
     }
     must_run(rig, 6000 * kMs);
     CHECK(rig.board.instructions() - before < 500'000);
-    const Bytes journal = journal_of(rig), store = read_nvs_journal(journal);
+    const Bytes journal = journal_of(rig);
+    const Bytes store = read_nvs_journal(journal);
     CHECK(std::equal(nvs.begin(), nvs.end(), store.begin()) && erased(sub(store, 0xB60, 0xF40 - 0xB60)) &&
           !erased(sub(store, 0xF40, 0x40)));
     BoardRig again(real(journal, false));
@@ -1602,7 +1634,9 @@ TEST(ernie_real_button_up) {
 
 TEST(ernie_real_button_held) {
     BoardRig rig(real(make_nvs_journal(ramp(0xB60, 7)), true));
-    Picoseconds power = 0, link = 0, ready = 0;
+    Picoseconds power = 0;
+    Picoseconds link = 0;
+    Picoseconds ready = 0;
     while (rig.board.now() < 4000 * kMs && rig.board.step()) {
         const auto note = [&](Picoseconds& at, bool on) {
             if (on && !at)
@@ -1615,7 +1649,7 @@ TEST(ernie_real_button_held) {
             ready = rig.board.now();
     }
     must_run(rig, 4000 * kMs);
-    std::printf("power %.2f ms, link %.2f ms, P1.7 %.2f ms\n", power / 1e9, link / 1e9, ready / 1e9);
+    std::printf("power %.2f ms, link %.2f ms, P1.7 %.2f ms\n", in_ms(power), in_ms(link), in_ms(ready));
     CHECK(1500 * kMs < power && power < link && link < ready && link < 2500 * kMs);
     const Bytes pad = ramp(0x100, 9);
     CHECK(std::equal(pad.begin(), pad.end(), rig.board.ram().begin() + (kKeptRamBase + 0x0E - K0rCpu::kRamBase)));
@@ -1633,8 +1667,8 @@ TEST(ernie_real_same_twice) {
 }
 
 TEST(ernie_real_journal) {
-    BoardRig formats(real(Bytes(kNvsJournalSize, 0xFF), false)),
-        ours(real(make_nvs_journal(Bytes(0xB60, 0xFF)), false));
+    BoardRig formats(real(Bytes(kNvsJournalSize, 0xFF), false));
+    BoardRig ours(real(make_nvs_journal(Bytes(0xB60, 0xFF)), false));
     must_run(formats, 4500 * kMs);
     must_run(ours, 4500 * kMs);
     CHECK(journal_of(formats) == journal_of(ours));
@@ -1759,15 +1793,16 @@ struct Soc {
     // Both sides prove themselves. Gives the session key of keyset 0xF, nothing for 0xB.
     // Keyset 0xF ends with a phrase both sides know, and we do not: without one the syscon
     // refuses ours and sends its own, which is what comes back then.
-    Bytes handshake(const SysconKeyset& keys, std::uint8_t slot, Bytes phrase = {}) {
+    Bytes handshake(const SysconKeyset& keys, std::uint8_t slot, const Bytes& phrase = {}) {
         const std::uint16_t number = slot == 0xB ? 0xA0 : 0xD0;
-        const Bytes zero(16), mine = ramp(8, 0x31);
+        const Bytes zero(16);
+        const Bytes mine = ramp(8, 0x31);
         const auto step = [&](std::uint8_t n, ByteSpan body, std::uint8_t status = 0) {
             Bytes p(40);
             p[0] = 0x30;
             p[1] = n;
             p[3] = slot;
-            std::copy(body.begin(), body.end(), p.begin() + 8);
+            std::ranges::copy(body, p.begin() + 8);
             const Bytes answer = good(number, p);
             CHECK(answer.size() == 40 && answer[1] == n + 1 && answer[2] == status);
             return part(answer, 8, 32);
@@ -1781,7 +1816,8 @@ struct Soc {
         if (slot == 0xB)
             return {};
         const bool known = !phrase.empty();
-        Bytes seed = challenge, last = known ? phrase : ramp(16, 0x77);
+        Bytes seed = challenge;
+        Bytes last = known ? phrase : ramp(16, 0x77);
         seed.insert(seed.end(), mine.begin(), mine.end());
         last.resize(32);
         const Bytes session = aes_cbc_encrypt(keys.master, zero, seed);
@@ -1820,7 +1856,8 @@ Bytes at(unsigned offset, unsigned size = 0x20) {
 }
 
 TEST(ernie_real_commands) {
-    const Bytes nvs = ramp(0xB60, 7), pad = ramp(0x100, 9);
+    const Bytes nvs = ramp(0xB60, 7);
+    const Bytes pad = ramp(0x100, 9);
     Soc soc(real(make_nvs_journal(nvs), true));
     CHECK(soc.good(0x0001) == (Bytes{0x0D, 0x06, 0x00, 0x01}));
     CHECK(soc.good(0x0010) == (Bytes{0x14, 0xFF}));
@@ -1841,16 +1878,18 @@ TEST(ernie_real_commands) {
         CHECK(soc.rig.board.card_power() == on);
     }
     CHECK(supply == (std::vector<bool>{true, false}));
-    std::printf("longest frame %.0f us, %.1f ms\n", soc.longest / 1e6, soc.rig.board.now() / 1e9);
+    std::printf("longest frame %.0f us, %.1f ms\n", static_cast<double>(soc.longest) / 1e6, in_ms(soc.rig.board.now()));
     CHECK(soc.longest < 5 * kMs);
 }
 
 // Which panel a console has is in its syscon's second hardware info (docs/hardware/display.md,
 // "OLED or LCD"). No syscon firmware in this update has one, so none of its boards has an LCD.
 TEST(ernie_real_no_lcd_board) {
-    const std::filesystem::path firmware = env_or_skip("VITAEMU_FW_365"), keys = env_or_skip("VITAEMU_KEYS");
+    const std::filesystem::path firmware = env_or_skip("VITAEMU_FW_365");
+    const std::filesystem::path keys = env_or_skip("VITAEMU_KEYS");
     const PupImages pup = unpack_pup_to_memory(firmware / "PSP2UPDAT.PUP", KeyStore::load_sceutils_dir(keys));
-    unsigned boards = 0, asked = 0;
+    unsigned boards = 0;
+    unsigned asked = 0;
     for (const Bytes& package : pup.syscon_updates) {
         const std::uint32_t board = syscon_update_header(package).hardware_info;
         CHECK(!(board & 0x20));  // bit 5: there is a second
@@ -1870,7 +1909,7 @@ TEST(ernie_real_no_lcd_board) {
         if (board == 0x00601000)
             continue;  // it writes 0xFFFAB, a register our board does not have
         const Bytes journal = make_nvs_journal(ramp(0xB60, 7));
-        std::copy(journal.begin(), journal.end(), config.flash.begin() + kNvsJournalBase);
+        std::ranges::copy(journal, config.flash.begin() + kNvsJournalBase);
         Soc soc(std::move(config));
         soc.long_frames();
         soc.handshake(real_keys().keyset(0xB), 0xB);
@@ -1895,7 +1934,7 @@ TEST(ernie_real_start_buttons) {
                   {power | ps | r | square, 0x0B, {0x7F, 0xAB}}};
     // From the start on, and by a hand on a console that is off.
     // With a clock that was kept, too.
-    for (const auto& [pressed, kept] : {std::pair{0 * kMs, false}, {1000 * kMs, false}, {0 * kMs, true}})
+    for (const auto& [pressed, kept] : {std::pair{0 * kMs, false}, {1000 * kMs, false}, {0 * kMs, true}}) {
         for (const auto& s : starts) {
             ErnieConfig config = real(make_nvs_journal(ramp(0xB60, 7)), pressed == 0);
             if (kept)
@@ -1907,6 +1946,7 @@ TEST(ernie_real_start_buttons) {
             const Bytes keys = soc.good(0x0100);
             CHECK(keys[0] == s.keys[0] && keys[1] == s.keys[1]);
         }
+    }
 }
 
 // A console whose clock has been kept starts as one that is new does, and its clock goes on.
@@ -1922,8 +1962,8 @@ TEST(ernie_real_kept_clock) {
         while (!rig.board.soc_on() && rig.board.now() < 6000 * kMs && rig.board.step()) {
         }
         must_run(rig, rig.board.now());
-        std::printf("pressed at %.0f ms: on %d at %.2f ms, clock %u\n", pressed / 1e9, rig.board.soc_on(),
-                    rig.board.now() / 1e9, rig.board.memory().clock);
+        std::printf("pressed at %.0f ms: on %d at %.2f ms, clock %u\n", in_ms(pressed), rig.board.soc_on(),
+                    in_ms(rig.board.now()), rig.board.memory().clock);
         CHECK(rig.board.soc_on());
         CHECK(rig.board.memory().clock >= 1000 && rig.board.memory().clock < 1012);
     }
@@ -1949,22 +1989,22 @@ TEST(ernie_real_restart) {
         };
         const Picoseconds asked = b.now();
         CHECK(soc_goes(false, 1'000 * kMs));
-        std::printf("reset %.1f ms after the command\n", (b.now() - asked) / 1e9);
+        std::printf("reset %.1f ms after the command\n", in_ms(b.now() - asked));
         if (restart) {
             CHECK(soc_goes(true, 1'000 * kMs));
-            std::printf("on again %.1f ms after the command, P9.5 %d\n", (b.now() - asked) / 1e9, b.board_power());
+            std::printf("on again %.1f ms after the command, P9.5 %d\n", in_ms(b.now() - asked), b.board_power());
         } else {
             // The power controller takes its switch-off at once, and the button works soon after.
             while (b.board_power() && b.now() < asked + 1'000 * kMs && b.step()) {
             }
-            std::printf("P9.5 low %.1f ms after the command\n", (b.now() - asked) / 1e9);
+            std::printf("P9.5 low %.1f ms after the command\n", in_ms(b.now() - asked));
             CHECK(!b.board_power());
             must_run(soc.rig, b.now() + 1'000 * kMs);
             CHECK(!b.soc_on() && !b.board_power());
             b.set_controls({.buttons = button::power});
             const Picoseconds pressed = b.now();
             CHECK(soc_goes(true, 5'000 * kMs));
-            std::printf("on %.2f s after the button\n", (b.now() - pressed) / 1e12);
+            std::printf("on %.2f s after the button\n", in_s(b.now() - pressed));
             b.set_controls({});
         }
         must_run(soc.rig, b.now() + 100 * kMs);
@@ -1998,7 +2038,7 @@ TEST(ernie_real_anew) {
             board->set_controls({.buttons = button::power});
             CHECK(comes_on(5'000 * kMs));
         }
-        std::printf("on after %.2f s\n", (board->now() - from) / 1e12);
+        std::printf("on after %.2f s\n", in_s(board->now() - from));
         const ErnieBoard::Memory is = board->memory();
         CHECK(std::ranges::equal(sub(is.nvs, 0, 0xB60), sub(was.nvs, 0, 0xB60)) &&
               is.clock >= was.clock);  // behind it the firmware notes that it was off
@@ -2022,9 +2062,10 @@ TEST(ernie_real_long_runs) {
     must_run(soc->rig, first.now() + 100 * kMs);
     for (unsigned n = 0; n < 40; n++) {
         soc->good(n % 3 ? 0x0100 : 0x0010);
-        if (n % 5 == 0)
+        if (n % 5 == 0) {
             soc->happens(
                 [n](ErnieBoard& b) { b.set_controls({.buttons = n % 2 ? button::up : 0u, .battery = {50, 1}}); });
+        }
         must_run(soc->rig, first.now() + kMs / 1000 * (random() % 20'000));
     }
     soc->happens([](ErnieBoard& b) { b.set_controls({.battery = {50, 1}}); });
@@ -2041,7 +2082,7 @@ TEST(ernie_real_long_runs) {
     }
     soc->happens(nothing);
     std::printf("%zu events, %llu instructions in %.1f s\n", soc->events.size(),
-                static_cast<unsigned long long>(first.instructions()), first.now() / 1e12);
+                static_cast<unsigned long long>(first.instructions()), in_s(first.now()));
 
     for (const bool translated : {false, true}) {
         const auto rig =
@@ -2053,11 +2094,12 @@ TEST(ernie_real_long_runs) {
             while (b.now() < e.time && b.run_until(e.time)) {  // it ends early where the SoC goes into reset
             }
             if (rig->diag.stopped() || b.now() != e.time || b.instructions() != e.instructions ||
-                !std::ranges::equal(b.ram(), e.ram))
+                !std::ranges::equal(b.ram(), e.ram)) {
                 throw TestFailure((translated ? "translated, at " : "interpreted, at ") +
                                   std::to_string(e.time / 1'000'000) + " us: " + std::to_string(b.now() / 1'000'000) +
                                   " us, " + std::to_string(b.instructions()) + " instructions, not " +
                                   std::to_string(e.instructions));
+            }
             e.what(b);
         }
         CHECK(heard == soc->given.size() && rig->trace == soc->rig.trace);
@@ -2093,7 +2135,7 @@ TEST(ernie_real_sleep) {
         }
         const Picoseconds asked = b.now();
         CHECK(soc_goes(true, 5'000 * kMs) && b.memory_kept() == (mode != 0));
-        std::printf("mode %x: on again after %.0f ms\n", mode, (b.now() - asked) / 1e9);
+        std::printf("mode %x: on again after %.0f ms\n", mode, in_ms(b.now() - asked));
         b.set_controls({.battery = {50, 1}});
         must_run(soc.rig, b.now() + 100 * kMs);
         soc.long_frames();
@@ -2128,9 +2170,8 @@ TEST(ernie_real_state) {
     // It does not hear its button at once, and one that is held then is not heard later either.
     const Bytes early = rest(first);
     for (const unsigned after : {0u, 1000u}) {
-        ErnieConfig same = config;
         Diagnostics quiet;
-        ErnieBoard board(same, early, quiet);
+        ErnieBoard board(config, early, quiet);
         CHECK(board.run_until(board.now() + after * kMs));
         board.press_power();
         CHECK(VitaMachine::wait_for_soc(board, quiet, 5'000 * kMs) == (after != 0));
@@ -2170,7 +2211,8 @@ TEST(ernie_real_state) {
 
     // The time that has gone by meanwhile is on its clock, and nothing else differs.
     Diagnostics nobody;
-    ErnieBoard late(again, kept, nobody), soon(again, kept, nobody);
+    ErnieBoard late(again, kept, nobody);
+    ErnieBoard soon(again, kept, nobody);
     late.time_passes(7200);
     CHECK(late.memory().clock == soon.memory().clock + 7200);
     CHECK(late.memory().nvs == soon.memory().nvs && late.memory().scratchpad == soon.memory().scratchpad);
@@ -2402,12 +2444,13 @@ TEST(ernie_real_sticks) {
     const Bytes calibration = soc.good(0x0182);
     CHECK(calibration == part(factory_own_nvs(), 0x30, 16));
     const auto near_rest = [](std::uint8_t v) { return v >= 0x7C && v <= 0x84; };
-    const Bytes right = held({255, 0x80, 0x80, 0x80}, 0x0101), let_go = held({0x80, 0x80, 0x80, 0x80}, 0x0101);
-    CHECK(right[0] == 0xFF && std::all_of(let_go.begin(), let_go.end(), near_rest));
+    const Bytes right = held({255, 0x80, 0x80, 0x80}, 0x0101);
+    const Bytes let_go = held({0x80, 0x80, 0x80, 0x80}, 0x0101);
+    CHECK(right[0] == 0xFF && std::ranges::all_of(let_go, near_rest));
     for (const std::uint16_t command : {std::uint16_t{0x0101}, std::uint16_t{0x0104}}) {
         CHECK(held({0, 0, 0, 0}, command) == Bytes(4, 0));
         CHECK(held({255, 255, 255, 255}, command) == Bytes(4, 0xFF));
-        for (const std::uint8_t end : {std::uint8_t{0}, std::uint8_t{255}})
+        for (const std::uint8_t end : {std::uint8_t{0}, std::uint8_t{255}}) {
             for (unsigned axis = 0; axis < 4; axis++) {
                 Sticks sticks{0x80, 0x80, 0x80, 0x80};
                 sticks[axis] = end;
@@ -2415,6 +2458,7 @@ TEST(ernie_real_sticks) {
                 for (unsigned k = 0; k < 4; k++)
                     CHECK(k == axis ? got[k] == end : near_rest(got[k]));
             }
+        }
         const Bytes part_way = held({64, 200, 180, 90}, command);  // more than half way on the right side of the middle
         CHECK(part_way[0] < 0x70 && part_way[1] > 0x90 && part_way[2] > 0x90 && part_way[3] < 0x70);
     }
@@ -2426,7 +2470,7 @@ TEST(ernie_real_sticks) {
     untouched.good(0x0180, Bytes{1});
     must_run(untouched.rig, untouched.rig.board.now() + 100 * kMs);
     const Bytes answer = part(untouched.good(0x0101), 4, 4);
-    CHECK(std::all_of(answer.begin(), answer.end(), near_rest));
+    CHECK(std::ranges::all_of(answer, near_rest));
 }
 
 // The buttons, as the SoC's drivers ask for them.
@@ -2450,7 +2494,8 @@ TEST(ernie_real_controls) {
         Controls c;
         c.buttons = p.button;
         soc.rig.board.set_controls(c);
-        Bytes wanted = nothing, got = soc.good(0x0100);
+        Bytes wanted = nothing;
+        Bytes got = soc.good(0x0100);
         wanted[p.byte] = static_cast<std::uint8_t>(wanted[p.byte] & ~(1u << p.bit));
         got[3] = wanted[3];
         CHECK(got == wanted);
@@ -2598,18 +2643,21 @@ TEST(ernie_real_sealed) {
         Soc soc(real(make_nvs_journal(nvs), true));
         soc.long_frames();
         soc.handshake(real_keys().keyset(0xB), 0xB);
-        const Bytes key = soc.handshake(real_keys().keyset(0xF), 0xF, phrase), data = ramp(0x20, 0x90);
+        const Bytes key = soc.handshake(real_keys().keyset(0xF), 0xF, phrase);
+        const Bytes data = ramp(0x20, 0x90);
         CHECK(soc.sealed(key, 0x40, 1).data == part(nvs, 0x40, 0x20));
         CHECK(soc.sealed(key, 0x60, 2, data).result == 0);
         CHECK(soc.sealed(key, 0x60, 3).data == data);
         CHECK(soc.sealed(key, 0x60, 9).result == 0x14);  // out of order
-        std::copy(data.begin(), data.end(), nvs.begin() + 0x60);
+        std::ranges::copy(data, nvs.begin() + 0x60);
         CHECK(part(read_nvs_journal(journal_of(soc.rig)), 0, 0xB60) == nvs);
         std::size_t longest = 0;  // run of hex digits in a trace line: no contents
-        for (const std::string& line : soc.rig.trace)
-            for (std::size_t at = 0; at < line.size(); ++at)
+        for (const std::string& line : soc.rig.trace) {
+            for (std::size_t at = 0; at < line.size(); ++at) {
                 longest =
                     std::max(longest, std::min(line.find_first_not_of("0123456789abcdefABCDEF", at), line.size()) - at);
+            }
+        }
         CHECK(longest <= 8);
         const ByteSpan ram = soc.rig.board.ram();
         return std::make_tuple(soc.rig.board.now(), soc.rig.board.instructions(),
@@ -2619,3 +2667,5 @@ TEST(ernie_real_sealed) {
 }
 
 }  // namespace
+
+}  // namespace vitaemu

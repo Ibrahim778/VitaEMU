@@ -10,7 +10,7 @@
 #include "random_shaders.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 using Operation = UsseInstruction::Operation;
@@ -49,11 +49,14 @@ struct Both {
                 code += piece.code[0] != nullptr;
         }
         const auto same = [&](const auto& a, const auto& b, const char* name) {
-            for (unsigned reg = 0; reg < kUsed; reg++)
-                for (unsigned n = 0; n < lanes; n++)
-                    if (a[reg][n] != b[reg][n])
+            for (unsigned reg = 0; reg < kUsed; reg++) {
+                for (unsigned n = 0; n < lanes; n++) {
+                    if (a[reg][n] != b[reg][n]) {
                         throw TestFailure(what + ": " + name + std::to_string(reg) + " of lane " + std::to_string(n) +
                                           " is " + std::to_string(a[reg][n]) + ", not " + std::to_string(b[reg][n]));
+                    }
+                }
+            }
         };
         same(translated->output, plain->output, "output ");
         same(translated->primary, plain->primary, "primary ");
@@ -112,10 +115,11 @@ TEST(gpu_usse_translated) {
         program.temporaries = kUsed;
         if (shaders.below(8) == 0) {  // registers that change places, more than fit in the PC's
             constexpr Bank kBanks[] = {Bank::Primary, Bank::Output, Bank::Temporary};
-            for (unsigned k = 0; k < 60; k++)
+            for (unsigned k = 0; k < 60; k++) {
                 program.instructions.push_back(copy_of(kBanks[shaders.below(3)], shaders.below(9),
                                                        kBanks[shaders.below(3)], shaders.below(9),
                                                        1 + shaders.below(4)));
+            }
         } else {
             add_some(program, shaders, halves, 1 + shaders.below(shaders.below(8) ? 6 : 40));
         }
@@ -132,21 +136,23 @@ TEST(gpu_usse_translated) {
     program.temporaries = kUsed + kAll;
     for (unsigned w = 0; w < kAll; w++)
         program.instructions.push_back(copy_of(Bank::Temporary, kUsed + w, kBanks[w / kUsed], w % kUsed));
-    for (unsigned w = 0; w < kAll; w++)
+    for (unsigned w = 0; w < kAll; w++) {
         program.instructions.push_back(
             copy_of(kBanks[w / kUsed], w % kUsed, Bank::Temporary, kUsed + (w + kAll / 2) % kAll));
+    }
     both.fill(shaders, false);
     unsigned before = both.code;
     both.run(program, 64, "all change places");
     CHECK(both.code == before + 1);
     // More than can be kept until the end: it goes in several pieces.
-    for (unsigned w = 0; w < kAll; w++)
+    for (unsigned w = 0; w < kAll; w++) {
         for (const unsigned to : {kUsed + w, kUsed + kAll + w}) {
             UsseInstruction turned = copy_of(Bank::Primary, to, kBanks[w / kUsed], w % kUsed);
             turned.operation = Operation::Xor;
             turned.source[1].value = to;
             program.instructions.push_back(turned);
         }
+    }
     for (unsigned w = 0; w < kAll; w++)
         program.instructions.push_back(copy_of(kBanks[w / kUsed], w % kUsed, Bank::Primary, kUsed + kAll + w));
     for (const bool splits : {false, true}) {
@@ -166,10 +172,12 @@ TEST(gpu_usse_translated_apart) {
     for (unsigned round = 0; round < 1500; round++) {
         const bool halves = shaders.below(2) != 0;
         both.fill(shaders, halves);
-        if (shaders.below(3) == 0)  // often all lanes go the same way
-            for (unsigned reg = 0; reg < 4; reg++)
+        if (shaders.below(3) == 0) {  // often all lanes go the same way
+            for (unsigned reg = 0; reg < 4; reg++) {
                 for (unsigned n = 0; n < UsseMachine::kLanes; n++)
                     both.translated->primary[reg][n] = both.plain->primary[reg][n] = both.plain->primary[reg][0];
+            }
+        }
         UsseProgram program;
         program.temporaries = kUsed + 1;
         program.splits = true;
@@ -257,7 +265,9 @@ TEST(gpu_usse_translated_settled) {
         throw TestSkip("nothing is translated on this PC");
     RandomShaders shaders(23);
     Both both;
-    unsigned done = 0, constant = 0, elsewhere = 0;
+    unsigned done = 0;
+    unsigned constant = 0;
+    unsigned elsewhere = 0;
     for (unsigned round = 0; round < 3000; round++) {
         const bool halves = shaders.below(2) != 0;
         both.fill(shaders, halves);
@@ -282,10 +292,12 @@ TEST(gpu_usse_translated_settled) {
         UsseMachine::translated_by_default = false;
         both.plain->run(program, both.uniforms, {}, lanes);
         UsseMachine::translated_by_default = true;
-        for (unsigned o = 0; o < 2; o++)
-            for (unsigned n = 0; n < lanes; n++)
+        for (unsigned o = 0; o < 2; o++) {
+            for (unsigned n = 0; n < lanes; n++) {
                 CHECK((settled.results[o].same ? settled.results[o].value : both.translated->result(settled, o)[n]) ==
                       both.plain->output[o][n]);
+            }
+        }
         done += settled.runs->again(settled) != nullptr;
         constant += settled.steps.empty();
         elsewhere += both.translated->result(settled, 0) != both.translated->output[0].data();
@@ -323,3 +335,5 @@ TEST(gpu_usse_translated_when) {
     CHECK(UsseTranslator::made().programs == before + 1);
 }
 }  // namespace
+
+}  // namespace vitaemu

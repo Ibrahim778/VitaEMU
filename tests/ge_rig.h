@@ -30,7 +30,7 @@ inline constexpr unsigned kPoints = 0, kLines = 1, kLineStrip = 2, kTriangles = 
 inline constexpr std::uint32_t kWhite = 0xFFFFFFFF, kRed = 0xFF0000FF, kGreen = 0xFF00FF00, kBlue = 0xFFFF0000;
 
 // The z of light n's position.
-inline constexpr unsigned lz(unsigned n) { return c::lx0 + 3 * n + 2; }
+constexpr unsigned lz(unsigned n) { return c::lx0 + 3 * n + 2; }
 
 struct Flat {  // colour and position
     std::uint32_t color;
@@ -187,23 +187,28 @@ struct Rig {
     // How many pixels of the screen are this colour.
     int count(std::uint32_t color) const {
         int n = 0;
-        for (int y = 0; y < 272; y++)
+        for (int y = 0; y < 272; y++) {
             for (int x = 0; x < 480; x++)
                 n += rgb(x, y) == (color & 0xFFFFFF);
+        }
         return n;
+    }
+    static char letter(std::uint32_t color) {
+        switch (color) {
+        case 0: return '.';
+        case 0xFFFFFF: return '#';
+        case 0x0000FF: return 'r';
+        case 0x00FF00: return 'g';
+        case 0xFF0000: return 'b';
+        default: return '?';
+        }
     }
     // The picture of the top left corner: a letter for each pixel.
     std::string shown(int width, int height) const {
         std::string s;
         for (int y = 0; y < height; y++) {
             for (int x = 0; x < width; x++) {
-                const std::uint32_t v = rgb(x, y);
-                s += v == 0          ? '.'
-                     : v == 0xFFFFFF ? '#'
-                     : v == 0x0000FF ? 'r'
-                     : v == 0x00FF00 ? 'g'
-                     : v == 0xFF0000 ? 'b'
-                                     : '?';
+                s += letter(rgb(x, y));
             }
             s += '\n';
         }
@@ -213,7 +218,7 @@ struct Rig {
 
 // What the engine says when it stops; empty if it does not.
 template <typename F>
-std::string stop_of(F&& build, bool exact = false) {
+std::string stop_of(const F& build, bool exact = false) {
     Rig rig(2, exact);
     try {
         build(rig);

@@ -5,7 +5,7 @@
 #include "hw/usb/host_ports.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 
@@ -139,7 +139,7 @@ TEST(usb_ports_unknown) {
         Rig g;
         for (const auto& [at, value] : writes)
             g.w(at, value);
-        return g.diag.stopped() && g.diag.report().detail.find("usb host 0") == 0;
+        return g.diag.stopped() && g.diag.report().detail.starts_with("usb host 0");
     };
     CHECK(stops({{0x54, 0x100}}));  // reset of a port with nobody there
     CHECK(stops({{0x18, 8}}));      // rollovers are not told
@@ -151,3 +151,5 @@ TEST(usb_ports_unknown) {
 }
 
 }  // namespace
+
+}  // namespace vitaemu

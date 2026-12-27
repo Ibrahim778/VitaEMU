@@ -11,7 +11,7 @@
 #include "host/usb/usb_host.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 
@@ -111,15 +111,18 @@ struct Console : UsbLink {
         if (!plugged && scheduler->now() > pulled_at)
             calls_unplugged++;
         calls++;
-        if (unplug_after > 0 && !--unplug_after)
-            plug(false);
+        if (unplug_after > 0) {
+            if (--unplug_after == 0)
+                plug(false);
+        }
     }
 
     // A transfer: cut into packets, with an empty one after a full last one.
     void send(const Bytes& data, bool zlp = true) {
-        for (std::size_t at = 0; at < data.size(); at += 512)
+        for (std::size_t at = 0; at < data.size(); at += 512) {
             in_packets.emplace_back(data.begin() + static_cast<std::ptrdiff_t>(at),
                                     data.begin() + static_cast<std::ptrdiff_t>(std::min(data.size(), at + 512)));
+        }
         if (data.empty() || (zlp && data.size() % 512 == 0))
             in_packets.emplace_back();
         changed();
@@ -147,10 +150,12 @@ struct Console : UsbLink {
     }
     Answer setup(std::span<const std::uint8_t, 8> p) override {
         count();
-        std::array<std::uint8_t, 8> s;
-        std::copy(p.begin(), p.end(), s.begin());
+        std::array<std::uint8_t, 8> s{};
+        std::ranges::copy(p, s.begin());
         setups.push_back(s);
-        const unsigned value = s[2] | s[3] << 8, index = s[4] | s[5] << 8, length = s[6] | s[7] << 8;
+        const unsigned value = s[2] | s[3] << 8;
+        const unsigned index = s[4] | s[5] << 8;
+        const unsigned length = s[6] | s[7] << 8;
         control.clear();
         control_at = 0;
         control_in = (s[0] & 0x80) != 0;
@@ -211,9 +216,11 @@ struct Console : UsbLink {
             return Answer::Stall;
         if (hold_out)
             return Answer::Nak;
-        if (halt_out_after >= 0 && !halt_out_after--) {
-            out_halted = true;
-            return Answer::Stall;
+        if (halt_out_after >= 0) {
+            if (halt_out_after-- == 0) {
+                out_halted = true;
+                return Answer::Stall;
+            }
         }
         out_transfer.insert(out_transfer.end(), p.begin(), p.end());
         if (p.size() < 512) {
@@ -272,8 +279,7 @@ struct World {
         CHECK(!result);  // never from inside transact
     }
     bool logged(const std::string& part) const {
-        return std::any_of(log.begin(), log.end(),
-                           [&](const std::string& l) { return l.find(part) != std::string::npos; });
+        return std::ranges::any_of(log, [&](const std::string& l) { return l.find(part) != std::string::npos; });
     }
 };
 
@@ -335,7 +341,7 @@ TEST(usb_host_nak) {
     w.console.changed();
     w.run(10'000 * kMs);
     CHECK(w.quiet() && !w.result && w.program.link->busy() && w.console.received.size() == 1);
-    CHECK(throws<std::logic_error>([&] { w.program.link->transact({}, nullptr, [](MtpLink::Result) {}); }));
+    CHECK(throws<std::logic_error>([&] { w.program.link->transact({}, nullptr, [](const MtpLink::Result&) {}); }));
     w.console.send(container(3, 0x2001, 1));
     w.run(kMs);
     CHECK(w.result && w.result->response.code == 0x2001 && !w.program.link->busy() && w.quiet());
@@ -394,7 +400,8 @@ TEST(usb_host_stranger) {
 // A console that answers: data for command 0x1009, "OK" for everything.
 void answer_commands(Console& c, const Bytes& data) {
     c.on_transfer = [&c, data](const Bytes& t) {
-        const std::uint16_t type = rd16(t, 4), code = rd16(t, 6);
+        const std::uint16_t type = rd16(t, 4);
+        const std::uint16_t code = rd16(t, 6);
         const std::uint32_t id = rd32(t, 8);
         if (type == 1 && code == 0x100C)
             return;  // its data follows
@@ -479,7 +486,7 @@ TEST(usb_host_frames) {
     CHECK(w.console.frame_numbers.back() - w.console.frame_numbers[before] == 9 ||
           w.console.frame_numbers.back() - w.console.frame_numbers[before] == 10);
     w.run(2100 * kMs);  // the number wraps at 2048
-    CHECK(*std::max_element(w.console.frame_numbers.begin(), w.console.frame_numbers.end()) == 2047);
+    CHECK(*std::ranges::max_element(w.console.frame_numbers) == 2047);
     w.console.frames_wanted = false;
     w.run(kMs);
     CHECK(w.quiet());
@@ -655,7 +662,8 @@ TEST(mtp_pipe_malformed) {
         CHECK(!w.result && w.program.detaches == 1 && w.logged("MTP stopped") && w.quiet());
         // Nothing more goes over the pipes.
         const int calls = w.console.calls;
-        link->transact({0x1001, 2, {}}, nullptr, [](MtpLink::Result) { throw TestFailure("done on a dead pipe"); });
+        link->transact({0x1001, 2, {}}, nullptr,
+                       [](const MtpLink::Result&) { throw TestFailure("done on a dead pipe"); });
         w.console.changed();
         w.run(20 * kMs);
         CHECK(w.console.calls == calls && w.quiet());
@@ -715,3 +723,5 @@ TEST(mtp_pipe_repeatable) {
 }
 
 }  // namespace
+
+}  // namespace vitaemu

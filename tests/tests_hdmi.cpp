@@ -14,7 +14,7 @@
 #include "machine/vita_machine.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 
@@ -49,6 +49,7 @@ struct Rig {
         bus.write(0x14, 4, 0x102);
         bus.write(0x14, 4, count << 8 | 0x13);
         std::vector<unsigned> out;
+        out.reserve(count);
         for (unsigned i = 0; i < count; i++)
             out.push_back(bus.read(0x04, 4));
         return out;
@@ -254,9 +255,12 @@ TEST(hdmi_range) {
     const std::uint32_t pixel = 0xFF30'2010;
     // A whole picture is the same as each of its pixels by itself
     const auto whole = [&t] {
-        std::vector<std::uint32_t> picture, each;
+        std::vector<std::uint32_t> picture;
+        std::vector<std::uint32_t> each;
+        picture.reserve(0x100'0000 / 0x01'0305 + 1);
         for (std::uint32_t n = 0; n < 0x100'0000; n += 0x01'0305)
             picture.push_back(0xFF00'0000 | n);
+        each.reserve(picture.size());
         for (const std::uint32_t p : picture)
             each.push_back(t.chip.limited() ? hdmi_full_range(t.chip.sent(p)) : t.chip.sent(p));
         t.chip.colours().show(picture);
@@ -297,9 +301,12 @@ TEST(hdmi_monitor) {
           (t[5] | (t[7] >> 4) << 8) == 720 && t[6] == 30);
     CHECK(t[8] == 110 && t[9] == 40 && t[10] == 0x55 && t[17] == 0x1E);
     // The pieces of the second block fill it up to the timings, and say HDMI
-    unsigned at = 132, hdmi = 0, pictures = 0;
+    unsigned at = 132;
+    unsigned hdmi = 0;
+    unsigned pictures = 0;
     while (at < 128u + e[130]) {
-        const unsigned tag = e[at] >> 5, size = e[at] & 0x1F;
+        const unsigned tag = e[at] >> 5;
+        const unsigned size = e[at] & 0x1F;
         hdmi += tag == 3 && size == 5 && e[at + 1] == 0x03 && e[at + 2] == 0x0C && e[at + 3] == 0x00;
         pictures +=
             tag == 2 && size == 3 && (e[at + 1] & 0x7F) == 4 && e[at + 2] == 2 && e[at + 3] == 5;  // 720p, 480p, 1080i
@@ -474,7 +481,8 @@ TEST(hdmi_in_the_machine) {
     unsigned heard = 0;
     m.on_hdmi_sound = [&](Picoseconds, ByteSpan samples) { heard += static_cast<unsigned>(samples.size()); };
     const auto play = [&] {
-        constexpr Addr kTag = armmap::dram + 0x1000, kDmac4 = 0xE0400000;
+        constexpr Addr kTag = armmap::dram + 0x1000;
+        constexpr Addr kDmac4 = 0xE0400000;
         const std::uint32_t words[8] = {armmap::dram, 0xE04D8000, 0x50000000 | 192, 1u << 19, 0, 0, 0, 0xFFFFFFFF};
         for (Addr n = 0; n < 8; n++)
             w(kTag + 4 * n, words[n]);
@@ -514,7 +522,8 @@ TEST(hdmi_fields) {
     for (const auto& [offset, value] : timing)
         w(armmap::dsi0 + 0x10000 + offset, value);
     // Two buffers of 1 x 4, each of one colour
-    const std::uint32_t one = 0xFF11'1111, two = 0xFF22'2222;
+    const std::uint32_t one = 0xFF11'1111;
+    const std::uint32_t two = 0xFF22'2222;
     for (Addr n = 0; n < 4; n++) {
         w(armmap::dram + 4 * n, one);
         w(armmap::dram + 0x100 + 4 * n, two);
@@ -540,7 +549,8 @@ TEST(hdmi_fields) {
     w(armmap::iftu0 + 0x12000, 1);
     w(armmap::dsi0 + 0x10000, 1);
     m.keep_pictures_from = 0;
-    unsigned begun = 0, on_the_panel = 0;
+    unsigned begun = 0;
+    unsigned on_the_panel = 0;
     m.on_monitor_picture = [&] { begun++; };
     m.on_picture = [&] { on_the_panel++; };
     Picture p;
@@ -579,3 +589,5 @@ TEST(hdmi_script) {
 }
 
 }  // namespace
+
+}  // namespace vitaemu

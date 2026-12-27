@@ -1,6 +1,7 @@
 // The motion chip's processor: small programs of ours, assembled by cortexm_asm.h, and a walk
 // through the chip's own program. Expected values are from the ARMv7-M manual.
 #include <array>
+#include <bit>
 #include <cstdio>
 #include <functional>
 #include <memory>
@@ -13,7 +14,8 @@
 #include "cpu/cortexm/cortex_m3_decode.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
+
 using namespace cm3asm;
 using namespace cm3rig;
 
@@ -21,7 +23,7 @@ namespace {
 
 // Runs `body` and a WFI, with the registers set up first.
 template <typename F>
-void program(Rig& rig, F&& body, std::initializer_list<std::pair<unsigned, std::uint32_t>> regs = {}) {
+void program(Rig& rig, const F& body, std::initializer_list<std::pair<unsigned, std::uint32_t>> regs = {}) {
     rig.main([&](Asm& a) {
         body(a);
         a.wfi();
@@ -33,7 +35,7 @@ void program(Rig& rig, F&& body, std::initializer_list<std::pair<unsigned, std::
 
 // Stops with this kind at the instruction `at` bytes into main.
 template <typename F>
-void stops(const char* kind, F&& body, std::uint32_t at = 0,
+void stops(const char* kind, const F& body, std::uint32_t at = 0,
            std::initializer_list<std::pair<unsigned, std::uint32_t>> regs = {}) {
     Rig rig;
     rig.main([&](Asm& a) {
@@ -43,12 +45,13 @@ void stops(const char* kind, F&& body, std::uint32_t at = 0,
     for (const auto& [n, value] : regs)
         rig.cpu.set_reg(n, value);
     const RunResult result = rig.cpu.run(1000);
-    if (!rig.diag.stopped() || rig.diag.report().kind != kind || rig.diag.report().pc != kMain + at)
+    if (!rig.diag.stopped() || rig.diag.report().kind != kind || rig.diag.report().pc != kMain + at) {
         throw TestFailure(std::string("expected a ") + kind + " at " + std::to_string(at) + ", got " +
                           (rig.diag.stopped()
                                ? rig.diag.report().kind + " at " + std::to_string(rig.diag.report().pc - kMain) + ": " +
                                      rig.diag.report().detail
                                : std::string("no stop")));
+    }
     CHECK(result.reason == StopReason::Fault);
 }
 
@@ -58,8 +61,6 @@ struct Case {
     std::uint32_t r1, r2, result, flags;
     std::uint32_t before = 0;  // NZCV: 0, kC or kZ | kC
 };
-
-#define OP(...) [](Asm& a) { a.__VA_ARGS__; }
 
 void check(const std::vector<Case>& cases) {
     for (std::size_t k = 0; k < cases.size(); k++) {
@@ -82,9 +83,10 @@ void check(const std::vector<Case>& cases) {
         rig.cpu.set_reg(1, c.r1);
         rig.cpu.set_reg(2, c.r2);
         rig.halt();
-        if (rig.r(0) != c.result || rig.nzcv() != c.flags)
+        if (rig.r(0) != c.result || rig.nzcv() != c.flags) {
             throw TestFailure("case " + std::to_string(k) + ": " + std::to_string(rig.r(0)) + " with flags " +
                               std::to_string(rig.nzcv()));
+        }
     }
 }
 
@@ -92,20 +94,20 @@ void check(const std::vector<Case>& cases) {
 
 TEST(cortexm_moves_and_arithmetic) {
     check({
-        {OP(movs(0, 0)), 0, 0, 0, kZ},
-        {OP(movs(0, 0)), 0, 0, 0, kZ | kC, kC},  // the carry stays
-        {OP(movs(0, 255)), 0, 0, 255, 0},
-        {OP(shift_imm(LSL, 0, 1, 0)), 0x80000000, 0, 0x80000000, kN | kC, kC},  // MOVS
-        {OP(mov(0, 1)), 0x80000000, 0, 0x80000000, 0},
-        {OP(adds(0, 1, 2)), 0x7FFFFFFF, 1, 0x80000000, kN | kV},
-        {OP(adds(0, 1, 2)), 0xFFFFFFFF, 1, 0, kZ | kC},
-        {OP(adds(0, 1, 2)), 0x80000000, 0x80000000, 0, kZ | kC | kV},
-        {OP(adds3(0, 1, 7)), 1, 0, 8, 0},
-        {OP(subs(0, 1, 2)), 5, 3, 2, kC},
-        {OP(subs(0, 1, 2)), 0, 1, 0xFFFFFFFF, kN},
-        {OP(subs(0, 1, 2)), 0x80000000, 1, 0x7FFFFFFF, kC | kV},
-        {OP(subs3(0, 1, 5)), 5, 0, 0, kZ | kC},
-        {OP(alu(kRSB, 0, 1)), 1, 0, 0xFFFFFFFF, kN},
+        {[](Asm& a) { a.movs(0, 0); }, 0, 0, 0, kZ},
+        {[](Asm& a) { a.movs(0, 0); }, 0, 0, 0, kZ | kC, kC},  // the carry stays
+        {[](Asm& a) { a.movs(0, 255); }, 0, 0, 255, 0},
+        {[](Asm& a) { a.shift_imm(LSL, 0, 1, 0); }, 0x80000000, 0, 0x80000000, kN | kC, kC},  // MOVS
+        {[](Asm& a) { a.mov(0, 1); }, 0x80000000, 0, 0x80000000, 0},
+        {[](Asm& a) { a.adds(0, 1, 2); }, 0x7FFFFFFF, 1, 0x80000000, kN | kV},
+        {[](Asm& a) { a.adds(0, 1, 2); }, 0xFFFFFFFF, 1, 0, kZ | kC},
+        {[](Asm& a) { a.adds(0, 1, 2); }, 0x80000000, 0x80000000, 0, kZ | kC | kV},
+        {[](Asm& a) { a.adds3(0, 1, 7); }, 1, 0, 8, 0},
+        {[](Asm& a) { a.subs(0, 1, 2); }, 5, 3, 2, kC},
+        {[](Asm& a) { a.subs(0, 1, 2); }, 0, 1, 0xFFFFFFFF, kN},
+        {[](Asm& a) { a.subs(0, 1, 2); }, 0x80000000, 1, 0x7FFFFFFF, kC | kV},
+        {[](Asm& a) { a.subs3(0, 1, 5); }, 5, 0, 0, kZ | kC},
+        {[](Asm& a) { a.alu(kRSB, 0, 1); }, 1, 0, 0xFFFFFFFF, kN},
         {[](Asm& a) {
              a.movs(0, 3);
              a.alu(kADC, 0, 1);
@@ -141,26 +143,26 @@ TEST(cortexm_moves_and_arithmetic) {
              a.add(0, 2);
          },
          0xFFFFFFFF, 2, 1, 0},  // no flags
-        {OP(cmp(1, 5)), 5, 0, 0, kZ | kC},
-        {OP(alu(kCMP, 1, 2)), 3, 5, 0, kN},
-        {OP(cmp_high(1, 8)), 0, 0, 0, kZ | kC},
-        {OP(alu(kCMN, 1, 2)), 0xFFFFFFFF, 1, 0, kZ | kC},
-        {OP(addw(0, 1, 0xFFF)), 1, 0, 0x1000, 0},
-        {OP(subw(0, 1, 0xABC)), 0x1000, 0, 0x544, 0},
-        {OP(movw(0, 0xBEEF)), 0, 0, 0xBEEF, 0},
+        {[](Asm& a) { a.cmp(1, 5); }, 5, 0, 0, kZ | kC},
+        {[](Asm& a) { a.alu(kCMP, 1, 2); }, 3, 5, 0, kN},
+        {[](Asm& a) { a.cmp_high(1, 8); }, 0, 0, 0, kZ | kC},
+        {[](Asm& a) { a.alu(kCMN, 1, 2); }, 0xFFFFFFFF, 1, 0, kZ | kC},
+        {[](Asm& a) { a.addw(0, 1, 0xFFF); }, 1, 0, 0x1000, 0},
+        {[](Asm& a) { a.subw(0, 1, 0xABC); }, 0x1000, 0, 0x544, 0},
+        {[](Asm& a) { a.movw(0, 0xBEEF); }, 0, 0, 0xBEEF, 0},
         {[](Asm& a) {
              a.movw(0, 0x1234);
              a.movt(0, 0xABCD);
          },
          0, 0, 0xABCD1234, 0},
-        {OP(dp_reg(ADD, false, 0, 1, 2, LSL, 4)), 1, 2, 33, 0},
-        {OP(dp_reg(ADD, true, 0, 1, 2, LSR, 0)), 1, 0xFFFFFFFF, 1, 0},  // LSR #32
-        {OP(dp_reg(SUB, true, 0, 1, 2, ASR, 1)), 1, 0x80000000, 0x40000001, 0},
-        {OP(dp_reg(RSB, true, 0, 1, 2)), 3, 10, 7, kC},
-        {OP(dp_reg(ADC, true, 0, 1, 2)), 0xFFFFFFFF, 0, 0, kZ | kC, kC},
-        {OP(dp_reg(SBC, true, 0, 1, 2)), 5, 5, 0xFFFFFFFF, kN, 0},
-        {OP(dp_reg(SUB, true, 15, 1, 2)), 2, 2, 0, kZ | kC},           // CMP.W
-        {OP(dp_reg(ADD, true, 15, 1, 2)), 0x7FFFFFFF, 1, 0, kN | kV},  // CMN.W
+        {[](Asm& a) { a.dp_reg(ADD, false, 0, 1, 2, LSL, 4); }, 1, 2, 33, 0},
+        {[](Asm& a) { a.dp_reg(ADD, true, 0, 1, 2, LSR, 0); }, 1, 0xFFFFFFFF, 1, 0},  // LSR #32
+        {[](Asm& a) { a.dp_reg(SUB, true, 0, 1, 2, ASR, 1); }, 1, 0x80000000, 0x40000001, 0},
+        {[](Asm& a) { a.dp_reg(RSB, true, 0, 1, 2); }, 3, 10, 7, kC},
+        {[](Asm& a) { a.dp_reg(ADC, true, 0, 1, 2); }, 0xFFFFFFFF, 0, 0, kZ | kC, kC},
+        {[](Asm& a) { a.dp_reg(SBC, true, 0, 1, 2); }, 5, 5, 0xFFFFFFFF, kN, 0},
+        {[](Asm& a) { a.dp_reg(SUB, true, 15, 1, 2); }, 2, 2, 0, kZ | kC},           // CMP.W
+        {[](Asm& a) { a.dp_reg(ADD, true, 15, 1, 2); }, 0x7FFFFFFF, 1, 0, kN | kV},  // CMN.W
     });
 }
 
@@ -186,14 +188,14 @@ TEST(cortexm_logic_and_shifts) {
              a.alu(kBIC, 0, 2);
          },
          0xFF, 0x0F, 0xF0, 0},
-        {OP(alu(kMVN, 0, 1)), 0, 0, 0xFFFFFFFF, kN},
-        {OP(alu(kTST, 1, 2)), 1, 2, 0, kZ | kC, kC},
-        {OP(shift_imm(LSL, 0, 1, 1)), 0x80000000, 0, 0, kZ | kC},
-        {OP(shift_imm(LSL, 0, 1, 31)), 3, 0, 0x80000000, kN | kC},
-        {OP(shift_imm(LSR, 0, 1, 1)), 3, 0, 1, kC},
-        {OP(shift_imm(LSR, 0, 1, 32)), 0x80000000, 0, 0, kZ | kC},
-        {OP(shift_imm(ASR, 0, 1, 4)), 0x80000018, 0, 0xF8000001, kN | kC},
-        {OP(shift_imm(ASR, 0, 1, 32)), 0x80000000, 0, 0xFFFFFFFF, kN | kC},
+        {[](Asm& a) { a.alu(kMVN, 0, 1); }, 0, 0, 0xFFFFFFFF, kN},
+        {[](Asm& a) { a.alu(kTST, 1, 2); }, 1, 2, 0, kZ | kC, kC},
+        {[](Asm& a) { a.shift_imm(LSL, 0, 1, 1); }, 0x80000000, 0, 0, kZ | kC},
+        {[](Asm& a) { a.shift_imm(LSL, 0, 1, 31); }, 3, 0, 0x80000000, kN | kC},
+        {[](Asm& a) { a.shift_imm(LSR, 0, 1, 1); }, 3, 0, 1, kC},
+        {[](Asm& a) { a.shift_imm(LSR, 0, 1, 32); }, 0x80000000, 0, 0, kZ | kC},
+        {[](Asm& a) { a.shift_imm(ASR, 0, 1, 4); }, 0x80000018, 0, 0xF8000001, kN | kC},
+        {[](Asm& a) { a.shift_imm(ASR, 0, 1, 32); }, 0x80000000, 0, 0xFFFFFFFF, kN | kC},
         {[](Asm& a) {
              a.mov(0, 1);
              a.alu(kLSLr, 0, 2);
@@ -239,48 +241,48 @@ TEST(cortexm_logic_and_shifts) {
              a.alu(kRORr, 0, 2);
          },
          0x80000001, 0, 0x80000001, kN, 0},
-        {OP(shift_reg(LSL, true, 0, 1, 2)), 0x40000000, 2, 0, kZ | kC},
-        {OP(shift_reg(LSR, false, 0, 1, 2)), 0x80000000, 31, 1, 0},
-        {OP(shift_reg(ASR, true, 0, 1, 2)), 0x80000000, 1, 0xC0000000, kN},
-        {OP(shift_reg(ROR, true, 0, 1, 2)), 1, 1, 0x80000000, kN | kC},
-        {OP(dp_reg(ORR, true, 0, 15, 2)), 0, 0, 0, kZ | kC, kC},                   // MOVS.W
-        {OP(dp_reg(ORR, true, 0, 15, 2, LSL, 4)), 0, 0xF0000001, 0x10, kC},        // LSLS.W
-        {OP(dp_reg(ORR, false, 0, 15, 2, LSR, 8)), 0, 0xAB00, 0xAB, 0},            // LSR.W
-        {OP(dp_reg(ORR, true, 0, 15, 2, ROR, 8)), 0, 0x80, 0x80000000, kN | kC},   // RORS.W
-        {OP(dp_reg(ORR, true, 0, 15, 2, ROR, 0)), 0, 3, 0x80000001, kN | kC, kC},  // RRXS
-        {OP(dp_reg(ORN, false, 0, 15, 2)), 0, 0, 0xFFFFFFFF, 0},                   // MVN.W
-        {OP(dp_reg(ORN, true, 0, 1, 2)), 1, 0xFFFFFFFF, 1, 0},
-        {OP(dp_reg(AND, true, 0, 1, 2, LSR, 1)), 0xFF, 3, 1, kC},
-        {OP(dp_reg(BIC, false, 0, 1, 2)), 0xFF, 0x0F, 0xF0, 0},
-        {OP(dp_reg(EOR, true, 0, 1, 2)), 5, 5, 0, kZ},
-        {OP(dp_reg(AND, true, 15, 1, 2)), 4, 4, 0, 0},   // TST.W
-        {OP(dp_reg(EOR, true, 15, 1, 2)), 4, 4, 0, kZ},  // TEQ.W
+        {[](Asm& a) { a.shift_reg(LSL, true, 0, 1, 2); }, 0x40000000, 2, 0, kZ | kC},
+        {[](Asm& a) { a.shift_reg(LSR, false, 0, 1, 2); }, 0x80000000, 31, 1, 0},
+        {[](Asm& a) { a.shift_reg(ASR, true, 0, 1, 2); }, 0x80000000, 1, 0xC0000000, kN},
+        {[](Asm& a) { a.shift_reg(ROR, true, 0, 1, 2); }, 1, 1, 0x80000000, kN | kC},
+        {[](Asm& a) { a.dp_reg(ORR, true, 0, 15, 2); }, 0, 0, 0, kZ | kC, kC},                   // MOVS.W
+        {[](Asm& a) { a.dp_reg(ORR, true, 0, 15, 2, LSL, 4); }, 0, 0xF0000001, 0x10, kC},        // LSLS.W
+        {[](Asm& a) { a.dp_reg(ORR, false, 0, 15, 2, LSR, 8); }, 0, 0xAB00, 0xAB, 0},            // LSR.W
+        {[](Asm& a) { a.dp_reg(ORR, true, 0, 15, 2, ROR, 8); }, 0, 0x80, 0x80000000, kN | kC},   // RORS.W
+        {[](Asm& a) { a.dp_reg(ORR, true, 0, 15, 2, ROR, 0); }, 0, 3, 0x80000001, kN | kC, kC},  // RRXS
+        {[](Asm& a) { a.dp_reg(ORN, false, 0, 15, 2); }, 0, 0, 0xFFFFFFFF, 0},                   // MVN.W
+        {[](Asm& a) { a.dp_reg(ORN, true, 0, 1, 2); }, 1, 0xFFFFFFFF, 1, 0},
+        {[](Asm& a) { a.dp_reg(AND, true, 0, 1, 2, LSR, 1); }, 0xFF, 3, 1, kC},
+        {[](Asm& a) { a.dp_reg(BIC, false, 0, 1, 2); }, 0xFF, 0x0F, 0xF0, 0},
+        {[](Asm& a) { a.dp_reg(EOR, true, 0, 1, 2); }, 5, 5, 0, kZ},
+        {[](Asm& a) { a.dp_reg(AND, true, 15, 1, 2); }, 4, 4, 0, 0},   // TST.W
+        {[](Asm& a) { a.dp_reg(EOR, true, 15, 1, 2); }, 4, 4, 0, kZ},  // TEQ.W
     });
 }
 
 // ThumbExpandImm_C.
 TEST(cortexm_modified_immediates) {
     check({
-        {OP(dp_imm(ORR, true, 0, 15, 0x0AB)), 0, 0, 0xAB, kC, kC},  // the carry stays
-        {OP(dp_imm(ORR, false, 0, 15, 0x1AB)), 0, 0, 0x00AB00AB, 0},
-        {OP(dp_imm(ORR, false, 0, 15, 0x2AB)), 0, 0, 0xAB00AB00, 0},
-        {OP(dp_imm(ORR, false, 0, 15, 0x3AB)), 0, 0, 0xABABABAB, 0},
-        {OP(dp_imm(ORR, true, 0, 15, 0x400)), 0, 0, 0x80000000, kN | kC},  // rotated: the carry is bit 31
-        {OP(dp_imm(ORR, true, 0, 15, 0xF80)), 0, 0, 0x100, 0, kC},
-        {OP(dp_imm(AND, true, 0, 1, 0x400)), 0xFFFFFFFF, 0, 0x80000000, kN | kC},
-        {OP(dp_imm(BIC, false, 0, 1, 0x0FF)), 0x1234, 0, 0x1200, 0},
-        {OP(dp_imm(ORN, false, 0, 1, 0x0FF)), 1, 0, 0xFFFFFF01, 0},
-        {OP(dp_imm(ORN, false, 0, 15, 0x000)), 0, 0, 0xFFFFFFFF, 0},  // MVN
-        {OP(dp_imm(EOR, true, 0, 1, 0x001)), 1, 0, 0, kZ},
-        {OP(dp_imm(ADD, true, 0, 1, 0x001)), 0xFFFFFFFF, 0, 0, kZ | kC},
-        {OP(dp_imm(ADC, false, 0, 1, 0x001)), 1, 0, 3, kC, kC},
-        {OP(dp_imm(SBC, false, 0, 1, 0x001)), 5, 0, 3, 0},
-        {OP(dp_imm(SUB, true, 0, 1, 0x001)), 1, 0, 0, kZ | kC},
-        {OP(dp_imm(RSB, false, 0, 1, 0x000)), 5, 0, 0xFFFFFFFB, 0},
-        {OP(dp_imm(AND, true, 15, 1, 0x001)), 2, 0, 0, kZ},                // TST
-        {OP(dp_imm(EOR, true, 15, 1, 0x001)), 1, 0, 0, kZ},                // TEQ
-        {OP(dp_imm(SUB, true, 15, 1, 0x001)), 0, 0, 0, kN},                // CMP
-        {OP(dp_imm(ADD, true, 15, 1, 0x001)), 0xFFFFFFFF, 0, 0, kZ | kC},  // CMN
+        {[](Asm& a) { a.dp_imm(ORR, true, 0, 15, 0x0AB); }, 0, 0, 0xAB, kC, kC},  // the carry stays
+        {[](Asm& a) { a.dp_imm(ORR, false, 0, 15, 0x1AB); }, 0, 0, 0x00AB00AB, 0},
+        {[](Asm& a) { a.dp_imm(ORR, false, 0, 15, 0x2AB); }, 0, 0, 0xAB00AB00, 0},
+        {[](Asm& a) { a.dp_imm(ORR, false, 0, 15, 0x3AB); }, 0, 0, 0xABABABAB, 0},
+        {[](Asm& a) { a.dp_imm(ORR, true, 0, 15, 0x400); }, 0, 0, 0x80000000, kN | kC},  // rotated: the carry is bit 31
+        {[](Asm& a) { a.dp_imm(ORR, true, 0, 15, 0xF80); }, 0, 0, 0x100, 0, kC},
+        {[](Asm& a) { a.dp_imm(AND, true, 0, 1, 0x400); }, 0xFFFFFFFF, 0, 0x80000000, kN | kC},
+        {[](Asm& a) { a.dp_imm(BIC, false, 0, 1, 0x0FF); }, 0x1234, 0, 0x1200, 0},
+        {[](Asm& a) { a.dp_imm(ORN, false, 0, 1, 0x0FF); }, 1, 0, 0xFFFFFF01, 0},
+        {[](Asm& a) { a.dp_imm(ORN, false, 0, 15, 0x000); }, 0, 0, 0xFFFFFFFF, 0},  // MVN
+        {[](Asm& a) { a.dp_imm(EOR, true, 0, 1, 0x001); }, 1, 0, 0, kZ},
+        {[](Asm& a) { a.dp_imm(ADD, true, 0, 1, 0x001); }, 0xFFFFFFFF, 0, 0, kZ | kC},
+        {[](Asm& a) { a.dp_imm(ADC, false, 0, 1, 0x001); }, 1, 0, 3, kC, kC},
+        {[](Asm& a) { a.dp_imm(SBC, false, 0, 1, 0x001); }, 5, 0, 3, 0},
+        {[](Asm& a) { a.dp_imm(SUB, true, 0, 1, 0x001); }, 1, 0, 0, kZ | kC},
+        {[](Asm& a) { a.dp_imm(RSB, false, 0, 1, 0x000); }, 5, 0, 0xFFFFFFFB, 0},
+        {[](Asm& a) { a.dp_imm(AND, true, 15, 1, 0x001); }, 2, 0, 0, kZ},                // TST
+        {[](Asm& a) { a.dp_imm(EOR, true, 15, 1, 0x001); }, 1, 0, 0, kZ},                // TEQ
+        {[](Asm& a) { a.dp_imm(SUB, true, 15, 1, 0x001); }, 0, 0, 0, kN},                // CMP
+        {[](Asm& a) { a.dp_imm(ADD, true, 15, 1, 0x001); }, 0xFFFFFFFF, 0, 0, kZ | kC},  // CMN
     });
 }
 
@@ -306,14 +308,14 @@ TEST(cortexm_bit_fields_and_extends) {
              a.bfc(0, 4, 24);
          },
          0xFFFFFFFF, 0, 0xF000000F, 0},
-        {OP(sxtb(0, 1)), 0x180, 0, 0xFFFFFF80, 0},
-        {OP(sxth(0, 1)), 0x18000, 0, 0xFFFF8000, 0},
-        {OP(uxtb(0, 1)), 0x1FF, 0, 0xFF, 0},
-        {OP(uxth(0, 1)), 0x1FFFF, 0, 0xFFFF, 0},
-        {OP(extend(4, 0, 1, 2)), 0x00FF0000, 0, 0xFFFFFFFF, 0},
-        {OP(extend(5, 0, 1, 1)), 0x11223344, 0, 0x33, 0},
-        {OP(extend(0, 0, 1, 3)), 0x44000091, 0, 0xFFFF9144, 0},
-        {OP(extend(1, 0, 1, 1)), 0x11223344, 0, 0x2233, 0},
+        {[](Asm& a) { a.sxtb(0, 1); }, 0x180, 0, 0xFFFFFF80, 0},
+        {[](Asm& a) { a.sxth(0, 1); }, 0x18000, 0, 0xFFFF8000, 0},
+        {[](Asm& a) { a.uxtb(0, 1); }, 0x1FF, 0, 0xFF, 0},
+        {[](Asm& a) { a.uxth(0, 1); }, 0x1FFFF, 0, 0xFFFF, 0},
+        {[](Asm& a) { a.extend(4, 0, 1, 2); }, 0x00FF0000, 0, 0xFFFFFFFF, 0},
+        {[](Asm& a) { a.extend(5, 0, 1, 1); }, 0x11223344, 0, 0x33, 0},
+        {[](Asm& a) { a.extend(0, 0, 1, 3); }, 0x44000091, 0, 0xFFFF9144, 0},
+        {[](Asm& a) { a.extend(1, 0, 1, 1); }, 0x11223344, 0, 0x2233, 0},
     });
 }
 
@@ -329,7 +331,7 @@ TEST(cortexm_multiply_and_divide) {
              a.alu(kMUL, 0, 2);
          },
          3, 0xFFFFFFFF, 0xFFFFFFFD, kN},
-        {OP(mul(0, 1, 2)), 7, 6, 42, 0},
+        {[](Asm& a) { a.mul(0, 1, 2); }, 7, 6, 42, 0},
         {[](Asm& a) {
              a.movs(0, 100);
              a.mla(0, 1, 2, 0);
@@ -340,11 +342,11 @@ TEST(cortexm_multiply_and_divide) {
              a.mls(0, 1, 2, 0);
          },
          7, 6, 58, 0},
-        {OP(sdiv(0, 1, 2)), 0xFFFFFFF9, 2, 0xFFFFFFFD, 0},  // -7 / 2 towards zero
-        {OP(sdiv(0, 1, 2)), 0x80000000, 0xFFFFFFFF, 0x80000000, 0},
-        {OP(sdiv(0, 1, 2)), 5, 0, 0, 0},
-        {OP(udiv(0, 1, 2)), 0xFFFFFFF9, 2, 0x7FFFFFFC, 0},
-        {OP(udiv(0, 1, 2)), 5, 0, 0, 0},
+        {[](Asm& a) { a.sdiv(0, 1, 2); }, 0xFFFFFFF9, 2, 0xFFFFFFFD, 0},  // -7 / 2 towards zero
+        {[](Asm& a) { a.sdiv(0, 1, 2); }, 0x80000000, 0xFFFFFFFF, 0x80000000, 0},
+        {[](Asm& a) { a.sdiv(0, 1, 2); }, 5, 0, 0, 0},
+        {[](Asm& a) { a.udiv(0, 1, 2); }, 0xFFFFFFF9, 2, 0x7FFFFFFC, 0},
+        {[](Asm& a) { a.udiv(0, 1, 2); }, 5, 0, 0, 0},
     });
 }
 
@@ -554,7 +556,10 @@ TEST(cortexm_conditions) {
     const std::uint32_t pairs[][3] = {
         {0, 0, kZ | kC}, {1, 0, kC}, {0, 1, kN}, {0x80000000, 1, kC | kV}, {0x7FFFFFFF, 0xFFFFFFFF, kN | kV}};
     for (const auto& pair : pairs) {
-        const bool n = pair[2] & kN, z = pair[2] & kZ, c = pair[2] & kC, v = pair[2] & kV;
+        const bool n = pair[2] & kN;
+        const bool z = pair[2] & kZ;
+        const bool c = pair[2] & kC;
+        const bool v = pair[2] & kV;
         const bool holds[14] = {z,  !z,      c,       !c,     n,      !n,           v,
                                 !v, c && !z, !c || z, n == v, n != v, !z && n == v, z || n != v};
         for (unsigned cond = 0; cond < 14; cond++) {
@@ -955,10 +960,12 @@ TEST(cortexm_slices) {
             a.wfi();
         });
     };
-    Rig whole, parts;
+    Rig whole;
+    Rig parts;
     set_up(whole);
     set_up(parts);
-    std::uint64_t used = 0, total = 0;
+    std::uint64_t used = 0;
+    std::uint64_t total = 0;
     for (unsigned k = 0; k < 100000 && !(whole.cpu.sleeping() && whole.cpu.instructions() > 100); k++)
         used += whole.run().cycles;
     for (unsigned k = 0; k < 100000 && !(parts.cpu.sleeping() && parts.cpu.instructions() > 100); k++)
@@ -1195,9 +1202,9 @@ TEST(cortexm_lines_and_masks) {
         return record(r);
     };
     CHECK(held(true, false, false, false) == "x");  // a pulse is remembered
-    CHECK(held(false, false, false, false) == "");
-    CHECK(held(true, false, false, true) == "");
-    CHECK(held(true, true, false, false) == "");
+    CHECK(held(false, false, false, false).empty());
+    CHECK(held(true, false, false, true).empty());
+    CHECK(held(true, true, false, false).empty());
     CHECK(held(true, true, true, false) == "x");
     // ICER takes the enable away again; the registers read back.
     Rig back;
@@ -1223,7 +1230,7 @@ TEST(cortexm_lines_and_masks) {
         a.ls_imm12(false, kByte, false, 1, 0, 1);
         a.ls_imm12(true, kByte, false, 8, 0, 1);
     });
-    CHECK(record(back) == "" && back.r(3) == 0x04 && back.r(4) == 2 && back.r(5) == 0x08);
+    CHECK(record(back).empty() && back.r(3) == 0x04 && back.r(4) == 2 && back.r(5) == 0x08);
     CHECK(back.r(6) == 0x00305070 && back.r(7) == 0 && back.r(8) == 0x70);
 }
 
@@ -1299,7 +1306,7 @@ constexpr std::uint32_t kSysTick = 0xE000E010, kScr = 0xE000ED10;
 
 // Starts SysTick with this reload and control, then does `after`.
 template <typename F>
-void ticking(Rig& rig, std::uint32_t reload, std::uint32_t control, F&& after) {
+void ticking(Rig& rig, std::uint32_t reload, std::uint32_t control, const F& after) {
     rig.handler(15, [](Asm& a) {
         note(a, 't');
         a.bx(14);
@@ -1363,7 +1370,7 @@ TEST(cortexm_systick) {
         a.wfi();
     });
     CHECK(quiet.run().reason == StopReason::Sleep);
-    CHECK(quiet.r(2) == 0x10005 && record(quiet) == "" && quiet.r(3) == quiet.r(4) && quiet.r(3) < 10);
+    CHECK(quiet.r(2) == 0x10005 && record(quiet).empty() && quiet.r(3) == quiet.r(4) && quiet.r(3) < 10);
     CHECK(quiet.cpu.cycles_to_systick() == UINT64_MAX);
     // The reload alone: with 0 the counter stays at 0.
     Rig stopped;
@@ -1373,7 +1380,7 @@ TEST(cortexm_systick) {
         a.wfi();
     });
     stopped.run();
-    CHECK(stopped.r(2) == 0 && stopped.cpu.cycles_to_systick() == UINT64_MAX && record(stopped) == "");
+    CHECK(stopped.r(2) == 0 && stopped.cpu.cycles_to_systick() == UINT64_MAX && record(stopped).empty());
 }
 
 TEST(cortexm_wait_for_interrupt) {
@@ -1465,7 +1472,7 @@ TEST(cortexm_deep_sleep) {
     CHECK(rig.cpu.sleeping() && rig.cpu.deep_sleep() && rig.r(5) == 4);
     CHECK(rig.cpu.cycles_to_systick() == UINT64_MAX);
     rig.cpu.pass(100000);
-    CHECK(rig.cpu.sleeping() && record(rig) == "");
+    CHECK(rig.cpu.sleeping() && record(rig).empty());
     rig.cpu.set_irq(40, true);
     CHECK(rig.cpu.sleeping());  // not enabled
 }
@@ -1595,14 +1602,16 @@ Walk walk(ByteSpan code) {
     };
     const auto word = [&](std::uint32_t at) { return std::uint32_t{half(at)} | std::uint32_t{half(at + 2)} << 16; };
     // The program ends where a long stretch of one value begins; only a few bytes come after.
-    std::size_t used = 0, same = 0;
+    std::size_t used = 0;
+    std::size_t same = 0;
     for (; used < code.size() && same < 1024; used++)
         same = used && code[used] == code[used - 1] ? same + 1 : 0;
     used -= same;
     const auto in_program = [&](std::uint32_t at) { return at >= kProgram && at < kProgram + used && at + 1 < end; };
 
     Walk result;
-    std::set<std::uint32_t> seen, entries;
+    std::set<std::uint32_t> seen;
+    std::set<std::uint32_t> entries;
     std::vector<std::pair<std::uint32_t, unsigned>> todo;  // address, and instructions left of an IT block
     const auto entry = [&](std::uint32_t value) {
         const std::uint32_t at = value & ~1u;
@@ -1630,9 +1639,10 @@ Walk walk(ByteSpan code) {
             block -= block > 0;
             if (i.op == Op::It) {
                 const unsigned mask = i.imm & 0xF;
-                block = mask & 1 ? 4 : mask & 2 ? 3 : mask & 4 ? 2 : 1;
+                block = 4 - std::countr_zero(mask | 8);  // the lowest bit that is set says how many
             }
-            const std::uint32_t pc = at + 4, target = pc + i.imm;
+            const std::uint32_t pc = at + 4;
+            const std::uint32_t target = pc + i.imm;
             bool ends = false;
             switch (i.op) {
             case Op::B: ends = true; [[fallthrough]];
@@ -1692,3 +1702,5 @@ TEST(cortexm_walk_images) {
 }
 
 }  // namespace
+
+}  // namespace vitaemu

@@ -15,9 +15,7 @@
 #include "hw/venezia/venezia.h"
 #include "test_util.h"
 
-namespace testvnz {
-
-using namespace vitaemu;
+namespace vitaemu::testvnz {
 
 class Console {
 public:
@@ -34,7 +32,8 @@ public:
             throw TestSkip("no fs_dec/os0/kd/vnzimg.elf");
         const std::vector<char> elf{std::istreambuf_iterator<char>(in), {}};
         // The second segment is the image.
-        std::uint32_t offset = 0, size = 0;
+        std::uint32_t offset = 0;
+        std::uint32_t size = 0;
         std::memcpy(&offset, elf.data() + 52 + 32 + 4, 4);
         std::memcpy(&size, elf.data() + 52 + 32 + 16, 4);
         CHECK(std::size_t{offset} + size <= elf.size() && size <= image_->bytes().size());
@@ -68,9 +67,10 @@ public:
         return at;
     }
     std::uint8_t* bytes(Addr at, std::size_t size) {
-        for (const Venezia::Memory& m : memory_)
+        for (const Venezia::Memory& m : memory_) {
             if (at >= m.base && at - m.base + size <= m.ram->bytes().size())
                 return m.ram->bytes().data() + (at - m.base);
+        }
         throw TestFailure("no memory at " + std::to_string(at));
     }
     std::uint32_t get(Addr at) {
@@ -129,7 +129,7 @@ public:
     }
 
     template <typename F>
-    void until(F&& finished) {
+    void until(const F& finished) {
         const std::uint64_t since = venezia.instructions();
         while (!finished()) {
             const RunResult r = venezia.run(4096);
@@ -160,4 +160,4 @@ public:
     std::uint32_t resource = 0;  // for the threads of a codec
 };
 
-}  // namespace testvnz
+}  // namespace vitaemu::testvnz

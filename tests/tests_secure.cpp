@@ -8,7 +8,7 @@
 #include "hw/cmep/bignum.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 
@@ -34,10 +34,11 @@ struct BignumRig {
         unit.write(0x800, 4, 0x90000000u | (mod_words << 18) | (exp_words << 9));
     }
     void exponent(ByteSpan be) {  // most significant word first
-        for (std::size_t i = 0; i < be.size(); i += 4)
+        for (std::size_t i = 0; i < be.size(); i += 4) {
             unit.write(0x808, 4,
                        (std::uint32_t{be[i]} << 24) | (std::uint32_t{be[i + 1]} << 16) |
                            (std::uint32_t{be[i + 2]} << 8) | be[i + 3]);
+        }
     }
     Bytes result(unsigned words) {
         Bytes be(4 * words);
@@ -224,3 +225,5 @@ TEST(bignum_bad_use) {
 }
 
 }  // namespace
+
+}  // namespace vitaemu

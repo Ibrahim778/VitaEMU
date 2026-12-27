@@ -5,41 +5,41 @@
 #include <cstdint>
 #include <vector>
 
-namespace mixer_code {
+namespace vitaemu::mixer_code {
 
 using Code = std::vector<std::uint16_t>;
 constexpr int kOne = 0x400000;  // a half, as a fraction
 
 // Registers, and the operands that go to memory.
 enum : unsigned {
-    r00,
-    r01,
-    r02,
-    r03,
-    r04,
-    r05,
-    r06,
-    r07,
-    r08,
-    r09,
-    r0a,
-    r0b,
-    r0c,
-    r0d,
-    r0e,
-    r0f,
+    r00 = 0,
+    r01 = 1,
+    r02 = 2,
+    r03 = 3,
+    r04 = 4,
+    r05 = 5,
+    r06 = 6,
+    r07 = 7,
+    r08 = 8,
+    r09 = 9,
+    r0a = 10,
+    r0b = 11,
+    r0c = 12,
+    r0d = 13,
+    r0e = 14,
+    r0f = 15,
     r12 = 0x12,
-    r13,
-    r14,
-    r15,
-    r16,
-    r17,
+    r13 = 19,
+    r14 = 20,
+    r15 = 21,
+    r16 = 22,
+    r17 = 23,
     r1a = 0x1a,
-    r1b,
-    r1c,
-    r1d,
-    r1e,
-    r1f,
+    r1b = 27,
+    r1c = 28,
+    r1d = 29,
+    r1e = 30,
+    r1f = 31,
     input0 = 0x40,
     input1 = 0x41,
     out = 0x42,
@@ -60,12 +60,16 @@ inline Code move(unsigned to, unsigned from) { return {static_cast<std::uint16_t
 inline Code set(unsigned to, unsigned value) {
     return {static_cast<std::uint16_t>(0xf000 | to), static_cast<std::uint16_t>(value)};
 }
+// What set24 of r02, r03 or r08 begins with.
+constexpr int set24_opcode(unsigned to) {
+    switch (to) {
+    case r02: return 0xf400;
+    case r03: return 0xf500;
+    default: return 0xf600;
+    }
+}
 inline Code set24(unsigned to, int value) {  // r02, r03 or r08
-    return {static_cast<std::uint16_t>((to == r02   ? 0xf400
-                                        : to == r03 ? 0xf500
-                                                    : 0xf600) |
-                                       (value >> 16 & 0xFF)),
-            static_cast<std::uint16_t>(value)};
+    return {static_cast<std::uint16_t>(set24_opcode(to) | (value >> 16 & 0xFF)), static_cast<std::uint16_t>(value)};
 }
 inline Code load(unsigned to, unsigned from, bool y = false) {
     return {static_cast<std::uint16_t>(0xf200 | (y ? 0x80 : 0) | to), static_cast<std::uint16_t>(from)};
@@ -119,10 +123,13 @@ inline std::vector<std::uint32_t> sum() {
                alu(kAnd, kX, kY) + move(out, r08);
     };
     const auto alone = [](unsigned side) { return load(r02, 0x10 + side) + move(out, r02); };
-    const Code first = keeps(input0, 0x10), second = keeps(input1, 0x12),
-               gives = adds(0) + adds(1) + alone(0) + alone(1) + Code{0xea00};
-    const unsigned a = kBegin, b = a + static_cast<unsigned>(first.size()),
-                   c = b + static_cast<unsigned>(second.size()), d = c + static_cast<unsigned>(gives.size());
+    const Code first = keeps(input0, 0x10);
+    const Code second = keeps(input1, 0x12);
+    const Code gives = adds(0) + adds(1) + alone(0) + alone(1) + Code{0xea00};
+    const unsigned a = kBegin;
+    const unsigned b = a + static_cast<unsigned>(first.size());
+    const unsigned c = b + static_cast<unsigned>(second.size());
+    const unsigned d = c + static_cast<unsigned>(gives.size());
     const Code begins = set24(r02, 0xFFFFFF) + store(0x20, r02) + set(enables, 0x77);
     const unsigned loop = d + static_cast<unsigned>(begins.size());
     return words(branch(kAlways, d) + branch(kAlways, a) + branch(kAlways, b) + branch(kAlways, c) + first + second +
@@ -130,4 +137,4 @@ inline std::vector<std::uint32_t> sum() {
                  Code{0xf166, 0x40} + branch(kAlways, loop));
 }
 
-}  // namespace mixer_code
+}  // namespace vitaemu::mixer_code

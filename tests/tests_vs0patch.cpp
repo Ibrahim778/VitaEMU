@@ -17,15 +17,12 @@
 #include "storage/emmc_layout.h"
 #include "storage/fat16_volume.h"
 #include "storage/volume_format.h"
+#include "test_firmware.h"
 #include "test_util.h"
 
-using namespace vitaemu;
-namespace fs = std::filesystem;
+namespace vitaemu {
 
-// Builders from tests.cpp.
-Bytes tu_spkg(const Bytes& payload, std::uint8_t kind, std::uint64_t part, std::uint64_t total);
-Bytes tu_pup(const std::vector<std::pair<std::uint64_t, Bytes>>& entries);
-KeyStore tu_keys();
+namespace fs = std::filesystem;
 
 namespace {
 
@@ -56,7 +53,7 @@ Bytes make_tar(const std::vector<Member>& members) {
         const std::size_t at = tar.size();
         tar.resize(at + 512 + (m.data.size() + 511) / 512 * 512);
         char* h = reinterpret_cast<char*>(tar.data() + at);
-        std::memcpy(h, m.name.data(), std::min<std::size_t>(m.name.size(), 100));
+        strcpy(h, m.name.data());
         std::snprintf(h + 100, 8, "%07o", m.mode);
         std::snprintf(h + 124, 12, "%011o", static_cast<unsigned>(m.data.size()));
         std::snprintf(h + 136, 12, "%011llo", static_cast<unsigned long long>(kMtime));
@@ -69,7 +66,7 @@ Bytes make_tar(const std::vector<Member>& members) {
     return tar;
 }
 
-Bytes text(const std::string& s) { return Bytes(s.begin(), s.end()); }
+Bytes text(const std::string& s) { return {s.begin(), s.end()}; }
 
 Bytes pattern(std::size_t size, unsigned seed) {
     Bytes data(size);
@@ -95,10 +92,14 @@ struct Node {
 std::map<std::string, Node> fsck(BlockDevice& dev, std::uint32_t first, bool lost_allowed = false) {
     const Bytes boot = dev.read_bytes(std::uint64_t{first} * 512, 512);
     CHECK(rd16(boot, 0x0B) == 512);
-    const std::uint32_t per = boot[0x0D], reserved = rd16(boot, 0x0E), fats = boot[0x10];
-    const std::uint32_t roots = rd16(boot, 0x11), fat_sectors = rd16(boot, 0x16);
+    const std::uint32_t per = boot[0x0D];
+    const std::uint32_t reserved = rd16(boot, 0x0E);
+    const std::uint32_t fats = boot[0x10];
+    const std::uint32_t roots = rd16(boot, 0x11);
+    const std::uint32_t fat_sectors = rd16(boot, 0x16);
     const std::uint32_t total = rd16(boot, 0x13) ? rd16(boot, 0x13) : rd32(boot, 0x20);
-    const std::uint32_t root_at = reserved + fats * fat_sectors, data_at = root_at + roots / 16;
+    const std::uint32_t root_at = reserved + fats * fat_sectors;
+    const std::uint32_t data_at = root_at + roots / 16;
     const std::uint32_t clusters = (total - data_at) / per;
     const Bytes fat = dev.read_bytes(std::uint64_t{first + reserved} * 512, std::uint64_t{fat_sectors} * 512);
     for (std::uint32_t copy = 1; copy < fats && !lost_allowed; copy++)
@@ -121,7 +122,8 @@ std::map<std::string, Node> fsck(BlockDevice& dev, std::uint32_t first, bool los
             std::string long_name;
             int expect = 0;
             std::uint8_t sum = 0;
-            std::set<std::string> names, shorts;
+            std::set<std::string> names;
+            std::set<std::string> shorts;
             for (std::size_t at = 0; at < dir.size() && dir[at] != 0; at += 32) {
                 const std::uint8_t* e = dir.data() + at;
                 if (e[0] == 0xE5) {
@@ -141,7 +143,7 @@ std::map<std::string, Node> fsck(BlockDevice& dev, std::uint32_t first, bool los
                             break;
                         piece += static_cast<char>(e[i]);
                     }
-                    long_name = piece + long_name;
+                    long_name.insert(0, piece);
                     expect--;
                     continue;
                 }
@@ -154,10 +156,13 @@ std::map<std::string, Node> fsck(BlockDevice& dev, std::uint32_t first, bool los
                 Node node;
                 node.has_long = !long_name.empty();
                 CHECK(!node.has_long || mine == sum);
-                std::string base = raw.substr(0, 8), ext = raw.substr(8);
+                std::string base = raw.substr(0, 8);
+                std::string ext = raw.substr(8);
                 base.erase(base.find_last_not_of(' ') + 1);
                 ext.erase(ext.find_last_not_of(' ') + 1);
-                node.short_name = ext.empty() ? base : base + "." + ext;
+                node.short_name = base;
+                if (!ext.empty())
+                    node.short_name.append(".").append(ext);
                 node.name = node.has_long ? long_name : node.short_name;
                 long_name.clear();
                 node.attributes = e[11];
@@ -166,14 +171,16 @@ std::map<std::string, Node> fsck(BlockDevice& dev, std::uint32_t first, bool los
                 node.date = rd16(dir, at + 24);
                 node.one_date = rd16(dir, at + 14) == node.time && rd16(dir, at + 16) == node.date &&
                                 rd16(dir, at + 18) == node.date;
-                const std::uint32_t cluster = rd16(dir, at + 26), size = rd32(dir, at + 28);
+                const std::uint32_t cluster = rd16(dir, at + 26);
+                const std::uint32_t size = rd32(dir, at + 28);
                 if (raw[0] == '.') {
                     CHECK(node.directory && cluster == (raw[1] == '.' ? parent : self));
                     continue;
                 }
                 std::string key = node.name;
-                std::transform(key.begin(), key.end(), key.begin(),
-                               [](char c) { return static_cast<char>(std::tolower(static_cast<unsigned char>(c))); });
+                std::ranges::transform(key, key.begin(), [](char c) {
+                    return static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                });
                 CHECK(names.insert(key).second);
                 if (node.directory) {
                     CHECK(size == 0 && cluster != 0);
@@ -190,9 +197,10 @@ std::map<std::string, Node> fsck(BlockDevice& dev, std::uint32_t first, bool los
             }
         };
     walk(dev.read_bytes(std::uint64_t{first + root_at} * 512, roots * 32ull), "", 0, 0);
-    if (!lost_allowed)
+    if (!lost_allowed) {
         for (std::uint32_t c = 2; c < clusters + 2; c++)
-            CHECK((rd16(fat, c * 2) == 0) == (used.count(c) == 0));
+            CHECK((rd16(fat, c * 2) == 0) == !used.contains(c));
+    }
     return out;
 }
 
@@ -293,13 +301,13 @@ TEST(vs0_list) {
 TEST(vs0_unpack) {
     const fs::path dir = scratch_dir("vs0_unpack");
     const auto pkg = [](const std::string& payload, std::uint8_t kind, std::uint32_t platform) {
-        Bytes file = tu_spkg(text(payload), kind, 1, 2);
+        Bytes file = testfw::update_package(text(payload), kind, 1, 2);
         const auto at = static_cast<std::size_t>(rd64(file, 16));  // the header is not encrypted
         wr32(file, at + 0x28, 0x03650000);  // the oldest version it can go over, which decides nothing here
         wr32(file, at + 0x2C, platform);
         return file;
     };
-    write_file(dir / "test.pup", tu_pup({
+    write_file(dir / "test.pup", testfw::update_file({
                                      {0x301, pkg("every", 0x16, 0x10000000)},
                                      {0x302, pkg("handheld", 0x16, 0x10000001)},
                                      {0x303, pkg("tv", 0x16, 0x10000002)},
@@ -307,7 +315,7 @@ TEST(vs0_unpack) {
                                      {0x231, pkg("the tv's list", 0x04, 0)},
                                      {0x304, pkg("the CP's", 0x0B, 0)},
                                  }));
-    const PupImages pup = unpack_pup_to_memory(dir / "test.pup", tu_keys());
+    const PupImages pup = unpack_pup_to_memory(dir / "test.pup", testfw::update_keys());
     CHECK(pup.report.failures.empty() && pup.images.empty() && pup.package_versions.empty());
     CHECK(pup.vs0_tars == (std::vector<Bytes>{text("every"), text("handheld")}));
     CHECK(pup.vs0_lists == std::vector<Bytes>{text("the handheld's list")});
@@ -327,8 +335,8 @@ TEST(fat16_write) {
     const auto write = [&](const std::string& path, const Bytes& data, unsigned mode = 0750) {
         fat.write_file(path, data, mode, when);
         std::string key = path;
-        std::transform(key.begin(), key.end(), key.begin(),
-                       [](char c) { return static_cast<char>(std::tolower(static_cast<unsigned char>(c))); });
+        std::ranges::transform(key, key.begin(),
+                               [](char c) { return static_cast<char>(std::tolower(static_cast<unsigned char>(c))); });
         expect[key] = data;
     };
     write("app/NPXS10095/stitch_core_prx.suprx", pattern(10000, 1));
@@ -354,7 +362,7 @@ TEST(fat16_write) {
 
     std::map<std::string, Node> nodes = fsck(*dev, kFirst);
     for (const auto& [path, data] : expect) {
-        CHECK(nodes.count(path) && !nodes[path].directory);
+        CHECK(nodes.contains(path) && !nodes[path].directory);
         CHECK(nodes[path].data == data);
         CHECK(nodes[path].attributes == 0x26 && nodes[path].time == kTime && nodes[path].date == kDate &&
               nodes[path].one_date);
@@ -376,7 +384,7 @@ TEST(fat16_write) {
     std::set<std::string> shorts;
     for (int i = 0; i < 12; i++)
         shorts.insert(nodes["near/near_plugin_" + std::to_string(i) + ".rco"].short_name);
-    CHECK(shorts.count("NEAR_P~1.RCO") && shorts.count("NEAR_P~9.RCO") && shorts.count("NEAR_~10.RCO") &&
+    CHECK(shorts.contains("NEAR_P~1.RCO") && shorts.contains("NEAR_P~9.RCO") && shorts.contains("NEAR_~10.RCO") &&
           shorts.size() == 12);
 
     // The same again changes nothing and writes nothing.
@@ -473,11 +481,10 @@ TEST(fat16_refuses) {
     const auto other = volume();
     Fat16Volume root(*other, kFirst);
     int made = 0;
-    try {
+    CHECK(throws<std::runtime_error>([&] {
         for (; made < 600; made++)
             root.write_file("F" + std::to_string(made), {}, 0750, when);
-    } catch (const std::runtime_error&) {
-    }
+    }));
     CHECK(made == 512);
     CHECK(fsck(*other, kFirst).size() == 512);
 }
@@ -517,10 +524,11 @@ TEST(fat16_interrupted) {
             }
             std::map<std::string, Node> nodes = fsck(*dev, kFirst, !done);
             CHECK(nodes["app/keep"].data == pattern(9000, 1));
-            if (std::string(c.path) == "app/change")
+            if (std::string(c.path) == "app/change") {
                 CHECK(nodes["app/change"].data == pattern(6000, 2) || nodes["app/change"].data == c.data);
-            else
-                CHECK(!nodes.count(c.path) || nodes[c.path].data == c.data);
+            } else {
+                CHECK(!nodes.contains(c.path) || nodes[c.path].data == c.data);
+            }
             CHECK(!done || nodes[c.path].data == c.data);
             if (done) {
                 CHECK(stop > 2);
@@ -567,7 +575,7 @@ TEST(vs0_apply) {
     CHECK(nodes["app/old/stitch.suprx"].data == pattern(30000, 3));
     CHECK(nodes["vsh/shell/replaced.suprx"].data == pattern(5000, 4));
     CHECK(nodes["app/new/sce_sys/bg0.png"].data == pattern(10, 5));
-    CHECK(!nodes.count("app/not_listed.bin"));
+    CHECK(!nodes.contains("app/not_listed.bin"));
     // Modes and dates are the list's, not the archive's; a directory that was there stays as it was.
     CHECK(nodes["app"].attributes == 0x16 && nodes["app"].date == kDate && nodes["app"].time == kTime);
     CHECK(nodes["app/new"].attributes == 0x14 && nodes["app/new/sce_sys"].attributes == 0x16);
@@ -585,7 +593,8 @@ TEST(vs0_apply) {
     CHECK(watched.writes == 0);
 
     // A bad archive or list is found before anything is written, and so is a file no archive has.
-    const std::vector<Bytes> tars = pup.vs0_tars, lists = pup.vs0_lists;
+    const std::vector<Bytes> tars = pup.vs0_tars;
+    const std::vector<Bytes> lists = pup.vs0_lists;
     pup.vs0_tars = {make_tar({{"first", pattern(10, 1)}}), Bytes(100, 1)};
     CHECK(throws<FormatError>([&] { apply_vs0_patches(pup, watched); }));
     pup.vs0_tars = tars;
@@ -622,8 +631,8 @@ TEST(vs0_real_365) {
         std::printf("  %s\n", line.c_str());
     std::map<std::string, Node> after = fsck(dev, vs0.offset);
     const auto lower = [](std::string s) {
-        std::transform(s.begin(), s.end(), s.begin(),
-                       [](char c) { return static_cast<char>(std::tolower(static_cast<unsigned char>(c))); });
+        std::ranges::transform(s, s.begin(),
+                               [](char c) { return static_cast<char>(std::tolower(static_cast<unsigned char>(c))); });
         return s;
     };
     const std::vector<TarEntry> tar = read_tar(pup.vs0_tars[0]);
@@ -631,30 +640,31 @@ TEST(vs0_real_365) {
     std::size_t files = 0;
     for (const Vs0Entry& e : list.entries) {
         const std::string key = lower(e.path);
-        CHECK(after.count(key) && after[key].directory == e.directory);
-        if (e.directory && before.count(key))
+        CHECK(after.contains(key) && after[key].directory == e.directory);
+        if (e.directory && before.contains(key))
             continue;  // as it was, which is looked at below
         written.insert(key);
         CHECK(after[key].attributes == ((e.directory ? 0x14 : 0x24) | (e.mode & 5 ? 0 : 2)));
         CHECK(after[key].date == 0x4A71 && after[key].time == 0x3DC6 && after[key].one_date);
         if (e.directory)
             continue;
-        const auto from = std::find_if(tar.begin(), tar.end(), [&](const TarEntry& t) { return t.path == e.path; });
+        const auto from = std::ranges::find_if(tar, [&](const TarEntry& t) { return t.path == e.path; });
         CHECK(from != tar.end() && after[key].data == Bytes(from->data.begin(), from->data.end()));
         files++;
         std::printf("  %s: %zu bytes, short %s%s\n", key.c_str(), after[key].data.size(), after[key].short_name.c_str(),
-                    before.count(key) ? ", replaced" : "");
+                    before.contains(key) ? ", replaced" : "");
     }
     CHECK(files == static_cast<std::size_t>(
                        std::count_if(tar.begin(), tar.end(), [](const TarEntry& t) { return !t.directory; })));
     for (const auto& [path, node] : before) {
-        CHECK(after.count(path) && after[path].name == node.name && after[path].short_name == node.short_name);
-        if (!written.count(path))
+        CHECK(after.contains(path) && after[path].name == node.name && after[path].short_name == node.short_name);
+        if (!written.contains(path)) {
             CHECK(after[path].data == node.data && after[path].attributes == node.attributes &&
                   after[path].date == node.date && after[path].time == node.time);
+        }
     }
     for (const auto& [path, node] : after)
-        CHECK(before.count(path) || written.count(path) || path == "sceiotrash");
+        CHECK(before.contains(path) || written.contains(path) || path == "sceiotrash");
     // Sony's updater ran in the emulator with this update: it left the same table, so every file lies where it put it.
     const Bytes boot = dev.read_bytes(std::uint64_t{vs0.offset} * 512, 512);
     const Bytes table =
@@ -668,3 +678,5 @@ TEST(vs0_real_365) {
 }
 
 }  // namespace
+
+}  // namespace vitaemu

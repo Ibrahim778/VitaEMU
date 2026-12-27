@@ -131,8 +131,8 @@ public:
     void xori(int rt, int rs, int imm) { word(i(0x0E, rs, rt, imm)); }
     void lui(int rt, int imm) { word(i(0x0F, 0, rt, imm)); }
     void li(int rt, std::uint32_t value) {  // always two instructions
-        lui(rt, value >> 16);
-        ori(rt, rt, value & 0xFFFF);
+        lui(rt, static_cast<int>(value >> 16));
+        ori(rt, rt, static_cast<int>(value & 0xFFFF));
     }
     void move(int rd, int rs) { addu(rd, rs, zero); }
 
@@ -332,9 +332,10 @@ public:
             out[f.index + 1] |= target(f.target) & 0xFFFF;
         }
         Bytes bytes;
-        for (std::uint32_t w : out)
+        for (std::uint32_t w : out) {
             for (int b = 0; b < 4; b++)
                 bytes.push_back(static_cast<std::uint8_t>(w >> (8 * b)));
+        }
         return bytes;
     }
 

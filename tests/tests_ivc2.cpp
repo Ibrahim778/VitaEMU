@@ -6,6 +6,7 @@
 #include <initializer_list>
 #include <iterator>
 #include <memory>
+#include <numbers>
 #include <random>
 #include <string>
 #include <vector>
@@ -17,8 +18,9 @@
 #include "mep_asm.h"
 #include "test_util.h"
 
-using namespace vitaemu;
-using namespace vitaemu::mepasm;
+namespace vitaemu {
+
+using namespace mepasm;
 
 namespace {
 
@@ -63,16 +65,18 @@ struct Unit : Ivc2 {
     }
     bool set1_is(std::initializer_list<u32> v) const {
         unsigned i = kAcc1;
-        for (u32 x : v)
+        for (u32 x : v) {
             if (control[i++] != x)
                 return false;
+        }
         return true;
     }
     bool set0_is(std::initializer_list<u32> v) const {
         unsigned i = kAcc0;
-        for (u32 x : v)
+        for (u32 x : v) {
             if (control[i++] != x)
                 return false;
+        }
         return true;
     }
 };
@@ -193,7 +197,8 @@ TEST(ivc2_shuffles) {
     u.control[9] = 0x6543EDCB;   // the upper halves of 64-bit numbers, 24 bits down
     u.control[10] = 0xFEDCBA98;  // q as it is
     u.control[11] = 0x0F0F0F0F;
-    const u64 q = 0x1716151413121110, p = 0x0706050403020100;
+    const u64 q = 0x1716151413121110;
+    const u64 p = 0x0706050403020100;
     CHECK(u.of(0x28, 0x14, q, p) == p && u.of(0x2A, 0x14, q, p) == q);
     CHECK(u.of(0x29, 0x14, q, p) == 0x0605040316151413);
     CHECK(u.of(0x2B, 0x14, q, p) == 0x0017001700170017);
@@ -323,7 +328,9 @@ TEST(ivc2_products) {
 
 TEST(ivc2_slots) {
     const Unit u;
-    const u32 add = op28(0, 0x01, 1, 2, 3), logic = op28(0x24, 0x14, 1, 2, 3), product = op28(0, 0x1E, 1, 2, 8);
+    const u32 add = op28(0, 0x01, 1, 2, 3);
+    const u32 logic = op28(0x24, 0x14, 1, 2, 3);
+    const u32 product = op28(0, 0x1E, 1, 2, 8);
     CHECK(u.knows(Slot::P0Short, add) && !u.knows(Slot::P0, add) && u.knows(Slot::P1, add));
     CHECK(!u.knows(Slot::P0Short, logic) && u.knows(Slot::P0, logic) && u.knows(Slot::P1, logic));
     CHECK(!u.knows(Slot::P0Short, product) && !u.knows(Slot::P0, product) && u.knows(Slot::P1, product));
@@ -385,6 +392,10 @@ struct Rig {
         cpu.set_pc(kMain);
     }
     Rig(const Rig&) = delete;
+    Rig& operator=(const Rig&) = delete;
+    Rig(Rig&&) = delete;
+    Rig& operator=(Rig&&) = delete;
+    ~Rig() = default;
     void load(const Asm& a, u32 base) { CHECK(bus.write_block(base, a.bytes())); }
     u32 mem32(u32 addr) {
         u32 v = 0;
@@ -612,12 +623,13 @@ TEST(ivc2_rings) {
         r.loaded = c.vector.reg[1];
         return r;
     };
-    constexpr unsigned k0 = 2, k1 = 3;
+    constexpr unsigned k0 = 2;
+    constexpr unsigned k1 = 3;
     // A ring of five elements that begins at no round place; the registers have its lower half.
     const Ring ring{kData + 0x108, kData + 0x128, kData + 0x208, kData + 0x210};
     for (bool bundle : {false, true}) {
-        const Result on = go(kLoad8, k0, 8, kData + 0x120, ring, bundle),
-                     round = go(kLoad8, k0, 8, kData + 0x128, ring, bundle);
+        const Result on = go(kLoad8, k0, 8, kData + 0x120, ring, bundle);
+        const Result round = go(kLoad8, k0, 8, kData + 0x128, ring, bundle);
         CHECK(!on.stopped && on.address == kData + 0x128 && on.loaded == 0x8182838485868788);
         CHECK(!round.stopped && round.address == kData + 0x108 && round.loaded == 0x8182838485868788);
     }
@@ -671,7 +683,8 @@ struct PitchShifter {
     explicit PitchShifter(const std::filesystem::path& file) {
         std::ifstream in(file, std::ios::binary);
         const std::vector<char> elf((std::istreambuf_iterator<char>(in)), {});
-        u32 at, size;  // of its second segment
+        u32 at;
+        u32 size;  // of its second segment
         CHECK(elf.size() > 0x100);
         std::memcpy(&at, &elf[0x34 + 32 + 4], 4);
         std::memcpy(&size, &elf[0x34 + 32 + 16], 4);
@@ -713,7 +726,8 @@ TEST(ivc2_pitch_shifter) {
     if (!std::filesystem::exists(file))
         throw TestSkip("no fs_dec/os0/kd/vnzimg.elf");
     PitchShifter p(file);
-    constexpr u32 kOne = 1 << 24, kHalfWay = 32 * kOne;
+    constexpr u32 kOne = 1 << 24;
+    constexpr u32 kHalfWay = 32 * kOne;
     // The same samples give the same sound wherever in the ring they begin and wherever the ring
     // is; around it lies something loud that must not be heard.
     std::mt19937 random(5);
@@ -736,6 +750,7 @@ TEST(ivc2_pitch_shifter) {
             p.run(settings, 8);
             CHECK(p.get(settings + 4) == static_cast<std::int32_t>((position + 8) % 1024));
             std::vector<std::int32_t> out;
+            out.reserve(8);
             for (u32 i = 0; i < 8; i++)
                 out.push_back(p.get(PitchShifter::kOut + 4 * i));
             if (expected.empty())
@@ -744,18 +759,21 @@ TEST(ivc2_pitch_shifter) {
         }
     }
     // A tone of 32 samples comes out one of 16 when the ratio is two.
-    constexpr u32 kSettings = 0x40021340, kSamples = 0x3000;
-    const double turn = 2 * 3.14159265358979323846 / 32;
+    constexpr u32 kSettings = 0x40021340;
+    constexpr u32 kSamples = 0x3000;
+    const double turn = 2 * std::numbers::pi / 32;
     for (u32 at = kSettings; at < kSettings + 0x1080; at += 4)
         p.put(at, 0);
     p.put(kSettings, 2 * kOne);
     p.put(kSettings + 8, kHalfWay);
-    for (u32 i = 0; i < kSamples; i++)
+    for (u32 i = 0; i < kSamples; i++) {
         p.put(PitchShifter::kIn + 4 * i,
               static_cast<u32>(static_cast<std::int32_t>(std::lround(std::sin(turn * i) * kOne / 2))));
+    }
     p.run(kSettings, kSamples);
     const auto strength = [&](double per_sample) {
-        double re = 0, im = 0;
+        double re = 0;
+        double im = 0;
         for (u32 i = 1024; i < kSamples; i++) {
             const double v = p.get(PitchShifter::kOut + 4 * i) / double{kOne};
             re += v * std::cos(per_sample * i);
@@ -886,3 +904,5 @@ TEST(ivc2_stops) {
 }
 
 }  // namespace
+
+}  // namespace vitaemu

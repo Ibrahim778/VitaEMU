@@ -6,7 +6,7 @@
 #include "hw/usb/rtl8152.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 
@@ -54,7 +54,8 @@ struct Rig {
     }
     Bytes read(unsigned type, unsigned request, unsigned value, unsigned index, unsigned length) {
         CHECK(setup(type, request, value, index, length) == Answer::Ack);
-        Bytes all, packet;
+        Bytes all;
+        Bytes packet;
         do {
             CHECK(chip.in(0, packet) == Answer::Ack);
             all.insert(all.end(), packet.begin(), packet.end());
@@ -106,7 +107,8 @@ struct Rig {
     }
     // One whole bulk IN transfer into a buffer of 16 KB; `packets` counts them.
     Bytes transfer(int* packets = nullptr) {
-        Bytes all, packet;
+        Bytes all;
+        Bytes packet;
         int count = 0;
         do {
             CHECK(chip.in(1, packet) == Answer::Ack);
@@ -122,7 +124,7 @@ struct Rig {
         Bytes packet;
         return chip.in(1, packet) == Answer::Nak;
     }
-    bool stopped_for(const std::string& part) {
+    bool stopped_for(const std::string& part) const {
         return diag.stopped() && diag.report().detail.find(part) != std::string::npos;
     }
 };
@@ -131,7 +133,7 @@ Bytes frame(std::size_t size, const Mac& to = kMac, unsigned seed = 1) {
     Bytes f(size);
     for (std::size_t i = 0; i < size; i++)
         f[i] = static_cast<std::uint8_t>(i * 7 + seed);
-    std::copy(to.begin(), to.end(), f.begin());
+    std::ranges::copy(to, f.begin());
     f[12] = 8;
     f[13] = 0;
     return f;
@@ -143,11 +145,12 @@ Bytes padded(Bytes f) {
 // Ethernet's CRC-32 as it is defined, high bit first.
 std::uint32_t wire_crc(ByteSpan data) {
     std::uint32_t crc = ~0u;
-    for (const std::uint8_t byte : data)
+    for (const std::uint8_t byte : data) {
         for (int bit = 0; bit < 8; bit++) {
             const std::uint32_t top = (crc >> 31) ^ (byte >> bit & 1);
             crc = crc << 1 ^ (top ? 0x04C11DB7 : 0);
         }
+    }
     return crc;
 }
 std::uint32_t check_sequence(const Bytes& data) {
@@ -532,9 +535,11 @@ TEST(rtl8152_filter) {
         return true;
     };
     std::vector<Mac> groups;
-    for (unsigned i = 0; i < 40; i++)
+    groups.reserve(40);
+    for (unsigned i = 0; i < 40; i++) {
         groups.push_back(
             {0x01, 0x00, 0x5E, 0x00, static_cast<std::uint8_t>(i * 5), static_cast<std::uint8_t>(i * 11 + 1)});
+    }
 
     rig.open(0);
     CHECK((!let_in(kMac) && !let_in(kAll) && !let_in(other) && !let_in(groups[0])));
@@ -548,7 +553,8 @@ TEST(rtl8152_filter) {
     CHECK(!let_in(groups[0]));  // nothing in the table yet
     // The table as the driver makes it: the CRC's top six bits, its two halves exchanged, each with its bytes turned
     // round.
-    bool low = false, high = false;
+    bool low = false;
+    bool high = false;
     for (const Mac& group : groups) {
         std::uint32_t half[2] = {};
         const std::uint32_t crc = wire_crc(group);
@@ -762,3 +768,5 @@ TEST(rtl8152_power) {
 }
 
 }  // namespace
+
+}  // namespace vitaemu

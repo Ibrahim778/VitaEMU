@@ -8,7 +8,8 @@
 
 #include "venezia_firmware.h"
 
-using namespace vitaemu;
+namespace vitaemu {
+
 using testvnz::Console;
 
 namespace {
@@ -16,9 +17,10 @@ namespace {
 constexpr std::array<std::uint8_t, 64> kZigzag = [] {
     std::array<std::uint8_t, 64> order = {};
     unsigned n = 0;
-    for (int sum = 0; sum < 15; sum++)
+    for (int sum = 0; sum < 15; sum++) {
         for (int i = std::max(0, sum - 7); i <= std::min(sum, 7); i++)
             order[n++] = static_cast<std::uint8_t>(sum % 2 ? 8 * i + sum - i : 8 * (sum - i) + i);
+    }
     return order;
 }();
 
@@ -58,7 +60,8 @@ struct Picture {
             components.back().h = ch;
             components.back().v = cv;
         }
-        const unsigned mcu_w = 8 * most(&Component::h), mcu_h = 8 * most(&Component::v);
+        const unsigned mcu_w = 8 * most(&Component::h);
+        const unsigned mcu_h = 8 * most(&Component::v);
         for (Component& c : components) {
             c.columns = (w + mcu_w - 1) / mcu_w * c.h;
             c.rows = (h + mcu_h - 1) / mcu_h * c.v;
@@ -72,7 +75,8 @@ struct Picture {
                 const bool bare = edges_bare && (n % c.columns >= c.real_columns || n / c.columns >= c.real_rows);
                 for (unsigned i = random() % 14; i-- && !bare;) {
                     // One after the other: in one expression each compiler has an order of its own.
-                    const unsigned among = random() % 4 ? 12 : 63, at = 1 + random() % among;
+                    const unsigned among = random() % 4 ? 12 : 63;
+                    const unsigned at = 1 + random() % among;
                     b[kZigzag[at]] = static_cast<int>(random() % 13) - 6;
                 }
                 c.blocks.push_back(b);
@@ -118,10 +122,15 @@ struct Picture {
                  unsigned second_length) {
         out.insert(out.end(), {0xFF, 0xC4, 0, static_cast<std::uint8_t>(19 + symbols.size()),
                                static_cast<std::uint8_t>(kind << 4)});
+        const auto codes_of_length = [&](unsigned length) -> std::size_t {
+            if (length == first_length)
+                return first;
+            if (length == second_length)
+                return symbols.size() - first;
+            return 0;
+        };
         for (unsigned length = 1; length <= 16; length++)
-            out.push_back(static_cast<std::uint8_t>(length == first_length    ? first
-                                                    : length == second_length ? symbols.size() - first
-                                                                              : 0));
+            out.push_back(static_cast<std::uint8_t>(codes_of_length(length)));
         for (unsigned i = 0; i < symbols.size(); i++) {
             out.push_back(static_cast<std::uint8_t>(symbols[i]));
             codes[kind][symbols[i]] = i < first
@@ -143,15 +152,17 @@ struct Picture {
                                static_cast<std::uint8_t>(8 + 3 * count_of), 8, static_cast<std::uint8_t>(height >> 8),
                                static_cast<std::uint8_t>(height), static_cast<std::uint8_t>(width >> 8),
                                static_cast<std::uint8_t>(width), static_cast<std::uint8_t>(count_of)});
-        for (unsigned n = 0; n < count_of; n++)
+        for (unsigned n = 0; n < count_of; n++) {
             out.insert(out.end(), {static_cast<std::uint8_t>(n + 1),
                                    static_cast<std::uint8_t>(components[n].h << 4 | components[n].v),
                                    static_cast<std::uint8_t>(n)});
+        }
         huffman(0, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}, 4, 8, 9);
         std::vector<unsigned> ac;
-        for (unsigned size = 0; size <= 10; size++)
+        for (unsigned size = 0; size <= 10; size++) {
             for (unsigned run = 0; run < 16; run++)
                 ac.push_back(run << 4 | size);
+        }
         huffman(1, ac, 8, 100, 10);
         if (restart)
             marker(0xDD, {restart >> 8, restart & 0xFF});
@@ -180,7 +191,8 @@ struct Picture {
                     bits(1, static_cast<unsigned>(b[0]) & 1);
                     return;
                 }
-                const int v = b[0] >> low, by = v - dc[n];
+                const int v = b[0] >> low;
+                const int by = v - dc[n];
                 dc[n] = v;
                 symbol(0, size_of(by));
                 amount(by, size_of(by));
@@ -190,9 +202,10 @@ struct Picture {
             if (high) {  // one more bit of each line
                 Bytes later;
                 unsigned end = 0;
-                for (unsigned i = k; i <= last; i++)
+                for (unsigned i = k; i <= last; i++) {
                     if (std::abs(b[kZigzag[i]]) == 1)
                         end = i;
+                }
                 const auto write_later = [&] {
                     for (std::uint8_t bit : later)
                         bits(1, bit);
@@ -224,7 +237,8 @@ struct Picture {
                 return;
             }
             for (; k <= last; k++) {
-                const int whole = b[kZigzag[k]], v = whole < 0 ? -(-whole >> low) : whole >> low;
+                const int whole = b[kZigzag[k]];
+                const int v = whole < 0 ? -(-whole >> low) : whole >> low;
                 if (v == 0) {
                     run++;
                     continue;
@@ -242,7 +256,8 @@ struct Picture {
                     write_ends();
             }
         };
-        unsigned done = 0, restarts = 0;
+        unsigned done = 0;
+        unsigned restarts = 0;
         const auto unit = [&] {
             if (restart && done && done % restart == 0) {
                 write_ends();
@@ -254,13 +269,14 @@ struct Picture {
         };
         if (which.size() == 1) {
             const Component& c = components[which[0]];
-            for (unsigned y = 0; y < c.real_rows; y++)
+            for (unsigned y = 0; y < c.real_rows; y++) {
                 for (unsigned x = 0; x < c.real_columns; x++) {
                     unit();
                     block(which[0], c.blocks[y * c.columns + x]);
                 }
+            }
         } else {
-            for (unsigned y = 0; y < components[0].rows / components[0].v; y++)
+            for (unsigned y = 0; y < components[0].rows / components[0].v; y++) {
                 for (unsigned x = 0; x < components[0].columns / components[0].h; x++) {
                     unit();
                     for (unsigned n : which) {
@@ -269,6 +285,7 @@ struct Picture {
                             block(n, c.blocks[(y * c.v + i / c.h) * c.columns + x * c.h + i % c.h]);
                     }
                 }
+            }
         }
         write_ends();
         align();
@@ -276,6 +293,7 @@ struct Picture {
     const Bytes& write(bool progressive) {
         headers(progressive);
         std::vector<unsigned> all;
+        all.reserve(components.size());
         for (unsigned n = 0; n < components.size(); n++)
             all.push_back(n);
         if (progressive) {
@@ -298,19 +316,22 @@ struct Picture {
     std::vector<double> samples(unsigned n, unsigned size) const {
         const Component& c = components[n];
         std::vector<double> plane(std::size_t{c.columns} * c.rows * size * size);
-        for (unsigned b = 0; b < c.blocks.size(); b++)
-            for (unsigned y = 0; y < size; y++)
+        for (unsigned b = 0; b < c.blocks.size(); b++) {
+            for (unsigned y = 0; y < size; y++) {
                 for (unsigned x = 0; x < size; x++) {
                     double sum = 0;
                     const auto wave = [&](unsigned at, unsigned k) {
                         return (k ? 1 : std::sqrt(0.5)) * std::cos((2 * at + 1) * k * std::numbers::pi / (2 * size));
                     };
-                    for (unsigned i = 0; i < 64; i++)
+                    for (unsigned i = 0; i < 64; i++) {
                         if (c.blocks[b][i] && i / 8 < size && i % 8 < size)
                             sum += c.blocks[b][i] * static_cast<int>(c.quant[i]) * wave(x, i % 8) * wave(y, i / 8);
+                    }
                     plane[(std::size_t{b / c.columns} * size + y) * c.columns * size + b % c.columns * size + x] =
                         std::clamp(sum / 4 + 128, 0.0, 255.0);
                 }
+            }
+        }
         return plane;
     }
 };
@@ -324,7 +345,9 @@ struct Decoded {
 
 Decoded decode(Console& c, const Bytes& stream, unsigned downscale, unsigned flags = 0) {
     Decoded d;
-    const Addr in = c.allocate(stream), info = c.allocate(0x100), parameters = c.allocate(0x100);
+    const Addr in = c.allocate(stream);
+    const Addr info = c.allocate(0x100);
+    const Addr parameters = c.allocate(0x100);
     const auto size = static_cast<std::uint32_t>(stream.size());
     c.put(parameters, {0, in, size, flags, downscale, 0xFFFF'FFFF, info, 0, 0, 0, 0});
     c.ask(449, {c.resource, parameters});
@@ -333,7 +356,8 @@ Decoded decode(Console& c, const Bytes& stream, unsigned downscale, unsigned fla
     for (unsigned n = 0; n < 4; n++)
         d.pitch[n] = {c.get(info + 20 + 8 * n), c.get(info + 24 + 8 * n)};
     const std::uint32_t coefficients = c.get(info + 16);
-    const Addr out = c.allocate(d.size), work = coefficients ? c.allocate(coefficients) : 0;
+    const Addr out = c.allocate(d.size);
+    const Addr work = coefficients ? c.allocate(coefficients) : 0;
     c.put(parameters, {0, in, size, out, d.size, flags, downscale, 0, work, coefficients, 0});
     d.answer = c.call(448, {c.resource, parameters});
     d.planes.assign(c.bytes(out, d.size), c.bytes(out, d.size) + d.size);
@@ -343,13 +367,17 @@ Decoded decode(Console& c, const Bytes& stream, unsigned downscale, unsigned fla
 void compare(const Picture& picture, const Decoded& d, unsigned size, double most, double rms) {
     CHECK(d.answer == static_cast<std::int32_t>(d.pitch[0][0] << 16 | d.pitch[0][1]));
     std::size_t plane = 0;
-    double worst = 0, squares = 0, count = 0;
+    double worst = 0;
+    double squares = 0;
+    double count = 0;
     for (unsigned n = 0; n < picture.components.size(); n++) {
-        const unsigned width = picture.components[n].columns * size, rows = picture.components[n].rows * size,
-                       pitch = d.pitch[n][0];
-        if (pitch < width || d.pitch[n][1] != rows)
+        const unsigned width = picture.components[n].columns * size;
+        const unsigned rows = picture.components[n].rows * size;
+        const unsigned pitch = d.pitch[n][0];
+        if (pitch < width || d.pitch[n][1] != rows) {
             throw TestFailure("a plane of " + std::to_string(pitch) + " x " + std::to_string(d.pitch[n][1]) + ", not " +
                               std::to_string(width) + " x " + std::to_string(rows));
+        }
         const auto wanted = picture.samples(n, size);
         for (std::size_t i = 0; i < wanted.size(); i++) {
             // The firmware cuts the last three bits off where others round.
@@ -399,8 +427,8 @@ TEST(venezia_jpeg_progressive) {
 
 // The stream comes in pieces: the firmware says how much of its small buffer is free, and where.
 TEST(venezia_jpeg_in_pieces) {
-    constexpr std::int32_t kHeaderDone = static_cast<std::int32_t>(0x8065'0063),
-                           kMore = static_cast<std::int32_t>(0x8065'0064);
+    constexpr auto kHeaderDone = static_cast<std::int32_t>(0x8065'0063);
+    constexpr auto kMore = static_cast<std::int32_t>(0x8065'0064);
     std::mt19937 random(9);
     Console c;
     for (const bool progressive : {false, true}) {
@@ -408,7 +436,8 @@ TEST(venezia_jpeg_in_pieces) {
         const Bytes stream = picture.write(progressive);
         constexpr std::uint32_t kBuffer = 2048;
         CHECK(stream.size() > 4 * kBuffer);
-        const Addr control = c.allocate(0x100), buffer = c.allocate(kBuffer);
+        const Addr control = c.allocate(0x100);
+        const Addr buffer = c.allocate(kBuffer);
         const std::uint32_t work = c.decoder_memory(8192);
         c.ask(450, {c.resource, control});
         std::memcpy(c.bytes(buffer, kBuffer), stream.data(), kBuffer);
@@ -429,7 +458,8 @@ TEST(venezia_jpeg_in_pieces) {
             }
             if (d.answer != kMore)
                 break;
-            const std::uint32_t at = c.get(control + 8), space = c.get(control + 12);
+            const std::uint32_t at = c.get(control + 8);
+            const std::uint32_t space = c.get(control + 12);
             const auto more = static_cast<std::uint32_t>(std::min<std::size_t>(space, stream.size() - given));
             CHECK(at >= buffer && at + space <= buffer + kBuffer && more != 0);
             std::memcpy(c.bytes(at, more), stream.data() + given, more);
@@ -449,17 +479,21 @@ TEST(venezia_jpeg_in_pieces) {
 TEST(venezia_jpeg_colours) {
     std::mt19937 random(10);
     Console c;
-    constexpr unsigned kWidth = 64, kHeight = 72, kPitch = 80, kArea = kWidth * kHeight;
+    constexpr unsigned kWidth = 64;
+    constexpr unsigned kHeight = 72;
+    constexpr unsigned kPitch = 80;
+    constexpr unsigned kArea = kWidth * kHeight;
     Bytes planes(3 * kArea);
     for (auto& v : planes)
         v = static_cast<std::uint8_t>(random());
-    const Addr in = c.allocate(planes), parameters = c.allocate(0x100);
+    const Addr in = c.allocate(planes);
+    const Addr parameters = c.allocate(0x100);
     for (const unsigned threads : {1u, 2u}) {
         const Addr out = c.allocate(4 * kPitch * kHeight);
         c.put(parameters,
               {0, in, 3 * kArea, out, 4 * kPitch * kHeight, 5, kWidth << 16 | kHeight, kPitch, threads, 0, 0});
         c.ask(454, {c.resource, parameters});
-        for (unsigned y = 0; y < kHeight; y++)
+        for (unsigned y = 0; y < kHeight; y++) {
             for (unsigned x = 0; x < kPitch; x++) {
                 const std::uint32_t got = c.get(out + 4 * (y * kPitch + x));
                 if (x >= kWidth) {
@@ -467,34 +501,46 @@ TEST(venezia_jpeg_colours) {
                     continue;
                 }
                 const unsigned i = y * kWidth + x;
-                const double luma = planes[i], cb = planes[kArea + i] - 128.0, cr = planes[2 * kArea + i] - 128.0;
+                const double luma = planes[i];
+                const double cb = planes[kArea + i] - 128.0;
+                const double cr = planes[2 * kArea + i] - 128.0;
                 const double wanted[3] = {luma + 1.402 * cr, luma - 0.344136 * cb - 0.714136 * cr, luma + 1.772 * cb};
                 CHECK(got >> 24 == 0xFF);
                 for (unsigned n = 0; n < 3; n++)  // cut off, with factors of ten bits
                     CHECK(std::abs((got >> (8 * n) & 0xFF) - std::clamp(wanted[n] - 0.5, 0.0, 255.0)) < 0.7);
             }
+        }
     }
 }
 
 // The firmware's encoder: what it wrote is a picture like the first one.
 TEST(venezia_jpeg_encoder) {
     Console c;
-    constexpr unsigned kWidth = 112, kHeight = 80;
-    for (const bool half : {false, true})
+    constexpr unsigned kWidth = 112;
+    constexpr unsigned kHeight = 80;
+    for (const bool half : {false, true}) {
         for (const bool motion : {false, true}) {  // for a film: without the usual tables of codes
-            const unsigned rows = half ? kHeight : kHeight / 2, size = kWidth * kHeight + kWidth * rows;
+            const unsigned rows = half ? kHeight : kHeight / 2;
+            const unsigned size = kWidth * kHeight + kWidth * rows;
             Bytes planes(size);
-            for (unsigned y = 0; y < kHeight; y++)
-                for (unsigned x = 0; x < kWidth; x++)
+            for (unsigned y = 0; y < kHeight; y++) {
+                for (unsigned x = 0; x < kWidth; x++) {
                     planes[y * kWidth + x] = static_cast<std::uint8_t>(
                         128 + 70 * std::sin(x * 0.13) * std::cos(y * 0.09) + 30 * std::sin((x + y) * 0.4));
-            for (unsigned n = 0; n < 2; n++)
-                for (unsigned y = 0; y < rows; y++)
-                    for (unsigned x = 0; x < kWidth / 2; x++)
+                }
+            }
+            for (unsigned n = 0; n < 2; n++) {
+                for (unsigned y = 0; y < rows; y++) {
+                    for (unsigned x = 0; x < kWidth / 2; x++) {
                         planes[kWidth * kHeight + (n * rows + y) * kWidth / 2 + x] = static_cast<std::uint8_t>(
                             128 + 60 * std::sin(x * 0.1 + n) * std::cos(y * (half ? 0.05 : 0.1)));
+                    }
+                }
+            }
             constexpr std::uint32_t kRoom = 0x8000;
-            const Addr context = c.allocate(384), in = c.allocate(planes), out = c.allocate(kRoom);
+            const Addr context = c.allocate(384);
+            const Addr in = c.allocate(planes);
+            const Addr out = c.allocate(kRoom);
             c.put(context, {out, out + kRoom});
             *c.bytes(context + 13, 1) = 16;  // an eighth of the standard's steps
             c.put(context + 20, {kHeight << 16 | kWidth, kHeight << 16 | kWidth});
@@ -513,6 +559,9 @@ TEST(venezia_jpeg_encoder) {
                 std::printf("%d bytes, %.1f dB\n", written, ratio);
             CHECK(ratio > 42);
         }
+    }
 }
 
 }  // namespace
+
+}  // namespace vitaemu

@@ -10,6 +10,8 @@
 #include "video/h264/cavlc.h"
 #include "video/h264/internal.h"
 
+namespace vitaemu {
+
 namespace {
 
 namespace h = vitaemu::h264;
@@ -74,7 +76,7 @@ h::SliceResult decode(h::Decoder& d, const h::SliceSetup& s, const std::vector<s
 
 // An I_PCM macroblock of an I slice in variable length codes.
 template <typename F>
-void pcm(Writer& w, F&& sample) {
+void pcm(Writer& w, const F& sample) {
     w.ue(25);
     while (w.bits % 8)
         w.u(1, 0);
@@ -92,17 +94,19 @@ TEST(h264_transforms) {
     std::memset(block, 100, sizeof(block));
     levels[0] = 1;
     h::add_residual4(block, 8, levels, scale, 24, nullptr);
-    for (int row = 0; row < 4; row++)
+    for (int row = 0; row < 4; row++) {
         for (int x = 0; x < 8; x++)
             CHECK(block[row * 8 + x] == (x < 4 ? 103 : 100));
+    }
     // One horizontal frequency: d = 640 at (1, 0) gives 640, 320, -320, -640, then rounded.
     std::memset(block, 100, sizeof(block));
     levels[0] = 0;
     levels[1] = 4;
     h::add_residual4(block, 8, levels, scale, 24, nullptr);
-    for (int row = 0; row < 4; row++)
+    for (int row = 0; row < 4; row++) {
         CHECK(block[row * 8] == 110 && block[row * 8 + 1] == 105 && block[row * 8 + 2] == 95 &&
               block[row * 8 + 3] == 90);
+    }
     // 8x8: LevelScale 16 * 20, qP 36: d = 320, (320 + 32) >> 6 = 5; clipped at 255.
     for (auto& v : scale)
         v = 320;
@@ -127,8 +131,9 @@ TEST(h264_transforms) {
 
 // The residual writer: ITU-T H.264 9.2 backwards.
 void write_block(Writer& w, const std::vector<int>& list, int context) {
-    const unsigned count = static_cast<unsigned>(list.size());
-    std::vector<int> levels, runs;
+    const auto count = static_cast<unsigned>(list.size());
+    std::vector<int> levels;
+    std::vector<int> runs;
     int run = 0;
     unsigned zeros = 0;
     for (int i = static_cast<int>(count) - 1; i >= 0; i--) {
@@ -142,12 +147,12 @@ void write_block(Writer& w, const std::vector<int>& list, int context) {
             zeros++;
         }
     }
-    const unsigned total = static_cast<unsigned>(levels.size());
+    const auto total = static_cast<unsigned>(levels.size());
     unsigned ones = 0;
     while (ones < 3 && ones < total && std::abs(levels[ones]) == 1)
         ones++;
-    const auto put = [&w](vitaemu::avc::Bits b) { w.u(b.length, b.value); };
-    put(vitaemu::avc::coefficient_code(context, total, ones));
+    const auto put = [&w](avc::Bits b) { w.u(b.length, b.value); };
+    put(avc::coefficient_code(context, total, ones));
     if (!total)
         return;
     unsigned suffix = total > 10 && ones < 3;
@@ -184,10 +189,10 @@ void write_block(Writer& w, const std::vector<int>& list, int context) {
             suffix++;
     }
     if (total < count)
-        put(vitaemu::avc::zeros_code(context < 0, total, zeros));
+        put(avc::zeros_code(context < 0, total, zeros));
     unsigned left = zeros;
     for (unsigned i = 0; i + 1 < total && left; i++) {
-        put(vitaemu::avc::run_code(left, static_cast<unsigned>(runs[i])));
+        put(avc::run_code(left, static_cast<unsigned>(runs[i])));
         left -= static_cast<unsigned>(runs[i]);
     }
 }
@@ -195,17 +200,20 @@ void write_block(Writer& w, const std::vector<int>& list, int context) {
 TEST(h264_cavlc_round_trip) {
     std::mt19937 r(1);
     for (int n = 0; n < 4000; n++) {
-        const unsigned count = n % 5 == 0 ? 4 : n % 5 == 1 ? 15 : 16;
+        constexpr unsigned kCounts[] = {4, 15, 16, 16, 16};  // of every five
+        const unsigned count = kCounts[n % 5];
         const int context = count == 4 ? -1 : static_cast<int>(r() % 17);
-        const unsigned density = r() % 101, most = r() % 3 ? 3 : 1500;
+        const unsigned density = r() % 101;
+        const unsigned most = r() % 3 ? 3 : 1500;
         std::vector<int> list(count);
-        for (auto& v : list)
+        for (auto& v : list) {
             if (r() % 100 < density)
                 v = static_cast<int>(1 + r() % most) * (r() % 2 ? 1 : -1);
+        }
         Writer w;
         write_block(w, list, context);
         w.u(16, 0xA5A5);
-        vitaemu::StreamBits bits(w.bytes, false);
+        StreamBits bits(w.bytes, false);
         std::int16_t out[16] = {};
         const unsigned total = h::read_block(bits, out, nullptr, 0, 1, context, count);
         unsigned expected = 0;
@@ -224,7 +232,7 @@ struct Encoder {
     std::uint32_t low = 0, range = 510;
     unsigned outstanding = 0;
     bool first = true;
-    std::uint8_t state[460];
+    std::uint8_t state[460]{};
     Encoder(unsigned model, int qp) {
         for (int i = 0; i < 460; i++) {
             const int pre = std::clamp(((h::kCabacStart[model][i][0] * qp) >> 4) + h::kCabacStart[model][i][1], 1, 126);
@@ -232,10 +240,11 @@ struct Encoder {
         }
     }
     void put(unsigned bit) {
-        if (first)
+        if (first) {
             first = false;
-        else
+        } else {
             w.u(1, bit);
+        }
         for (; outstanding; outstanding--)
             w.u(1, bit ^ 1);
     }
@@ -256,7 +265,8 @@ struct Encoder {
     }
     void decision(unsigned context, unsigned bin) {
         std::uint8_t& s = state[context];
-        const unsigned index = s >> 1, likely = s & 1;
+        const unsigned index = s >> 1;
+        const unsigned likely = s & 1;
         const std::uint32_t lps = h::kRangeLps[index][range >> 6 & 3];
         range -= lps;
         if (bin != likely) {
@@ -304,11 +314,12 @@ TEST(h264_cabac_engine) {
         for (int i = 0; i < 20000; i++) {
             const int context = r() % 8 == 0 ? -1 : static_cast<int>(r() % 40);
             const unsigned bin = r() % 5 == 0;
-            bins.push_back({context, bin});
-            if (context < 0)
+            bins.emplace_back(context, bin);
+            if (context < 0) {
                 e.bypass(bin);
-            else
+            } else {
                 e.decision(static_cast<unsigned>(context), bin);
+            }
         }
         e.terminate(1);
         h::Cabac c;
@@ -323,7 +334,8 @@ TEST(h264_cabac_engine) {
 // Two Intra16x16 macroblocks with a luma DC level, in either coding: qp 28, levels 5 and -3.
 TEST(h264_entropy_macroblocks) {
     const int qp = 28;
-    Frame variable(2, 1, 1), arithmetic(2, 1, 1);
+    Frame variable(2, 1, 1);
+    Frame arithmetic(2, 1, 1);
 
     Writer w;
     for (int level : {5, -3}) {
@@ -352,7 +364,7 @@ TEST(h264_entropy_macroblocks) {
         e.decision(10, 0);
         e.decision(64, 0);                     // chroma DC
         e.decision(60, 0);                     // mb_qp_delta 0
-        e.decision(85 + (left ? 3 : 3), 1);    // coded_block_flag: A coded or not available, B not available
+        e.decision(85 + 3, 1);                 // coded_block_flag: A coded or not available, B not available
         e.decision(105, 1);                    // the first coefficient
         e.decision(166, 1);                    // and the last
         const int more = std::abs(level) - 1;  // coeff_abs_level_minus1
@@ -379,20 +391,22 @@ TEST(h264_entropy_macroblocks) {
 struct Around {
     Frame frame{3, 3, 1};
     static int sample(unsigned mb, unsigned i) {
-        const unsigned x = mb % 3 * 16 + i % 16, y = mb / 3 * 16 + i / 16;
+        const unsigned x = mb % 3 * 16 + i % 16;
+        const unsigned y = mb / 3 * 16 + i / 16;
         if (i < 256)
             return 30 + static_cast<int>((x * 7 + y * y * 3) % 190);
         return 60 + static_cast<int>(((mb % 3 * 8 + i % 8) * 5 + (mb / 3 * 8 + (i - 256) / 8 % 8) * 11) % 130);
     }
     // `write` puts the macroblock at (1, 1) after mb_type of an I slice.
     template <typename F>
-    void run(F&& write, bool transform_8x8 = false) {
+    void run(const F& write, bool transform_8x8 = false) {
         Writer w;
         for (unsigned mb = 0; mb < 9; mb++) {
-            if (mb == 4)
+            if (mb == 4) {
                 write(w);
-            else
+            } else {
                 pcm(w, [mb](unsigned i) { return sample(mb, i); });
+            }
         }
         h::Decoder d;
         h::SliceSetup s = setup(frame);
@@ -402,9 +416,10 @@ struct Around {
     }
     std::uint64_t luma_hash() const {
         std::uint64_t v = 1469598103934665603u;
-        for (int y = 16; y < 32; y++)
+        for (int y = 16; y < 32; y++) {
             for (int x = 16; x < 32; x++)
                 v = (v ^ static_cast<unsigned>(frame.luma(x, y))) * 1099511628211u;
+        }
         return v;
     }
 };
@@ -425,7 +440,7 @@ TEST(h264_intra_modes) {
         int sum = 16;
         for (int i = 0; i < 16; i++)
             sum += f.luma(16 + i, 15) + f.luma(15, 16 + i);
-        for (int y = 0; y < 16; y++)
+        for (int y = 0; y < 16; y++) {
             for (int x = 0; x < 16; x++) {
                 const int v = f.luma(16 + x, 16 + y);
                 if (mode == 0)
@@ -435,17 +450,22 @@ TEST(h264_intra_modes) {
                 if (mode == 2)
                     CHECK(v == sum >> 5);
             }
+        }
         if (mode == 3) {
-            int hh = 0, vv = 0;
+            int hh = 0;
+            int vv = 0;
             for (int i = 0; i < 8; i++) {
                 hh += (i + 1) * (f.luma(24 + i, 15) - f.luma(22 - i, 15));
                 vv += (i + 1) * (f.luma(15, 24 + i) - f.luma(15, 22 - i));
             }
-            const int aa = 16 * (f.luma(15, 31) + f.luma(31, 15)), b = (5 * hh + 32) >> 6, c = (5 * vv + 32) >> 6;
+            const int aa = 16 * (f.luma(15, 31) + f.luma(31, 15));
+            const int b = (5 * hh + 32) >> 6;
+            const int c = (5 * vv + 32) >> 6;
             CHECK(f.luma(16, 16) == std::clamp((aa - 7 * b - 7 * c + 16) >> 5, 0, 255));
             CHECK(f.luma(31, 31) == std::clamp((aa + 8 * b + 8 * c + 16) >> 5, 0, 255));
         }
-        const int above = f.cb[7 * 24 + 8], beside = f.cb[8 * 24 + 7];
+        const int above = f.cb[7 * 24 + 8];
+        const int beside = f.cb[8 * 24 + 7];
         if (mode == 1)
             CHECK(f.cb[8 * 24 + 8] == beside);
         if (mode == 2)
@@ -464,8 +484,8 @@ TEST(h264_intra_modes) {
                         w.u(1, 1);
                     // The first block has PCM neighbours, which predict DC (2); the rest follow it.
                     for (int i = 0; i < (eight ? 4 : 16); i++) {
-                        const int x = eight ? i & 1 : (i & 1) | (i >> 1 & 2),
-                                  y = eight ? i >> 1 : (i >> 1 & 1) | (i >> 2 & 2);
+                        const int x = eight ? i & 1 : (i & 1) | (i >> 1 & 2);
+                        const int y = eight ? i >> 1 : (i >> 1 & 1) | (i >> 2 & 2);
                         const unsigned predicted = x == 0 || y == 0 ? 2 : mode;
                         if (mode == predicted) {
                             w.u(1, 1);
@@ -484,9 +504,10 @@ TEST(h264_intra_modes) {
     std::uint64_t all = 0;
     for (std::uint64_t v : hashes)
         all = all * 31 + v;
-    for (std::size_t i = 0; i < hashes.size(); i++)
+    for (std::size_t i = 0; i < hashes.size(); i++) {
         for (std::size_t j = i % 9 + 1; j < 9; j++)
             CHECK(hashes[i] != hashes[i / 9 * 9 + j]);
+    }
     CHECK(all == kIntraHash);
 }
 
@@ -509,27 +530,32 @@ Frame predicted(const Frame& reference, int mvx, int mvy) {
 }
 
 TEST(h264_sub_pixels) {
-    Frame ramp(3, 3, 1), column(3, 3, 1);
-    for (int y = 0; y < 48; y++)
+    Frame ramp(3, 3, 1);
+    Frame column(3, 3, 1);
+    for (int y = 0; y < 48; y++) {
         for (int x = 0; x < 48; x++) {
             ramp.y[y * 48 + x] = static_cast<std::uint8_t>(8 + 4 * x + y);
             column.y[y * 48 + x] = x == 20 ? 64 : 0;
         }
-    for (int y = 0; y < 24; y++)
+    }
+    for (int y = 0; y < 24; y++) {
         for (int x = 0; x < 24; x++)
             ramp.cb[y * 24 + x] = static_cast<std::uint8_t>(8 * x + y);
+    }
     // Every filter of a linear ramp gives the ramp; a quarter position rounds the half up. The
     // vector (32 + fx, 32 + fy) quarters is eight samples and a fraction.
-    for (int fy = 0; fy < 4; fy++)
+    for (int fy = 0; fy < 4; fy++) {
         for (int fx = 0; fx < 4; fx++) {
             const Frame f = predicted(ramp, 32 + fx, 32 + fy);
-            for (int y = 0; y < 16; y++)
+            for (int y = 0; y < 16; y++) {
                 for (int x = 0; x < 16; x++) {
                     const int exact = 8 + 4 * (x + 8) + (y + 8);
                     const int v = f.luma(x, y) - exact;
                     CHECK(v >= fx + fy / 4 && v <= fx + (fy + 3) / 4);
                 }
+            }
         }
+    }
     // The six taps (1, -5, 20, 20, -5, 1) / 32 over one column of 64.
     const Frame half = predicted(column, 34, 32);
     const int expected[6] = {2, 0, 40, 40, 0, 2};
@@ -544,7 +570,8 @@ TEST(h264_sub_pixels) {
 }
 
 TEST(h264_p_and_b) {
-    Frame first(2, 2, 1, 100), second(2, 2, 2, 50);
+    Frame first(2, 2, 1, 100);
+    Frame second(2, 2, 2, 50);
     first.picture.top_order = first.picture.bottom_order = 0;
     second.picture.top_order = second.picture.bottom_order = 4;
     // P: a macroblock with vectors, then three skipped.
@@ -607,9 +634,10 @@ TEST(h264_deblocking) {
     s.qp = 40;
     const std::vector<std::uint8_t> data = w.stop();
     CHECK(decode(d, s, data).macroblocks == 2);
-    for (int y = 0; y < 16; y++)
+    for (int y = 0; y < 16; y++) {
         for (int x = 0; x < 32; x++)
             f.y[y * 32 + x] = x < 16 ? 100 : 104;
+    }
 
     // As decoding goes: into other memory, the same as all at once.
     Frame out(2, 1, 1);
@@ -620,18 +648,20 @@ TEST(h264_deblocking) {
     other.current = &g.picture;
     step.begin_slice(other, {data, 0, false});
     while (step.macroblock()) {
-        for (int y = 0; y < 16; y++)
+        for (int y = 0; y < 16; y++) {
             for (int x = 0; x < 16; x++)
                 g.y[y * 32 + (step.decoded() - 1) * 16 + x] = step.decoded() == 1 ? 100 : 104;
+        }
         step.deblock_into(out.picture);
     }
 
     d.deblock();
     // The edge at 20, filtered after, takes one more from the third sample beyond.
     const int expected[8] = {100, 101, 101, 102, 103, 103, 103, 104};
-    for (int y = 0; y < 16; y++)
+    for (int y = 0; y < 16; y++) {
         for (int i = 0; i < 8; i++)
             CHECK(f.luma(12 + i, y) == expected[i]);
+    }
     CHECK(out.y == f.y);
     CHECK(g.luma(15, 0) == 100 && g.luma(16, 0) == 104);  // the current picture stays as it was
 
@@ -689,7 +719,8 @@ TEST(h264_macroblock_pairs) {
             CHECK(f.luma(0, y) == ((field ? y % 2 : y / 16) ? 90 : 50));
     }
     // A field pair right of a frame pair predicts half its vertical vector, toward zero.
-    Frame first(2, 2, 1, 100), p(2, 2, 2);
+    Frame first(2, 2, 1, 100);
+    Frame p(2, 2, 2);
     Writer w;
     for (int mb = 0; mb < 3; mb++) {
         w.ue(0);  // none skipped
@@ -728,9 +759,10 @@ TEST(h264_field_deblocking) {
     s.field = true;
     s.qp = 40;
     CHECK(decode(d, s, w.stop()).macroblocks == 2);
-    for (int y = 0; y < 32; y++)
+    for (int y = 0; y < 32; y++) {
         for (int x = 0; x < 16; x++)
             f.y[static_cast<std::size_t>(y) * 32 + x] = y < 16 ? 100 : 104;
+    }
     d.deblock();
     CHECK(f.luma(0, 26) == 100 && f.luma(0, 30) > 100 && f.luma(0, 32) < 104);
 }
@@ -739,10 +771,12 @@ TEST(h264_field_deblocking) {
 // the frame ones decoded as Windows' decoder does and the others agreed with a second copy.
 TEST(h264_cabac_tables) {
     std::uint32_t sum = 2166136261u;
-    for (const auto& model : h::kCabacStart)
-        for (const auto& context : model)
+    for (const auto& model : h::kCabacStart) {
+        for (const auto& context : model) {
             for (std::int8_t v : context)
                 sum = (sum ^ static_cast<std::uint8_t>(v)) * 16777619u;
+        }
+    }
     CHECK(sum == 1764976192u);
 }
 
@@ -762,7 +796,8 @@ TEST(h264_broken_slices) {
     CHECK(f.luma(16, 16) == 7);  // nothing of the broken one
 
     // A skip run past the picture.
-    Frame reference(2, 2, 2), out(2, 2, 3);
+    Frame reference(2, 2, 2);
+    Frame out(2, 2, 3);
     Writer v;
     v.ue(9);
     s = setup(out, h::SliceType::P);
@@ -782,3 +817,5 @@ TEST(h264_broken_slices) {
 }
 
 }  // namespace
+
+}  // namespace vitaemu

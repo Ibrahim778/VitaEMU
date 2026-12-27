@@ -8,8 +8,9 @@
 #include "cpu/allegrex/vfpu_exact.h"
 #include "test_util.h"
 
-using namespace vitaemu;
-using namespace vitaemu::vfpu_exact;
+namespace vitaemu {
+
+using namespace vfpu_exact;
 
 namespace {
 
@@ -20,7 +21,8 @@ struct Pair {
     std::uint32_t in, out;
 };
 struct Sum {
-    std::uint32_t a[4], b[4], sum;
+    Four a, b;
+    std::uint32_t sum;
 };
 constexpr Pair kSines[] = {
     {0x44400009, 0x3A623240}, {0x4440002C, 0x3B8A3AE0}, {0x409A158A, 0x3F754810}, {0x35D36040, 0x36234000},
@@ -101,7 +103,7 @@ TEST(vfpu_exact_sums) {
     // One product alone is not what times gives: two bits are cut off first.
     CHECK(dot({0x3F800001, 0, 0, 0}, {0x3FC00000, 0, 0, 0}) == 0x3FC00001 &&
           times(0x3F800001, 0x3FC00000) == 0x3FC00002);
-    const std::uint32_t endless[4] = {kInfinity, kOne, kOne, kOne};
+    const Four endless = {kInfinity, kOne, kOne, kOne};
     CHECK(dot(endless, {kOne, kOne, kOne, kOne}) == kInfinity);
     CHECK(dot(endless, {kOne | kSign, kOne, kOne, kOne}) == (kInfinity | kSign));
     CHECK(dot(endless, {kOne, kInfinity | kSign, 0, 0}) == kNan);
@@ -116,8 +118,9 @@ TEST(vfpu_exact_sums) {
         return near ? (x & 0x83FFFFFF) | 0x3C000000 : x;
     };
     for (int i = 0; i < 20000; i++) {
-        std::uint32_t a[4], b[4];
-        for (int k = 0; k < 4; k++) {
+        Four a;
+        Four b;
+        for (std::size_t k = 0; k < 4; k++) {
             a[k] = next(i & 1);
             b[k] = next(i & 1);
         }
@@ -186,9 +189,10 @@ TEST(vfpu_exact_functions) {
 
 TEST(vfpu_exact_random) {
     const auto is = [](const Random& state, const Random& expected) {
-        for (int i = 0; i < 8; i++)
+        for (int i = 0; i < 8; i++) {
             if (state[i] != expected[i])
                 return false;
+        }
         return true;
     };
     Random r;
@@ -217,3 +221,5 @@ TEST(vfpu_exact_random) {
 }
 
 }  // namespace
+
+}  // namespace vitaemu

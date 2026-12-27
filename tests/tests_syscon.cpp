@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "core/diagnostics.h"
@@ -12,7 +13,7 @@
 #include "hw/syscon/syscon_model.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 
@@ -32,7 +33,7 @@ struct SysconRig {
 
     explicit SysconRig(SysconProfile profile = {}) {
         SysconInputs in;
-        in.profile = profile;
+        in.profile = std::move(profile);
         in.nvs = Bytes(0xB60, 0);
         for (std::size_t i = 0; i < in.nvs.size(); i++)
             in.nvs[i] = static_cast<std::uint8_t>(i * 5 + (i >> 8));
@@ -51,14 +52,14 @@ struct SysconRig {
     Bytes nvs, scratchpad;
     SysconKeyset keyset_b, keyset_f;
 
-    SysconModel::Reply send(std::uint16_t command, ByteSpan payload = {}) {
+    SysconModel::Reply send(std::uint16_t command, ByteSpan payload = {}) const {
         SysconModel::Reply r;
         const Bytes rx = model->exchange(SysconModel::packet(command, payload));
         CHECK(SysconModel::parse_reply(rx, r));
         return r;
     }
     // A two-phase command as second_loader runs one: send, poll until ready, send again.
-    SysconModel::Reply two_phase(std::uint16_t command, ByteSpan payload = {}) {
+    SysconModel::Reply two_phase(std::uint16_t command, ByteSpan payload = {}) const {
         const SysconModel::Reply first = send(command, payload);
         CHECK(first.result == sysconresult::accepted && first.data.empty());
         const SysconModel::Reply poll = send(0x0000);
@@ -374,7 +375,7 @@ Bytes handshake_packet(std::uint8_t step, std::uint8_t slot, ByteSpan body = {})
     p[3] = slot;
     if (step == 2)
         p[4] = 1;  // the revision word second_loader sends
-    std::copy(body.begin(), body.end(), p.begin() + 8);
+    std::ranges::copy(body, p.begin() + 8);
     return p;
 }
 
@@ -586,9 +587,12 @@ TEST(syscon_handshake_traces) {
     CHECK(rig.two_phase(0x00D2, snvs_request(s, 0x20, 5)).result == sysconresult::ok);
     CHECK(lines.size() >= 12);
     // Nothing but command numbers, lengths and results: every line has the one shape.
-    for (const std::string& line : lines)
+    for (const std::string& line : lines) {
         CHECK(line.find("command 00") != std::string::npos && line.find(" bytes in, result ") != std::string::npos &&
               line.size() < 80);
+    }
 }
 
 }  // namespace
+
+}  // namespace vitaemu

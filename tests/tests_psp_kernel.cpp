@@ -11,7 +11,7 @@
 #include "hw/psp/psp_boot.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 
@@ -29,20 +29,24 @@ Bytes segment(const std::filesystem::path& path, unsigned n) {
     const Bytes d = read_file(path);
     const std::size_t h = le(d, 28) + std::size_t{32} * n;
     const auto from = d.begin() + le(d, h + 4);
-    return Bytes(from, from + le(d, h + 16));
+    return {from, from + le(d, h + 16)};
 }
 
 PspBoot::Files files() {
     const auto fs = std::filesystem::path(env_or_skip("VITAEMU_FW_365")) / "fs_dec";
-    const auto sm = fs / "os0/sm/compat_sm.elf", pcbc = fs / "os0/kd/pcbc.elf",
-               pcff = fs / "vs0/app/NPXS10028/pcff.elf";
-    for (const auto& p : {sm, pcbc, pcff})
+    const auto sm = fs / "os0/sm/compat_sm.elf";
+    const auto pcbc = fs / "os0/kd/pcbc.elf";
+    const auto pcff = fs / "vs0/app/NPXS10028/pcff.elf";
+    for (const auto& p : {sm, pcbc, pcff}) {
         if (!std::filesystem::exists(p))
             throw TestSkip("no " + p.string());
+    }
     const Bytes module = segment(sm, 0);
-    constexpr std::size_t kRom = 0x11F0, kChallenge = 0x21F0, kAnswer = 0x11B0;  // of 3.65
+    constexpr std::size_t kRom = 0x11F0;
+    constexpr std::size_t kChallenge = 0x21F0;
+    constexpr std::size_t kAnswer = 0x11B0;  // of 3.65
     const auto part = [&](std::size_t at, std::size_t size) {
-        return Bytes(module.begin() + at, module.begin() + at + size);
+        return Bytes(module.data() + at, module.data() + at + size);
     };
     PspBoot::Files f;
     f.boot_rom = part(kRom, 0x1000);
@@ -134,14 +138,17 @@ TEST(psp_kernel_drivers) {
 // memory, have a header of four words or more, the fourth of which points at all numbers and
 // then at all addresses.
 std::uint32_t exported(PspBoot& boot, std::uint32_t number) {
-    constexpr std::uint32_t kKernel = 0x88000000, kSize = 0x400000;
+    constexpr std::uint32_t kKernel = 0x88000000;
+    constexpr std::uint32_t kSize = 0x400000;
     const auto word = [&](std::uint32_t at) { return boot.word(at & 0x1FFFFFFF); };
     for (std::uint32_t at = kKernel; at < kKernel + kSize; at += 4) {
         if (word(at) != number)
             continue;
         for (std::uint32_t head = kKernel; head < kKernel + kSize; head += 4) {
-            const std::uint32_t table = word(head + 12), counts = word(head + 8);
-            const std::uint32_t variables = counts >> 8 & 0xFF, functions = counts >> 16;
+            const std::uint32_t table = word(head + 12);
+            const std::uint32_t counts = word(head + 8);
+            const std::uint32_t variables = counts >> 8 & 0xFF;
+            const std::uint32_t functions = counts >> 16;
             if ((counts & 0xFF) < 4 || (counts & 0xFF) > 6 || functions > 1000 || table > at ||
                 at >= table + 4 * functions || (table & 3))
                 continue;
@@ -180,8 +187,9 @@ TEST(psp_kernel_clocks) {
         return cpu.gpr[2];
     };
     // scePowerSetClockFrequency, and the core's and the bus's clock as the kernel has them.
-    const std::uint32_t set = exported(boot, 0x737486F2), core = exported(boot, 0xFDB5BFE9),
-                        bus = exported(boot, 0xBD681969);
+    const std::uint32_t set = exported(boot, 0x737486F2);
+    const std::uint32_t core = exported(boot, 0xFDB5BFE9);
+    const std::uint32_t bus = exported(boot, 0xBD681969);
     CHECK(call(core, {}) == 333 && call(bus, {}) == 166);
     const struct {
         std::uint32_t pll, core, bus, setting;
@@ -193,10 +201,13 @@ TEST(psp_kernel_clocks) {
         CHECK(boot.kermit().bus().bus().read(pspmap::sysreg + 0x68, 4, pll) && pll == w.setting);
         // The dividers do not always hit the mark, and the kernel cuts off what is behind the
         // point. The machine's clock is the one the kernel believes in.
-        const std::uint32_t now = call(core, {}), now_bus = call(bus, {});
+        const std::uint32_t now = call(core, {});
+        const std::uint32_t now_bus = call(bus, {});
         CHECK(now == cpu.clock_hz() / 1'000'000);
         CHECK((now == w.core || now == w.core - 1) && (now_bus == w.bus || now_bus == w.bus - 1));
     }
 }
 
 }  // namespace
+
+}  // namespace vitaemu

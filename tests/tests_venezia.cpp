@@ -1,4 +1,5 @@
 // Venezia's cores, with programs of our own: docs/hardware/venezia.md.
+#include <algorithm>
 #include <memory>
 #include <vector>
 
@@ -6,8 +7,9 @@
 #include "mep_asm.h"
 #include "test_util.h"
 
-using namespace vitaemu;
-using namespace vitaemu::mepasm;
+namespace vitaemu {
+
+using namespace mepasm;
 
 namespace {
 constexpr Addr kImageAt = 0x4080'0000, kSharedAt = 0x1F84'0000;
@@ -29,9 +31,9 @@ struct Media {
         venezia.on_interrupt = [this](unsigned slot, bool level) { line.emplace_back(slot, level); };
         venezia.on_work = [this] { work++; };
     }
-    void load(const Asm& a) {
+    void load(const Asm& a) const {
         const Bytes code = a.bytes();
-        std::copy(code.begin(), code.end(), image->bytes().begin());
+        std::ranges::copy(code, image->bytes().begin());
     }
     std::uint32_t word(std::size_t at) const {
         const auto b = shared->bytes().subspan(at, 4);
@@ -226,7 +228,8 @@ TEST(venezia_takes_time) {
         CHECK(!m.diag.stopped());
         return m.word(0x40);
     };
-    const std::uint32_t cached = clocks(kStart + 0x800, true), shared = clocks(0x004E'0000, true);
+    const std::uint32_t cached = clocks(kStart + 0x800, true);
+    const std::uint32_t shared = clocks(0x004E'0000, true);
     CHECK(cached > 5000 && cached < 5200);
     CHECK(shared - cached == 1000 * 67 - 40);
     CHECK(clocks(0x004E'0000, false) < 5400);
@@ -300,7 +303,8 @@ TEST(venezia_counters) {
 // How long the turns are changes nothing, as long as they are whole ones and end where another
 // processor is to hear something: cores that wake each other at odd times, and one that runs alone.
 TEST(venezia_long_turns) {
-    constexpr std::uint32_t kLog = 0x2000, kLogSize = 0x400;
+    constexpr std::uint32_t kLog = 0x2000;
+    constexpr std::uint32_t kLogSize = 0x400;
     Asm a(kStart);
     a.jmp24(kStart + 0x200);
     a.org(kStart + 0x30 + 4 * 17);
@@ -478,3 +482,5 @@ TEST(venezia_stops) {
            }).empty());
 }
 }  // namespace
+
+}  // namespace vitaemu

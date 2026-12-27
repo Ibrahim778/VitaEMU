@@ -22,7 +22,8 @@
 #include <psapi.h>
 #endif
 
-using namespace vitaemu;
+namespace vitaemu {
+
 namespace fs = std::filesystem;
 
 namespace {
@@ -44,7 +45,10 @@ std::string hex_of(ByteSpan data) {
     return out;
 }
 
-Bytes slice(const Bytes& b, std::size_t off, std::size_t n) { return Bytes(b.begin() + off, b.begin() + off + n); }
+Bytes slice(const Bytes& b, std::size_t off, std::size_t n) {
+    const ByteSpan part = ByteSpan(b).subspan(off, n);
+    return {part.begin(), part.end()};
+}
 
 // ---- Task 1: constants from the loader image ----
 
@@ -90,12 +94,7 @@ TEST(image_constants_real_365) {
     const fs::path fw = env_or_skip("VITAEMU_FW_365");
     const Bytes body = read_file(fw / "SLB2_dec" / "second_loader.bin");
     const ConsoleSeeds seeds = console_seeds_from(body);
-    const auto nonzero = [](const Bytes& b) {
-        for (std::uint8_t v : b)
-            if (v)
-                return true;
-        return false;
-    };
+    const auto nonzero = [](const Bytes& b) { return std::ranges::any_of(b, [](std::uint8_t v) { return v != 0; }); };
     CHECK(seeds.slot204_seed.size() == 16 && nonzero(seeds.slot204_seed));
     CHECK(seeds.snvs_seeds.size() == 0x60 && nonzero(seeds.snvs_seeds));
     CHECK(seeds.snvs_iv.size() == 16 && nonzero(seeds.snvs_iv));
@@ -104,9 +103,11 @@ TEST(image_constants_real_365) {
 // The consumer firmware that Sony gave for development kits: another build of the loader, with the
 // same constants at the same places. VITAEMU_FW_365_CEX is a folder with its PSP2UPDAT.PUP.
 TEST(image_constants_real_cex) {
-    const fs::path cex = env_or_skip("VITAEMU_FW_365_CEX"), fw = env_or_skip("VITAEMU_FW_365"),
-                   key_dir = env_or_skip("VITAEMU_KEYS");
-    const testfw::RealFirmware consumer(cex, key_dir), kit(fw, key_dir);
+    const fs::path cex = env_or_skip("VITAEMU_FW_365_CEX");
+    const fs::path fw = env_or_skip("VITAEMU_FW_365");
+    const fs::path key_dir = env_or_skip("VITAEMU_KEYS");
+    const testfw::RealFirmware consumer(cex, key_dir);
+    const testfw::RealFirmware kit(fw, key_dir);
     const ConsoleSeeds a = console_seeds_for(consumer.pup, consumer.console, consumer.keys.loader);
     const ConsoleSeeds b = console_seeds_for(kit.pup, kit.console, kit.keys.loader);
     CHECK(a.slot204_seed == b.slot204_seed && a.snvs_seeds == b.snvs_seeds && a.snvs_iv == b.snvs_iv);
@@ -134,12 +135,15 @@ TEST(aes_cmac_vectors) {
 
 TEST(aes_xts_vectors) {
     // IEEE 1619-2007 vector 1.
-    const Bytes zero16(16, 0), zero32(32, 0);
+    const Bytes zero16(16, 0);
+    const Bytes zero32(32, 0);
     const Bytes c1 = hex("917cf69ebd68b2ec9b9fe9a3eadda692cd43d2f59598ed858c02c2652fbf922e");
     CHECK(aes_xts128_encrypt(zero16, zero16, zero16, zero32) == c1);
     CHECK(aes_xts128_decrypt(zero16, zero16, zero16, c1) == zero32);
     // Vector 2.
-    const Bytes k1(16, 0x11), k2(16, 0x22), p(32, 0x44);
+    const Bytes k1(16, 0x11);
+    const Bytes k2(16, 0x22);
+    const Bytes p(32, 0x44);
     Bytes tweak = hex("33333333330000000000000000000000");
     const Bytes c2 = hex("c454185e6a16936e39334038acef838bfb186fff7480adc4289382ecd6d394f0");
     CHECK(aes_xts128_encrypt(k1, k2, tweak, p) == c2);
@@ -273,7 +277,8 @@ TEST(snvs_seal_open) {
 TEST(console_format2) {
     const fs::path dir = scratch_dir("console_format2");
     Console c = seeded_console("m3 format2");
-    const Bytes pscode = c.ps_code(), openpsid = c.open_psid();
+    const Bytes pscode = c.ps_code();
+    const Bytes openpsid = c.open_psid();
     CHECK(pscode.size() == 16 && openpsid.size() == 16);
     CHECK(slice(pscode, 0, 8) == hex("0000000101010010"));  // the high byte of each field first
     CHECK(c.scratchpad().size() == 0x100);
@@ -354,7 +359,9 @@ TEST(install_unknown_loader) {
     const PupImages pup =
         unpack_pup_to_memory(fw / "PSP2UPDAT.PUP", KeyStore::load_sceutils_dir(keys_dir.string(), nullptr));
     const Console c = seeded_console("m3 unknown loader");
-    const Bytes idstorage = c.idstorage().bytes(), nvs = c.nvs();
+    const Bytes idstorage = c.idstorage().bytes();
+    // NOLINTNEXTLINE(performance-unnecessary-copy-initialization): a copy, to see that nothing changes it
+    const Bytes nvs = c.nvs();
     const std::vector<KnownImage> empty;
     try {
         console_seeds_for(pup, c, keys, empty);
@@ -511,7 +518,8 @@ TEST(bus_unmapped) {
 // The bus tries the mapping of the last access first: it must be the right one, and still be there.
 TEST(bus_last_mapping) {
     Bus bus;
-    auto low = std::make_shared<Ram>(0x100), high = std::make_shared<Ram>(0x100);
+    auto low = std::make_shared<Ram>(0x100);
+    auto high = std::make_shared<Ram>(0x100);
     low->bytes()[0xFF] = 1;
     high->bytes()[0] = 2;
     high->bytes()[0xFF] = 3;
@@ -875,3 +883,5 @@ TEST(diag_stop_report) {
 }
 
 }  // namespace
+
+}  // namespace vitaemu

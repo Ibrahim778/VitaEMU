@@ -6,7 +6,7 @@
 #include "common/lane.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 
@@ -29,7 +29,8 @@ TEST(lane_keeps_the_order) {
 TEST(lane_waits_for_another) {
     std::atomic<int> sum = 0;
     {
-        Lane first, second;
+        Lane first;
+        Lane second;
         for (int n = 1; n <= 200; n++) {
             const auto made = std::make_shared<std::promise<int>>();
             const std::shared_future<int> coming = made->get_future().share();
@@ -41,3 +42,5 @@ TEST(lane_waits_for_another) {
 }
 
 }  // namespace
+
+}  // namespace vitaemu

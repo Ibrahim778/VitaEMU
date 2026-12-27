@@ -36,15 +36,18 @@ struct EventCoreLook {
         return out;
     }
 };
-}  // namespace vitaemu
 
-using namespace vitaemu;
 using namespace gpu_test;
 using namespace event_code;
 
 namespace {
 struct AtOnce {  // no place has to be reached twice
     unsigned before = std::exchange(EventTranslator::patience_by_default, 0u);
+    AtOnce() = default;
+    AtOnce(const AtOnce&) = delete;
+    AtOnce& operator=(const AtOnce&) = delete;
+    AtOnce(AtOnce&&) = delete;
+    AtOnce& operator=(AtOnce&&) = delete;
     ~AtOnce() { EventTranslator::patience_by_default = before; }
 };
 
@@ -56,11 +59,11 @@ struct Machine : World, EventCore::World {
 
     explicit Machine(bool translated) { core.translated(translated); }
     std::uint32_t read_register(std::uint32_t offset) override {
-        log.push_back({offset, 0, core.done()});
+        log.emplace_back(offset, 0, core.done());
         return offset * 0x9E37'79B1u + static_cast<std::uint32_t>(core.done());
     }
     void write_register(std::uint32_t offset, std::uint32_t value) override {
-        log.push_back({offset, value, core.done()});
+        log.emplace_back(offset, value, core.done());
     }
     bool timed(std::uint32_t offset) const override { return offset % 32 == 4; }
     std::uint32_t word(std::uint32_t at) override { return seen.word(at); }
@@ -112,7 +115,11 @@ struct Random {
     }
     std::uint32_t reg() { return below(8) ? below(24) : below(100); }  // few, so that they meet
     std::uint32_t by_index() { return (one_in(3) ? 0 : 1 + below(2) + 1) << 5 | below(32); }
-    std::uint32_t bank() { return below(3) ? (one_in(2) ? 2 : 3) : 0; }
+    std::uint32_t bank() {
+        if (!below(3))
+            return 0;
+        return one_in(2) ? 2 : 3;
+    }
 
     // The fields of a second or third source: what it is, and where that is said
     Code source(unsigned extended, unsigned bank_at, unsigned n_at) {
@@ -188,15 +195,17 @@ struct Random {
                          third()});
         case 8: return join({number(r(0), word(), when()), to()});
         case 9:
-            return one_in(2)   ? join({{0xF800'0100 | when() << 24, 0}, target(Arg{one_in(2) ? 0u : 2u, reg()})})
-                   : one_in(4) ? Code{0xFA10'0000, bits() & 0x0303'0303}
-                               : Code{0xFA44'0700, 0};
+            if (one_in(2))
+                return join({{0xF800'0100 | when() << 24, 0}, target(Arg{one_in(2) ? 0u : 2u, reg()})});
+            return one_in(4) ? Code{0xFA10'0000, bits() & 0x0303'0303} : Code{0xFA44'0700, 0};
         default: return join({number(r(reg()), word()), {when() << 9, 0}});
         }
     }
     // Of the words that shared register 102 points at, or a register that was made to
     Code memory() {
-        const bool one = one_in(2), moves = one_in(3), stores = one_in(2);
+        const bool one = one_in(2);
+        const bool moves = one_in(3);
+        const bool stores = one_in(2);
         const unsigned size = one ? below(3) : 0;
         const std::uint32_t how = (one ? kOne : 0) | (moves ? kNext : 0) | size << 4 | (!moves && one_in(8) ? 8 : 0) |
                                   (one_in(2) ? 0 : below(16)) << 12;
@@ -231,25 +240,29 @@ struct Random {
         case 4: {
             const int by =
                 one_in(3) ? -static_cast<int>(below(std::min(here, 12u) + 1)) : 1 + static_cast<int>(below(6));
-            return static_cast<int>(here) + by >= static_cast<int>(size) ? kNop
-                   : one_in(4) ? jump(here + static_cast<unsigned>(by), when())
-                               : hop(by, one_in(4) ? 0 : 1 + below(6));
+            if (static_cast<int>(here) + by >= static_cast<int>(size))
+                return kNop;
+            return one_in(4) ? jump(here + static_cast<unsigned>(by), when()) : hop(by, one_in(4) ? 0 : 1 + below(6));
         }
         case 5: {  // to one of the routines behind the end, and back
             if (one_in(20))
                 return emit(104, 106, 108, below(2), one_in(3));
-            return one_in(8)    ? kSupervisor
-                   : one_in(8)  ? go_on(here + 1)
-                   : one_in(20) ? join({{0xF800'00C0 | when() << 24, 0}, second()})
-                                : call(size + 1 + 8 * below(4));
+            if (one_in(8))
+                return kSupervisor;
+            if (one_in(8))
+                return go_on(here + 1);
+            if (one_in(20))
+                return join({{0xF800'00C0 | when() << 24, 0}, second()});
+            return call(size + 1 + 8 * below(4));
         }
         case 6:  // another number for the instruction that is somewhere around: see begin()
-            if (one_in(3))
+            if (one_in(3)) {
                 return join({group(30),
                              {kOne, 0},
                              first(given(103)),
                              event_code::second(num(2 * below(60))),
                              event_code::third(r(111))});
+            }
             return plain();
         default: return plain();
         }
@@ -279,38 +292,48 @@ TEST(gpu_events_translated) {
     if (!EventTranslator::possible())
         throw TestSkip("nothing is translated on this system");
     const AtOnce now;
-    std::uint64_t instructions = 0, translated = 0, wrong = 0, ended = 0;
+    std::uint64_t instructions = 0;
+    std::uint64_t translated = 0;
+    std::uint64_t wrong = 0;
+    std::uint64_t ended = 0;
     std::map<std::string, unsigned> kinds;
     for (unsigned seed = 0; seed < 3000; seed++) {
         Random random{std::mt19937(seed)};
         const unsigned pipe = random.below(2);
         const bool shared = random.shares = random.one_in(4);
-        const std::vector<Code> program = random.program(30 + random.below(120)), other = random.program(30);
+        const std::vector<Code> program = random.program(30 + random.below(120));
+        const std::vector<Code> other = random.program(30);
         const std::uint32_t supervisor = random.below(20) + 4;
-        Machine one(false), two(true);
+        Machine one(false);
+        Machine two(true);
         for (Machine* m : {&one, &two})
             m->begin(program, other, pipe, shared, supervisor);
         for (unsigned turn = 0; turn < 40; turn++) {
             const std::uint64_t most = random.one_in(3) ? 1 + random.below(8) : 1 + random.below(300);
-            const std::string a = one.run(most), b = two.run(most);
+            const std::string a = one.run(most);
+            const std::string b = two.run(most);
             instructions += one.core.done();
             const bool same = a == b && one.log == two.log &&
                               (!a.empty() || EventCoreLook::at(one.core) == EventCoreLook::at(two.core));
             if (!same) {
-                const auto x = EventCoreLook::at(one.core), y = EventCoreLook::at(two.core);
+                const auto x = EventCoreLook::at(one.core);
+                const auto y = EventCoreLook::at(two.core);
                 std::printf("program %u, turn %u: \"%s\" and \"%s\", %zu and %zu accesses\n", seed, turn, a.c_str(),
                             b.c_str(), one.log.size(), two.log.size());
-                for (std::size_t n = 0; n < std::min(x.size(), y.size()); n++)
-                    if (x[n] != y[n])
+                for (std::size_t n = 0; n < std::min(x.size(), y.size()); n++) {
+                    if (x[n] != y[n]) {
                         std::printf("  number %zu: %llx and %llx\n", n, static_cast<unsigned long long>(x[n]),
                                     static_cast<unsigned long long>(y[n]));
+                    }
+                }
             }
             CHECK(same);
             wrong += !a.empty();
-            if (!a.empty())
+            if (!a.empty()) {
                 kinds[a.find(" at ") == std::string::npos
                           ? a.substr(0, 30)
                           : a.substr(0, 27) + a.substr(std::min(a.size(), a.find(" at ") + 14))]++;
+            }
             if (!a.empty() || !one.core.stopped()) {
                 ended += a.empty();
                 break;
@@ -322,9 +345,12 @@ TEST(gpu_events_translated) {
     std::printf("%llu instructions, %llu of them translated; %llu programs ended, %llu went wrong\n",
                 static_cast<unsigned long long>(instructions), static_cast<unsigned long long>(translated),
                 static_cast<unsigned long long>(ended), static_cast<unsigned long long>(wrong));
-    for (const auto& [what, n] : kinds)
+    for (const auto& [what, n] : kinds) {
         if (n > 15)
             std::printf("%5u %s\n", n, what.c_str());
+    }
     CHECK(translated > instructions / 2 && ended > 500 && wrong > 100 && wrong < 1500);
 }
 }  // namespace
+
+}  // namespace vitaemu

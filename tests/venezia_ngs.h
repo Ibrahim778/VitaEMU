@@ -2,6 +2,7 @@
 // voices in them, and a block of sound at a time (docs/hardware/venezia.md).
 #pragma once
 
+#include <algorithm>
 #include <bit>
 #include <cstring>
 #include <initializer_list>
@@ -10,10 +11,9 @@
 #include "test_util.h"
 #include "venezia_firmware.h"
 
-namespace testngs {
+namespace vitaemu::testngs {
 
 using testvnz::Console;
-using vitaemu::Addr;
 
 inline constexpr unsigned kSamples = 512, kRate = 48000;  // of a block
 inline constexpr std::uint32_t kAtrac9 = 0x5CAA, kMixIn = 0x5CE0, kCompressor = 0x5CE1, kDistortion = 0x5CE2,
@@ -30,7 +30,7 @@ inline std::uint32_t kind(std::uint32_t module, unsigned index = 1) { return mod
 struct Module {
     std::uint32_t id;
     std::vector<std::uint8_t> in, out;  // which of the rack's buffers; 0x80 and more: also through the voice's patches
-    Words user = {};
+    Words user;
 };
 
 struct Voice {
@@ -57,8 +57,11 @@ struct Synthesizer {
                 c.allocate(256),
                 {},
                 0};
-        const Addr user = c.allocate(kUser * n), at = v.rack + 0x100, masks = kSettings * n;
-        std::vector<std::uint8_t> in, out;
+        const Addr user = c.allocate(kUser * n);
+        const Addr at = v.rack + 0x100;
+        const Addr masks = kSettings * n;
+        std::vector<std::uint8_t> in;
+        std::vector<std::uint8_t> out;
         for (std::uint32_t i = 0; i < n; i++) {
             const Module& m = modules[i];
             c.put(at + 4 * i, m.id);
@@ -75,9 +78,10 @@ struct Synthesizer {
             if (m.id == kOutput)
                 v.sound = v.states + kStates * i;
         }
-        const Addr routes = at + 0x300, patch = at + 0x400;
-        std::copy(in.begin(), in.end(), c.bytes(routes, 64));
-        std::copy(out.begin(), out.end(), c.bytes(routes + 64, 64));
+        const Addr routes = at + 0x300;
+        const Addr patch = at + 0x400;
+        std::ranges::copy(in, c.bytes(routes, 64));
+        std::ranges::copy(out, c.bytes(routes + 64, 64));
         c.put(v.rack, {n, 2, 0, patches, 0, 0x1000});
         c.put(v.rack + 40, {at, at + 0x40, at + 0x80, at + 0x90, at + 0xA0, at + 0x100});
         c.put(v.rack + 84, {0x6000, masks + 0x100, masks, v.changed + 64, v.changed, 0, 4});
@@ -156,4 +160,4 @@ struct Source {
     }
 };
 
-}  // namespace testngs
+}  // namespace vitaemu::testngs

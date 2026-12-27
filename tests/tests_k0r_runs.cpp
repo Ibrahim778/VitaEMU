@@ -12,12 +12,17 @@
 #include "cpu/rl78/k0r_translator.h"
 #include "k0r_case.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 
 struct AtOnce {  // no place has to be reached twice
     unsigned before = std::exchange(K0rTranslator::patience_by_default, 0u);
+    AtOnce() = default;
+    AtOnce(const AtOnce&) = delete;
+    AtOnce& operator=(const AtOnce&) = delete;
+    AtOnce(AtOnce&&) = delete;
+    AtOnce& operator=(AtOnce&&) = delete;
     ~AtOnce() { K0rTranslator::patience_by_default = before; }
 };
 
@@ -26,7 +31,7 @@ struct OneRequest : K0rInterruptController {
     unsigned accepted = 0;
     bool pending() const override { return request.has_value(); }
     std::optional<K0rInterrupt> highest() const override { return request; }
-    void accept(std::uint16_t) override {
+    void accept(std::uint16_t /*vector*/) override {
         request.reset();
         accepted++;
     }
@@ -44,7 +49,8 @@ struct Runner {
 };
 
 std::string unlike(Runner& a, Runner& b) {
-    const K0rCpu &x = a.rig.cpu, &y = b.rig.cpu;
+    const K0rCpu& x = a.rig.cpu;
+    const K0rCpu& y = b.rig.cpu;
     if (a.rig.diag.stopped() != b.rig.diag.stopped())
         return "only one of them stopped";
     if (a.rig.diag.stopped() &&
@@ -57,14 +63,16 @@ std::string unlike(Runner& a, Runner& b) {
         return "PSW " + std::to_string(x.psw()) + ", not " + std::to_string(y.psw());
     if (x.sp() != y.sp() || x.es() != y.es() || x.cs() != y.cs() || x.pmc() != y.pmc())
         return "SP, ES, CS or PMC";
-    if (x.instructions() != y.instructions() || x.cycles() != y.cycles())
+    if (x.instructions() != y.instructions() || x.cycles() != y.cycles()) {
         return std::to_string(x.instructions()) + " instructions in " + std::to_string(x.cycles()) + " clocks, not " +
                std::to_string(y.instructions()) + " in " + std::to_string(y.cycles());
+    }
     if (x.sleeping() != y.sleeping() || x.holding() != y.holding() || a.requests.accepted != b.requests.accepted)
         return "sleep, or interrupts";
-    if (a.rig.ram != b.rig.ram)
+    if (a.rig.ram != b.rig.ram) {
         return "RAM at " + std::to_string(std::mismatch(a.rig.ram.begin(), a.rig.ram.end(), b.rig.ram.begin()).first -
                                           a.rig.ram.begin());
+    }
     if (a.rig.log != b.rig.log || a.rig.regs != b.rig.regs || a.told != b.told)
         return "accesses to registers";
     return {};
@@ -77,10 +85,12 @@ struct Row {
 };
 std::vector<Row> all_rows() {
     std::vector<Row> rows;
-    for (K0rMap map : {K0rMap::First, K0rMap::After61, K0rMap::After71, K0rMap::After31})
-        for (unsigned op = 0; op < 256; op++)
+    for (K0rMap map : {K0rMap::First, K0rMap::After61, K0rMap::After71, K0rMap::After31}) {
+        for (unsigned op = 0; op < 256; op++) {
             if (const K0rInsn* insn = k0r_decode(map, static_cast<std::uint8_t>(op)))
                 rows.push_back({map, static_cast<std::uint8_t>(op), insn});
+        }
+    }
     return rows;
 }
 
@@ -95,11 +105,12 @@ public:
         if (row.insn->es && any(5) == 0)
             b.push_back(0x11);
         if (row.map != K0rMap::First)
-            b.push_back(row.map == K0rMap::After61 ? 0x61 : row.map == K0rMap::After71 ? 0x71 : 0x31);
+            b.push_back(prefix_of(row.map));
         b.push_back(row.op);
         const unsigned opcode = row.map == K0rMap::First ? 1 : 2;
         const std::string text = row.insn->text;
-        const bool sfr = text.find("sfr") != std::string::npos, saddr = text.find("saddr") != std::string::npos;
+        const bool sfr = text.find("sfr") != std::string::npos;
+        const bool saddr = text.find("saddr") != std::string::npos;
         const bool address =
             text.find("!addr16") != std::string::npos && !text.starts_with("CALL") && !text.starts_with("BR");
         for (unsigned n = opcode; n < row.insn->length; n++)
@@ -111,10 +122,7 @@ public:
         } else if (saddr) {
             o[0] = static_cast<std::uint8_t>(any(8) ? 0x20 + 2 * any(0x70) + (any(8) == 0) : any(0x20));
         } else if (address) {
-            const std::uint32_t where = any(8)   ? 0xCF00 + 2 * any(0x1800)
-                                        : any(4) ? 0x1000 + any(0xBF00)
-                                        : any(2) ? 0x40
-                                                 : 0xFFFA;
+            const std::uint32_t where = any_address();
             o[0] = static_cast<std::uint8_t>(where);
             o[1] = static_cast<std::uint8_t>(where >> 8);
         } else if (text.find("word[") != std::string::npos) {
@@ -131,17 +139,17 @@ public:
     void start(Runner& a, Runner& b, std::uint32_t pc) {
         Bytes ram(K0rCpu::kRamSize);
         for (std::uint8_t& v : ram)
-            v = static_cast<std::uint8_t>(any(4) ? random_() : any(2) ? 0 : 0xFF);
-        for (unsigned bank = 0; bank < 4; bank++)
+            v = any_byte();
+        for (unsigned bank = 0; bank < 4; bank++) {
             for (unsigned pair = 2; pair < 4; pair++) {
-                const std::uint32_t where = any(8)   ? 0xCF00 + 2 * any(0x1700) + (any(16) == 0)
-                                            : any(2) ? 0x1000 + 2 * any(0x5F00)
-                                                     : any(0x10000);
+                const std::uint32_t where = any_pointer();
                 ram[K0rCpu::kRamSize - 8 - 8 * bank + 2 * pair] = static_cast<std::uint8_t>(where);
                 ram[K0rCpu::kRamSize - 7 - 8 * bank + 2 * pair] = static_cast<std::uint8_t>(where >> 8);
             }
-        const auto psw = static_cast<std::uint8_t>(any(256)), es = static_cast<std::uint8_t>(any(2) ? 0x0F : any(5)),
-                   cs = static_cast<std::uint8_t>(any(2));
+        }
+        const auto psw = static_cast<std::uint8_t>(any(256));
+        const auto es = static_cast<std::uint8_t>(any(2) ? 0x0F : any(5));
+        const auto cs = static_cast<std::uint8_t>(any(2));
         const auto sp = static_cast<std::uint16_t>(any(16) ? 0xD000 + 2 * any(0x1700) : any(0x10000));
         std::optional<K0rInterrupt> request;
         if (any(3) == 0)
@@ -160,6 +168,36 @@ public:
     }
 
 private:
+    static std::uint8_t prefix_of(K0rMap map) {  // of a map but the first
+        switch (map) {
+        case K0rMap::After61: return 0x61;
+        case K0rMap::After71: return 0x71;
+        default: return 0x31;
+        }
+    }
+    // Where a !addr16 goes: RAM mostly, else flash or a register.
+    std::uint32_t any_address() {
+        if (any(8))
+            return 0xCF00 + 2 * any(0x1800);
+        if (any(4))
+            return 0x1000 + any(0xBF00);
+        return any(2) ? 0x40 : 0xFFFA;
+    }
+    // A byte of RAM at the start: at random mostly, else all clear or all set.
+    std::uint8_t any_byte() {
+        if (any(4))
+            return static_cast<std::uint8_t>(random_());
+        return any(2) ? 0 : 0xFF;
+    }
+    // What a pair of registers points at, at the start.
+    std::uint32_t any_pointer() {
+        if (any(8))
+            return 0xCF00 + 2 * any(0x1700) + (any(16) == 0);
+        if (any(2))
+            return 0x1000 + 2 * any(0x5F00);
+        return any(0x10000);
+    }
+
     std::mt19937 random_;
 };
 
@@ -178,9 +216,16 @@ std::string text_of(const Bytes& code) {
 // nearly every one leaves flags for another. `waits`: with the clocks that a register just written costs.
 void programs(bool ends, bool dense = false, bool waits = false) {
     const AtOnce at_once;
-    Programs make(waits ? 4 : dense ? 3 : ends ? 2 : 1);
+    const auto seed = [&]() -> unsigned {
+        if (waits)
+            return 4;
+        if (dense)
+            return 3;
+        return ends ? 2 : 1;
+    };
+    Programs make(seed());
     std::vector<Row> rows = all_rows();
-    if (dense)
+    if (dense) {
         std::erase_if(rows, [](const Row& r) {
             const std::string text = r.insn->text;
             return text.find_first_of("[!$") != std::string::npos || text.find("addr") != std::string::npos ||
@@ -189,16 +234,22 @@ void programs(bool ends, bool dense = false, bool waits = false) {
                    text.starts_with("RET") || text.starts_with("PUSH") || text.starts_with("POP") ||
                    text.starts_with("MOV") || text == "HALT";
         });
+    }
     std::erase_if(rows, [](const Row& r) { return r.map == K0rMap::After61 && r.op == 0xFD; });  // STOP
-    std::unique_ptr<Runner> one, other;
-    std::uint64_t instructions = 0, translated = 0, whole = 0, taken = 0;
+    std::unique_ptr<Runner> one;
+    std::unique_ptr<Runner> other;
+    std::uint64_t instructions = 0;
+    std::uint64_t translated = 0;
+    std::uint64_t whole = 0;
+    std::uint64_t taken = 0;
     for (unsigned round = 0; round < 12000; round++) {
         if (!one || one->rig.diag.stopped()) {
             one = std::make_unique<Runner>(true, waits);
             other = std::make_unique<Runner>(false, waits);
-            if (ends)
+            if (ends) {
                 for (Runner* r : {one.get(), other.get()})
                     r->rig.cpu.set_clock([r](std::uint64_t clocks) { r->told = r->told * 31 + clocks + 1; });
+            }
         }
         // Everywhere else in the flash there is a jump to itself, and the interrupts return.
         const std::uint32_t at = 0x2000 + 0x100 * make.any(64);
@@ -212,9 +263,10 @@ void programs(bool ends, bool dense = false, bool waits = false) {
         put(flash, 0x3000, hex("8161FC"));  // INC A, RETI
         Bytes code;
         const unsigned count = 3 + make.any(14);
-        for (unsigned n = 0; n < count; n++)
+        for (unsigned n = 0; n < count; n++) {
             for (std::uint8_t b : make.insn(rows[make.any(static_cast<std::uint32_t>(rows.size()))]))
                 code.push_back(b);
+        }
         if (make.any(2))  // a loop
         {
             code.push_back(0xEF);
@@ -227,12 +279,14 @@ void programs(bool ends, bool dense = false, bool waits = false) {
         const std::uint64_t before = one->rig.cpu.translator() ? one->rig.cpu.translator()->ran() : 0;
         for (unsigned turn = 0; turn < 12 && !one->rig.diag.stopped() && !one->rig.cpu.reset_requested(); turn++) {
             const std::uint64_t clocks = make.any(4) ? 1 + make.any(300) : make.any(12);
-            const RunResult x = one->rig.cpu.run(clocks), y = other->rig.cpu.run(clocks);
+            const RunResult x = one->rig.cpu.run(clocks);
+            const RunResult y = other->rig.cpu.run(clocks);
             const std::string difference =
                 x.cycles != y.cycles || x.reason != y.reason ? "the turn's end" : unlike(*one, *other);
-            if (!difference.empty())
+            if (!difference.empty()) {
                 throw TestFailure("round " + std::to_string(round) + ", turn " + std::to_string(turn) + ", " +
                                   text_of(code) + ": " + difference);
+            }
         }
         instructions += one->rig.cpu.instructions();
         translated += (one->rig.cpu.translator() ? one->rig.cpu.translator()->ran() : 0) - before;
@@ -267,7 +321,8 @@ TEST(k0r_translated_every_instruction) {
         around[n] = n & 1 ? 0xFE : 0xEF;
     for (unsigned n = 0x80; n < 0xC0; n++)
         around[n] = n & 1 ? 0x28 : 0x00;  // CALLT goes to 0x2800
-    std::unique_ptr<Runner> one, other;
+    std::unique_ptr<Runner> one;
+    std::unique_ptr<Runner> other;
     for (const Row& row : all_rows()) {
         unsigned natively = 0;
         for (unsigned round = 0; round < kRounds; round++) {
@@ -288,15 +343,18 @@ TEST(k0r_translated_every_instruction) {
             other->requests.request.reset();
             const std::uint64_t before = one->rig.cpu.translator() ? one->rig.cpu.translator()->ran() : 0;
             const std::uint8_t psw = one->rig.cpu.psw();
-            if (std::string(row.insn->text).starts_with("RET"))  // to a place in the flash
-                for (Runner* r : {one.get(), other.get()})
+            if (std::string(row.insn->text).starts_with("RET")) {  // to a place in the flash
+                for (Runner* r : {one.get(), other.get()}) {
                     if (const std::uint32_t sp = r->rig.cpu.sp(); sp >= 0xCF00 && sp < 0xFEFC) {
                         r->rig.at(0xF0000 + sp) &= 0xFE;
                         r->rig.at(0xF0001 + sp) = 0x28;
                         r->rig.at(0xF0002 + sp) = 0;
                     }
+                }
+            }
             const std::uint64_t clocks = 60;
-            const RunResult x = one->rig.cpu.run(clocks), y = other->rig.cpu.run(clocks);
+            const RunResult x = one->rig.cpu.run(clocks);
+            const RunResult y = other->rig.cpu.run(clocks);
             const std::string difference =
                 x.cycles != y.cycles || x.reason != y.reason ? "the turn's end" : unlike(*one, *other);
             if (!difference.empty())
@@ -310,9 +368,10 @@ TEST(k0r_translated_every_instruction) {
         if (!natively)
             left.insert(row.insn->text);
     }
-    if (std::getenv("VITAEMU_TEST_LIST"))
+    if (std::getenv("VITAEMU_TEST_LIST")) {
         for (const std::string& text : left)
             std::printf("%s\n", text.c_str());
+    }
     // Of the bits in sfr the test only reaches those of the processor's own registers. PSW's bits for
     // the bank and the priority are the interpreter's, and so is whatever reads and writes such a register.
     std::set<std::string> theirs{"BRK", "HALT", "STOP", "XCH A, sfr"};
@@ -328,7 +387,8 @@ TEST(k0r_translated_every_instruction) {
 // The flash changes under translated code, as when the firmware writes to it.
 TEST(k0r_translated_flash_changes) {
     const AtOnce at_once;
-    Runner one(true), other(false);
+    Runner one(true);
+    Runner other(false);
     unsigned calls[2] = {};
     for (Runner* r : {&one, &other}) {
         K0rRig& rig = r->rig;
@@ -355,3 +415,5 @@ TEST(k0r_translated_flash_changes) {
 }
 
 }  // namespace
+
+}  // namespace vitaemu

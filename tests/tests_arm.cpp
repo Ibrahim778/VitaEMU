@@ -19,7 +19,7 @@
 #include "cpu/arm/arm_step.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 
@@ -82,13 +82,13 @@ constexpr std::uint32_t t2_movt(unsigned rd, std::uint32_t imm16) { return t2_mo
 
 constexpr std::uint32_t kRamSize = 0x10000, kDevice = 0xE0000000;
 
-struct Access {
+struct Call {
     std::uint32_t pc = 0;
     Addr addr = 0;
     unsigned size = 0;
     bool write = false;
     std::uint32_t value = 0;
-    bool operator==(const Access&) const = default;
+    bool operator==(const Call&) const = default;
 };
 
 // Offset 0x10 takes writes, offset 0x21 reads as 0x5A. A write to 0x30 is a bug in the
@@ -97,7 +97,7 @@ struct Access {
 // is modelled.
 struct TestDevice : Device {
     Diagnostics* diag = nullptr;
-    std::vector<Access> calls;       // pc unused
+    std::vector<Call> calls;         // pc unused
     std::function<void()> on_write;  // called for each write to 0x10, if set
     std::function<void()> on_read;   // and for each read
     const char* name() const override { return "test device"; }
@@ -126,7 +126,7 @@ struct TestDevice : Device {
 
 struct Recorder : BusObserver {
     Diagnostics& diag;
-    std::vector<Access> seen;
+    std::vector<Call> seen;
     explicit Recorder(Diagnostics& d) : diag(d) {}
     void on_access(std::uint32_t pc, Addr addr, unsigned size, bool write, std::uint32_t value) override {
         seen.push_back({pc, addr, size, write, value});
@@ -152,13 +152,15 @@ struct Rig {
         core.on_trace = [this](const std::string& what) { trace.push_back(what); };
     }
     Rig(const Rig&) = delete;
+    Rig& operator=(const Rig&) = delete;
+    Rig(Rig&&) = delete;
+    Rig& operator=(Rig&&) = delete;
+    ~Rig() = default;
 
     std::vector<std::string> trace;  // what the core said through on_trace
     bool traced(const char* text) const {
-        for (const std::string& line : trace)
-            if (line.find(text) != std::string::npos)
-                return true;
-        return false;
+        return std::ranges::any_of(trace,
+                                   [&](const std::string& line) { return line.find(text) != std::string::npos; });
     }
     std::uint32_t mode() const { return core.cpsr() & kModeMask; }
     // A system register of coprocessor 15, as the secure or the non-secure world has it.
@@ -269,8 +271,11 @@ TEST(arm_steps) {
     CHECK(arm(0xFA00'0000).goes && arm(0xFA00'0000).thumb && arm(0xFA00'0000).next == 0x1008);  // blx to Thumb
     CHECK(arm(0xE12F'FF1E).ends && arm(0xE12F'FF1E).reads == regs({14}));                       // bx lr
     CHECK(is(arm(0xEE1D'2F70), K::Coprocessor, 0, 0, regs({2})));  // mrc p15, 0, r2, c13, c0, 3
-    const ArmStep add = arm(0xEE30'0A20), mla = arm(0xEE40'0AA1), load = arm(0xED94'4B02), many = arm(0xEC94'4B08),
-                  quad = arm(0xF240'8DE2);
+    const ArmStep add = arm(0xEE30'0A20);
+    const ArmStep mla = arm(0xEE40'0AA1);
+    const ArmStep load = arm(0xED94'4B02);
+    const ArmStep many = arm(0xEC94'4B08);
+    const ArmStep quad = arm(0xF240'8DE2);
     CHECK(add.kind == K::FloatAdd && add.reads_f == 3 && add.writes_f == 1);  // vadd.f32 s0, s0, s1
     CHECK(mla.kind == K::FloatMultiplyAdd && mla.reads_f == 0xA && mla.late_f == 2 &&
           mla.writes_f == 2);                                                                // vmla.f32 s1, s1, s3
@@ -341,9 +346,10 @@ TEST(arm_ways_known) {
 std::vector<ArmWay> remembered(const ArmCore& core) {
     const ArmWays w = core.ways();
     std::vector<ArmWay> list;
-    for (unsigned n = 1; n <= w.all.size(); n++)
+    for (unsigned n = 1; n <= w.all.size(); n++) {
         if (const ArmWay& one = w.all[(w.last + n) % w.all.size()]; one.kind != ArmWay::Kind::None)
             list.push_back(one);
+    }
     return list;
 }
 
@@ -522,18 +528,21 @@ TEST(arm_costs_as_measured) {
             page.push_back(static_cast<std::uint8_t>(v));
             page.push_back(static_cast<std::uint8_t>(v >> 8));
         };
-        const std::size_t size = written == ArmCode::Thumb16 ? 2 : 4, round = code.size() * size;
-        while (page.size() < 0x1000)
+        const std::size_t size = written == ArmCode::Thumb16 ? 2 : 4;
+        const std::size_t round = code.size() * size;
+        while (page.size() < 0x1000) {
             for (std::uint32_t c : code) {
                 put(written == ArmCode::Thumb32 ? c >> 16 : c);
                 if (size == 4)
                     put(written == ArmCode::Thumb32 ? c : c >> 16);
             }
+        }
         page.resize(0x1000);
         unsigned parts = 0;
-        for (std::size_t i = 0; i < code.size(); i++)
+        for (std::size_t i = 0; i < code.size(); i++) {
             parts += arm_work({code[i], written, static_cast<std::uint32_t>(0x8000 + 0x800 / round * round + i * size),
                                false, page.data()});
+        }
         return parts / 8.0 / static_cast<double>(code.size());
     };
     const auto near = [](double here, double kit, double within) {
@@ -559,12 +568,13 @@ TEST(arm_costs_as_measured) {
     // Without the code around it, at the end of a page, and with bytes that are no code, it still has an answer.
     const std::vector<std::uint8_t> ones(0x1000, 0xFF);
     CHECK(arm_work({0xE082'2003, ArmCode::Arm, 0x8000, false, nullptr}) >= 1);
-    for (std::uint32_t at = 0xFF0; at < 0x1000; at += 2)
+    for (std::uint32_t at = 0xFF0; at < 0x1000; at += 2) {
         CHECK(arm_work({0x18D2, ArmCode::Thumb16, 0x8000 + at, false, ones.data()}) >= 1 &&
               arm_work({0xF000'F800, ArmCode::Thumb32, 0x8000 + at, true, ones.data()}) >= 1);
+    }
     // What the caches miss is more in the kernel than elsewhere.
-    const ArmInstruction user{0xE082'2003, ArmCode::Arm, 0x8000, false, ones.data()},
-        kernel{0xE082'2003, ArmCode::Arm, 0x8000, true, ones.data()};
+    const ArmInstruction user{0xE082'2003, ArmCode::Arm, 0x8000, false, ones.data()};
+    const ArmInstruction kernel{0xE082'2003, ArmCode::Arm, 0x8000, true, ones.data()};
     CHECK(arm_work(user) == arm_work(kernel) && arm_cost(user) > arm_work(user) && arm_cost(kernel) > arm_cost(user) &&
           arm_cost(kernel) < 4096);
 }
@@ -636,14 +646,16 @@ TEST(arm_costs) {
     };
     const std::vector<std::uint64_t> whole = seen([](std::uint32_t&) -> std::uint64_t { return 100'000; }, 0);
     CHECK(seen([](std::uint32_t&) -> std::uint64_t { return 1; }, 0) == whole);
-    for (std::uint32_t seed = 1; seed < 20; seed++)
+    for (std::uint32_t seed = 1; seed < 20; seed++) {
         CHECK(seen([](std::uint32_t& s) -> std::uint64_t { return (s = s * 1'103'515'245 + 12'345) >> 16 & 63; },
                    seed) == whole);
+    }
     CHECK(whole[0] == 2 && whole[1] == (11 + 4) / 8 &&
           whole[2] == 1);  // b, add; and then the read, which takes 7 clocks more
     CHECK(whole[3] == 7 && whole[4] == (15 + 30 + 56 + 4 + 100 + 30 + 4) / 8);              // add, svc, movs, add
     CHECK(whole[6] == 12 && whole[7] == (239 + 30 + 4 + 4 + 30 + 5) / 8 && whole[8] == 2);  // str, two adds, bx, adds
-    const std::uint64_t thumb = 5 + 21 + 5 + 9 + 30 + 5 + 5 + 9 + 9, last = 4 + 30 + 4 + 4 + 11;
+    const std::uint64_t thumb = 5 + 21 + 5 + 9 + 30 + 5 + 5 + 9 + 9;
+    const std::uint64_t last = 4 + 30 + 4 + 4 + 11;
     CHECK(whole[9] == 2 + 24 && whole[10] == (239 + 30 + 4 + 4 + 30 + thumb + last + 4) / 8);  // a round later
 }
 
@@ -855,10 +867,11 @@ TEST(arm_counts_at_any_length) {
         rig.dev->on_write = [&] {
             const std::uint32_t value = rig.dev->calls.back().value;
             note("device " + std::to_string(value) + " from " + std::to_string(rig.diag.pc()));
-            if (value == 0x99)
+            if (value == 0x99) {
                 rig.core.set_irq(0, false);
-            else if (value % 3 == 0)
+            } else if (value % 3 == 0) {
                 rig.core.set_irq(0, true);
+            }
         };
         for (std::uint64_t left = 900; left;) {
             const RunResult r = rig.core.run(std::min(length, left));
@@ -871,9 +884,10 @@ TEST(arm_counts_at_any_length) {
     };
     const std::vector<std::string> whole = what(900);
     CHECK(whole.size() > 200);
-    for (const std::uint64_t length : {1, 2, 3, 5, 8, 13, 64, 257})
+    for (const std::uint64_t length : {1, 2, 3, 5, 8, 13, 64, 257}) {
         if (what(length) != whole)
             throw TestFailure("not the same in runs of " + std::to_string(length));
+    }
 }
 
 // Code that has only met RAM reaches a device, in a chain after an access to one and in a run
@@ -908,12 +922,13 @@ TEST(arm_shorter_forms_apart) {
     for (std::uint32_t at = 0; at < 0x400; at += 4)
         rig.load(at, {add_imm(0, 0, 1)});
     rig.load(0x400, {b(0x400, 0x400)});
-    for (unsigned round = 0; round < 3; round++)
+    for (unsigned round = 0; round < 3; round++) {
         for (const std::uint32_t count : {180, 5, 1, 176, 180, 9, 184}) {
             rig.core.set_reg(0, 0);
             rig.core.set_reg(15, 0);
             CHECK(rig.core.run(count).cycles == count && rig.core.reg(0) == count && rig.core.pc() == 4 * count);
         }
+    }
 }
 
 // More instructions than 16 bits count, in one chain of blocks that nothing interrupts.
@@ -1019,12 +1034,12 @@ TEST(arm_bus_device_access) {
     CHECK(rig.core.reg(3) == 0x5A);
     // The device saw one 4-byte write and one 1-byte read, at its own offsets.
     CHECK(rig.dev->calls.size() == 2);
-    CHECK((rig.dev->calls[0] == Access{0, 0x10, 4, true, 0xDEADBEEF}));
-    CHECK((rig.dev->calls[1] == Access{0, 0x21, 1, false, 0x5A}));
+    CHECK((rig.dev->calls[0] == Call{0, 0x10, 4, true, 0xDEADBEEF}));
+    CHECK((rig.dev->calls[1] == Call{0, 0x21, 1, false, 0x5A}));
     // The observer saw each with the address of the instruction that made it.
     CHECK(rig.recorder.seen.size() == 2);
-    CHECK((rig.recorder.seen[0] == Access{0x10, kDevice + 0x10, 4, true, 0xDEADBEEF}));
-    CHECK((rig.recorder.seen[1] == Access{0x14, kDevice + 0x21, 1, false, 0x5A}));
+    CHECK((rig.recorder.seen[0] == Call{0x10, kDevice + 0x10, 4, true, 0xDEADBEEF}));
+    CHECK((rig.recorder.seen[1] == Call{0x14, kDevice + 0x21, 1, false, 0x5A}));
 
     {
         // A device that stops the run itself: the core stays on that instruction.
@@ -1111,7 +1126,7 @@ TEST(arm_unanswered_told) {
     };
     std::vector<Told> told;
     rig.core.on_unanswered = [&](const BusFault& f, std::uint32_t& value) {
-        const bool write = f.access == vitaemu::Access::Write;
+        const bool write = f.access == Access::Write;
         told.push_back({write, f.size, f.addr, write ? value : 0});
         value = 0x1234'5678;
         return f.addr != 0x4000'0010;
@@ -1734,9 +1749,10 @@ TEST(arm_wfe_encodings) {
         const RunResult r = rig.core.run(c.before + 1);
         const bool ends = c.sleeps || c.sev;
         if (r.reason != (c.sleeps ? StopReason::Sleep : StopReason::Budget) || r.cycles != c.before + (ends ? 0 : 1) ||
-            told != (c.sev ? 1u : 0u) || rig.core.halted() != c.sleeps || rig.traced("exception"))
+            told != (c.sev ? 1u : 0u) || rig.core.halted() != c.sleeps || rig.traced("exception")) {
             throw TestFailure(std::string(c.what) + ": ran " + std::to_string(r.cycles) + ", told " +
                               std::to_string(told));
+        }
         // Woken, it goes on after the instruction.
         if (!ends)
             continue;
@@ -1774,18 +1790,18 @@ TEST(arm_events_in_it_block) {
 // An interrupt line ends a wfe only when the guest would take the interrupt.
 TEST(arm_wfe_interrupts) {
     for (unsigned line = 0; line < 2; line++) {
-        const std::uint32_t vector = line ? 0x1C : 0x18, mode = line ? kFiq : kIrq;
+        const std::uint32_t vector = line ? 0x1C : 0x18;
+        const std::uint32_t mode = line ? kFiq : kIrq;
         for (const bool masked : {true, false}) {
             Rig rig;
             for (std::uint32_t at = 0; at < 0x20; at += 4)
                 rig.load(at, {b(at, at == 0 ? 0x100 : at)});
+            const std::uint32_t cpsie = line ? kCpsieF : kCpsieI;
             rig.load(0x100, {
-                                masked ? mov_imm(1, 0)
-                                : line ? kCpsieF
-                                       : kCpsieI,  // 100: mov r1, #0 or cpsie
-                                kWfe,              // 104: wfe
-                                add_imm(0, 0, 1),  // 108: add r0, r0, #1
-                                b(0x10C, 0x10C),   // 10C: b .
+                                masked ? mov_imm(1, 0) : cpsie,  // 100: mov r1, #0 or cpsie
+                                kWfe,                            // 104: wfe
+                                add_imm(0, 0, 1),                // 108: add r0, r0, #1
+                                b(0x10C, 0x10C),                 // 10C: b .
                             });
             RunResult r = rig.core.run(100);
             CHECK(r.cycles == 3 && r.reason == StopReason::Sleep);
@@ -2054,7 +2070,7 @@ TEST(arm_mmu_short_descriptors) {
     CHECK((rig.core.reg(8) & 0xFFFFF001) == 0x00006000);  // PAR: the page's physical address, no fault
     // The device sees its own offset, and the bus the physical address.
     CHECK(rig.core.reg(4) == 0x5A && rig.recorder.seen.size() == 1);
-    CHECK((rig.recorder.seen[0] == Access{0x158, kDevice + 0x21, 1, false, 0x5A}));
+    CHECK((rig.recorder.seen[0] == Call{0x158, kDevice + 0x21, 1, false, 0x5A}));
     // A translation fault is the guest's: a data abort, with the fault status and address.
     r = rig.core.run(1);
     CHECK(r.cycles == 1 && rig.core.pc() == 0x10 && rig.mode() == kAbt && rig.core.reg(14) == 0x16C);
@@ -2086,7 +2102,7 @@ TEST(arm_core_number) {
 // for whoever comes back.
 TEST(arm_mmu_on_unmapped) {
     enum { Straight, Barrier };
-    for (const int kind : {Straight, Barrier})
+    for (const int kind : {Straight, Barrier}) {
         for (const std::uint64_t slice : {1u, 3u, 100u}) {
             Rig rig;
             rig.load(0xA000,
@@ -2116,6 +2132,7 @@ TEST(arm_mmu_on_unmapped) {
             CHECK(rig.core.reg(4) == (kind == Barrier ? 0u : 7u) && rig.core.reg(5) == (kind == Barrier ? 0u : 9u) &&
                   rig.core.reg(6) == 0x124);
         }
+    }
 }
 
 // A global section the core has used stays in its TLB when TTBR0 goes to tables that do not
@@ -2167,9 +2184,10 @@ TEST(arm_section_outlives_its_table) {
         rig.load(0x300, {mov_imm(6, 1), b(0x304, 0x304)});
         rig.core.run(40);
         n++;
-        if (rig.core.reg(5) != (c.kept ? 0x600D600Du : 0u) || rig.core.reg(6) != (c.kept ? 0u : 1u))
+        if (rig.core.reg(5) != (c.kept ? 0x600D600Du : 0u) || rig.core.reg(6) != (c.kept ? 0u : 1u)) {
             throw TestFailure("case " + std::to_string(n) +
                               (c.kept ? ": the section is gone" : ": the section is still there"));
+        }
     }
 }
 
@@ -2270,7 +2288,7 @@ TEST(arm_preload_engine_idle) {
     CHECK(rig.core.reg(2) == 0x0010'0001 && rig.core.reg(3) == 16 && rig.core.reg(5) == 0x3FFF'FFFF);
 
     // Not for the non-secure world without NSACR.PLE, nor for user mode without PLEUAR; the status is for all.
-    for (const bool world : {false, true})
+    for (const bool world : {false, true}) {
         for (const bool allowed : {false, true}) {
             Rig who;
             who.load(0, {b(0, 0x100), b(4, 4)});
@@ -2282,6 +2300,7 @@ TEST(arm_preload_engine_idle) {
             who.core.run(13);
             CHECK(!who.diag.stopped() && who.core.reg(6) == 0 && who.core.pc() == (allowed ? 0x128u : 4u));
         }
+    }
 }
 
 // Which Jazelle the core has. User mode may ask as long as the kernel lets it (JOSCR.CD).
@@ -2596,17 +2615,21 @@ TEST(arm_impdef_registers) {
                         });
         const RunResult r = rig.core.run(5);
         std::string why;
-        std::uint32_t seen = 0;
-        if (r.cycles != 5 || r.reason != StopReason::Budget || rig.diag.stopped())
+        std::uint32_t seen = rig.core.reg(1);
+        if (r.cycles != 5 || r.reason != StopReason::Budget || rig.diag.stopped()) {
             why = "the run stopped";
-        else if (rig.mode() != kSvcMode || rig.core.pc() != 0x110)
+        } else if (rig.mode() != kSvcMode || rig.core.pc() != 0x110) {
             why = "undefined instruction";
-        else if ((seen = rig.core.reg(1)) != reg.expect)
+        } else if (seen != reg.expect) {
             why = "reads back ";
-        else if (throws<std::logic_error>([&] { rig.core.sysreg(reg.cp, reg.opc1, reg.crn, reg.crm, reg.opc2, true); }))
+        } else if (throws<std::logic_error>(
+                       [&] { rig.core.sysreg(reg.cp, reg.opc1, reg.crn, reg.crm, reg.opc2, true); })) {
             why = "sysreg does not know it";
-        else if ((seen = rig.core.sysreg(reg.cp, reg.opc1, reg.crn, reg.crm, reg.opc2, true)) != reg.expect)
-            why = "sysreg gives ";
+        } else {
+            seen = rig.core.sysreg(reg.cp, reg.opc1, reg.crn, reg.crm, reg.opc2, true);
+            if (seen != reg.expect)
+                why = "sysreg gives ";
+        }
         if (why.empty())
             continue;
         if (why.back() == ' ') {
@@ -2739,9 +2762,13 @@ TEST(arm_code_dropped_across_pages) {
 // numbers the memories; those that came after a larger one once shared their numbers.)
 TEST(arm_code_of_each_memory) {
     Rig rig;
-    constexpr std::uint32_t kFirst = 0x0200'0000, kSecond = 0x0300'0000, kSection = 0xC02;
-    std::vector<std::uint8_t> first(0x20'0000), second(0x10'0000);
-    const std::uint32_t one[2] = {mov_imm(5, 1), bx(14)}, two[2] = {mov_imm(5, 2), bx(14)};
+    constexpr std::uint32_t kFirst = 0x0200'0000;
+    constexpr std::uint32_t kSecond = 0x0300'0000;
+    constexpr std::uint32_t kSection = 0xC02;
+    std::vector<std::uint8_t> first(0x20'0000);
+    std::vector<std::uint8_t> second(0x10'0000);
+    const std::uint32_t one[2] = {mov_imm(5, 1), bx(14)};
+    const std::uint32_t two[2] = {mov_imm(5, 2), bx(14)};
     std::memcpy(first.data(), one, sizeof one);
     std::memcpy(second.data(), two, sizeof two);
     rig.core.map_ram(kFirst, first.data(), static_cast<std::uint32_t>(first.size()));
@@ -2799,7 +2826,8 @@ TEST(arm_code_of_remapped_page) {
 // An instruction on two pages, and the second is given other memory.
 TEST(arm_code_on_two_pages) {
     Rig rig;
-    const std::uint32_t one = t2_movw(5, 1), two = t2_movw(5, 2);
+    const std::uint32_t one = t2_movw(5, 1);
+    const std::uint32_t two = t2_movw(5, 2);
     rig.load(0x4000, {0xC02, 0x5001});
     rig.load(0x5000, {0x6012, 0x7012});  // 0x00100xxx -> 0x00006xxx, 0x00101xxx -> 0x00007xxx
     rig.load(0x6FFC, {thumb(0xBF00, one & 0xFFFF)});
@@ -2954,10 +2982,10 @@ TEST(arm_code_dropped_in_own_block) {
 TEST(arm_shared_maintenance_reported) {
     using What = ArmMaintenance::What;
     struct Case {
-        const char* name;
-        std::uint32_t operation;
-        bool reported;
-        What what;
+        const char* name = nullptr;
+        std::uint32_t operation = 0;
+        bool reported = false;
+        What what{};
         std::optional<Addr> line;
     };
     const Case cases[] = {
@@ -3117,9 +3145,10 @@ TEST(arm_unmodelled_sysreg_stops) {
               rig.diag.report().kind == "unmodelled system register" && rig.diag.report().pc == 0x104 &&
               rig.said(c.what) && rig.said(c.read ? "read" : "write") && rig.said("core 0") && rig.core.pc() == 0x104 &&
               rig.mode() == kSvcMode && rig.core.reg(9) == 0 && rig.core.reg(1) == 0x5A &&
-              rig.core.instructions() == 2))
+              rig.core.instructions() == 2)) {
             throw TestFailure(std::string("no stop for ") + c.what + ": " + rig.diag.report().kind + " " +
                               rig.diag.report().detail);
+        }
         r = rig.core.run(100);
         CHECK(r.cycles == 0 && r.reason == StopReason::Fault);
         CHECK(throws<std::logic_error>([&] { rig.core.sysreg(15, c.opc1, c.crn, c.crm, c.opc2, true); }));
@@ -3317,7 +3346,7 @@ constexpr std::uint32_t kCpsMon = 0xF1020016u, kCpsSvc = 0xF1020013u, kCpsUsr = 
 
 TEST(arm_kernel_registers_are_there) {
     std::string missing;
-    for (const KernelRegister& k : kKernelRegisters)
+    for (const KernelRegister& k : kKernelRegisters) {
         for (const char* use = k.use; *use; use++) {
             Rig rig;
             // As the kernel does it: supervisor mode of the non-secure world.
@@ -3329,11 +3358,13 @@ TEST(arm_kernel_registers_are_there) {
                                          : mcr(k.cp, k.opc1, 1, k.crn, k.crm, k.opc2),
                              b(0x124, 0x124)});
             rig.core.run(10);
-            if (rig.diag.stopped() || rig.core.pc() != 0x124)
+            if (rig.diag.stopped() || rig.core.pc() != 0x124) {
                 missing += std::string("\n  ") + *use + " p" + std::to_string(k.cp) + "," + std::to_string(k.opc1) +
                            ",c" + std::to_string(k.crn) + ",c" + std::to_string(k.crm) + "," + std::to_string(k.opc2) +
                            (rig.diag.stopped() ? " stops" : " is undefined");
+            }
         }
+    }
     if (!missing.empty())
         throw TestFailure("the kernel's code uses these:" + missing);
 }
@@ -3426,7 +3457,8 @@ TEST(arm_performance_monitor) {
     };
     for (const unsigned step : {1000u, 7u, 1u}) {
         auto rig = cycles(1, 0, step);
-        const std::uint32_t first = rig->core.reg(3), end = first + 4 + 402;
+        const std::uint32_t first = rig->core.reg(3);
+        const std::uint32_t end = first + 4 + 402;
         CHECK(first == 1 && rig->core.reg(4) == first + 4 && rig->core.reg(6) == end && rig->core.reg(7) == 0);
         CHECK(rig->core.reg(9) == end + 5 && rig->core.reg(10) == rig->core.reg(9));  // stopped
         rig = cycles(1, 0xFFFF'FF00, step);                                           // over the top
@@ -3559,9 +3591,10 @@ TEST(arm_performance_events) {
         rig.core.set_reg(13, 0x5000);
         for (unsigned n = 0; n < 200 && rig.core.pc() != 0x390; n += step)
             rig.core.run(step);
-        if (rig.diag.stopped() || rig.core.pc() != 0x390 || rig.core.reg(11) != 0)
+        if (rig.diag.stopped() || rig.core.pc() != 0x390 || rig.core.reg(11) != 0) {
             throw TestFailure("event " + std::to_string(code) +
                               ": the program did not end: " + rig.diag.report().detail);
+        }
         return rig.core.reg(10);
     };
     const Event arm[] = {{0x06, 4},  {0x07, 4},  {0x04, 7}, {0x72, 7}, {0x09, 1}, {0x0A, 1}, {0x0B, 1},
@@ -3570,14 +3603,18 @@ TEST(arm_performance_events) {
     const Event thumbs[] = {{0x06, 1}, {0x07, 1}, {0x04, 2}, {0x0C, 3}, {0x0D, 3}, {0x12, 5}, {0x91, 1}, {0x68, 13}};
     std::string wrong;
     for (const unsigned step : {200u, 1u}) {
-        for (const Event& e : arm)
-            if (const std::uint32_t n = count(e.code, false, step); n != e.expect)
+        for (const Event& e : arm) {
+            if (const std::uint32_t n = count(e.code, false, step); n != e.expect) {
                 wrong +=
                     " ARM " + std::to_string(e.code) + ": " + std::to_string(n) + " not " + std::to_string(e.expect);
-        for (const Event& e : thumbs)
-            if (const std::uint32_t n = count(e.code, true, step); n != e.expect)
+            }
+        }
+        for (const Event& e : thumbs) {
+            if (const std::uint32_t n = count(e.code, true, step); n != e.expect) {
                 wrong +=
                     " Thumb " + std::to_string(e.code) + ": " + std::to_string(n) + " not " + std::to_string(e.expect);
+            }
+        }
     }
     if (!wrong.empty())
         throw TestFailure(wrong);
@@ -3619,7 +3656,7 @@ constexpr std::uint32_t dbg_w(unsigned rt, unsigned crm, unsigned opc2) { return
 TEST(arm_debug_events) {
     constexpr std::uint32_t kLoop = 0x300;
     struct Setup {
-        std::uint32_t value, control;           // of the breakpoint or watchpoint
+        std::uint32_t value = 0, control = 0;   // of the breakpoint or watchpoint
         std::uint32_t context = 0, linked = 0;  // CONTEXTIDR; breakpoint 5, value
         bool on = true;                         // MDBGen
         bool user = false, thumb_code = false;
@@ -3643,11 +3680,12 @@ TEST(arm_debug_events) {
         set(0x13C, s.on ? 0x8000u : 0u, dbg_w(0, 2, 2));
         rig->load(0x148,
                   {movw(1, 0x4000), movw(7, kLoop | (s.thumb_code ? 1u : 0u)), s.user ? kCpsUsr : kCpsSvc, bx(7)});
-        if (s.thumb_code)
+        if (s.thumb_code) {
             rig->load(kLoop, {thumb(0x2201, 0x2202), thumb(0x2203, 0x2204), thumb(0xE7FE, 0xBF00)});  // movs r2, #n
-        else
+        } else {
             rig->load(kLoop, {mov_imm(2, 1), ldr(3, 1, 8), mov_imm(2, 2), str(2, 1, 8), mov_imm(2, 3), ldrb(3, 1, 0xA),
                               mov_imm(2, 4), b(0x31C, 0x31C)});
+        }
         for (unsigned n = 0; n < 60; n += step)
             rig->core.run(step);
         CHECK(!rig->diag.stopped());
@@ -3658,7 +3696,10 @@ TEST(arm_debug_events) {
                rig.core.reg(14) == at + (watch ? 8 : 4) && (rig.core.reg(4) & 0x40F) == 2 &&
                (rig.core.reg(5) >> 2 & 0xF) == (watch ? 10u : 1u);
     };
-    constexpr std::uint32_t kOn = 1, kKernel = 2, kUser = 4, kWord = 0x1E0;
+    constexpr std::uint32_t kOn = 1;
+    constexpr std::uint32_t kKernel = 2;
+    constexpr std::uint32_t kUser = 4;
+    constexpr std::uint32_t kWord = 0x1E0;
     for (const unsigned step : {60u, 1u}) {
         auto rig = run({0x308, kOn | kKernel | kUser | kWord}, false, step);
         CHECK(hit(*rig, false, 0x308) && rig->core.reg(2) == 1);  // before the instruction
@@ -3685,7 +3726,8 @@ TEST(arm_debug_events) {
                   0x154));  // the other half of the word
         CHECK(run({0x154, kOn | kUser | kWord | kOthers}, false, step)->core.pc() == 0x31C);
 
-        constexpr std::uint32_t kLoads = 8, kStores = 16;
+        constexpr std::uint32_t kLoads = 8;
+        constexpr std::uint32_t kStores = 16;
         rig = run({0x4008, kOn | kKernel | kLoads | kStores | kWord}, true, step);
         CHECK(hit(*rig, true, 0x304) && rig->core.reg(6) == 0x4008 && rig->core.reg(2) == 1 &&
               !(rig->core.reg(4) & 0x800));
@@ -3800,11 +3842,13 @@ TEST(arm_shared_cold_start) {
 // More code than there is room for: all of it is dropped, and the cores go on as if nothing had been.
 TEST(arm_code_memory_is_full) {
     Rig rig;
-    ArmCore first(0, rig.bus, rig.diag, nullptr, 8u << 20), second(1, rig.bus, rig.diag, &first);
+    ArmCore first(0, rig.bus, rig.diag, nullptr, 8u << 20);
+    ArmCore second(1, rig.bus, rig.diag, &first);
     for (ArmCore* core : {&first, &second})
         core->map_ram(0, rig.ram->bytes().data(), kRamSize);
     // Branches to the next word, each a block of its own; at the end one is counted and all begins again.
-    constexpr std::uint32_t kFrom = 0x100, kWords = (kRamSize - kFrom) / 4;
+    constexpr std::uint32_t kFrom = 0x100;
+    constexpr std::uint32_t kWords = (kRamSize - kFrom) / 4;
     const auto word = [&](std::uint32_t n) { return rig.ram->bytes().data() + kFrom + 4 * n; };
     const auto put = [&](std::uint32_t n, std::uint32_t value) { std::memcpy(word(n), &value, 4); };
     put(0, add_imm(0, 0, 1));
@@ -3814,17 +3858,19 @@ TEST(arm_code_memory_is_full) {
         core->set_reg(15, kFrom);
     constexpr std::uint32_t kPasses = 12;
     for (std::uint32_t pass = 0; pass < kPasses; pass++) {
-        for (std::uint32_t n = 2; n < kWords - 1; n++)
+        for (std::uint32_t n = 2; n < kWords - 1; n++) {
             put(n, b(4 * n, 4 * n + 4) ^
                        (pass % 2 ? 0xE0000000u ^ 0xD0000000u : 0));  // always, or if less or equal: to the same place
+        }
         // Turns of odd lengths, so that the room ends in the middle of one
         std::uint32_t left[2] = {kWords, kWords};
-        while (left[0] || left[1])
+        while (left[0] || left[1]) {
             for (unsigned c = 0; c < 2; c++) {
                 const std::uint32_t turn = std::min(left[c], 997u);
                 CHECK((c ? second : first).run(turn).cycles == turn);
                 left[c] -= turn;
             }
+        }
         CHECK(first.pc() == kFrom && second.pc() == kFrom && first.reg(0) == pass + 1 && second.reg(0) == pass + 1);
     }
     CHECK(!rig.diag.stopped() && first.instructions() == std::uint64_t{kPasses} * kWords);
@@ -4002,3 +4048,5 @@ TEST(arm_exception_storm_ends) {
 }
 
 }  // namespace
+
+}  // namespace vitaemu

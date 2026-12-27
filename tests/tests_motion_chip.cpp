@@ -13,7 +13,7 @@
 #include "hw/motion/stm32_i2c.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 
@@ -45,7 +45,7 @@ struct Chip {
         return v;
     }
     void run(Picoseconds time) { board.scheduler().advance(time); }
-    void fine() {
+    void fine() const {
         if (diag.stopped())
             throw TestFailure(diag.report().kind + ": " + diag.report().detail);
     }
@@ -396,7 +396,8 @@ TEST(motion_chip_sampling) {
     c.clocks();
     start_sampling(c);
     // The match at 999 counts of 62.5 ns, then 10 x 41 clocks of 8 MHz.
-    const Picoseconds first = 999 * 62'500 + 410 * 125'000, period = 62'500'000;
+    const Picoseconds first = 999 * 62'500 + 410 * 125'000;
+    const Picoseconds period = 62'500'000;
     c.run(first - 1);
     CHECK(c.left(1) == 320);
     c.run(1);
@@ -513,7 +514,7 @@ struct I2cBench {
     Stm32Clocks clocks{16'000'000, 16'000'000, 16'000'000, 16'000'000, 8'000'000};
     std::map<unsigned, bool> lines;
     Stm32Wires wires{diag, scheduler, clocks, [this](unsigned n, bool v) { lines[n] = v; },
-                     [](std::function<void()> f) { f(); }};
+                     [](const std::function<void()>& f) { f(); }};
     Bytes ram = Bytes(64, 0);
     Stm32Dma dma{wires,
                  [this](Addr a, unsigned size, bool) { return a + size <= ram.size() ? ram.data() + a : nullptr; }};
@@ -545,7 +546,7 @@ struct I2cBench {
         run();
         CHECK(event() == 0x00030001);
     }
-    void fine() {
+    void fine() const {
         if (diag.stopped())
             throw TestFailure(diag.report().kind + ": " + diag.report().detail);
     }
@@ -813,3 +814,5 @@ TEST(motion_chip_serial) {
 }
 
 }  // namespace
+
+}  // namespace vitaemu

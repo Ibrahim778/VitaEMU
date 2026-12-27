@@ -7,7 +7,7 @@
 #include "hw/venezia/video_unit.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 constexpr unsigned kWidth = 2;
@@ -24,9 +24,10 @@ struct BitWriter {
         return *this;
     }
     BitWriter& code(std::string_view bits) {
-        for (char c : bits)
+        for (char c : bits) {
             if (c != ' ')
                 bit(c == '1');
+        }
         return *this;
     }
     BitWriter& number(std::uint32_t value, unsigned count) {
@@ -134,9 +135,10 @@ struct Unit {
     }
     bool info(unsigned mb, std::initializer_list<int> expected, unsigned row = 0) {
         const std::uint8_t* p = table(0, row) + 16 * mb;
-        for (int e : expected)
+        for (int e : expected) {
             if (*p++ != static_cast<std::uint8_t>(e))
                 return false;
+        }
         return true;
     }
 };
@@ -200,7 +202,8 @@ TEST(video_between) {
 TEST(video_bits) {
     // 00 00 03 is 00 00; the last one and what follows it are no data.
     const std::uint8_t bytes[] = {0x12, 0, 0, 3, 0x01, 0x80, 0};
-    StreamBits plain(bytes, false), escaped(bytes, true);
+    StreamBits plain(bytes, false);
+    StreamBits escaped(bytes, true);
     plain.skip(24);
     escaped.skip(24);
     CHECK(plain.peek(8) == 3 && escaped.peek(32) == 0x01800000);
@@ -250,3 +253,5 @@ TEST(video_stops) {
     CHECK(u.refuses(0x07, 6));  // a chain without an end
 }
 }  // namespace
+
+}  // namespace vitaemu

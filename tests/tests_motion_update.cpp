@@ -15,7 +15,7 @@
 #include "test_firmware.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 
@@ -106,7 +106,8 @@ TEST(motion_console_folder) {
     console.save_state(dir);
     Console loaded = Console::load(dir);
     Bytes expected = motion_flash_image(parse_motion_program(pup.motion_updates[7]), 7);
-    const Bytes inertial = neutral_inertial_block({}, 7), compass = neutral_compass_block({});
+    const Bytes inertial = neutral_inertial_block({}, 7);
+    const Bytes compass = neutral_compass_block({});
     put(expected, 0xFC00, inertial);
     put(expected, 0xF800, compass);
     CHECK(loaded.motion_flash() == expected && read_file(dir / "motion_flash.bin") == expected);
@@ -247,3 +248,5 @@ TEST(motion_update_real) {
 }
 
 }  // namespace
+
+}  // namespace vitaemu

@@ -9,7 +9,7 @@
 #include "hw/usb/host_ports.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 
@@ -46,31 +46,35 @@ struct Toy : UsbLink {
             on_change();
     }
     Answer setup(std::span<const std::uint8_t, 8> p) override {
-        std::array<std::uint8_t, 8> packet;
-        std::copy(p.begin(), p.end(), packet.begin());
+        std::array<std::uint8_t, 8> packet{};
+        std::ranges::copy(p, packet.begin());
         setups.push_back(packet);
-        log.push_back("setup");
+        log.emplace_back("setup");
         to_host[0].clear();
-        const unsigned value = packet[2] | packet[3] << 8, length = packet[6] | packet[7] << 8;
+        const unsigned value = packet[2] | packet[3] << 8;
+        const unsigned length = packet[6] | packet[7] << 8;
         Bytes reply;
-        if (packet[1] == 6 && value >> 8 == 1)
+        if (packet[1] == 6 && value >> 8 == 1) {
             reply = {18, 1, 0, 2, 0, 0, 0, 64, 0x24, 0x04, 0x00, 0x95, 0, 1, 0, 0, 0, 1};
-        else if (packet[1] == 6 && value >> 8 == 2) {
+        } else if (packet[1] == 6 && value >> 8 == 2) {
             reply.assign(100, 0x5A);
             reply[0] = 9;
             reply[1] = 2;
             reply[2] = 100;
             reply[3] = 0;
-        } else if (packet[1] == 5)
+        } else if (packet[1] == 5) {
             address = value;
-        else if (packet[1] == 9)
+        } else if (packet[1] == 9) {
             configured = value;
+        }
         if (reply.size() > length)
             reply.resize(length);
-        for (std::size_t at = 0; at < reply.size(); at += 64)
-            to_host[0].emplace_back(reply.begin() + at, reply.begin() + std::min(at + 64, reply.size()));
+        for (std::size_t at = 0; at < reply.size(); at += 64) {
+            const ByteSpan part = ByteSpan(reply).subspan(at, std::min<std::size_t>(64, reply.size() - at));
+            to_host[0].emplace_back(part.begin(), part.end());
+        }
         if (!(packet[0] & 0x80))
-            to_host[0].push_back({});  // the status stage
+            to_host[0].emplace_back();  // the status stage
         return Answer::Ack;
     }
     Answer in(unsigned endpoint, Bytes& packet) override {
@@ -177,7 +181,7 @@ struct Rig {
         for (unsigned i = 1; i < 5; i++)
             set(at + 12 + 4 * i, data ? (data & ~0xFFFu) + 0x1000 * i : 0);
     }
-    Bytes read(Addr at, std::size_t n) {
+    Bytes read(Addr at, std::size_t n) const {
         Bytes out(n);
         CHECK(bus.read_block(at, out));
         return out;
@@ -192,8 +196,10 @@ Bytes pattern(std::size_t n, unsigned seed = 0) {
 }
 
 void queue_packets(std::deque<Bytes>& into, const Bytes& data, std::size_t largest = 512) {
-    for (std::size_t at = 0; at < data.size(); at += largest)
-        into.emplace_back(data.begin() + at, data.begin() + std::min(at + largest, data.size()));
+    for (std::size_t at = 0; at < data.size(); at += largest) {
+        const ByteSpan part = ByteSpan(data).subspan(at, std::min(largest, data.size() - at));
+        into.emplace_back(part.begin(), part.end());
+    }
 }
 
 TEST(ehci_port) {
@@ -278,7 +284,7 @@ TEST(ehci_port) {
         Rig h;
         h.attach();
         h.w(0x54, h.r(0x54) | add);
-        return h.diag.stopped() && h.diag.report().detail.find("usb host 2") == 0 &&
+        return h.diag.stopped() && h.diag.report().detail.starts_with("usb host 2") &&
                h.diag.report().detail.find(word) != std::string::npos;
     };
     CHECK(stops(0x80, "suspend"));
@@ -317,7 +323,9 @@ TEST(ehci_async) {
         for (const bool with_alternate : {true, false}) {
             Rig g;
             g.attach();
-            const Addr a = kTransfers, b = a + 0x40, c = a + 0x80;
+            const Addr a = kTransfers;
+            const Addr b = a + 0x40;
+            const Addr c = a + 0x80;
             g.transfer(a, kActive | kIn | kThree | bytes(1024), kData, b, with_alternate ? c : kEnd);
             g.transfer(b, kActive | kIn | kThree | bytes(512) | kIoc, kData + 0x1000);
             g.transfer(c, kActive | kIn | kThree | bytes(512) | kIoc, kData + 0x2000);
@@ -327,7 +335,8 @@ TEST(ehci_async) {
             CHECK(left(g.get(a + 8)) == 924 && !(g.get(a + 8) & kActive) && g.status() == 1);
             g.toy.to_host[1] = {pattern(512, 3)};
             g.run(kMs);
-            const Addr took = with_alternate ? c : b, not_taken = with_alternate ? b : c;
+            const Addr took = with_alternate ? c : b;
+            const Addr not_taken = with_alternate ? b : c;
             CHECK(!(g.get(took + 8) & kActive) && left(g.get(took + 8)) == 0 && g.get(not_taken + 8) & kActive);
             CHECK(g.read(with_alternate ? kData + 0x2000 : kData + 0x1000, 512) == pattern(512, 3) &&
                   !g.diag.stopped());
@@ -342,7 +351,7 @@ TEST(ehci_async) {
         CHECK(!(g.get(kTransfers + 8) & kActive) && g.status() == 0);
     }
     // Page crossings, at every kind of offset, pages in no order.
-    for (const unsigned offset : {0u, 1u, 511u, 512u, 0x800u, 0xE00u, 0xE01u, 0xFFFu})
+    for (const unsigned offset : {0u, 1u, 511u, 512u, 0x800u, 0xE00u, 0xE01u, 0xFFFu}) {
         for (const bool to_host : {true, false}) {
             Rig g;
             g.attach();
@@ -367,10 +376,11 @@ TEST(ehci_async) {
                 return out;
             };
             g.pipe(0, 1, 512, 0, kTransfers);
-            if (to_host)
+            if (to_host) {
                 queue_packets(g.toy.to_host[1], data);
-            else
+            } else {
                 memory(true);
+            }
             g.run(4 * kMicroframe);
             CHECK(!(g.get(kTransfers + 8) & kActive) && left(g.get(kTransfers + 8)) == 0 && !g.diag.stopped());
             if (to_host) {
@@ -384,6 +394,7 @@ TEST(ehci_async) {
                 CHECK(got == data && g.toy.from_host.size() == (size + 511) / 512);
             }
         }
+    }
     {  // A descriptor can begin at a later page, and an empty one sends an empty packet.
         Rig g;
         g.attach();
@@ -399,7 +410,9 @@ TEST(ehci_async) {
     {  // Data toggle: the queue head's own, or the descriptor's.
         Rig g;
         g.attach();
-        const Addr a = kTransfers, b = a + 0x40, c = a + 0x80;
+        const Addr a = kTransfers;
+        const Addr b = a + 0x40;
+        const Addr c = a + 0x80;
         g.transfer(a, kActive | kOut | kThree | bytes(8), kData, b);
         g.transfer(b, kActive | kOut | kThree | bytes(8), kData, c);
         g.transfer(c, kActive | kOut | kThree | bytes(1024), kData);
@@ -500,7 +513,10 @@ TEST(ehci_async) {
     {  // Interrupt queue heads of the periodic list, in their frames only, behind the tree and the dummies.
         Rig g;
         g.attach();
-        const Addr tree = 0x40004000, sitd = 0x40004040, itd = 0x40004080, pipe = 0x400040C0;
+        const Addr tree = 0x40004000;
+        const Addr sitd = 0x40004040;
+        const Addr itd = 0x40004080;
+        const Addr pipe = 0x400040C0;
         g.queue(tree, 0, 0, 0, kHalted);
         g.set(tree, sitd | 4);
         for (Addr at = sitd; at < sitd + 0x80; at += 4)
@@ -557,7 +573,10 @@ struct Control {
         const Bytes packet{type, request, static_cast<std::uint8_t>(value),  static_cast<std::uint8_t>(value >> 8),
                            0,    0,       static_cast<std::uint8_t>(length), static_cast<std::uint8_t>(length >> 8)};
         CHECK(g.bus.write_block(kSetupAt, packet));
-        const Addr setup = kStages, data = kStages + 0x40, status = kStages + 0x80, to = kData + 0x100;
+        const Addr setup = kStages;
+        const Addr data = kStages + 0x40;
+        const Addr status = kStages + 0x80;
+        const Addr to = kData + 0x100;
         const bool in = type & 0x80;
         g.transfer(setup, kActive | kSetup | kThree | bytes(8), kSetupAt, length ? data : status);
         if (length)
@@ -606,9 +625,10 @@ TEST(ehci_budget) {
     {  // 13 packets a microframe.
         Rig g;
         g.attach();
-        for (unsigned i = 0; i < 2; i++)
+        for (unsigned i = 0; i < 2; i++) {
             g.transfer(kTransfers + 0x40 * i, kActive | kIn | kThree | bytes(0x4000), kData + 0x4000 * i,
                        i ? kEnd : kTransfers + 0x40);
+        }
         g.pipe(0, 1, 512, 0, kTransfers);
         for (unsigned i = 0; i < 64; i++)
             g.toy.to_host[1].push_back(pattern(512, i));
@@ -658,11 +678,12 @@ TEST(ehci_unknown) {
         g.pipe(0, 1, 512, 0, kTransfers);
         arrange(g);
         g.run(2 * kMs);
-        const bool ok = g.diag.stopped() && g.diag.report().detail.find("usb host 2") == 0 &&
+        const bool ok = g.diag.stopped() && g.diag.report().detail.starts_with("usb host 2") &&
                         g.diag.report().detail.find(word) != std::string::npos;
-        if (!ok)
+        if (!ok) {
             throw TestFailure("no stop with '" + std::string(word) +
                               "': " + (g.diag.stopped() ? g.diag.report().detail : "none"));
+        }
         g.run(10 * kMs);
         return g.idle();
     };
@@ -835,6 +856,8 @@ void idle() {
         CHECK(h.toy.numbers[i] == h.toy.numbers[i - 1] + 1);
 }
 
+TEST(ehci_idle) { idle(); }
+
 }  // namespace
 
-TEST(ehci_idle) { idle(); }
+}  // namespace vitaemu

@@ -1,5 +1,6 @@
 // Consoles made from a psp2etoi backup. The backups here are made up; nothing in them is of a
 // real console. Registered from tests.cpp.
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -17,14 +18,15 @@
 #include "test_firmware.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
+
 namespace fs = std::filesystem;
 
 namespace {
 
 Bytes slice(ByteSpan data, std::size_t at, std::size_t size) {
     const ByteSpan part = data.subspan(at, size);
-    return Bytes(part.begin(), part.end());
+    return {part.begin(), part.end()};
 }
 
 std::string hex_text(ByteSpan data) {
@@ -57,13 +59,13 @@ struct MadeUp {
         Random random = Random::from_seed(hex("51"));
         ps_code = random.bytes(16);
         const Bytes kit = hex("0000000101010010");  // as psp2etoi's manual shows a PDEL-1000's
-        std::copy(kit.begin(), kit.end(), ps_code.begin());
+        std::ranges::copy(kit, ps_code.begin());
         open_psid = random.bytes(16);
         nvs = random.bytes(0xB60);
         nvs[0x480] = qa ? 0xFE : 0xFF;
         udi = random.bytes(0x200);
-        std::copy(ps_code.begin(), ps_code.end(), udi.begin());
-        std::copy(open_psid.begin(), open_psid.end(), udi.begin() + 0x100);
+        std::ranges::copy(ps_code, udi.begin());
+        std::ranges::copy(open_psid, udi.begin() + 0x100);
     }
     fs::path write(const std::string& name) const {
         const fs::path dir = scratch_dir(name);
@@ -102,7 +104,7 @@ TEST(console_backup_reads) {
     CHECK(b.qa->token == slice(made.nvs, 0x400, 0x80) && b.qa->signature == slice(made.nvs, 0x5A0, 0x100));
     CHECK(b.qa->record == slice(made.nvs, 0x2A0, 0x20));
     fs::remove(dir / "udi.bin");  // it is not needed
-    CHECK(refusal(dir) == "");
+    CHECK(refusal(dir).empty());
     CHECK(!read_psp2etoi_backup(MadeUp(false).write("backup_plain")).qa);
 }
 
@@ -135,13 +137,14 @@ TEST(console_backup_refuses) {
         fs::remove(dir / file);
         CHECK(has(refusal(dir), file));
     }
-    CHECK(refusal(fs::temp_directory_path() / "vitaemu-no-such-backup") != "");
+    CHECK(!refusal(fs::temp_directory_path() / "vitaemu-no-such-backup").empty());
 }
 
 TEST(console_from_backup) {
     const MadeUp made;
     const fs::path from = made.write("backup_from");
-    Random random = Random::from_seed(hex("52")), same = Random::from_seed(hex("52"));
+    Random random = Random::from_seed(hex("52"));
+    Random same = Random::from_seed(hex("52"));
     Console c = Console::create_from(random, read_psp2etoi_backup(from));
     const Console plain = Console::create(same);
     CHECK(c.imported() && !plain.imported() && c.ps_code() == made.ps_code && c.open_psid() == made.open_psid);
@@ -240,7 +243,8 @@ LoaderRun run_loader(const Console& console, testfw::RealFirmware& real) {
 
 // The unmodified loader looks at the token, finds that Sony did not sign it, and gives nothing.
 TEST(second_loader_refuses_made_up_token) {
-    const fs::path fw = env_or_skip("VITAEMU_FW_365"), key_dir = env_or_skip("VITAEMU_KEYS");
+    const fs::path fw = env_or_skip("VITAEMU_FW_365");
+    const fs::path key_dir = env_or_skip("VITAEMU_KEYS");
     testfw::RealFirmware real(fw, key_dir);
     const LoaderRun without = run_loader(real.console, real);
     const auto run = [&](bool qa) {
@@ -251,7 +255,8 @@ TEST(second_loader_refuses_made_up_token) {
         write_firmware(real.pup, real.console, real.keys.loader, real.dev);
         return run_loader(real.console, real);
     };
-    const LoaderRun identity = run(false), token = run(true);
+    const LoaderRun identity = run(false);
+    const LoaderRun token = run(true);
     std::printf("  reads of the storage: %d generated, %d with the identity, %d with a token\n", without.reads,
                 identity.reads, token.reads);
     CHECK(identity.reads == without.reads &&
@@ -262,7 +267,8 @@ TEST(second_loader_refuses_made_up_token) {
 
 // The owner's own backup, where there is one. It says yes or no and nothing else.
 TEST(second_loader_takes_own_token) {
-    const fs::path fw = env_or_skip("VITAEMU_FW_365"), key_dir = env_or_skip("VITAEMU_KEYS");
+    const fs::path fw = env_or_skip("VITAEMU_FW_365");
+    const fs::path key_dir = env_or_skip("VITAEMU_KEYS");
     const ConsoleBackup backup = read_psp2etoi_backup(env_or_skip("VITAEMU_CONSOLE_BACKUP"));
     testfw::RealFirmware real(fw, key_dir);
     Random random = Random::from_seed(hex("55"));
@@ -277,3 +283,5 @@ TEST(second_loader_takes_own_token) {
 }
 
 }  // namespace
+
+}  // namespace vitaemu

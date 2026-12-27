@@ -7,12 +7,12 @@
 #include <initializer_list>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 
 #include "common/bytes.h"
 #include "test_registry.h"
 
-using vitaemu::Bytes;
-using vitaemu::ByteSpan;
+namespace vitaemu {
 
 struct TestFailure : std::runtime_error {
     using std::runtime_error::runtime_error;
@@ -28,7 +28,7 @@ struct TestSkip : std::runtime_error {
     } while (0)
 
 template <typename E, typename F>
-bool throws(F&& f) {
+bool throws(const F& f) {
     try {
         f();
     } catch (const E&) {
@@ -37,10 +37,10 @@ bool throws(F&& f) {
     return false;
 }
 
-inline Bytes hex(const char* s) {
+inline Bytes hex(std::string_view s) {
     Bytes out;
-    for (std::size_t i = 0; s[i] && s[i + 1]; i += 2)
-        out.push_back(static_cast<std::uint8_t>(std::stoul(std::string(s + i, 2), nullptr, 16)));
+    for (std::size_t i = 0; i + 1 < s.size(); i += 2)
+        out.push_back(static_cast<std::uint8_t>(std::stoul(std::string(s.substr(i, 2)), nullptr, 16)));
     return out;
 }
 
@@ -57,7 +57,8 @@ void i2c_write(Machine& m, unsigned bus, unsigned address, std::initializer_list
     const std::uint32_t at = 0xE0500000 + 0x10000 * bus;
     const auto command = [&](std::uint32_t what, std::uint32_t done) {
         CHECK(m.arm_bus.write(at + 0x28, 4, 0xF) && m.arm_bus.write(at + 0x14, 4, what));
-        std::uint32_t busy = 1, status = 0;
+        std::uint32_t busy = 1;
+        std::uint32_t status = 0;
         for (unsigned n = 0; n < 10'000 && busy; n++) {
             m.scheduler.advance(1'000'000);
             CHECK(m.arm_bus.read(at + 0x1C, 4, busy));
@@ -84,3 +85,5 @@ inline std::string env_or_skip(const char* name) {
         throw TestSkip(std::string(name) + " is not set");
     return value;
 }
+
+}  // namespace vitaemu

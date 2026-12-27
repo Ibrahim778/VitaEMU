@@ -12,8 +12,9 @@
 #include "mep_asm.h"
 #include "test_util.h"
 
-using namespace vitaemu;
-using namespace vitaemu::mepasm;
+namespace vitaemu {
+
+using namespace mepasm;
 
 namespace {
 
@@ -25,20 +26,21 @@ struct TestDevice : Device {
     MepCpu* cpu = nullptr;
     std::uint32_t value = 0;
     const char* name() const override { return "test device"; }
-    std::uint32_t read(Addr offset, unsigned) override {
+    std::uint32_t read(Addr offset, unsigned /*size*/) override {
         if (offset == 0)
             return value;
         if (offset == 4)
             return 0x1234;
         throw UnmappedOffset("test device", offset);
     }
-    void write(Addr offset, unsigned, std::uint32_t v) override {
-        if (offset == 0)
+    void write(Addr offset, unsigned /*size*/, std::uint32_t v) override {
+        if (offset == 0) {
             cpu->set_irq(v, false);
-        else if (offset == 8)
+        } else if (offset == 8) {
             value = v;
-        else
+        } else {
             throw UnmappedOffset("test device", offset);
+        }
     }
 };
 
@@ -59,7 +61,11 @@ struct Rig {
         cpu.ctrl[mepreg::cfg] = 0x08;  // vectors at 0x800000, one per interrupt channel
         cpu.set_pc(kMain);
     }
+    ~Rig() = default;
     Rig(const Rig&) = delete;
+    Rig& operator=(const Rig&) = delete;
+    Rig(Rig&&) = delete;
+    Rig& operator=(Rig&&) = delete;
 
     void load(const Asm& a, std::uint32_t base) { CHECK(bus.write_block(base, a.bytes())); }
     std::uint32_t mem32(std::uint32_t addr) {
@@ -88,7 +94,7 @@ struct Rig {
 // Assembles body at kMain followed by an endless loop, runs it, and checks the
 // program got there.
 template <typename F>
-void prog(Rig& rig, F&& body, std::uint64_t budget = 20000) {
+void prog(Rig& rig, const F& body, std::uint64_t budget = 20000) {
     Asm a(kMain);
     body(a);
     a.label("end");
@@ -104,7 +110,7 @@ void prog(Rig& rig, F&& body, std::uint64_t budget = 20000) {
 void vectors(Rig& rig, std::initializer_list<std::pair<std::uint32_t, std::uint32_t>> slots) {
     Asm v(kVec);
     for (std::uint32_t offset = 0; offset < 0xB0; offset += 4) {
-        const auto it = std::find_if(slots.begin(), slots.end(), [&](const auto& s) { return s.first == offset; });
+        const auto* const it = std::ranges::find_if(slots, [&](const auto& s) { return s.first == offset; });
         if (it != slots.end()) {
             v.jmp24(it->second);
         } else {
@@ -428,7 +434,9 @@ TEST(mep_branches) {
     }
     {
         Rig rig;
-        std::uint32_t ra1 = 0, ra2 = 0, ra3 = 0;
+        std::uint32_t ra1 = 0;
+        std::uint32_t ra2 = 0;
+        std::uint32_t ra3 = 0;
         prog(rig, [&](Asm& a) {
             a.bra("start");
             a.label("sub1");
@@ -766,10 +774,11 @@ TEST(mep_fetch_fault) {
             Asm a(kMain);
             a.li(r1, 0x20000000);
             a.label("x");
-            if (store)
+            if (store) {
                 a.sw(r2, r1);
-            else
+            } else {
                 a.lw(r2, r1);
+            }
             a.movi8(r3, 1);
             rig.load(a, kMain);
             CHECK(rig.cpu.run(100).reason == StopReason::Fault);
@@ -1025,7 +1034,8 @@ TEST(mep_exception_ri) {
         b.reti();
         rig.load(b, 0x800240);
         rig.cpu.ctrl[mepreg::psw] = meppsw::iec;
-        std::uint32_t ri = 0, brk = 0;
+        std::uint32_t ri = 0;
+        std::uint32_t brk = 0;
         prog(rig, [&](Asm& a) {
             a.movi8(r1, 1);
             ri = a.here();
@@ -1358,7 +1368,8 @@ TEST(mep_irq_active_number) {
 TEST(mep_repeat_basic) {
     for (int n : {0, 1, 5}) {
         Rig rig;
-        std::uint32_t begin = 0, end = 0;
+        std::uint32_t begin = 0;
+        std::uint32_t end = 0;
         prog(rig, [&](Asm& a) {
             a.movi8(r1, n);
             a.repeat(r1, "e");
@@ -1696,7 +1707,7 @@ TEST(mep_timer) {
         Rig rig;
         rig.cpu.set_clock_hz(hz);
         CHECK(rig.cpu.clock_hz() == hz);
-        const std::uint32_t ticks = static_cast<std::uint32_t>(10 * (hz / 1'000'000));  // 10 microseconds
+        const auto ticks = static_cast<std::uint32_t>(10 * (hz / 1'000'000));  // 10 microseconds
         spin(rig);
         MepCpu& c = rig.cpu;
         c.control_bus_write(0x403, 0);
@@ -1763,10 +1774,11 @@ TEST(mep_timer) {
             Rig rig;
             Asm a(kMain);
             a.movi8(r1, static_cast<int>(k.value));
-            if (k.write)
+            if (k.write) {
                 a.stcb(r1, static_cast<int>(k.reg));
-            else
+            } else {
                 a.ldcb(r1, static_cast<int>(k.reg));
+            }
             rig.load(a, kMain);
             CHECK(rig.cpu.run(10).reason == StopReason::Fault);
             CHECK(rig.diag.report().kind == "unmapped access");
@@ -1805,3 +1817,5 @@ TEST(mep_cfg_vector_base) {
 }
 
 }  // namespace
+
+}  // namespace vitaemu

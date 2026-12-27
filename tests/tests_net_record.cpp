@@ -11,7 +11,8 @@
 #include "host/net/router.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
+
 namespace fs = std::filesystem;
 
 namespace {
@@ -48,13 +49,17 @@ Bytes discover() {
 struct Temp {
     fs::path dir;
     explicit Temp(const std::string& name) : dir(scratch_dir("net_record_" + name)) {}
+    Temp(const Temp&) = delete;
+    Temp& operator=(const Temp&) = delete;
+    Temp(Temp&&) = delete;
+    Temp& operator=(Temp&&) = delete;
     ~Temp() { fs::remove_all(dir); }
     fs::path operator/(const char* file) const { return dir / file; }
 };
 
 Bytes slurp(const fs::path& path) {
     std::ifstream in(path, std::ios::binary);
-    return Bytes(std::istreambuf_iterator<char>(in), {});
+    return {std::istreambuf_iterator<char>(in), {}};
 }
 
 void spill(const fs::path& path, const Bytes& data) {
@@ -76,6 +81,10 @@ struct Console {
         scheduler.advance(late);
         attach();
     }
+    Console(const Console&) = delete;
+    Console& operator=(const Console&) = delete;
+    Console(Console&&) = delete;
+    Console& operator=(Console&&) = delete;
     ~Console() { link.detached(); }  // before the clock goes
     void attach() {
         base = scheduler.now();
@@ -98,7 +107,7 @@ struct Console {
 };
 
 struct Step {
-    Picoseconds at;
+    Picoseconds at = 0ULL;
     Bytes frame;
 };
 using Script = std::vector<Step>;
@@ -179,7 +188,7 @@ std::vector<Rec> records_of(const Bytes& file) {
         CHECK(at + 15 <= file.size());
         const std::size_t length = rd32(file, at + 11);
         CHECK(at + 15 + length <= file.size());
-        out.push_back({rd64(file, at), file[at + 8], Bytes(file.begin() + at + 15, file.begin() + at + 15 + length),
+        out.push_back({rd64(file, at), file[at + 8], Bytes(file.data() + at + 15, file.data() + at + 15 + length),
                        rd16(file, at + 9)});
         at += 15 + length;
     }
@@ -232,8 +241,10 @@ TEST(net_record_end) {
 TEST(net_replay) {
     Temp temp("replay");
     const fs::path file = temp / "run.net";
-    const std::vector<Picoseconds> none = {0}, some = {0, 50 * kUs, 10 * kUs, 120 * kUs, 0, 0, 900 * kUs};
-    const std::vector<Picoseconds> other = {700 * kUs, 0, 100 * kUs, 0, 250 * kUs, 30 * kUs, 0}, far = {3 * kMs};
+    const std::vector<Picoseconds> none = {0};
+    const std::vector<Picoseconds> some = {0, 50 * kUs, 10 * kUs, 120 * kUs, 0, 0, 900 * kUs};
+    const std::vector<Picoseconds> other = {700 * kUs, 0, 100 * kUs, 0, 250 * kUs, 30 * kUs, 0};
+    const std::vector<Picoseconds> far = {3 * kMs};
     Frames first;
     // Whatever the slices were when it was recorded, and are when it is played.
     for (const auto& recorded : {none, some, other, far}) {
@@ -275,7 +286,7 @@ Bytes tcp_frame(std::uint32_t seq, std::uint32_t ack, std::uint8_t flags, const 
 // The test host's page: what comes from it is set in the router's ticks, not by the console's frames. The
 // router counts its numbers from its clock, which is 0 here as the cable goes in.
 Script page() {
-    const std::uint32_t theirs = static_cast<std::uint32_t>(1000 * kUs / 4'000'000);
+    const auto theirs = static_cast<std::uint32_t>(1000 * kUs / 4'000'000);
     return {{1000 * kUs, tcp_frame(100, 0, net::kTcpSyn)},
             {2500 * kUs, tcp_frame(101, theirs + 1, net::kTcpAck)},
             {2600 * kUs, tcp_frame(101, theirs + 1, net::kTcpAck | net::kTcpPsh, "GET / HTTP/1.0\r\n\r\n")},
@@ -294,7 +305,7 @@ TEST(net_replay_alarms) {
         const auto session = [&](NetLink& link, std::vector<std::pair<Picoseconds, int>>& seen) {
             Console console(link);
             const auto look = [&] {
-                seen.push_back({std::min(console.scheduler.until_next_event(), 2 * kMs), console.alarms});
+                seen.emplace_back(std::min(console.scheduler.until_next_event(), 2 * kMs), console.alarms);
             };
             look();
             for (const Step& step : script) {
@@ -328,9 +339,10 @@ std::string differs(const fs::path& file, const Script& script, Picoseconds unti
     Console console(*replay.link);
     play(console, script);
     console.until(until);
-    if (replay.whys.size() != 1)
+    if (replay.whys.size() != 1) {
         throw TestFailure("no complaint for a script of " + std::to_string(script.size()) + " frames, first at " +
                           std::to_string(script.empty() ? 0 : script[0].at));
+    }
     CHECK(replay.whys.size() == 1);
     const std::size_t got = console.got.size();
     console.send(until + kMs, echo("more"));
@@ -481,10 +493,11 @@ TEST(net_replay_order) {
         Console console(*replay.link);
         console.send(1000 * kUs, arp_ask());
         console.until(1100 * kUs);  // the answer is on its way
-        if (in_again)
+        if (in_again) {
             console.attach();
-        else
+        } else {
             replay.link->detached();
+        }
         CHECK(replay.whys.size() == 1 && has(replay.whys[0], "record 3") && has(replay.whys[0], "cable"));
         console.until(5 * kMs);
         CHECK(console.got.empty());
@@ -530,13 +543,13 @@ TEST(net_replay_killed) {
 // A network that says things nobody asked for, and tells nobody that it set them.
 struct Talker : NetLink {
     Scheduler* scheduler = nullptr;
-    void attached(Scheduler& s, Turn) override {
+    void attached(Scheduler& s, Turn /*turn*/) override {
         scheduler = &s;
         for (const Picoseconds at : {500 * kUs, 700 * kUs})
             s.schedule(at, [this] { on_frame(arp_ask()); });
     }
     void detached() override {}
-    void send(ByteSpan) override {}
+    void send(ByteSpan /*frame*/) override {}
 };
 
 // The console answers each at the very moment it comes: that answer is not waited for before it.
@@ -581,13 +594,14 @@ TEST(net_record_cut) {
                 ids.push_back(s.schedule(500 * kUs, [this] { set(400 * kUs); }));
         }
         void detached() override {
-            if (scheduler)
+            if (scheduler) {
                 for (const std::uint64_t id : ids)
                     scheduler->cancel(id);
+            }
             ids.clear();
             scheduler = nullptr;
         }
-        void send(ByteSpan) override { set(200 * kUs); }
+        void send(ByteSpan /*frame*/) override { set(200 * kUs); }
     };
     Temp temp("cut");
     const fs::path file = temp / "run.net";
@@ -611,7 +625,7 @@ TEST(net_record_cut) {
             recorder->detached();
         }
         const std::vector<Rec> records = records_of(slurp(file));
-        const auto last = std::find_if(records.begin(), records.end(), [](const Rec& r) { return r.kind == kTo; });
+        const auto last = std::ranges::find_if(records, [](const Rec& r) { return r.kind == kTo; });
         CHECK(last != records.end());
         CHECK(last->set == (first_by_tick ? 0u : 1u));
     }
@@ -642,7 +656,8 @@ bool refused(const fs::path& file) {
 
 TEST(net_record_broken) {
     Temp temp("broken");
-    const fs::path file = temp / "run.net", bad = temp / "bad.net";
+    const fs::path file = temp / "run.net";
+    const fs::path bad = temp / "bad.net";
     record(file, plain());
     const Bytes good = slurp(file);
     // Cut anywhere but between two records, it is refused.
@@ -650,8 +665,8 @@ TEST(net_record_broken) {
     for (const Rec& r : records_of(good))
         whole.push_back(whole.back() + 15 + r.data.size());
     for (std::size_t size = 0; size < good.size(); size++) {
-        spill(bad, Bytes(good.begin(), good.begin() + size));
-        CHECK(refused(bad) == (std::find(whole.begin(), whole.end(), size) == whole.end()));
+        spill(bad, Bytes(good.data(), good.data() + size));
+        CHECK(refused(bad) == (std::ranges::find(whole, size) == whole.end()));
     }
     for (std::size_t at = 0; at < kHead.size(); at++) {  // magic and version
         Bytes other = good;
@@ -659,7 +674,10 @@ TEST(net_record_broken) {
         spill(bad, other);
         CHECK(refused(bad));
     }
-    const Rec in = {0, kIn, {}}, out = {kMs, kOut, {}}, from = {kUs, kFrom, arp_ask()}, to = {kUs, kTo, arp_ask()};
+    const Rec in = {0, kIn, {}};
+    const Rec out = {kMs, kOut, {}};
+    const Rec from = {kUs, kFrom, arp_ask()};
+    const Rec to = {kUs, kTo, arp_ask()};
     spill(bad, file_of({in, from, to, out, in, out}));
     CHECK(!refused(bad));
     for (const std::vector<Rec>& records :
@@ -694,7 +712,8 @@ TEST(net_record_broken) {
 // Any bytes may be in the file: it is read or refused, and a run with it goes its way.
 TEST(net_record_garbage) {
     Temp temp("garbage");
-    const fs::path file = temp / "run.net", bad = temp / "bad.net";
+    const fs::path file = temp / "run.net";
+    const fs::path bad = temp / "bad.net";
     record(file, crowded());
     const Bytes good = slurp(file);
     std::mt19937 random(1);
@@ -714,10 +733,11 @@ TEST(net_record_garbage) {
             std::vector<Rec> records = records_of(good);
             for (unsigned n = 1 + random() % 3; n--;) {
                 Rec& r = records[random() % records.size()];
-                if (random() % 2)
+                if (random() % 2) {
                     r.at = random() % (4 * kMs);
-                else
+                } else {
                     std::swap(r, records[random() % records.size()]);
+                }
             }
             data = file_of(records);
         }
@@ -740,6 +760,7 @@ TEST(net_record_garbage) {
         } catch (const TestFailure&) {
             throw;
         } catch (const std::runtime_error&) {
+            continue;  // refused
         }
     }
     CHECK(read > 100);
@@ -764,3 +785,5 @@ TEST(net_record_paths) {
 }
 
 }  // namespace
+
+}  // namespace vitaemu

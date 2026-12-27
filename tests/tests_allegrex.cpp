@@ -11,8 +11,9 @@
 #include "cpu/allegrex/allegrex.h"
 #include "test_util.h"
 
-using namespace vitaemu;
-using namespace vitaemu::allegrexasm;
+namespace vitaemu {
+
+using namespace allegrexasm;
 
 namespace {
 
@@ -23,18 +24,19 @@ struct TestDevice : Device {
     Allegrex* cpu = nullptr;
     std::uint32_t value = 0;
     const char* name() const override { return "test device"; }
-    std::uint32_t read(Addr offset, unsigned) override {
+    std::uint32_t read(Addr offset, unsigned /*size*/) override {
         if (offset == 0)
             return value;
         throw UnmappedOffset("test device", offset);
     }
-    void write(Addr offset, unsigned, std::uint32_t v) override {
-        if (offset == 0 && v == 1)
+    void write(Addr offset, unsigned /*size*/, std::uint32_t v) override {
+        if (offset == 0 && v == 1) {
             cpu->end_run();
-        else if (offset == 0)
+        } else if (offset == 0) {
             cpu->set_irq(v - 2, false);
-        else
+        } else {
             throw UnmappedOffset("test device", offset);
+        }
     }
 };
 
@@ -57,6 +59,10 @@ struct Rig {
         cpu.cop0[c0::ebase] = kVector;
     }
     Rig(const Rig&) = delete;
+    Rig& operator=(const Rig&) = delete;
+    Rig(Rig&&) = delete;
+    Rig& operator=(Rig&&) = delete;
+    ~Rig() = default;
 
     void load(const Asm& a, std::uint32_t base = kMain) { CHECK(bus.write_block(base & 0x1FFFFFFF, a.bytes())); }
     std::uint32_t mem32(std::uint32_t addr) {
@@ -75,7 +81,7 @@ struct Rig {
 
 // Assembles what `body` writes, adds a halt and runs it.
 template <typename F>
-void program(Rig& rig, F&& body) {
+void program(Rig& rig, const F& body) {
     Asm a(kMain);
     body(a);
     a.halt();
@@ -86,7 +92,7 @@ void program(Rig& rig, F&& body) {
 
 // The registers after one instruction on two values: rs = a0, rt = a1, result in v0.
 template <typename F>
-std::uint32_t one(std::uint32_t x, std::uint32_t y, F&& instruction) {
+std::uint32_t one(std::uint32_t x, std::uint32_t y, const F& instruction) {
     Rig rig;
     rig.cpu.gpr[a0] = x;
     rig.cpu.gpr[a1] = y;
@@ -102,11 +108,18 @@ TEST(allegrex_decode_table) {
     std::mt19937 random(1);
     for (const AllegrexInsn& row : table) {
         CHECK((row.match & ~row.mask) == 0);
-        for (const AllegrexInsn& other : table)
+        for (const AllegrexInsn& other : table) {
             if (&other != &row && ((row.match ^ other.match) & row.mask & other.mask) == 0)
                 throw TestFailure(std::string("overlap: ") + row.name + " and " + other.name);
+        }
+        // The bits that the table leaves free: none of them, all of them, then any
+        const auto free_bits = [&](int k) -> std::uint32_t {
+            if (k == 0)
+                return 0;
+            return k == 1 ? ~row.mask : random() & ~row.mask;
+        };
         for (int k = 0; k < 200; k++) {
-            const std::uint32_t word = row.match | (k == 0 ? 0 : k == 1 ? ~row.mask : random() & ~row.mask);
+            const std::uint32_t word = row.match | free_bits(k);
             if (allegrex_decode(word) != &row)
                 throw TestFailure(std::string("decodes wrong: ") + row.name);
         }
@@ -115,9 +128,10 @@ TEST(allegrex_decode_table) {
     for (int k = 0; k < 200000; k++) {
         const std::uint32_t word = random();
         const AllegrexInsn* expected = nullptr;
-        for (const AllegrexInsn& row : table)
+        for (const AllegrexInsn& row : table) {
             if ((word & row.mask) == row.match)
                 expected = &row;
+        }
         CHECK(allegrex_decode(word) == expected);
         refused += !expected;
     }
@@ -244,7 +258,8 @@ TEST(allegrex_branches) {
     int n = 0;
     program(rig, [&](Asm& a) {
         const auto t = [&](auto&& branch) {
-            const std::string yes = "yes" + std::to_string(n), end = "end" + std::to_string(n);
+            const std::string yes = "yes" + std::to_string(n);
+            const std::string end = "end" + std::to_string(n);
             branch(yes);
             a.addiu(v1, v1, 1);
             a.b(end);
@@ -461,7 +476,7 @@ constexpr std::uint32_t bits(float f) { return std::bit_cast<std::uint32_t>(f); 
 
 // fd = f0 after an instruction on fs = f1 and ft = f2.
 template <typename F>
-std::uint32_t fpu(std::uint32_t x, std::uint32_t y, F&& instruction, std::uint32_t control = 0) {
+std::uint32_t fpu(std::uint32_t x, std::uint32_t y, const F& instruction, std::uint32_t control = 0) {
     Rig rig;
     rig.cpu.fpr[1] = x;
     rig.cpu.fpr[2] = y;
@@ -497,12 +512,14 @@ TEST(allegrex_fpu_arithmetic) {
 
 TEST(allegrex_fpu_rounding) {
     // 1 + 2^-25 lies between 1 and the next float above it.
-    const std::uint32_t one_ = bits(1.0f), tiny = bits(0x1p-25f), up = one_ + 1;
+    const std::uint32_t one = bits(1.0f);
+    const std::uint32_t tiny = bits(0x1p-25f);
+    const std::uint32_t up = one + 1;
     const auto add = [](Asm& a) { a.add_s(0, 1, 2); };
-    CHECK(fpu(one_, tiny, add, 0) == one_);  // nearest
-    CHECK(fpu(one_, tiny, add, 1) == one_);  // towards zero
-    CHECK(fpu(one_, tiny, add, 2) == up);    // up
-    CHECK(fpu(one_, tiny, add, 3) == one_);  // down
+    CHECK(fpu(one, tiny, add, 0) == one);  // nearest
+    CHECK(fpu(one, tiny, add, 1) == one);  // towards zero
+    CHECK(fpu(one, tiny, add, 2) == up);   // up
+    CHECK(fpu(one, tiny, add, 3) == one);  // down
     CHECK(fpu(bits(-1.0f), bits(-0x1p-25f), add, 3) == bits(-1.0f) + 1);
     CHECK(fpu(0x01000001, 0, [](Asm& a) { a.cvt_s_w(0, 1); }, 2) == 0x4B800001);
     CHECK(fpu(0x01000001, 0, [](Asm& a) { a.cvt_s_w(0, 1); }, 0) == 0x4B800000);
@@ -538,7 +555,7 @@ TEST(allegrex_fpu_compare) {
     const std::uint32_t nan = 0x7FC00000;
     const std::uint32_t pairs[4][2] = {
         {bits(1.0f), bits(2.0f)}, {bits(2.0f), bits(2.0f)}, {bits(3.0f), bits(2.0f)}, {nan, bits(2.0f)}};
-    for (int cond = 0; cond < 16; cond++)
+    for (int cond = 0; cond < 16; cond++) {
         for (int k = 0; k < 4; k++) {
             Rig rig;
             rig.cpu.fpr[1] = pairs[k][0];
@@ -557,6 +574,7 @@ TEST(allegrex_fpu_compare) {
             const bool expected = (k == 0 && (cond & 4)) || (k == 1 && (cond & 2)) || (k == 3 && (cond & 1));
             CHECK(rig.cpu.gpr[v0] == (expected ? 1u : 2u));
         }
+    }
     Rig rig;
     program(rig, [](Asm& a) {
         a.li(t0, 1u << 23);
@@ -1153,3 +1171,5 @@ TEST(allegrex_same_run) {
 }
 
 }  // namespace
+
+}  // namespace vitaemu

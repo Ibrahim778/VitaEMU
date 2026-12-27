@@ -9,7 +9,7 @@
 #include "hw/venezia/cabac_unit.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 TEST(avcenc_bins) {
@@ -133,3 +133,5 @@ TEST(avcenc_cavlc) {
     CHECK(w.overflowed() && w.bytes() == 1);
 }
 }  // namespace
+
+}  // namespace vitaemu

@@ -36,8 +36,9 @@
 #include "test_firmware.h"
 #include "test_util.h"
 
-using namespace vitaemu;
-using namespace vitaemu::mepasm;
+namespace vitaemu {
+
+using namespace mepasm;
 using fs_path = std::filesystem::path;
 
 namespace {
@@ -48,13 +49,13 @@ Bytes ramp(std::size_t n, std::uint8_t first) {
         b[i] = static_cast<std::uint8_t>(first + i);
     return b;
 }
-Bytes own(ByteSpan s) { return Bytes(s.begin(), s.end()); }
+Bytes own(ByteSpan s) { return {s.begin(), s.end()}; }
 Bytes padded(ByteSpan s) {
     Bytes b(s.begin(), s.end());
     b.resize(32, 0);
     return b;
 }
-Bytes reversed(ByteSpan s) { return Bytes(s.rbegin(), s.rend()); }
+Bytes reversed(ByteSpan s) { return {s.rbegin(), s.rend()}; }
 Bytes mixed(std::size_t n, unsigned seed) {  // no repeats a search could trip on
     Bytes b(n);
     std::uint32_t x = seed * 2654435761u + 1;
@@ -65,7 +66,7 @@ Bytes mixed(std::size_t n, unsigned seed) {  // no repeats a search could trip o
     return b;
 }
 std::string lower(std::string s) {
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    std::ranges::transform(s, s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     return s;
 }
 std::string hex_of(ByteSpan s) {
@@ -311,12 +312,13 @@ TEST(key_policy_commands_order) {
 // ---------------------------------------------------------------- SMI modulus
 
 TEST(swap_smi_modulus_cases) {
-    const Bytes from = mixed(256, 1), to = mixed(256, 2);
+    const Bytes from = mixed(256, 1);
+    const Bytes to = mixed(256, 2);
     const Bytes filler = mixed(0x900, 3);
     const auto image_with = [&](std::initializer_list<std::pair<std::size_t, Bytes>> parts) {
         Bytes image = filler;
         for (const auto& [at, bytes] : parts)
-            std::copy(bytes.begin(), bytes.end(), image.begin() + at);
+            std::ranges::copy(bytes, image.data() + at);
         return image;
     };
     {
@@ -608,7 +610,8 @@ TEST(stage0_boot_parameters_normal_boot) {
     CmepMachine m(small());
     machine_stage0(m, Stage0Inputs{in.console, keys, sk, false});
     const Addr window = cmepmap::keyring_readout + (0x501 - 0x400) * 0x20;
-    std::uint32_t word0 = 0xFFFFFFFF, word7 = 0;
+    std::uint32_t word0 = 0xFFFFFFFF;
+    std::uint32_t word7 = 0;
     CHECK(m.bus.read(window, 4, word0) && m.bus.read(window + 28, 4, word7));
     CHECK((word0 & 7) == 0 && word0 == 0);
     CHECK(word7 == static_cast<std::uint32_t>(sk.key_revision) << 28 && sk.key_revision == 2);
@@ -859,7 +862,8 @@ TEST(machine_syscon_over_spi) {
         CHECK(r(m, cmepmap::spi0 + 0x28) == 5 && r(m, cmepmap::spi0 + 0x2C) == 0);
         CHECK(r(m, cmepmap::spi0 + 0x00) == 0x0000);
         CHECK(r(m, cmepmap::spi0 + 0x00) == 0x0006);  // length 6, result 0
-        CHECK(r(m, cmepmap::spi0 + 0x00) == 0x0306 && r(m, cmepmap::spi0 + 0x00) == 0x0100);
+        CHECK(r(m, cmepmap::spi0 + 0x00) == 0x0306);
+        CHECK(r(m, cmepmap::spi0 + 0x00) == 0x0100);
         // What crossed the FIFOs is never shown: not in the trace, not in a stop report.
         for (const std::string& line : lines) {
             const bool fifo = line.find("e0a00000") != std::string::npos || line.find("e0a00004") != std::string::npos;
@@ -924,15 +928,17 @@ TEST(machine_stage0_synthetic) {
     CHECK(own(m.keyring.value(0x300)) == ramp(32, 0xA0) && own(m.keyring.value(0x302)) == ramp(32, 0xA2));
     CHECK(own(m.keyring.value(0x303)) == Bytes(32, 0));  // not known: left empty
     CHECK(own(m.keyring.value(0x605)) == ramp(32, 0xB0));
-    for (std::uint32_t key = 0; key < keys.loader.rsa_moduli.size(); key++)
-        for (std::uint32_t part = 0; part < 8; part++)
+    for (std::uint32_t key = 0; key < keys.loader.rsa_moduli.size(); key++) {
+        for (std::uint32_t part = 0; part < 8; part++) {
             CHECK(own(m.keyring.value(0x700 + 8 * key + part)) ==
                   own(ByteSpan(keys.loader.rsa_moduli[key]).subspan(32 * part, 32)));
+        }
+    }
     CHECK(rd32(m.keyring.value(0x603), 0) == 0x0000FFFF && own(m.keyring.value(0x604)) == Bytes(32, 0));
     // what first_loader derived, and locked:
     for (const auto& [slot, entry] : sl.keyring)
         CHECK(own(m.keyring.value(slot)) == padded(entry.value));
-    CHECK(sl.keyring.count(8) && sl.keyring.count(0x20) && sl.keyring.count(0xA));
+    CHECK(sl.keyring.contains(8) && sl.keyring.contains(0x20) && sl.keyring.contains(0xA));
     // (the made-up key policy also locks slot 8 completely; first_loader alone leaves 0x00810003)
     CHECK(m.keyring.flags(0x008) == 0x00800003 && m.keyring.flags(0x020) == 0x02000003);
     CHECK(m.keyring.flags(0x00A) == 0x00800003);
@@ -945,14 +951,16 @@ TEST(machine_stage0_synthetic) {
     CHECK(m.keyring.flags(0x216) == 0x00000003 && m.keyring.flags(0x211) == 0x00000003);
     CHECK(m.keyring.flags(0x212) == 0x001F0003);
     Keyring expect;
-    for (std::uint32_t slot = 0; slot < Keyring::kSlots; slot++)
+    for (std::uint32_t slot = 0; slot < Keyring::kSlots; slot++) {
         if (m.keyring.flags(slot) & keyflag::has_value)
             expect.load(slot, m.keyring.value(slot));
+    }
     for (std::uint32_t word : {0x1C0F020Eu, 0x1C0F020Fu})
         expect.command(word);
-    for (const auto* list : {&sl.protect_commands, &sl.protect_after_policy})
+    for (const auto* list : {&sl.protect_commands, &sl.protect_after_policy}) {
         for (std::uint32_t word : *list)
             expect.command(word);
+    }
     for (std::uint32_t word : key_policy_commands(sl.key_policy))
         expect.command(word);
     expect.command(0x08000501);
@@ -1016,7 +1024,7 @@ TEST(machine_stage0_smi_swap) {
     const MachineKeys keys = fake_machine_keys();
     Bytes body = mixed(0x1200, 9);
     const Bytes stored = reversed(keys.smi_modulus);  // as a little-endian program holds it
-    std::copy(stored.begin(), stored.end(), body.begin() + 0x345);
+    std::ranges::copy(stored, body.begin() + 0x345);
     const Installed in(&body);
     const LoadedLoader sl = run_stage0(*in.dev, in.console, keys.loader);
     CHECK(sl.body == body);
@@ -1024,7 +1032,7 @@ TEST(machine_stage0_smi_swap) {
     machine_stage0(m, Stage0Inputs{in.console, keys, sl, true});
     Bytes expect = body;
     const Bytes mine = reversed(in.console.smi_key().pub.modulus);
-    std::copy(mine.begin(), mine.end(), expect.begin() + 0x345);
+    std::ranges::copy(mine, expect.begin() + 0x345);
     CHECK(mem(m, cmepmap::sram, body.size()) == expect);
     // Without the swap the image goes in as it is.
     CmepMachine plain(small());
@@ -1040,9 +1048,10 @@ void print_stop(CmepMachine& m) {
     for (const MmioRecord& rec : r.recent)
         std::printf("    %s\n", Diagnostics::format(rec).c_str());
     // Serial text is the firmware's own output: its length goes to the log, not the text.
-    for (const MachineEvent& e : m.events())
+    for (const MachineEvent& e : m.events()) {
         std::printf("  event @%llu: %s %s\n", static_cast<unsigned long long>(e.instruction), e.kind.c_str(),
                     e.kind == "uart" ? ("(" + std::to_string(e.text.size()) + " characters)").c_str() : e.text.c_str());
+    }
 }
 
 using testfw::RealFirmware;
@@ -1071,7 +1080,8 @@ TEST(secure_kernel_handover_state) {
     m.attach_syscon(syscon_inputs_for(real.console, real.keys));
     CHECK(m.run(60'000'000) == CmepMachine::End::Idle && m.mailbox().wrote_release());
     // second_loader tells the ARM where the kernel image is through the KBL parameters.
-    std::uint32_t address = 0, size = 0;
+    std::uint32_t address = 0;
+    std::uint32_t size = 0;
     CHECK(m.bus.read(0x1F000180, 4, address) && m.bus.read(0x1F000184, 4, size));
     CHECK(address == 0x1F850000 && size == 33792);
 
@@ -1083,9 +1093,10 @@ TEST(secure_kernel_handover_state) {
     for (std::uint32_t slot = 0x502; slot <= 0x515; slot++) {
         if (slot == 0x505 || slot == 0x511 || slot == 0x512)
             continue;
-        if (slot_status(m, slot) != 0x18000003)
+        if (slot_status(m, slot) != 0x18000003) {
             std::printf("  slot 0x%X reads status 0x%08X\n", static_cast<unsigned>(slot),
                         static_cast<unsigned>(slot_status(m, slot)));
+        }
         CHECK(slot_status(m, slot) == 0x18000003);
     }
     const Addr window = cmepmap::keyring_readout;
@@ -1310,10 +1321,11 @@ TEST(second_loader_reaches_success) {
         const std::size_t at = line.find("command ");
         if (at == std::string::npos)
             return;
-        if (line.find("result 00") != std::string::npos)
+        if (line.find("result 00") != std::string::npos) {
             answered[line.substr(at + 8, 4)]++;
-        else if (line.find("result 80") == std::string::npos)  // 0x80: first phase accepted
+        } else if (line.find("result 80") == std::string::npos) {  // 0x80: first phase accepted
             answered["refused " + line.substr(at + 8, 4)]++;
+        }
     });
     m.diag.enable(Channel::Syscon, true);
     const CmepMachine::End end = m.run(200'000'000);
@@ -1359,19 +1371,22 @@ TEST(second_loader_reaches_success) {
     const Bytes& slb2 = real.pup.images.at("boot_slb2");
     const Bytes self = slb2_read(slb2, "kernel_boot_loader.self");
     const std::vector<SceSegment> segments = sce_decrypt(self, KeyStore::load_sceutils_dir(key_dir));
-    const std::size_t elf_at = static_cast<std::size_t>(rd64(self, 0x40)),
-                      phdr_at = static_cast<std::size_t>(rd64(self, 0x48));
+    const auto elf_at = static_cast<std::size_t>(rd64(self, 0x40));
+    const auto phdr_at = static_cast<std::size_t>(rd64(self, 0x48));
     const unsigned phnum = rd16(self, elf_at + 0x2C);
     std::size_t loaded = 0;
     for (unsigned i = 0; i < phnum; i++) {
         const std::size_t ph = phdr_at + 32 * i;
-        const std::uint32_t type = rd32(self, ph), paddr = rd32(self, ph + 12), filesz = rd32(self, ph + 16);
+        const std::uint32_t type = rd32(self, ph);
+        const std::uint32_t paddr = rd32(self, ph + 12);
+        const std::uint32_t filesz = rd32(self, ph + 16);
         if (type != 1)
             continue;  // the ELF's own headers
         const SceSegment* seg = nullptr;
-        for (const SceSegment& s : segments)
+        for (const SceSegment& s : segments) {
             if (s.data.size() == filesz)
                 seg = &s;
+        }
         // A load below 0x8000 goes to the scratch buffer: the ARM's vector page, which
         // it sees at address 0 (docs/boot/kernel-boot-loader.md).
         const std::uint32_t at = paddr < 0x8000 ? 0x1F000000 + paddr : paddr;
@@ -1393,7 +1408,8 @@ TEST(second_loader_reaches_success) {
     CHECK(mem(m, 0x1F850000, sk.size()) == sk);
     // The other boot modules follow in DRAM from 0x40000500, each on a 512-byte
     // boundary; 3.65 has no context_auth_sm, so kprx_auth_sm is first.
-    const Bytes kprx = slb2_read(on_disk, "kprx_auth_sm.self"), rvk = slb2_read(on_disk, "prog_rvk.srvk");
+    const Bytes kprx = slb2_read(on_disk, "kprx_auth_sm.self");
+    const Bytes rvk = slb2_read(on_disk, "prog_rvk.srvk");
     CHECK(mem(m, 0x40000500, kprx.size()) == kprx);
     CHECK(mem(m, 0x40000500 + ((static_cast<std::uint32_t>(kprx.size()) + 0x1FF) & ~0x1FFu), rvk.size()) == rvk);
 
@@ -1409,7 +1425,7 @@ TEST(second_loader_reaches_success) {
     // The one refusal is the model's answer to command 6 (no second hardware info on this board).
     std::size_t refused = 0;
     for (const auto& [command, count] : answered)
-        refused += command.find("refused") == 0 ? count : 0;
+        refused += command.starts_with("refused") ? count : 0;
     CHECK(refused == 1 && answered["refused 0006"] == 1);
     // The session keys and boot secrets are locked away from whatever runs next.
     std::size_t open_slots = 0;
@@ -1430,11 +1446,11 @@ TEST(second_loader_reaches_success) {
     char code[8];
     std::snprintf(code, sizeof code, "0x%02x", kLastKnownProgress);
     CHECK(status == 0 && !lines.empty() && lines.back().find(std::string("reached ") + code) == 0);
-    CHECK(std::find(lines.begin(), lines.end(),
-                    "second_loader reported success: the ARM is released to run the kernel boot loader") !=
-          lines.end());
-    CHECK(std::find(lines.begin(), lines.end(), "cmep: progress: 0x40") != lines.end());
-    CHECK(std::find(lines.begin(), lines.end(), std::string("arm0: progress: ") + code) != lines.end());
+    CHECK(
+        std::ranges::find(lines, "second_loader reported success: the ARM is released to run the kernel boot loader") !=
+        lines.end());
+    CHECK(std::ranges::find(lines, "cmep: progress: 0x40") != lines.end());
+    CHECK(std::ranges::find(lines, std::string("arm0: progress: ") + code) != lines.end());
 }
 
 // The update installed for console A does not start on console B: the loader on the
@@ -1484,8 +1500,8 @@ TEST(second_loader_rejects_unsealed_console) {
     for (std::uint32_t w : box)
         CHECK((w & 0x604) != 0x604);  // the ARM is never released
     const std::vector<std::string> texts = event_texts(m);
-    CHECK(std::find(texts.begin(), texts.end(), "progress 0x40") == texts.end());
-    CHECK(std::find(texts.begin(), texts.end(), "arm reset 0x00000000") == texts.end());
+    CHECK(std::ranges::find(texts, "progress 0x40") == texts.end());
+    CHECK(std::ranges::find(texts, "arm reset 0x00000000") == texts.end());
     // The kernel boot loader is not in memory.
     CHECK(mem(m, 0x40020000, 64) == Bytes(64, 0));
 
@@ -1515,7 +1531,7 @@ TEST(second_loader_sd_mode_is_one_bit) {
     const auto boot = [&](std::uint32_t flags) {
         const Bytes sealed = seal_snvs_management(
             flags, 0, derive_console_keys(real.console, console_seeds_for(real.pup, real.console, real.keys.loader)));
-        std::copy(sealed.begin(), sealed.end(), real.console.nvs().begin());
+        std::ranges::copy(sealed, real.console.nvs().begin());
         CmepMachine m;
         const LoadedLoader sl = run_stage0(real.dev, real.console, real.keys.loader);
         machine_stage0(m, Stage0Inputs{real.console, real.keys, sl, true});
@@ -1524,13 +1540,15 @@ TEST(second_loader_sd_mode_is_one_bit) {
         CHECK(m.run(200'000'000) == CmepMachine::End::Idle && m.mailbox().wrote_release() && !m.diag.stopped());
         return Seen{mem(m, 0x1F000100, 0x100), event_texts(m), m.spi().transfers(), m.sdif().commands_run()};
     };
-    const Seen plain = boot(0), sd = boot(2);
+    const Seen plain = boot(0);
+    const Seen sd = boot(2);
     CHECK(rd32(plain.parameters, 0x6C) == 0 && rd32(sd.parameters, 0x6C) == 0x00080000);
-    for (std::size_t at = 0; at < plain.parameters.size(); at++)
+    for (std::size_t at = 0; at < plain.parameters.size(); at++) {
         if (at != 0x6E && plain.parameters[at] != sd.parameters[at]) {
             std::printf("  the parameters differ at 0x%zx\n", at);
             CHECK(false);
         }
+    }
     CHECK(plain.events == sd.events && plain.syscon == sd.syscon && plain.sd == sd.sd);
 }
 
@@ -1541,9 +1559,7 @@ TEST(syscon_keyset_matches_image) {
     const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
     RealFirmware real(fw, key_dir);
     const LoadedLoader sl = run_stage0(real.dev, real.console, real.keys.loader);
-    const auto found = [&](const Bytes& what) {
-        return !what.empty() && std::search(sl.body.begin(), sl.body.end(), what.begin(), what.end()) != sl.body.end();
-    };
+    const auto found = [&](const Bytes& what) { return !what.empty() && !std::ranges::search(sl.body, what).empty(); };
     const auto joined = [](std::initializer_list<const Bytes*> parts) {
         Bytes all;
         for (const Bytes* p : parts)
@@ -1554,7 +1570,8 @@ TEST(syscon_keyset_matches_image) {
     const SysconKeyset& f = real.keys.syscon_f;
     CHECK(b.key_a.size() == 16 && b.key_b.size() == 16 && b.data.size() == 16);
     CHECK(f.key_a.size() == 16 && f.key_b.size() == 16 && f.master.size() == 16 && f.data.size() == 16);
-    const bool b_pair = found(joined({&b.key_a, &b.key_b})), b_data = found(b.data);
+    const bool b_pair = found(joined({&b.key_a, &b.key_b}));
+    const bool b_data = found(b.data);
     const bool f_all = found(joined({&f.key_a, &f.key_b, &f.master, &f.data}));
     std::printf("  keyset 0xB: key A then key B in the image: %d; closing data in the image: %d\n", b_pair, b_data);
     std::printf("  keyset 0xF: key A, key B, master, data as one table entry: %d\n", f_all);
@@ -1672,7 +1689,8 @@ TEST(stage3_traces_masked) {
     }
     // 128 data-register reads, the syscon words in and out, 128 operand words, 64 result words.
     CHECK(masked >= 128 + 128 + 64 + 10 && lines.size() > masked);
-    bool emmc_length = false, bignum_length = false;
+    bool emmc_length = false;
+    bool bignum_length = false;
     for (const std::string& line : lines) {
         emmc_length = emmc_length || line.find("emmc data") != std::string::npos;
         bignum_length = bignum_length || line.find("bignum modular exponentiation") != std::string::npos;
@@ -1770,9 +1788,10 @@ Prog park_other_cores() {
 // Into the scratch buffer, through the Cmep's side of it.
 void load_arm(VitaMachine& m, const arm::Prog& p) {
     Bytes bytes;
-    for (std::uint32_t word : p.words)
+    for (std::uint32_t word : p.words) {
         for (int i = 0; i < 4; i++)
             bytes.push_back(static_cast<std::uint8_t>(word >> (8 * i)));
+    }
     CHECK(m.cmep.bus.write_block(cmepmap::secure_ram0, bytes));
 }
 
@@ -1866,7 +1885,8 @@ TEST(vita_machine_memory_map) {
 // The video RAM: 128 MiB beside the DRAM, for the cores and their devices. The Cmep has none of it.
 TEST(vita_machine_video_ram) {
     VitaMachine m(small());
-    constexpr Addr first = 0x20000000, last = 0x27FFFFFC;
+    constexpr Addr first = 0x20000000;
+    constexpr Addr last = 0x27FFFFFC;
     std::uint32_t v = 1;
     CHECK(m.arm_bus.read(first, 4, v) && v == 0 && m.arm_bus.read(last, 4, v) && v == 0);
     CHECK(!m.arm_bus.read(first - 4, 4, v) && !m.arm_bus.read(last + 4, 4, v));
@@ -1889,7 +1909,7 @@ TEST(vita_machine_video_ram) {
     CHECK(m.arm_bus.read(first + 0x100, 4, v) && v == 0x71DE0A11);
     // What two runs are compared by has it, and what a sleep keeps is the same memory.
     const auto all = m.memory();
-    const auto video = std::find_if(all.begin(), all.end(), [](ByteSpan s) { return s.size() == 0x8000000; });
+    const auto video = std::ranges::find_if(all, [](ByteSpan s) { return s.size() == 0x8000000; });
     CHECK(video != all.end() && rd32(*video, 0x100) == 0x71DE0A11 && rd32(*video, 0x7FFFFFC) == 0x71DE0A11);
 }
 
@@ -1898,9 +1918,9 @@ TEST(vita_machine_video_ram) {
 // The device controller of port 2, its three interrupts, its reset, and a PC on the cable.
 TEST(vita_machine_usb) {
     struct Program : MtpProgram {
-        void attached(MtpLink&) override {}
+        void attached(MtpLink& /*link*/) override {}
         void detached() override {}
-        void event(const MtpMessage&) override {}
+        void event(const MtpMessage& /*message*/) override {}
     };
     VitaMachine m(small());
     const auto put = [&](Addr at, std::uint32_t value) { CHECK(m.arm_bus.write(at, 4, value)); };
@@ -1974,8 +1994,10 @@ TEST(vita_machine_usb_hosts) {
 }
 
 TEST(vita_machine_vip) {
-    constexpr Addr kImage = armmap::dram + 0x80000, kTwo = armmap::pervasive + 0x10000,
-                   kMail = armmap::pervasive + 0x6000, kLock = armmap::pervasive + 0x8000;
+    constexpr Addr kImage = armmap::dram + 0x80000;
+    constexpr Addr kTwo = armmap::pervasive + 0x10000;
+    constexpr Addr kMail = armmap::pervasive + 0x6000;
+    constexpr Addr kLock = armmap::pervasive + 0x8000;
     const auto timed = [&](std::uint32_t level, bool media_times = false) {
         VitaMachine m(small());
         if (media_times)
@@ -2019,7 +2041,8 @@ TEST(vita_machine_vip) {
         load_arm(m, p);
         start_releasing_cmep(m);
 
-        CHECK(get(kLock + 0x2000) == 0 && get(kLock + 0x2000) == 1);
+        CHECK(get(kLock + 0x2000) == 0);
+        CHECK(get(kLock + 0x2000) == 1);
         put(armmap::pervasive + 0x2034, 1);
         put(armmap::pervasive + 0x180, 0);
         put(kTwo + 0x100, kImage);
@@ -2061,7 +2084,8 @@ TEST(vita_machine_vip) {
         return took;
     };
     // 40,000 instructions of 28/16 clocks at 222 MHz and at 55: 315 and 1,273 microseconds.
-    const Picoseconds fast = timed(6), slow = timed(2);
+    const Picoseconds fast = timed(6);
+    const Picoseconds slow = timed(2);
     CHECK(fast > 312'000'000 && fast < 330'000'000);
     CHECK(slow > 1'260'000'000 && slow < 1'330'000'000);
     // With their time taken: 10,000 rounds of 5 clocks, the fifth for the jump.
@@ -2080,8 +2104,10 @@ std::uint32_t word_at(VitaMachine& m, Addr at);
 // Venezia's instructions take 21/16 clocks of the frequency that the ARM chose, also when it chooses
 // another one in between, and none of them pass without a frequency. The timer counts the clocks.
 TEST(vita_machine_venezia_clock) {
-    constexpr Addr kImage = armmap::dram + 0x80000, kResult = armmap::dram + 0x100;
-    constexpr std::uint64_t kInstructions = 40'000, kClocks = kInstructions * 21 / 16;
+    constexpr Addr kImage = armmap::dram + 0x80000;
+    constexpr Addr kResult = armmap::dram + 0x100;
+    constexpr std::uint64_t kInstructions = 40'000;
+    constexpr std::uint64_t kClocks = kInstructions * 21 / 16;
     struct Took {
         Picoseconds time;
         std::uint32_t clocks;
@@ -2122,10 +2148,11 @@ TEST(vita_machine_venezia_clock) {
         put(armmap::pervasive + 0x1030, 1);
         put(armmap::pervasive + 0x1030, 0);
         if (later != level) {  // half way
-            if (level)
+            if (level) {
                 CHECK(m.run(kInstructions / 2) == VitaMachine::End::Budget);
-            else
+            } else {
                 CHECK(m.run(1'000'000) == VitaMachine::End::Asleep && m.scheduler.now() < 10'000'000);
+            }
             put(armmap::pervasive + 0x3020, later);
         }
         CHECK(m.run(1'000'000) == VitaMachine::End::Asleep && !m.cmep.diag.stopped());
@@ -2139,7 +2166,9 @@ TEST(vita_machine_venezia_clock) {
         const Took t = timed(level, level);
         CHECK(alike(t.time, time(kClocks, mhz)) && alike(t.clocks, kClocks));
     }
-    const Took down = timed(5, 1), up = timed(1, 5), late = timed(0, 5);
+    const Took down = timed(5, 1);
+    const Took up = timed(1, 5);
+    const Took late = timed(0, 5);
     CHECK(alike(down.time, time(kClocks / 2, 166) + time(kClocks / 2, 41)) && alike(down.clocks, kClocks));
     CHECK(alike(up.time, down.time) && alike(up.clocks, kClocks));
     CHECK(alike(late.time, time(kClocks, 166)) && alike(late.clocks, kClocks));
@@ -2406,9 +2435,10 @@ TEST(vita_machine_arm_held_until_release) {
 }
 
 const MachineEvent* find_progress(const VitaMachine& m, const std::string& code) {
-    for (const MachineEvent& e : m.cmep.events())
+    for (const MachineEvent& e : m.cmep.events()) {
         if (e.kind == "progress" && e.text == code)
             return &e;
+    }
     return nullptr;
 }
 
@@ -2506,9 +2536,10 @@ TwoPrograms run_two_programs(std::uint64_t arm_slice, std::uint64_t cmep_slice) 
     out.cmep.assign(std::begin(m.cmep.cpu.gpr), std::end(m.cmep.cpu.gpr));
     for (unsigned n = 0; n < 13; n++)
         out.arm.push_back(m.core(0).reg(n));
-    for (const MachineEvent& e : m.cmep.events())
+    for (const MachineEvent& e : m.cmep.events()) {
         (e.source == "cmep" ? out.cmep_events : out.arm_events)
             .push_back(e.kind + " " + e.text + " " + std::to_string(e.instruction));
+    }
     out.cmep_instructions = m.cmep.cpu.instructions();
     out.arm_instructions = m.core(0).instructions();
     out.digest = m.digest();
@@ -2516,7 +2547,8 @@ TwoPrograms run_two_programs(std::uint64_t arm_slice, std::uint64_t cmep_slice) 
 }
 
 TEST(vita_machine_interleave_repeatable) {
-    const TwoPrograms a = run_two_programs(256, 1000), b = run_two_programs(256, 1000);
+    const TwoPrograms a = run_two_programs(256, 1000);
+    const TwoPrograms b = run_two_programs(256, 1000);
     CHECK(a == b && a.digest == b.digest);
     CHECK(a.cmep[4] == 2700 && a.cmep[7] == 7500 && a.arm[3] == 60000 && a.arm[4] == 35000);
     CHECK(a.cmep_events.size() == 4 && a.arm_events.size() == 2);
@@ -2702,9 +2734,10 @@ TEST(vita_machine_arm_stuck_wait) {
     // windows of the one that waits, stopped after Diagnostics::kPatience of them.
     const auto excused_for_a_while = [](VitaMachine& m, const std::function<std::uint64_t()>& waited,
                                         const std::string& waits, const std::string& busy) {
-        while (waited() < 3 * window + 1000)
+        while (waited() < 3 * window + 1000) {
             if (m.run(1000) != VitaMachine::End::Budget)
                 throw TestFailure(waits + " after " + std::to_string(waited()) + ": " + m.cmep.diag.report().detail);
+        }
         CHECK(m.run(3'000'000) == VitaMachine::End::Stopped);
         const StopReport& r = m.cmep.diag.report();
         CHECK(r.kind == "stuck wait" && r.detail.find(waits + ": ") == 0);
@@ -3049,9 +3082,10 @@ TEST(vita_machine_cmep_image_refused) {
         CHECK(m.run(100'000) == VitaMachine::End::Asleep && !m.cmep.diag.stopped());
         CHECK(word_at(m, kTaken) == 2 && m.cmep.cpu.instructions() == before);
         std::vector<std::string> said;
-        for (const MachineEvent& e : m.cmep.events())
+        for (const MachineEvent& e : m.cmep.events()) {
             if (e.kind == "first loader")
                 said.push_back(e.text);
+        }
         CHECK(said.size() == 1 && said[0].find("refused") == 0 && said[0].find("0x40300000") != std::string::npos);
     }
     {
@@ -3454,10 +3488,11 @@ TEST(vita_machine_alarm) {
             p.op(arm::str(2, 5, 0x08));  // low half first, as the kernel does
             p.op(arm::mov_imm(2, 0));
             p.op(arm::str(2, 5, 0x0C));
-            if (asleep)
+            if (asleep) {
                 p.op(arm::kWfi);
-            else
+            } else {
                 compute(p, 40'000);
+            }
             show_code_and_number(p, 0x30);
             p.words[others / 4] = arm::branch(arm::kNe, others, p.here());
             p.op(arm::kWfi);
@@ -3508,7 +3543,8 @@ TEST(vita_machine_timer) {
         m.cmep.diag.set_stuck_window(5000);
         start_releasing_cmep(m);
         CHECK(m.run(1'000'000) == VitaMachine::End::Asleep && !m.cmep.diag.stopped());
-        const std::uint32_t to_one = (one - started) / 4 + 2 * 1233, to_two = (two - started) / 4 + 2 * (1233 + 4999);
+        const std::uint32_t to_one = (one - started) / 4 + 2 * 1233;
+        const std::uint32_t to_two = (two - started) / 4 + 2 * (1233 + 4999);
         CHECK(m.core(0).reg(2) == to_one / 1000 && m.core(0).reg(3) == to_two / 1000);
         CHECK(m.core(0).reg(4) == m.core(0).reg(3) + 40);
     }
@@ -3572,7 +3608,8 @@ TEST(vita_machine_records) {
          {std::pair{0x5Au, 0x92u}, {0x19u, 0xE8u}, {0x00u, 0x127u}, {0x20u, 0x20u}, {0x25u, 0x18u}, {0x22u, 8u}})
         i2c_write(m, 0, 0x1A, {0, at, value >> 8, value & 0xFF});
     // Straight from the codec's port to memory: mixer 2 gives nothing without the driver's program (sound_records).
-    const Addr tag = 0x40002000, sound = 0x40003000;
+    const Addr tag = 0x40002000;
+    const Addr sound = 0x40003000;
     const auto record = [&](Addr port) {
         for (unsigned n = 0; n < 0x180; n += 4)
             write(sound + n, 0xFFFFFFFF);
@@ -3626,7 +3663,8 @@ TEST(vita_machine_debug_sdio) {
     // "Ready" on each function, core 2's channel on function 0: the answer is "down".
     for (const auto& [base, channel, interrupt] :
          {std::tuple<Addr, unsigned, unsigned>{0xE5800000, 2, 178}, {0xE5810000, 0, 184}}) {
-        const Addr window = base + 0xC00 + 0x100 * channel, status = base + 0x108 + 0x10 * channel;
+        const Addr window = base + 0xC00 + 0x100 * channel;
+        const Addr status = base + 0x108 + 0x10 * channel;
         const std::uint32_t ready[6] = {0x40000016, 0x6000A000, 0x100, 0, 0x0402, 0x0100};
         for (unsigned n = 0; n < 6; n++)
             write(window + 0x20 + 4 * n, ready[n]);
@@ -3662,9 +3700,10 @@ TEST(vita_machine_debug_sdio) {
                                     {0x1Cu, 1u}})
         write(0xE50C0000 + at, value);
     CHECK(read(0xE5810100) == 0 && !m.cmep.diag.stopped());
-    for (const std::string& line : lines)
+    for (const std::string& line : lines) {
         if (line.find("e5800c") != std::string::npos || line.find("e5810c") != std::string::npos)
             CHECK(line.find("<masked>") != std::string::npos);
+    }
     CHECK(m.cmep.diag.masked(0xE5800800) && m.cmep.diag.masked(0xE5810FFF) && !m.cmep.diag.masked(0xE5810100));
 }
 
@@ -3702,7 +3741,7 @@ TEST(vita_machine_four_cores_start) {
 }
 
 TEST(vita_machine_sev_wakes) {
-    for (const bool sev_first : {false, true})
+    for (const bool sev_first : {false, true}) {
         for (const std::uint64_t slice : {1u, 256u, 4096u}) {
             MachineOptions o = small();
             o.arm_slice = slice;
@@ -3741,6 +3780,7 @@ TEST(vita_machine_sev_wakes) {
                     CHECK(woke->time == sent->time + (2 + 4) * o.arm_ps_per_instruction);
             }
         }
+    }
 }
 
 // Two that one event wakes both go on from it: neither waits for the other's turn to end.
@@ -3783,7 +3823,9 @@ TEST(vita_machine_woken_together) {
 // signals, the others sleep until they see it. It works because the cores keep step:
 // one that ran far ahead would count down again before a slow one had seen the four.
 TEST(vita_machine_barrier) {
-    constexpr Addr count = 0x40002000, counters = 0x40002100, lock = 0x40002200;
+    constexpr Addr count = 0x40002000;
+    constexpr Addr counters = 0x40002100;
+    constexpr Addr lock = 0x40002200;
     std::string first;
     for (const std::uint64_t slice : {1u, 16u, 256u, 4096u}) {
         MachineOptions o = small();
@@ -3859,7 +3901,8 @@ TEST(vita_machine_barrier) {
 // be 0 and sets it to 4 again, which the others wait for. One that is there again before
 // they have looked leaves them asleep for good.
 TEST(vita_machine_meeting) {
-    constexpr Addr count = 0x40002000, counters = 0x40002100;
+    constexpr Addr count = 0x40002000;
+    constexpr Addr counters = 0x40002100;
     // The firmware's next meeting is 30 instructions on. It holds from half of that.
     for (const auto& [together, gap] :
          {std::pair{8u, 20}, {64u, 20}, {1000u, 20}, {64u, 8}, {64u, 11}, {64u, 14}, {64u, 17}}) {
@@ -3940,7 +3983,8 @@ TEST(vita_machine_close_turns) {
     load_arm(m, p);
     start_releasing_cmep(m);
     CHECK(m.run(3'000'000) == VitaMachine::End::Asleep && !m.cmep.diag.stopped());
-    std::uint64_t turns = 0, instructions = 0;
+    std::uint64_t turns = 0;
+    std::uint64_t instructions = 0;
     for (unsigned n = 0; n < 4; n++) {
         turns += m.work().turns[1 + n];  // behind the Cmep's
         instructions += m.work().instructions[1 + n];
@@ -3972,7 +4016,8 @@ TEST(vita_machine_looked) {
     load_arm(m, p);
     start_releasing_cmep(m);
     CHECK(m.run(3'000'000) == VitaMachine::End::Asleep && !m.cmep.diag.stopped());
-    std::uint64_t turns = 0, instructions = 0;
+    std::uint64_t turns = 0;
+    std::uint64_t instructions = 0;
     for (unsigned n = 0; n < 4; n++) {
         turns += m.work().turns[1 + n];
         instructions += m.work().instructions[1 + n];
@@ -4002,9 +4047,10 @@ TEST(vita_machine_event_for_nobody) {
     load_arm(m, p);
     start_releasing_cmep(m);
     CHECK(m.run(3'000'000) == VitaMachine::End::Asleep && !m.cmep.diag.stopped());
-    if (m.work().instructions[1] < 250 * 12 || m.work().turns[1] > 40)
+    if (m.work().instructions[1] < 250 * 12 || m.work().turns[1] > 40) {
         throw TestFailure(std::to_string(m.work().turns[1]) + " turns for " + std::to_string(m.work().instructions[1]) +
                           " instructions");
+    }
 }
 
 // The guest's choice of clock, and its divider, from inside a slice: the instructions take their clocks
@@ -4045,7 +4091,9 @@ TEST(vita_machine_arm_clock) {
         return m.scheduler.now();
     };
     for (const std::uint64_t slice : {7u, 256u}) {
-        const Picoseconds fast = time_of(14, 0, slice), slow = time_of(7, 0, slice), half = time_of(7, 8, slice);
+        const Picoseconds fast = time_of(14, 0, slice);
+        const Picoseconds slow = time_of(7, 0, slice);
+        const Picoseconds half = time_of(7, 8, slice);
         const Picoseconds clocks = (half - slow) / 3003;  // of a thousand `nop` in the kernel
         CHECK(clocks > 1700 && clocks < 1800 && half - slow == clocks * 3003);
         // The clock is chosen a few instructions before the divider.
@@ -4145,10 +4193,11 @@ TEST(vita_machine_code_rewritten) {
         p.li(3, arm::mov_imm(5, 2));
         p.op(arm::str(3, 2, 0));
         p.op(arm::kDsb);
-        if (how == Invalidate::All)
+        if (how == Invalidate::All) {
             p.op(arm::mcr15(3, 7, 1, 0));  // ICIALLUIS
-        else if (how == Invalidate::Line)
+        } else if (how == Invalidate::Line) {
             p.op(arm::mcr15(2, 7, 5, 1));  // ICIMVAU
+        }
         tell(p, 0, 2);
         p.op(arm::kWfi);
         p.words[to_runner / 4] = arm::branch(arm::kEq, to_runner, p.here());
@@ -4181,7 +4230,11 @@ TEST(vita_machine_code_rewritten) {
 }
 
 TEST(vita_machine_tlb_broadcast) {
-    constexpr Addr l1 = 0x40004000, l2 = 0x40008000, page_a = 0x40010000, page_b = 0x40011000, va = 0x60000000;
+    constexpr Addr l1 = 0x40004000;
+    constexpr Addr l2 = 0x40008000;
+    constexpr Addr page_a = 0x40010000;
+    constexpr Addr page_b = 0x40011000;
+    constexpr Addr va = 0x60000000;
     // TLB invalidate by address, for every core or for the one that does it.
     const auto second_result = [](bool everywhere) {
         VitaMachine m(small());
@@ -4315,16 +4368,21 @@ TEST(vita_machine_watches_arm) {
         std::uint32_t pending = 0;
         CHECK(m.arm_bus.read(armmap::gic_distributor + 0x204, 4, pending) && (pending & 0xF0) == 0);
         for (Addr n = 0; n < 4; n++) {
-            const Addr page = armmap::vfp_interrupts + 0x1000 * n, seen = 0x40002000 + 0x100 * n;
+            const Addr page = armmap::vfp_interrupts + 0x1000 * n;
+            const Addr seen = 0x40002000 + 0x100 * n;
             CHECK(word_at(m, seen) == (watched ? 2u : 0u) && word_at(m, seen + 8) == 0);
             CHECK((word_at(m, seen + 4) >> (4 + n) & 1) == (watched ? 1u : 0u));
-            std::uint32_t control = 0, from = 0, to = 0, what = 0;
+            std::uint32_t control = 0;
+            std::uint32_t from = 0;
+            std::uint32_t to = 0;
+            std::uint32_t what = 0;
             CHECK(m.arm_bus.read(page + 0x100, 4, control) && m.arm_bus.read(page + 0x204, 4, from) &&
                   m.arm_bus.read(page + 0x208, 4, to) && m.arm_bus.read(page + 0x20C, 4, what));
-            if (watched)
+            if (watched) {
                 CHECK(control == 1 && from == branch && to == branch + 4 && what == 0x8000'0400);
-            else
+            } else {
                 CHECK(control == 1 && !from && !to && !what);
+            }
         }
     }
 }
@@ -4378,9 +4436,10 @@ TEST(vita_machine_bus_errors) {
         for (const Addr first :
              {0xE3110000u, 0xE3100000u, 0xE3000000u, 0xE3010000u, 0xE5000000u, 0xE5010000u, 0xE0400000u,
               0xE0410000u, 0xE50C0000u, 0xE6008000u, 0xE600C000u, 0xE5888000u, 0xE588C000u, 0xE50D1000u,
-              0xE580F000u, 0xE581F000u, 0xE20BF000u, 0xE8001000u, 0xEC000000u, 0xEC040000u})
+              0xE580F000u, 0xE581F000u, 0xE20BF000u, 0xE8001000u, 0xEC000000u, 0xEC040000u}) {
             for (Addr at = first; at < first + 0x1000; at += 4)
                 CHECK((!m.bus_errors()->read(at, 4, value) || !m.arm_bus.read(at, 4, value)));
+        }
         // The bridges to the PSP's side answer for themselves.
         for (const Addr at :
              {0xE8000108u, 0xE800011Cu, 0xE8300008u, 0xE830002Cu, 0xE8300208u, 0xE8301008u, 0xE8301010u, 0xE830120Cu})
@@ -4526,10 +4585,11 @@ TEST(vita_machine_soc_map) {
     // the Cmep's bus does not have.
     std::uint32_t v = 0;
     CHECK(m.cmep.bus.read(cmepmap::ddrc + 0x90, 4, v) && v == 0x5A000000);
-    for (const Access& a : all)
+    for (const Access& a : all) {
         if (a.at >> 16 != cmepmap::ddrc >> 16 && a.at >> 20 != armmap::pervasive >> 20 &&
             a.at >> 12 != armmap::sonyregbus >> 12)
             CHECK(!m.cmep.bus.read(a.at, 4, v) && !m.cmep.bus.write(a.at, 4, 0));
+    }
     // The bank ends where it says.
     CHECK(!m.arm_bus.read(0x81000000, 4, v));
     // Nobody has seen what these read as.
@@ -4595,9 +4655,10 @@ struct Ran {
     std::vector<std::string> lines;
     bool has(const std::string& part) const { return index_of(part) >= 0; }
     int index_of(const std::string& part) const {
-        for (std::size_t i = 0; i < lines.size(); i++)
+        for (std::size_t i = 0; i < lines.size(); i++) {
             if (lines[i].find(part) != std::string::npos)
                 return static_cast<int>(i);
+        }
         return -1;
     }
     std::size_t count(const std::string& part) const {
@@ -4665,8 +4726,10 @@ void run_command_tests(bool exit_status_only) {
         const Ran ok = run(loader_releasing(arm_progress_program({0x81, 0x82, 0xA9})));
         CHECK(ok.status == 0);
         // Each code with the processor that showed it, the Cmep's first.
-        const int c40 = ok.index_of("cmep: progress: 0x40"), a81 = ok.index_of("arm0: progress: 0x81"),
-                  a82 = ok.index_of("arm0: progress: 0x82"), a83 = ok.index_of("arm0: progress: 0xa9");
+        const int c40 = ok.index_of("cmep: progress: 0x40");
+        const int a81 = ok.index_of("arm0: progress: 0x81");
+        const int a82 = ok.index_of("arm0: progress: 0x82");
+        const int a83 = ok.index_of("arm0: progress: 0xa9");
         CHECK(c40 > 0 && c40 < a81 && a81 < a82 && a82 < a83);
         CHECK(ok.count("progress: ") == 4 && !ok.has("arm0: progress: 0x40") && !ok.has("cmep: progress: 0x8"));
         CHECK(ok.has(success) && ok.has("mailbox word 00000700"));
@@ -4748,15 +4811,15 @@ void run_command_tests(bool exit_status_only) {
         spins.spin();
         // The PC at the USB cable has the time the run was given, not the host's.
         struct Pc : MtpProgram {
-            void attached(MtpLink&) override {}
+            void attached(MtpLink& /*link*/) override {}
             void detached() override {}
-            void event(const MtpMessage&) override {}
+            void event(const MtpMessage& /*message*/) override {}
         };
         std::int64_t pc_time = 0;
         const Ran on = run(loader_releasing(spins), [&](RunRequest& r) {
             r.max_instructions = 20000;
             r.machine.cp_clock.seconds = 1'790'000'000;
-            r.usb = [&](Scheduler&, UsbLog, std::int64_t now) {
+            r.usb = [&](Scheduler&, const UsbLog&, std::int64_t now) {
                 pc_time = now;
                 return std::make_unique<Pc>();
             };
@@ -4821,7 +4884,8 @@ void run_command_tests(bool exit_status_only) {
         emit_release(a);
         a.sleep();
         const Ran r = run(a);
-        const int cmep = r.index_of("cmep: uart: hi"), arm0 = r.index_of("arm0: uart: yo");
+        const int cmep = r.index_of("cmep: uart: hi");
+        const int arm0 = r.index_of("arm0: uart: yo");
         CHECK(r.status == 1 && cmep > 0 && cmep < arm0 && r.count("uart: ") == 2);
     }
     {
@@ -4959,9 +5023,11 @@ TEST(run_command_arm_fresh) {
         return loader_releasing(p);
     };
     const auto fresh = [](RunRequest& r) { r.arm_fresh = true; };
-    const Ran right = run_made_up_loader(program(true)), right_fresh = run_made_up_loader(program(true), fresh);
+    const Ran right = run_made_up_loader(program(true));
+    const Ran right_fresh = run_made_up_loader(program(true), fresh);
     CHECK(right.status == 0 && right.has("arm0: progress: 0xa9") && right_fresh.lines == right.lines);
-    const Ran wrong = run_made_up_loader(program(false)), wrong_fresh = run_made_up_loader(program(false), fresh);
+    const Ran wrong = run_made_up_loader(program(false));
+    const Ran wrong_fresh = run_made_up_loader(program(false), fresh);
     CHECK(wrong.status == 1 && !wrong.has("progress: 0xa9"));
     CHECK(wrong_fresh.status == 0 && wrong_fresh.has("arm0: progress: 0xa9"));
 }
@@ -5035,7 +5101,7 @@ TEST(input_script_reads) {
         try {
             (void)parse_input_script(std::string("1 lift\n") + bad);
         } catch (const std::invalid_argument& e) {
-            refused = std::string(e.what()).rfind("line 2: ", 0) == 0;
+            refused = std::string(e.what()).starts_with("line 2: ");
         }
         CHECK(refused);
     }
@@ -5055,7 +5121,8 @@ TEST(input_script_headphones) {
         CHECK(throws<std::invalid_argument>([&] { (void)parse_input_script(bad); }));
     // The key takes out what is in, and else puts headphones in.
     Plugs plugs(false, false);
-    Controls keys, now;
+    Controls keys;
+    Controls now;
     const auto press = [&] {
         keys.jack = keys.jack == Jack::empty ? Jack::headphones : Jack::empty;
         return plugs.press(keys, now);
@@ -5137,7 +5204,8 @@ TEST(mouse_is_fingers) {
 // The buttons below the window's picture: in the middle, none over another, and found where they are.
 TEST(window_buttons) {
     for (const int dpi : {96, 144, 192}) {
-        const int least = button_bar::kLeastWidth * dpi / 96, height = button_bar::kHeight * dpi / 96;
+        const int least = button_bar::kLeastWidth * dpi / 96;
+        const int height = button_bar::kHeight * dpi / 96;
         for (const int width : {least, 960 * dpi / 96, 3001}) {
             int before = 0;
             for (unsigned n = 0; n < button_bar::kItems.size(); n++) {
@@ -5212,7 +5280,8 @@ TEST(gamepad_xbox) {
 
 TEST(gamepad_sony) {
     using gamepads::sony;
-    constexpr std::uint16_t kFour = 0x09CC, kSense = 0x0CE6;
+    constexpr std::uint16_t kFour = 0x09CC;
+    constexpr std::uint16_t kSense = 0x0CE6;
     // The parts of a report, at the places where each kind has them.
     const auto report = [](std::size_t size, std::uint8_t id, std::size_t sticks, std::size_t buttons,
                            std::size_t touch) {
@@ -5227,7 +5296,7 @@ TEST(gamepad_sony) {
         r[buttons + 2] = 0xF9;  // cross, right and down; R1, options; PS beside a counter
         if (touch) {
             const std::uint8_t fingers[] = {0x05, 0x34, 0x12, 0x00, 0x86, 1, 1, 1};  // x 0x234, y 1; the second is up
-            std::copy(std::begin(fingers), std::end(fingers), r.begin() + static_cast<std::ptrdiff_t>(touch));
+            std::ranges::copy(fingers, r.begin() + static_cast<std::ptrdiff_t>(touch));
         }
         return r;
     };
@@ -5293,7 +5362,8 @@ TEST(connector_takes_one_plug) {
           !fits({true, true}, "1 cable in\n2 network in"));
 
     // A key pressed changes over what `keys` says; held or let go, nothing.
-    Controls keys, now;
+    Controls keys;
+    Controls now;
     Plugs both(true, true);
     const auto cable = [&] {
         keys.usb_cable = !keys.usb_cable;
@@ -5365,7 +5435,9 @@ TEST(sleeping_console_file) {
     SleepsOver over{};
     over[31] = 1;
     write_sleeping_console(file, console, over);
-    CHECK(fs::file_size(file) < 0x8000 && !fs::exists(fs::path(file) += ".new"));
+    fs::path unfinished = file;
+    unfinished += ".new";
+    CHECK(fs::file_size(file) < 0x8000 && !fs::exists(unfinished));
     const SleepingConsole back = read_sleeping_console(file, over);
     CHECK(back.syscon == console.syscon && back.cp_clock.seconds == 1'800'000'000 && back.cp_clock.difference == 3600);
     for (const auto memory : {&KeptMemory::dram, &KeptMemory::dram2, &KeptMemory::video_ram})
@@ -5451,8 +5523,10 @@ TEST(run_command_arm_trace) {
 
     const Ran r = run_made_up_loader(sleeper, [](RunRequest& q) { q.trace = parse_trace_channels("arm"); });
     CHECK(r.status == 0 && r.lines.size() == plain.lines.size() + 5);  // the release and four wfi
-    const int out = r.index_of("  arm: the four cores leave reset"), first = r.index_of("arm0: progress: 0x81"),
-              last = r.index_of("arm0: progress: 0xa9"), wfi = r.index_of("  arm0: sleep: wfi at ");
+    const int out = r.index_of("  arm: the four cores leave reset");
+    const int first = r.index_of("arm0: progress: 0x81");
+    const int last = r.index_of("arm0: progress: 0xa9");
+    const int wfi = r.index_of("  arm0: sleep: wfi at ");
     CHECK(out > 0 && out < first && first < last && last < wfi);
     CHECK(r.count("leave reset") == 1 && r.count("sleep: wfi") == 4 && r.count("arm3: sleep: wfi") == 1 &&
           !r.has("core 0: "));
@@ -5464,9 +5538,10 @@ TEST(run_command_arm_trace) {
         q.max_instructions = 3000;
     });
     CHECK(svc.has("  arm0: exception: ") && svc.count("leave reset") == 1);
-    for (const Ran* result : {&r, &svc})
+    for (const Ran* result : {&r, &svc}) {
         for (const std::string& line : result->lines)
             CHECK(lower(line).find("cafef00d") == std::string::npos);
+    }
 }
 
 // ---- the PSP side
@@ -5584,7 +5659,7 @@ arm::Prog psp_driver(std::size_t rom_words) {
 }
 
 void load_psp_test(VitaMachine& m) {
-    const Bytes rom = vitaemu::pspprograms::console_boot();
+    const Bytes rom = pspprograms::console_boot();
     CHECK(rom.size() <= 0x800);
     CHECK(m.arm_bus.write_block(kPspRom, rom));
     load_arm(m, psp_driver(rom.size() / 4));
@@ -5612,9 +5687,10 @@ std::uint64_t psp_with_arm(bool timed) {
         CHECK(word_at(m, kPspResult) == ~kPspChallenge);
         CHECK(word_at(m, kPspResult + 4) == 68);
         CHECK(word_at(m, kPspResult + 8) == kPspColour);
-        for (unsigned y = 0; y < 272; y += 17)
+        for (unsigned y = 0; y < 272; y += 17) {
             for (unsigned x = 0; x < 480; x += 29)
                 CHECK(word_at(m, kPspBuffer + y * 2048 + x * 4) == kPspColour);
+        }
         CHECK(word_at(m, armmap::compat_ram) == kPspColour);  // its video RAM
         CHECK(m.psp().cpu().gpr[17] == 1);                    // s1: the interrupt it took
         CHECK(m.core(0).reg(6) == 2);
@@ -5650,8 +5726,10 @@ TEST(vita_machine_psp_exact) {
 // the picture, and the way down with the PSP still busy. Twice, for a second title. What
 // the program writes down of round n is at kPspResult + n * 0x100.
 arm::Prog psp_driver_rounds(std::size_t rom_words) {
-    constexpr std::uint32_t pv = armmap::pervasive, ports = armmap::grab + 0x1000, dma = armmap::psp_lcd_dma,
-                            sram = armmap::psp_sram;
+    constexpr std::uint32_t pv = armmap::pervasive;
+    constexpr std::uint32_t ports = armmap::grab + 0x1000;
+    constexpr std::uint32_t dma = armmap::psp_lcd_dma;
+    constexpr std::uint32_t sram = armmap::psp_sram;
     arm::Prog p;
     p.b(0x80);
     pad_to(p, 0x18);
@@ -5706,9 +5784,14 @@ arm::Prog psp_driver_rounds(std::size_t rom_words) {
         const std::uint32_t again = p.here();
         p.op(arm::ldr(3, 2, 0));
         p.op(test);
-        equal ? p.bne(again) : p.beq(again);
+        if (equal) {
+            p.bne(again);
+        } else {
+            p.beq(again);
+        }
     };
-    constexpr std::uint32_t kIsZero = arm::cmp_imm(3, 0), kTestBit24 = 0xE3130401;  // tst r3, #0x1000000
+    constexpr std::uint32_t kIsZero = arm::cmp_imm(3, 0);
+    constexpr std::uint32_t kTestBit24 = 0xE3130401;  // tst r3, #0x1000000
     const auto stop_ports = [&](std::uint32_t mask) {
         put(p, ports + 0x204, mask);
         put(p, ports + 0x200, mask);
@@ -5783,9 +5866,10 @@ arm::Prog psp_driver_rounds(std::size_t rom_words) {
             put(p, dma + at, value);
         wait_interrupts(p, 1);
         put(p, armmap::sonyregbus + 4, 10);
-        for (unsigned line = 0; line < 32; line++)
+        for (unsigned line = 0; line < 32; line++) {
             if (line != 1 && line != 14)
                 put(p, armmap::psp_lines + 0x80 + 4 * line, ~0u);
+        }
         note(sram + 0x800, result + 4);
         put(p, sram + 0x840, kPspColour + round);
         put(p, armmap::psp_lines + 4 * 7, ~0u);
@@ -5841,7 +5925,7 @@ TEST(vita_machine_psp_driver) {
         o.arm_slice = slice;
         o.dram_bytes = 0x200000;  // two buffers
         VitaMachine m(o);
-        const Bytes rom = vitaemu::pspprograms::driver_partner();
+        const Bytes rom = pspprograms::driver_partner();
         CHECK(rom.size() <= 0x800 && m.arm_bus.write_block(kPspRom, rom));
         load_arm(m, psp_driver_rounds(rom.size() / 4));
         start_releasing_cmep(m);
@@ -5858,9 +5942,10 @@ TEST(vita_machine_psp_driver) {
             CHECK(word_at(m, r + 0x10) != 0 && word_at(m, r + 0x14) == word_at(m, r + 0x10));  // it stood still
             CHECK(word_at(m, r + 0x40) == 68 && word_at(m, r + 0x44) == 71 && word_at(m, r + 0x48) == 74 &&
                   word_at(m, r + 0x4C) == 0);
-            for (unsigned y = 0; y < 272; y += 17)
+            for (unsigned y = 0; y < 272; y += 17) {
                 CHECK(word_at(m, kPspBuffer + round * 0x100000 + y * 2048 + y * 4) ==
                       ((kPspColour + round) | 0xFF000000));
+            }
         }
         CHECK(!m.psp().running() && m.psp().bus().bank(0) == 0);
         digests.push_back(m.digest());
@@ -5904,12 +5989,12 @@ arm::Prog psp_starts(std::uint32_t rounds) {
 TEST(vita_machine_psp_again) {
     constexpr Picoseconds kArmInstruction = 1000;
     Picoseconds first = 0;
-    for (const std::uint32_t rounds : {1u, 2u})
+    for (const std::uint32_t rounds : {1u, 2u}) {
         for (const std::uint64_t slice : {1u, 7u, 256u, 4096u}) {
             MachineOptions o = small();
             o.arm_slice = slice;
             VitaMachine m(o);
-            CHECK(m.psp().bus().bus().write_block(pspmap::sram, vitaemu::pspprograms::sleeper()));
+            CHECK(m.psp().bus().bus().write_block(pspmap::sram, pspprograms::sleeper()));
             load_arm(m, psp_starts(rounds));
             // Core 0 never sleeps, so its instructions tell the time.
             Picoseconds let_go = 0;
@@ -5928,6 +6013,7 @@ TEST(vita_machine_psp_again) {
                 first = took;
             CHECK(took + 1 >= first && took <= first + 1);
         }
+    }
 }
 
 // A machine whose PSP side is never started, and what it will not guess at.
@@ -5995,7 +6081,9 @@ TEST(vita_machine_psp_words) {
     }
 }
 
-}  // namespace
-
 TEST(run_command_synthetic) { run_command_tests(false); }
 TEST(run_command_exit_status) { run_command_tests(true); }
+
+}  // namespace
+
+}  // namespace vitaemu

@@ -7,6 +7,7 @@
 #include <memory>
 #include <random>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -29,7 +30,7 @@
 #include "host/net/router_udp.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 
@@ -81,6 +82,10 @@ struct FakeOutside : Outside {
         FakeOutside& world;
         std::shared_ptr<FakeSocket> s;
         Socket(FakeOutside& world, std::shared_ptr<FakeSocket> s) : world(world), s(std::move(s)) {}
+        Socket(const Socket&) = delete;
+        Socket& operator=(const Socket&) = delete;
+        Socket(Socket&&) = delete;
+        Socket& operator=(Socket&&) = delete;
         ~Socket() override { s->closed = true; }
         bool send(std::uint32_t to, std::uint16_t port, ByteSpan data) override {
             if (world.send_fails)
@@ -103,7 +108,7 @@ struct FakeOutside : Outside {
         const auto it = refused.find(address);
         return it == refused.end() ? std::string() : it->second;
     }
-    std::unique_ptr<Stream> connect(std::uint32_t, std::uint16_t) override { return nullptr; }
+    std::unique_ptr<Stream> connect(std::uint32_t /*address*/, std::uint16_t /*port*/) override { return nullptr; }
     std::unique_ptr<Datagrams> datagrams() override {
         if (no_socket)
             return nullptr;
@@ -177,7 +182,7 @@ struct Rig {
     }
 };
 
-Bytes bytes_of(ByteSpan s) { return Bytes(s.begin(), s.end()); }
+Bytes bytes_of(ByteSpan s) { return {s.begin(), s.end()}; }
 
 TEST(router_udp_refused) {
     Rig rig;
@@ -321,7 +326,8 @@ Bytes qname(const std::string& name) {
     for (std::size_t at = 0; at < name.size();) {
         const std::size_t dot = std::min(name.find('.', at), name.size());
         out.push_back(static_cast<std::uint8_t>(dot - at));
-        out.insert(out.end(), name.begin() + at, name.begin() + dot);
+        const std::string_view label = std::string_view(name).substr(at, dot - at);
+        out.insert(out.end(), label.begin(), label.end());
         at = dot + 1;
     }
     out.push_back(0);
@@ -496,8 +502,8 @@ TEST(router_names_timeouts) {
     std::vector<std::uint16_t> ids;
     for (const Datagram& d : full.world.sockets[0]->sent)
         ids.push_back(id_of(d.data));
-    std::sort(ids.begin(), ids.end());
-    CHECK(std::adjacent_find(ids.begin(), ids.end()) == ids.end());
+    std::ranges::sort(ids);
+    CHECK(std::ranges::adjacent_find(ids) == ids.end());
     // A few answers at each tick.
     for (const Datagram& d : full.world.sockets[0]->sent) {
         Bytes reply = d.data;
@@ -680,7 +686,7 @@ bool was_reset() { return errno == ECONNRESET; }
 void pause_ms(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
 
 template <typename F>
-bool eventually(F&& f) {
+bool eventually(const F& f) {
     const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     while (std::chrono::steady_clock::now() < end) {
         if (f())
@@ -711,6 +717,8 @@ struct Local {
     Fd s = kNoFd;
     std::uint16_t port = 0;
     Local() = default;
+    Local(const Local&) = delete;
+    Local& operator=(const Local&) = delete;
     Local(Local&& o) noexcept : s(o.s), port(o.port) { o.s = kNoFd; }
     Local& operator=(Local&& o) noexcept {
         std::swap(s, o.s);
@@ -726,7 +734,8 @@ struct Local {
     // A Mac sends datagrams of 9216 bytes at most, unless told, and a signal for a send after a reset.
     void as_elsewhere([[maybe_unused]] int type) const {
 #ifdef __APPLE__
-        const int on = 1, whole = 65535;
+        const int on = 1;
+        const int whole = 65535;
         setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on);
         if (type == SOCK_DGRAM)
             setsockopt(s, SOL_SOCKET, SO_SNDBUF, &whole, sizeof whole);
@@ -770,11 +779,11 @@ struct Local {
         if (!readable(s, ms))
             return -2;
         char buffer[65536];
-        const int n = static_cast<int>(recv(s, buffer, sizeof buffer, 0));
+        const std::ptrdiff_t n = recv(s, buffer, sizeof buffer, 0);
         if (n < 0)
             return was_reset() ? -1 : -3;
         in.insert(in.end(), buffer, buffer + n);
-        return n;
+        return static_cast<int>(n);
     }
     void end() const {
 #ifdef _WIN32
@@ -1010,3 +1019,5 @@ TEST(outside_datagrams) {
 }
 
 }  // namespace
+
+}  // namespace vitaemu

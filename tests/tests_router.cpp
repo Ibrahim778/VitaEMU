@@ -8,7 +8,7 @@
 #include "host/net/router.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 
@@ -33,7 +33,7 @@ std::uint32_t u16(const Bytes& b, std::size_t at) { return b.at(at) << 8 | b.at(
 std::uint32_t u32(const Bytes& b, std::size_t at) { return u16(b, at) << 16 | u16(b, at + 2); }
 Bytes cut(const Bytes& b, std::size_t at, std::size_t size) {
     CHECK(at + size <= b.size());
-    return Bytes(b.begin() + at, b.begin() + at + size);
+    return {b.data() + at, b.data() + at + size};
 }
 Bytes rest(const Bytes& b, std::size_t at) { return cut(b, at, b.size() - at); }
 
@@ -65,14 +65,22 @@ Bytes ip(unsigned protocol, std::uint32_t from, std::uint32_t to, const Bytes& p
     return join({h, payload});
 }
 
+// The address of the card that has this one.
+const Bytes& mac_of(std::uint32_t address) {
+    if (address == kHost)
+        return kHostMac;
+    if (address == kAll)
+        return kEveryone;
+    return kGwMac;
+}
+
 Bytes ip_frame(unsigned protocol, std::uint32_t from, std::uint32_t to, const Bytes& payload, unsigned id = 7,
                unsigned fragment = 0) {
-    const Bytes& mac = to == kHost ? kHostMac : to == kAll ? kEveryone : kGwMac;
-    return eth(mac, 0x0800, ip(protocol, from, to, payload, id, fragment));
+    return eth(mac_of(to), 0x0800, ip(protocol, from, to, payload, id, fragment));
 }
 
 Bytes udp(std::uint32_t from, std::uint32_t to, unsigned sport, unsigned dport, const Bytes& data) {
-    const unsigned length = static_cast<unsigned>(8 + data.size());
+    const auto length = static_cast<unsigned>(8 + data.size());
     Bytes u = join({b16(sport), b16(dport), b16(length), b16(0), data});
     put(u, 6, b16(sum16(join({b32(from), b32(to), b16(17), b16(length), u}))));
     return u;
@@ -114,7 +122,7 @@ struct Net {
     void attach() {
         router->attached(scheduler, {[this] { return scheduler.now() + ahead; }, [this] { alarms++; }});
     }
-    void send(const Bytes& frame) { router->send(frame); }
+    void send(const Bytes& frame) const { router->send(frame); }
     std::vector<Bytes> ask(const Bytes& frame) {
         got.clear();
         send(frame);
@@ -128,7 +136,7 @@ struct Net {
         return answers[0];
     }
     bool silent(const Bytes& frame) { return ask(frame).empty(); }
-    std::uint64_t dropped(const std::string& kind) {
+    std::uint64_t dropped(const std::string& kind) const {
         const auto it = router->drops().find(kind);
         return it == router->drops().end() ? 0 : it->second;
     }
@@ -293,7 +301,7 @@ TEST(router_dhcp) {
     o = dhcp_of(net.one(dhcp_frame({.type = 8, .client = 0x0A560009})));
     CHECK(o.type == 5 && o.yours == 0 && o.client == 0x0A560009 && o.to == 0x0A560009 && o.to_mac == kMyMac);
     check_network_options(o);
-    CHECK(!o.options.count(51) && !o.options.count(58) && !o.options.count(59));
+    CHECK(!o.options.contains(51) && !o.options.contains(58) && !o.options.contains(59));
     CHECK(net.router->drops().empty());
     CHECK(net.silent(dhcp_frame({.type = 7, .client = kMe, .server = kGw})));
     CHECK(net.router->drops().empty());
@@ -459,8 +467,8 @@ TEST(router_fragments) {
 
     // Two datagrams with one number each but of different protocols do not mix.
     const Bytes ping = icmp(8, 4, pattern(40));
-    const auto a = fragments(17, kHost, udp(kMe, kHost, 9, 7, pattern(40)), 24, 200),
-               b = fragments(1, kHost, ping, 24, 200);
+    const auto a = fragments(17, kHost, udp(kMe, kHost, 9, 7, pattern(40)), 24, 200);
+    const auto b = fragments(1, kHost, ping, 24, 200);
     CHECK(net.silent(a[0]) && net.silent(b[0]));
     CHECK(net.one(b[1]).at(23) == 1);
     CHECK(net.one(a[1]).at(23) == 17);
@@ -765,7 +773,7 @@ TEST(router_garbage) {
             case 1: f[random(f.size())] = values[random(13)]; break;
             case 2: f.resize(random(f.size() + 1)); break;
             case 3: f.resize(f.size() + random(40), static_cast<std::uint8_t>(random(256))); break;
-            case 4: f.erase(f.begin() + random(f.size())); break;
+            case 4: f.erase(f.begin() + static_cast<std::ptrdiff_t>(random(f.size()))); break;
             default:
                 if (f.size() > 1) {
                     const std::size_t at = random(f.size() - 1);
@@ -794,14 +802,15 @@ TEST(router_garbage) {
             }
         }
         // A buffer of just this size, so that a sanitizer sees a read past its end.
-        const std::unique_ptr<std::uint8_t[]> exact(new std::uint8_t[f.size()]);
-        std::copy(f.begin(), f.end(), exact.get());
+        const auto exact = std::make_unique_for_overwrite<std::uint8_t[]>(f.size());
+        std::ranges::copy(f, exact.get());
         net.router->send(ByteSpan(exact.get(), f.size()));
         // The readers by themselves too, each at the start of its own buffer.
         if (!f.empty()) {
-            const std::size_t from = std::min<std::size_t>(random(2) ? 42 : 14, f.size() - 1), size = f.size() - from;
-            const std::unique_ptr<std::uint8_t[]> part(new std::uint8_t[size]);
-            std::copy(f.begin() + from, f.end(), part.get());
+            const std::size_t from = std::min<std::size_t>(random(2) ? 42 : 14, f.size() - 1);
+            const std::size_t size = f.size() - from;
+            const auto part = std::make_unique_for_overwrite<std::uint8_t[]>(size);
+            std::ranges::copy(ByteSpan(f).subspan(from), part.get());
             const ByteSpan span(part.get(), size);
             net::Ethernet e;
             net::Arp a;
@@ -828,3 +837,5 @@ TEST(router_garbage) {
 }
 
 }  // namespace
+
+}  // namespace vitaemu

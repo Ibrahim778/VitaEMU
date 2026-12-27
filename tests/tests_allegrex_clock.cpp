@@ -16,8 +16,9 @@
 #include "hw/psp/kermit.h"
 #include "test_util.h"
 
-using namespace vitaemu;
-using namespace vitaemu::allegrexasm;
+namespace vitaemu {
+
+using namespace allegrexasm;
 
 namespace {
 
@@ -41,8 +42,8 @@ struct Rig {
         cpu.gpr[a0] = 0x7FFFFFF0;
         cpu.gpr[a1] = 7;
         cpu.gpr[a2] = 100;
-        for (unsigned n = 0; n < 32; n++)
-            cpu.fpr[n] = 0x3F800000;
+        for (std::uint32_t& f : cpu.fpr)
+            f = 0x3F800000;
         for (std::uint32_t& v : cpu.vfpu.v)
             v = 0x3F800000;
     }
@@ -67,7 +68,8 @@ double clocks(const std::function<void(Asm&, const std::string&)>& body) {
     Asm a(kMain);
     a.ori(s7, zero, 2);
     a.label("again");
-    std::uint32_t from = 0, to = 0;
+    std::uint32_t from = 0;
+    std::uint32_t to = 0;
     for (int n = 0; n < kTimes + 8; n++) {
         if (n == 4)
             from = a.here();
@@ -87,9 +89,10 @@ double clocks(const std::function<void(Asm&, const std::string&)>& body) {
 }
 
 void near(const char* what, double have, double want, double slack) {
-    if (std::abs(have - want) > slack)
+    if (std::abs(have - want) > slack) {
         throw TestFailure(std::string(what) + " takes " + std::to_string(have) + " clocks, not " +
                           std::to_string(want));
+    }
 }
 
 struct Case {
@@ -100,176 +103,198 @@ struct Case {
 };
 
 TEST(allegrex_clock_integer) {
-#define BODY [](Asm & a, [[maybe_unused]] const std::string& l)
-    const Case cases[] = {{"addu, addu", 2, BODY{a.addu(t0, t0, t1);
-    a.addu(t0, t0, t1);
-}
-}  // namespace
-, {"lw, addu", 4, BODY{a.lw(t0, 0, s0);
-a.addu(t1, t0, t0);
-}
-}
-, {"mult, mflo, mult", 4, BODY{a.mult(t0, t1);
-a.mflo(t0);
-}
-}
-, {"madd", 3.6, BODY{a.madd(t0, t1);
-}
-}
-, {"madd and three others", 4, BODY{a.madd(t0, t1);
-a.nop();
-a.nop();
-a.nop();
-}
-}
-, {"mtlo, mflo", 2.9, BODY{a.mtlo(t0);
-a.mflo(t1);
-}
-}
-, {"div, mflo", 35, BODY{a.div(a0, a1);
-a.mflo(t1);
-}
-}
-, {"div of a small number, mflo", 19, BODY{a.div(a2, a1);
-a.mflo(t1);
-}
-}
-, {"div, div, mflo", 36, BODY{a.div(a0, a1);
-a.div(a0, a1);
-a.mflo(t1);
-}
-}
-, {"div, mult, mflo", 5, BODY{a.div(a0, a1);
-a.mult(t0, t1);
-a.mflo(t2);
-}
-}
-, {"a branch not taken", 2, BODY{a.bne(zero, zero, l);
-a.nop();
-a.label(l);
-}
-}
-, {"a likely branch not taken", 2, BODY{a.bnel(zero, zero, l);
-a.nop();
-a.label(l);
-}
-}
-, {"a branch taken", 4, BODY{a.b(l);
-a.nop();
-a.nop();
-a.label(l);
-}
-}
-, {"a likely branch taken", 4, BODY{a.beql(zero, zero, l);
-a.nop();
-a.nop();
-a.label(l);
-}
-}
-, {"j", 3, BODY{a.j(l);
-a.nop();
-a.nop();
-a.label(l);
-}
-}
-, {"jal, nop, jr, nop: 6, and 4 of a branch over it", 10, BODY{a.jal(l);
-a.nop();
-a.b(l + "o");
-a.nop();
-a.label(l);
-a.jr(ra);
-a.nop();
-a.label(l + "o");
-}
-}
-, {"sw", 2.9, BODY{a.sw(t0, 0, s0);
-}
-}
-, {"sw, lw", 4, BODY{a.sw(t0, 0, s0);
-a.lw(t1, 64, s0);
-}
-}
-, {"swl, swr", 5.75, BODY{a.swl(t0, 3, s0);
-a.swr(t0, 0, s0);
-}
-}
-, {"ll, sc", 3.75, BODY{a.ll(t0, 0, s0);
-a.sc(t0, 0, s0);
-}
-}
-, {"lwl, lwr, addu", 5, BODY{a.lwl(t0, 3, s0);
-a.lwr(t0, 0, s0);
-a.addu(t1, t0, t0);
-}
-}
-, {"64 bytes copied", 62, BODY{for (int reg = 0; reg < 16; reg++) a.lw(t0 + reg % 8, 4 * reg, s0);
-for (int reg = 0; reg < 16; reg++)
-    a.sw(t0 + reg % 8, 64 + 4 * reg, s0);
-}
-, 2.1
-}
-,
-}
-;
-for (const Case& c : cases)
-    near(c.what, clocks(c.body), c.measured, c.slack);
+    const Case cases[] = {
+        {"addu, addu", 2,
+         [](Asm& a, const std::string& /*l*/) {
+             a.addu(t0, t0, t1);
+             a.addu(t0, t0, t1);
+         }},
+        {"lw, addu", 4,
+         [](Asm& a, const std::string& /*l*/) {
+             a.lw(t0, 0, s0);
+             a.addu(t1, t0, t0);
+         }},
+        {"mult, mflo, mult", 4,
+         [](Asm& a, const std::string& /*l*/) {
+             a.mult(t0, t1);
+             a.mflo(t0);
+         }},
+        {"madd", 3.6, [](Asm& a, const std::string& /*l*/) { a.madd(t0, t1); }},
+        {"madd and three others", 4,
+         [](Asm& a, const std::string& /*l*/) {
+             a.madd(t0, t1);
+             a.nop();
+             a.nop();
+             a.nop();
+         }},
+        {"mtlo, mflo", 2.9,
+         [](Asm& a, const std::string& /*l*/) {
+             a.mtlo(t0);
+             a.mflo(t1);
+         }},
+        {"div, mflo", 35,
+         [](Asm& a, const std::string& /*l*/) {
+             a.div(a0, a1);
+             a.mflo(t1);
+         }},
+        {"div of a small number, mflo", 19,
+         [](Asm& a, const std::string& /*l*/) {
+             a.div(a2, a1);
+             a.mflo(t1);
+         }},
+        {"div, div, mflo", 36,
+         [](Asm& a, const std::string& /*l*/) {
+             a.div(a0, a1);
+             a.div(a0, a1);
+             a.mflo(t1);
+         }},
+        {"div, mult, mflo", 5,
+         [](Asm& a, const std::string& /*l*/) {
+             a.div(a0, a1);
+             a.mult(t0, t1);
+             a.mflo(t2);
+         }},
+        {"a branch not taken", 2,
+         [](Asm& a, const std::string& l) {
+             a.bne(zero, zero, l);
+             a.nop();
+             a.label(l);
+         }},
+        {"a likely branch not taken", 2,
+         [](Asm& a, const std::string& l) {
+             a.bnel(zero, zero, l);
+             a.nop();
+             a.label(l);
+         }},
+        {"a branch taken", 4,
+         [](Asm& a, const std::string& l) {
+             a.b(l);
+             a.nop();
+             a.nop();
+             a.label(l);
+         }},
+        {"a likely branch taken", 4,
+         [](Asm& a, const std::string& l) {
+             a.beql(zero, zero, l);
+             a.nop();
+             a.nop();
+             a.label(l);
+         }},
+        {"j", 3,
+         [](Asm& a, const std::string& l) {
+             a.j(l);
+             a.nop();
+             a.nop();
+             a.label(l);
+         }},
+        {"jal, nop, jr, nop: 6, and 4 of a branch over it", 10,
+         [](Asm& a, const std::string& l) {
+             a.jal(l);
+             a.nop();
+             a.b(l + "o");
+             a.nop();
+             a.label(l);
+             a.jr(ra);
+             a.nop();
+             a.label(l + "o");
+         }},
+        {"sw", 2.9, [](Asm& a, const std::string& /*l*/) { a.sw(t0, 0, s0); }},
+        {"sw, lw", 4,
+         [](Asm& a, const std::string& /*l*/) {
+             a.sw(t0, 0, s0);
+             a.lw(t1, 64, s0);
+         }},
+        {"swl, swr", 5.75,
+         [](Asm& a, const std::string& /*l*/) {
+             a.swl(t0, 3, s0);
+             a.swr(t0, 0, s0);
+         }},
+        {"ll, sc", 3.75,
+         [](Asm& a, const std::string& /*l*/) {
+             a.ll(t0, 0, s0);
+             a.sc(t0, 0, s0);
+         }},
+        {"lwl, lwr, addu", 5,
+         [](Asm& a, const std::string& /*l*/) {
+             a.lwl(t0, 3, s0);
+             a.lwr(t0, 0, s0);
+             a.addu(t1, t0, t0);
+         }},
+        {"64 bytes copied", 62,
+         [](Asm& a, const std::string& /*l*/) {
+             for (int reg = 0; reg < 16; reg++)
+                 a.lw(t0 + reg % 8, 4 * reg, s0);
+             for (int reg = 0; reg < 16; reg++)
+                 a.sw(t0 + reg % 8, 64 + 4 * reg, s0);
+         },
+         2.1},
+    };
+    for (const Case& c : cases)
+        near(c.what, clocks(c.body), c.measured, c.slack);
 }
 
 TEST(allegrex_clock_fpu) {
-    const Case cases[] = {{"six of add.s", 6, BODY{for (int reg = 10; reg < 16; reg++) a.add_s(reg, 5, 6);
-}
-}
-, {"add.s, add.s", 10, BODY{a.add_s(4, 4, 6);
-a.add_s(4, 4, 6);
-}
-}
-, {"trunc.w.s to one register", 4.5, BODY{a.trunc_w_s(0, 9);
-}
-}
-, {"div.s, div.s", 62, BODY{a.div_s(4, 4, 5);
-a.div_s(4, 4, 5);
-}
-}
-, {"c.lt.s, bc1f", 3, BODY{a.c_s(12, 4, 5);
-a.bc1t(l);
-a.nop();
-a.label(l);
-}
-}
-, {"mfc1, addu, mtc1", 6.75, BODY{a.mfc1(t0, 4);
-a.addu(t0, t0, zero);
-a.mtc1(t0, 4);
-}
-}
-, {"add.s, mfc1, mtc1", 12.5, BODY{a.add_s(4, 5, 6);
-a.mfc1(t0, 4);
-a.mtc1(t0, 5);
-}
-}
-, {"lwc1, add.s, swc1", 12.8, BODY{a.lwc1(4, 0, s0);
-a.add_s(5, 4, 6);
-a.swc1(5, 0, s0);
-}
-, 0.9
-}
-, {"add.s, swc1, lw, mtc1", 15.5, BODY{a.add_s(4, 5, 6);
-a.swc1(4, 0, s0);
-a.lw(t0, 0, s0);
-a.mtc1(t0, 5);
-}
-}
-, {"add.s, c.lt.s, bc1t", 8, BODY{a.add_s(4, 4, 6);
-a.c_s(12, 4, 5);
-a.bc1t(l);
-a.nop();
-a.label(l);
-}
-}
-,
-}
-;
-for (const Case& c : cases)
-    near(c.what, clocks(c.body), c.measured, c.slack);
+    const Case cases[] = {
+        {"six of add.s", 6,
+         [](Asm& a, const std::string& /*l*/) {
+             for (int reg = 10; reg < 16; reg++)
+                 a.add_s(reg, 5, 6);
+         }},
+        {"add.s, add.s", 10,
+         [](Asm& a, const std::string& /*l*/) {
+             a.add_s(4, 4, 6);
+             a.add_s(4, 4, 6);
+         }},
+        {"trunc.w.s to one register", 4.5, [](Asm& a, const std::string& /*l*/) { a.trunc_w_s(0, 9); }},
+        {"div.s, div.s", 62,
+         [](Asm& a, const std::string& /*l*/) {
+             a.div_s(4, 4, 5);
+             a.div_s(4, 4, 5);
+         }},
+        {"c.lt.s, bc1f", 3,
+         [](Asm& a, const std::string& l) {
+             a.c_s(12, 4, 5);
+             a.bc1t(l);
+             a.nop();
+             a.label(l);
+         }},
+        {"mfc1, addu, mtc1", 6.75,
+         [](Asm& a, const std::string& /*l*/) {
+             a.mfc1(t0, 4);
+             a.addu(t0, t0, zero);
+             a.mtc1(t0, 4);
+         }},
+        {"add.s, mfc1, mtc1", 12.5,
+         [](Asm& a, const std::string& /*l*/) {
+             a.add_s(4, 5, 6);
+             a.mfc1(t0, 4);
+             a.mtc1(t0, 5);
+         }},
+        {"lwc1, add.s, swc1", 12.8,
+         [](Asm& a, const std::string& /*l*/) {
+             a.lwc1(4, 0, s0);
+             a.add_s(5, 4, 6);
+             a.swc1(5, 0, s0);
+         },
+         0.9},
+        {"add.s, swc1, lw, mtc1", 15.5,
+         [](Asm& a, const std::string& /*l*/) {
+             a.add_s(4, 5, 6);
+             a.swc1(4, 0, s0);
+             a.lw(t0, 0, s0);
+             a.mtc1(t0, 5);
+         }},
+        {"add.s, c.lt.s, bc1t", 8,
+         [](Asm& a, const std::string& l) {
+             a.add_s(4, 4, 6);
+             a.c_s(12, 4, 5);
+             a.bc1t(l);
+             a.nop();
+             a.label(l);
+         }},
+    };
+    for (const Case& c : cases)
+        near(c.what, clocks(c.body), c.measured, c.slack);
 }
 
 int S(int m, int c, int r) { return Asm::S(m, c, r); }
@@ -277,106 +302,104 @@ int C(int m, int c) { return Asm::C(m, c); }
 int M(int m) { return Asm::M(m); }
 
 TEST(allegrex_clock_vectors) {
-    constexpr std::uint32_t vadd = 0x60000000, vdiv = 0x63800000, vcmp = 0x6C000000, vmov = 0xD0000000,
-                            vsin = 0xD0120000, vmmul = 0xF0000000, vtfm4 = 0xF1800000, vcrsp = 0xF2800000,
-                            vmmov = 0xF3800000, vmscl = 0xF2000000, vcmovt = 0xD2A00000, vdot = 0x64800000,
-                            vrot = 0xF3A00000;
-    const Case cases[] = {{"vadd.q", 1, BODY{a.v3(vadd, 4, C(1, 0), C(2, 0), C(2, 1));
+    constexpr std::uint32_t vadd = 0x60000000;
+    constexpr std::uint32_t vdiv = 0x63800000;
+    constexpr std::uint32_t vcmp = 0x6C000000;
+    constexpr std::uint32_t vmov = 0xD0000000;
+    constexpr std::uint32_t vsin = 0xD0120000;
+    constexpr std::uint32_t vmmul = 0xF0000000;
+    constexpr std::uint32_t vtfm4 = 0xF1800000;
+    constexpr std::uint32_t vcrsp = 0xF2800000;
+    constexpr std::uint32_t vmmov = 0xF3800000;
+    constexpr std::uint32_t vmscl = 0xF2000000;
+    constexpr std::uint32_t vcmovt = 0xD2A00000;
+    constexpr std::uint32_t vdot = 0x64800000;
+    constexpr std::uint32_t vrot = 0xF3A00000;
+    const Case cases[] = {
+        {"vadd.q", 1, [](Asm& a, const std::string& /*l*/) { a.v3(vadd, 4, C(1, 0), C(2, 0), C(2, 1)); }},
+        {"vadd.s and one that waits for it", 5,
+         [](Asm& a, const std::string& /*l*/) {
+             a.v3(vadd, 1, S(1, 0, 0), S(2, 0, 0), S(2, 1, 0));
+             a.v3(vadd, 1, S(1, 1, 0), S(1, 0, 0), S(2, 0, 0));
+         }},
+        {"vmov.q, vadd.q, vmov.q", 8,
+         [](Asm& a, const std::string& /*l*/) {
+             a.v2(vmov, 4, C(1, 0), C(2, 0));
+             a.nop();
+             a.v3(vadd, 4, C(2, 0), C(1, 0), C(1, 0));
+             a.nop();
+         }},
+        {"vdot.q", 14,
+         [](Asm& a, const std::string& /*l*/) {
+             a.v3(vdot, 4, S(1, 0, 0), C(1, 0), C(2, 0));
+             a.nop();
+             a.v3(vdot, 4, S(1, 0, 0), C(1, 0), C(2, 0));
+             a.nop();
+         }},
+        {"vsin.s", 1, [](Asm& a, const std::string& /*l*/) { a.v2(vsin, 1, S(1, 0, 0), S(2, 0, 0)); }},
+        {"vdiv.s", 13, [](Asm& a, const std::string& /*l*/) { a.v3(vdiv, 1, S(1, 0, 0), S(2, 0, 0), S(2, 1, 0)); },
+         1.1},
+        {"vrot.q", 1.9, [](Asm& a, const std::string& /*l*/) { a.v2(vrot, 4, C(1, 0), S(2, 0, 0)); }},
+        {"vcrsp.t", 3, [](Asm& a, const std::string& /*l*/) { a.v3(vcrsp, 3, C(1, 0), C(2, 0), C(2, 1)); }},
+        {"vtfm4.q", 4, [](Asm& a, const std::string& /*l*/) { a.v3(vtfm4, 4, C(1, 0), M(2), C(3, 0)); }},
+        {"vmmov.q", 4, [](Asm& a, const std::string& /*l*/) { a.v2(vmmov, 4, M(1), M(2)); }},
+        {"vmscl.q", 4, [](Asm& a, const std::string& /*l*/) { a.v3(vmscl, 4, M(1), M(2), S(3, 0, 0)); }},
+        {"vmmul.q", 15, [](Asm& a, const std::string& /*l*/) { a.v3(vmmul, 4, M(1), M(2), M(3)); }, 1.1},
+        {"mfv, addu, mtv", 11.75,
+         [](Asm& a, const std::string& /*l*/) {
+             a.mfv(t0, S(1, 0, 0));
+             a.addu(t0, t0, zero);
+             a.mtv(t0, S(1, 0, 0));
+         }},
+        {"vadd.s, mfv, mtv", 15.75,
+         [](Asm& a, const std::string& /*l*/) {
+             a.v3(vadd, 1, S(1, 0, 0), S(2, 0, 0), S(2, 0, 0));
+             a.mfv(t0, S(1, 0, 0));
+             a.mtv(t0, S(2, 0, 0));
+         }},
+        {"lv.q, vadd.q, sv.q", 14.75,
+         [](Asm& a, const std::string& /*l*/) {
+             a.lv_q(C(1, 0), 0, s0);
+             a.v3(vadd, 4, C(2, 0), C(1, 0), C(1, 0));
+             a.sv_q(C(2, 0), 0, s0);
+         }},
+        {"vadd.s, vcmp, bvt", 15,
+         [](Asm& a, const std::string& l) {
+             a.v3(vadd, 1, S(1, 0, 0), S(2, 0, 0), S(2, 0, 0));
+             a.v3(vcmp, 1, 0, S(1, 0, 0), S(2, 0, 0));
+             a.bvt(0, l);
+             a.nop();
+             a.label(l);
+         }},
+        {"vcmp, bvt", 10,
+         [](Asm& a, const std::string& l) {
+             a.v3(vcmp, 1, 0, S(1, 0, 0), S(2, 0, 0));
+             a.bvt(0, l);
+             a.nop();
+             a.label(l);
+         }},
+        {"vcmp, vcmovt", 5.4,
+         [](Asm& a, const std::string& /*l*/) {
+             a.v3(vcmp, 1, 1, S(3, 0, 0), S(3, 0, 0));
+             a.v2(vcmovt, 1, S(1, 0, 0), S(2, 0, 0));
+         }},
+        {"sv.q", 6.75, [](Asm& a, const std::string& /*l*/) { a.sv_q(C(1, 0), 0, s0); }},
+        {"svl.q, svr.q", 13.75,
+         [](Asm& a, const std::string& /*l*/) {
+             a.svl_q(C(1, 0), 12, s0);
+             a.svr_q(C(1, 0), 0, s0);
+         }},
+        {"64 bytes copied", 30,
+         [](Asm& a, const std::string& /*l*/) {
+             for (int n = 0; n < 4; n++)
+                 a.lv_q(C(1, n), 16 * n, s0);
+             for (int n = 0; n < 4; n++)
+                 a.sv_q(C(1, n), 64 + 16 * n, s0);
+         }},
+    };
+    for (const Case& c : cases)
+        near(c.what, clocks(c.body), c.measured, c.slack);
 }
-}
-, {"vadd.s and one that waits for it", 5, BODY{a.v3(vadd, 1, S(1, 0, 0), S(2, 0, 0), S(2, 1, 0));
-a.v3(vadd, 1, S(1, 1, 0), S(1, 0, 0), S(2, 0, 0));
-}
-}
-, {"vmov.q, vadd.q, vmov.q", 8, BODY{a.v2(vmov, 4, C(1, 0), C(2, 0));
-a.nop();
-a.v3(vadd, 4, C(2, 0), C(1, 0), C(1, 0));
-a.nop();
-}
-}
-, {"vdot.q", 14, BODY{a.v3(vdot, 4, S(1, 0, 0), C(1, 0), C(2, 0));
-a.nop();
-a.v3(vdot, 4, S(1, 0, 0), C(1, 0), C(2, 0));
-a.nop();
-}
-}
-, {"vsin.s", 1, BODY{a.v2(vsin, 1, S(1, 0, 0), S(2, 0, 0));
-}
-}
-, {"vdiv.s", 13, BODY{a.v3(vdiv, 1, S(1, 0, 0), S(2, 0, 0), S(2, 1, 0));
-}
-, 1.1
-}
-, {"vrot.q", 1.9, BODY{a.v2(vrot, 4, C(1, 0), S(2, 0, 0));
-}
-}
-, {"vcrsp.t", 3, BODY{a.v3(vcrsp, 3, C(1, 0), C(2, 0), C(2, 1));
-}
-}
-, {"vtfm4.q", 4, BODY{a.v3(vtfm4, 4, C(1, 0), M(2), C(3, 0));
-}
-}
-, {"vmmov.q", 4, BODY{a.v2(vmmov, 4, M(1), M(2));
-}
-}
-, {"vmscl.q", 4, BODY{a.v3(vmscl, 4, M(1), M(2), S(3, 0, 0));
-}
-}
-, {"vmmul.q", 15, BODY{a.v3(vmmul, 4, M(1), M(2), M(3));
-}
-, 1.1
-}
-, {"mfv, addu, mtv", 11.75, BODY{a.mfv(t0, S(1, 0, 0));
-a.addu(t0, t0, zero);
-a.mtv(t0, S(1, 0, 0));
-}
-}
-, {"vadd.s, mfv, mtv", 15.75, BODY{a.v3(vadd, 1, S(1, 0, 0), S(2, 0, 0), S(2, 0, 0));
-a.mfv(t0, S(1, 0, 0));
-a.mtv(t0, S(2, 0, 0));
-}
-}
-, {"lv.q, vadd.q, sv.q", 14.75, BODY{a.lv_q(C(1, 0), 0, s0);
-a.v3(vadd, 4, C(2, 0), C(1, 0), C(1, 0));
-a.sv_q(C(2, 0), 0, s0);
-}
-}
-, {"vadd.s, vcmp, bvt", 15, BODY{a.v3(vadd, 1, S(1, 0, 0), S(2, 0, 0), S(2, 0, 0));
-a.v3(vcmp, 1, 0, S(1, 0, 0), S(2, 0, 0));
-a.bvt(0, l);
-a.nop();
-a.label(l);
-}
-}
-, {"vcmp, bvt", 10, BODY{a.v3(vcmp, 1, 0, S(1, 0, 0), S(2, 0, 0));
-a.bvt(0, l);
-a.nop();
-a.label(l);
-}
-}
-, {"vcmp, vcmovt", 5.4, BODY{a.v3(vcmp, 1, 1, S(3, 0, 0), S(3, 0, 0));
-a.v2(vcmovt, 1, S(1, 0, 0), S(2, 0, 0));
-}
-}
-, {"sv.q", 6.75, BODY{a.sv_q(C(1, 0), 0, s0);
-}
-}
-, {"svl.q, svr.q", 13.75, BODY{a.svl_q(C(1, 0), 12, s0);
-a.svr_q(C(1, 0), 0, s0);
-}
-}
-, {"64 bytes copied", 30, BODY{for (int n = 0; n < 4; n++) a.lv_q(C(1, n), 16 * n, s0);
-for (int n = 0; n < 4; n++)
-    a.sv_q(C(1, n), 64 + 16 * n, s0);
-}
-}
-,
-}
-;
-for (const Case& c : cases)
-    near(c.what, clocks(c.body), c.measured, c.slack);
-}
-#undef BODY
 
 // A loop over memory: `body` with the address in t0, which goes on by `step`; clocks for each turn beside the loop's
 // own.
@@ -516,7 +539,8 @@ TEST(allegrex_clock_programs) {
 
     // A list of 4096, each in another row of the memory than the one before.
     Rig list;
-    constexpr std::uint32_t kNodes = 4096, kNode = 128;
+    constexpr std::uint32_t kNodes = 4096;
+    constexpr std::uint32_t kNode = 128;
     for (std::uint32_t n = 0, at = 0; n < kNodes; n++) {
         const std::uint32_t next = (at + 1237) % kNodes;
         CHECK(list.bus.write((kData & 0x1FFFFFFF) + at * kNode, 4, n + 1 == kNodes ? 0 : kData + next * kNode));
@@ -606,3 +630,5 @@ TEST(allegrex_clock_same_results) {
 }
 
 }  // namespace
+
+}  // namespace vitaemu

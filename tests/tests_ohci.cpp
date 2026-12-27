@@ -10,7 +10,7 @@
 #include "hw/usb/usb_hub.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 
@@ -47,18 +47,19 @@ struct Toy : UsbLink {
     bool wants_frames() const override { return frames; }
     void start_of_frame(unsigned number) override { numbers.push_back(number); }
     Answer setup(std::span<const std::uint8_t, 8> p) override {
-        log.push_back("setup");
+        log.emplace_back("setup");
         to_host[0].clear();
         const unsigned length = p[6] | p[7] << 8;
         if (p[0] & 0x80) {
             Bytes reply(std::min(length, 18u));
             for (std::size_t i = 0; i < reply.size(); i++)
                 reply[i] = static_cast<std::uint8_t>(0xA0 + i);
-            for (std::size_t at = 0; at < reply.size(); at += largest)
-                to_host[0].emplace_back(reply.begin() + at,
-                                        reply.begin() + std::min<std::size_t>(at + largest, reply.size()));
+            for (std::size_t at = 0; at < reply.size(); at += largest) {
+                to_host[0].emplace_back(reply.data() + at,
+                                        reply.data() + std::min<std::size_t>(at + largest, reply.size()));
+            }
         } else {
-            to_host[0].push_back({});
+            to_host[0].emplace_back();
         }
         return Answer::Ack;
     }
@@ -114,14 +115,14 @@ struct Rig {
     }
     void set(Addr at, std::uint32_t value) { CHECK(bus.write(at, 4, value)); }
     void run(Picoseconds time) { scheduler.advance(time); }
-    Bytes read(Addr at, std::size_t n) {
+    Bytes read(Addr at, std::size_t n) const {
         Bytes out(n);
         CHECK(bus.read_block(at, out));
         return out;
     }
     void write(Addr at, const Bytes& data) { CHECK(bus.write_block(at, data)); }
     bool idle() const { return scheduler.until_next_event() == UINT64_MAX; }
-    bool stopped_for(const char* part) {
+    bool stopped_for(const char* part) const {
         return diag.stopped() && diag.report().detail.find(part) != std::string::npos;
     }
 
@@ -198,8 +199,12 @@ struct Rig {
     // TD that failed, or 0.
     unsigned control(unsigned address, unsigned type, unsigned request, unsigned value, unsigned index, unsigned length,
                      Bytes* data = nullptr, std::uint32_t more = 0, unsigned largest = 64) {
-        const Addr a = kTds + 0x800, b = a + 0x10, c = a + 0x20, end = a + 0x30, packet = kData + 0x8000,
-                   buffer = packet + 0x100;
+        const Addr a = kTds + 0x800;
+        const Addr b = a + 0x10;
+        const Addr c = a + 0x20;
+        const Addr end = a + 0x30;
+        const Addr packet = kData + 0x8000;
+        const Addr buffer = packet + 0x100;
         setup_packet(packet, type, request, value, index, length);
         const bool in = type & 0x80;
         td(a, kPidSetup | kData0 | kQuiet, packet, 8, length ? b : c);
@@ -214,9 +219,10 @@ struct Rig {
         CHECK(r(0x20C) & kDone);
         w(0x20C, kDone);
         set(kControlHead + 12, 0);
-        for (const Addr at : {a, b, c})
+        for (const Addr at : {a, b, c}) {
             if ((length || at != b) && code(get(at)) && code(get(at)) != 0xE)
                 return code(get(at));
+        }
         if (data)
             *data = read(buffer, (get(b + 4) ? get(b + 4) : buffer + length) - buffer);
         return 0;
@@ -364,19 +370,21 @@ TEST(ohci_control) {
 
 TEST(ohci_bulk) {
     // Page crossings at every kind of offset, the second page anywhere.
-    for (const unsigned offset : {0u, 1u, 63u, 64u, 0x800u, 0xFC0u, 0xFFFu})
+    for (const unsigned offset : {0u, 1u, 63u, 64u, 0x800u, 0xFC0u, 0xFFFu}) {
         for (const bool to_host : {true, false}) {
             Rig g;
             g.attach();
-            const Addr first = kData + 0x5000 + offset, second = kData + 0x2000;
-            const unsigned front = 0x1000 - offset, size = front + 0x800;
+            const Addr first = kData + 0x5000 + offset;
+            const Addr second = kData + 0x2000;
+            const unsigned front = 0x1000 - offset;
+            const unsigned size = front + 0x800;
             const Bytes data = pattern(size, offset);
             g.td(kTds, (to_host ? kPidIn : kPidOut) | kRound, first, size, kTds + 0x10);
             g.set(kTds + 12, second + 0x7FF);
             if (to_host) {
-                for (std::size_t at = 0; at < size; at += 64)
-                    g.toy.to_host[1].emplace_back(data.begin() + at,
-                                                  data.begin() + std::min<std::size_t>(at + 64, size));
+                for (std::size_t at = 0; at < size; at += 64) {
+                    g.toy.to_host[1].emplace_back(data.data() + at, data.data() + std::min<std::size_t>(at + 64, size));
+                }
             } else {
                 g.write(first, Bytes(data.begin(), data.begin() + front));
                 g.write(second, Bytes(data.begin() + front, data.end()));
@@ -399,6 +407,7 @@ TEST(ohci_bulk) {
             CHECK(got == data);
             CHECK(bool(g.head() & 2) == bool((size + 63) / 64 % 2));  // the toggle goes on in the ED
         }
+    }
     // At most 19 packets of 64 bytes fit in a frame.
     Rig g;
     g.attach();
@@ -600,10 +609,10 @@ TEST(ohci_frames) {
         std::vector<std::string> order;
         for (unsigned control = 0, bulk = 0; control < 8 || bulk < 2;) {
             for (unsigned i = 0; i < ratio && control < 8; i++, control++)
-                order.push_back("out1");
+                order.emplace_back("out1");
             if (bulk < 2) {
                 bulk++;
-                order.push_back("out2");
+                order.emplace_back("out2");
             }
         }
         CHECK(t.toy.log == order && !t.diag.stopped());
@@ -686,7 +695,7 @@ TEST(ohci_unknown) {
         g.attach();
         what(g);
         g.run(3 * kMs);
-        return g.stopped_for(word) && g.diag.report().detail.find("usb host 2") == 0;
+        return g.stopped_for(word) && g.diag.report().detail.starts_with("usb host 2");
     };
     const auto pipe = [](std::uint32_t more, std::uint32_t td, unsigned largest = 64, unsigned size = 8) {
         return [=](Rig& g) {
@@ -744,6 +753,10 @@ struct HubRig : Rig {
         attach(&hub);
         CHECK(control(0, 0, 5, 1, 0, 0) == 0 && control(1, 0, 9, 1, 0, 0) == 0);
     }
+    HubRig(const HubRig&) = delete;
+    HubRig& operator=(const HubRig&) = delete;
+    HubRig(HubRig&&) = delete;
+    HubRig& operator=(HubRig&&) = delete;
     ~HubRig() { p.plug(nullptr); }
     std::uint32_t status(unsigned port) {
         Bytes data;
@@ -824,7 +837,9 @@ TEST(usb_hub_ports) {
 
 TEST(usb_hub_speeds) {
     HubRig g;
-    Toy low(Speed::Low), full, high(Speed::High);
+    Toy low(Speed::Low);
+    Toy full;
+    Toy high(Speed::High);
     unsigned port = 1;
     for (Toy* toy : {&low, &full, &high})
         g.hub.plug(port++, toy);
@@ -869,3 +884,5 @@ TEST(usb_hub_unknown) {
 }
 
 }  // namespace
+
+}  // namespace vitaemu

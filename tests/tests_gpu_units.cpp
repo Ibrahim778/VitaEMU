@@ -11,7 +11,8 @@
 #include "hw/gpu/transfer.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
+
 using namespace gpu_test;
 using namespace event_code;
 
@@ -294,7 +295,8 @@ TEST(gpu_units_copy) {
 TEST(gpu_units_pages) {
     Units w;
     w.start();
-    const std::uint32_t at = w.put(Words(1024), 4096), page = (at - kGpu) / 0x1000;
+    const std::uint32_t at = w.put(Words(1024), 4096);
+    const std::uint32_t page = (at - kGpu) / 0x1000;
     w.memory().set_word(at, 5);
     const std::uint32_t name = w.shader(
         {number(r(1), at), load(r(1), r(1), 0, 1, kOne), number(r(2), w.found), store(r(2), 0, r(1), 1, kOne), kDone});
@@ -304,7 +306,8 @@ TEST(gpu_units_pages) {
         w.again();
         return w.memory().word(w.found);
     };
-    const Addr entry = kTable + 4 * page, other = kDram + 0x4F'F000;
+    const Addr entry = kTable + 4 * page;
+    const Addr other = kDram + 0x4F'F000;
     w.bus.write(other, 4, 6);
     const std::uint32_t old = w.gpu.read(0x8A68, 4);
     CHECK(look() == 5);
@@ -320,7 +323,7 @@ TEST(gpu_units_device_pages) {
     struct Marks : Device {
         std::vector<std::array<std::uint32_t, 2>> written;
         const char* name() const override { return "marks"; }
-        std::uint32_t read(Addr offset, unsigned) override { throw UnmappedOffset(name(), offset); }
+        std::uint32_t read(Addr offset, unsigned /*size*/) override { throw UnmappedOffset(name(), offset); }
         void write(Addr offset, unsigned size, std::uint32_t value) override {
             if (size != 4 || offset != 8)
                 throw UnmappedOffset(name(), offset);
@@ -337,10 +340,11 @@ TEST(gpu_units_device_pages) {
             w.shader({number(r(1), at + inside), number(r(2), 0x3400'1234), store(r(1), 0, r(2), 1, kOne), kDone});
         w.gpu.write(0x8A68, 4, w.small({0, 0x100, name, 1}, {0x0702'0806, 0x0702'1906, 0x0700'0B85}).at);
         w.start();
-        if (inside == 8)
+        if (inside == 8) {
             CHECK(!w.diag.stopped() && marks->written.size() == 1 && marks->written[0][1] == 0x3400'1234);
-        else  // a register that the device does not know
+        } else {  // a register that the device does not know
             CHECK(w.diag.stopped() && marks->written.empty());
+        }
     }
 }
 
@@ -349,9 +353,10 @@ TEST(gpu_units_device_pages) {
 struct PageTable {
     std::uint32_t at, count, first = 0x40;
     PageTable(Units& w, std::uint32_t pages) : at(w.put(Words(0x40 + pages), 4096)), count(pages) {
-        for (std::uint32_t n = 0; n < count; n++)
+        for (std::uint32_t n = 0; n < count; n++) {
             w.memory().set_word(at + 4 * (first + n),
                                 (n + 1 < count ? first + n + 1 : 0xFFFF) | (n ? first + n - 1 : 0xFFFF) << 16);
+        }
     }
     std::uint32_t last() const { return first + count - 1; }
     std::vector<Do> load(std::uint32_t most) const {
@@ -391,7 +396,8 @@ Drawing drawing(Units& w) {
     for (unsigned n = 0; n < std::size(kDetails); n++)
         d.picture.push_back(put_in(kDetails[n], w.memory().word(c[16] + 4 * n)));
     // The object for what is behind all: its programs, three texture coordinates, flags, three corners
-    constexpr std::uint32_t kFar = 0x3F80'0000, kFirst = 0x4000;
+    constexpr std::uint32_t kFar = 0x3F80'0000;
+    constexpr std::uint32_t kFirst = 0x4000;
     const std::uint32_t background = w.put({c[2], c[3], c[4], 0, 0, kFar, 0, 0, kFar, 2, 0, kFirst << 16 | kFirst, kFar,
                                             (kFirst + 16 * Scene::kWidth) << 16 | kFirst, kFar,
                                             kFirst << 16 | (kFirst + 16 * Scene::kHeight), kFar});
@@ -435,9 +441,10 @@ TEST(gpu_units_scene) {
     w.scheduler.advance(100 * kMillisecond);
     CHECK(w.seen().size() == then + 2 && w.seen()[then] == 0xC && (w.memory().word(w.found) & 0x4'0001) == 0x4'0001 &&
           !w.diag.stopped());
-    for (unsigned y = 0; y < Scene::kHeight; y++)
+    for (unsigned y = 0; y < Scene::kHeight; y++) {
         for (unsigned x = 0; x < Scene::kWidth; x++)
             CHECK(w.at(x, y) == plain.at(x, y));
+    }
     CHECK(plain.at(40, 24) != plain.at(0, 0));
     // Nobody is at work
     CHECK(w.read(0x8AA4) == 0xAAAA'AAAB && w.read(0xCAA4) == 0xAAAA'AAAA && w.read(0x8AA8) == 0xAAAA'AAAA);
@@ -468,7 +475,8 @@ TEST(gpu_units_held) {
         CHECK(w.seen()[so_far] == 0x10 && !w.diag.stopped());
         return w.scheduler.now();
     };
-    const Picoseconds at_once = ends(false), held = ends(true);
+    const Picoseconds at_once = ends(false);
+    const Picoseconds held = ends(true);
     CHECK(held > at_once + kMillisecond && held < at_once + kMillisecond + kMillisecond / 5);
     CHECK(stops(put_in(0xA74, 2)));  // one without the other
 }
@@ -494,7 +502,8 @@ TEST(gpu_units_not_twice) {
         }
         return took;
     };
-    const auto few = ends(1), many = ends(200);  // 8,000 clocks, 72 microseconds
+    const auto few = ends(1);
+    const auto many = ends(200);  // 8,000 clocks, 72 microseconds
     for (unsigned part = 0; part < 2; part++)
         CHECK(few[part] > 200'000'000 && many[part] <= few[part] + 300'000 && few[part] <= many[part] + 300'000);
 }
@@ -504,8 +513,9 @@ TEST(gpu_units_not_twice) {
 Words layers(unsigned count, Words& indices) {
     Words all;
     for (unsigned n = 0; n < count; n++) {
-        const float x = -1.0f + 0.17f * static_cast<float>(n % 9), y = -1.0f + 0.13f * static_cast<float>(n % 11),
-                    z = 0.25f + 0.5f * static_cast<float>((n * 7) % 16) / 16;
+        const float x = -1.0f + 0.17f * static_cast<float>(n % 9);
+        const float y = -1.0f + 0.13f * static_cast<float>(n % 11);
+        const float z = 0.25f + 0.5f * static_cast<float>((n * 7) % 16) / 16;
         const Words one = sheet(x, y, x + 0.6f, y + 0.7f, z, static_cast<float>(n % 3) / 2,
                                 static_cast<float>(n % 5) / 4, static_cast<float>(n % 7) / 6, 1);
         all.insert(all.end(), one.begin(), one.end());
@@ -619,7 +629,8 @@ TEST(gpu_units_scenes_apart) {
     const Drawing d = drawing(w);
     w.kick(table.load(64) + d.geometry);
     w.scheduler.advance(100 * kMillisecond);
-    const std::uint32_t taken = w.read(0x724) >> 16, elsewhere = w.put(Words(64));
+    const std::uint32_t taken = w.read(0x724) >> 16;
+    const std::uint32_t elsewhere = w.put(Words(64));
     w.kick(
         {put_in(0x62C, elsewhere), put_in(0x694, 1), put_in(0x694, 2), put_in(0x6A0, 1)});  // stored, none, given back
     CHECK(taken && w.read(0x724) >> 16 == taken);
@@ -662,19 +673,25 @@ TEST(gpu_units_out_of_memory) {
     w.kick(d.picture);
     w.scheduler.advance(100 * kMillisecond);
     CHECK(!w.diag.stopped() && w.read(0x724) == 0);
-    for (unsigned y = 0; y < Scene::kHeight; y++)
+    for (unsigned y = 0; y < Scene::kHeight; y++) {
         for (unsigned x = 0; x < Scene::kWidth; x++)
             CHECK(w.at(x, y) == plain.at(x, y));
+    }
 }
 
 // A scene that does not fit into its memory is drawn in parts, and looks as if it had been drawn at once
 TEST(gpu_units_picture_in_parts) {
-    constexpr std::uint32_t kLoads = 2, kStores = 4, kPlanes = 2u << 13 | 2u << 17, kThere = 0x10'0000;
+    constexpr std::uint32_t kLoads = 2;
+    constexpr std::uint32_t kStores = 4;
+    constexpr std::uint32_t kPlanes = 2u << 13 | 2u << 17;
+    constexpr std::uint32_t kThere = 0x10'0000;
     // Depth that is nobody's business outside; that is kept; that was there already and goes elsewhere
-    for (const std::uint32_t kept : {0u, kStores, kLoads | kStores})
+    for (const std::uint32_t kept : {0u, kStores, kLoads | kStores}) {
         for (const bool samples : {false, true}) {
-            const unsigned across = samples ? 160 : 96, down = samples ? 96 : 64;
-            std::uint32_t before = 0, after = 0;
+            const unsigned across = samples ? 160 : 96;
+            const unsigned down = samples ? 96 : 64;
+            std::uint32_t before = 0;
+            std::uint32_t after = 0;
             const auto prepare = [&](Scene& s) {
                 s.front = 0x00C0'0000;  // nearer or as near passes, and the depth changes
                 if (samples) {
@@ -685,7 +702,7 @@ TEST(gpu_units_picture_in_parts) {
                 before = s.put(Words(std::size_t{across} * down, bits(0.5f)), 4096);
                 after = s.put(Words(std::size_t{across} * down, 0xABAB'ABAB), 4096);
                 s.detail_words = {{27, kThere | kPlanes | kept | (across / 32 - 1) << 3}, {28, before}, {29, after}};
-                s.background = s.held(s.picture);  // as the library has it, for scenes in parts too
+                s.background = Scene::held(s.picture);  // as the library has it, for scenes in parts too
             };
             Words indices;
             const Words shapes = layers(400, indices);
@@ -701,19 +718,22 @@ TEST(gpu_units_picture_in_parts) {
             w.draw(shapes, indices);
             const Drawing d = drawing(w);
             w.kick(PageTable(w, 64).load(3) + d.geometry);
-            const std::vector<Do> every{put_in(0x414, 0x100)}, from_there{put_in(0x484, after)};
+            const std::vector<Do> every{put_in(0x414, 0x100)};
+            const std::vector<Do> from_there{put_in(0x484, after)};
             InParts it{w, d};
             it.run(kept & kLoads ? every : std::vector<Do>{}, from_there);
             CHECK(it.parts >= 2);
             unsigned others = 0;
-            for (unsigned y = 0; y < Scene::kHeight; y++)
+            for (unsigned y = 0; y < Scene::kHeight; y++) {
                 for (unsigned x = 0; x < Scene::kWidth; x++)
                     others += w.at(x, y) != plain.at(x, y);
+            }
             // Of four samples only their mean is kept from one part to the next
             CHECK(samples ? others < Scene::kWidth * Scene::kHeight / 5 : !others);
             for (std::uint32_t n = 0; kept && n < across * down; n++)
                 CHECK(w.memory().word(after + 4 * n) == plain.memory().word(depths + 4 * n));
         }
+    }
 }
 
 // The same where every sample goes to memory: then nothing at all is lost from one part to the next
@@ -741,7 +761,8 @@ TEST(gpu_units_samples_in_parts) {
         InParts it{w, d};
         it.run({}, {});
         CHECK(it.parts >= 2);
-        Words one(nothing.size() / (four ? 1 : 2)), other(one.size());
+        Words one(nothing.size() / (four ? 1 : 2));
+        Words other(one.size());
         plain.memory().read(plain.picture, one.data(), one.size() * 4);
         w.memory().read(w.picture, other.data(), other.size() * 4);
         CHECK(one == other && std::count(one.begin(), one.end(), 0xFF20'4060u) < std::ssize(one));
@@ -754,9 +775,10 @@ TEST(gpu_units_geometry_size) {
     const auto more = [&](unsigned core, unsigned part) { pages[core][part]++; };
     const auto all = [&] {
         unsigned sum = 0;
-        for (const auto& core : pages)
+        for (const auto& core : pages) {
             for (const unsigned part : core)
                 sum += part;
+        }
         return sum;
     };
     const std::array<std::uint32_t, 3> same{0, 1, 2};
@@ -813,28 +835,33 @@ TEST(gpu_units_geometry_size) {
         pages = {};
         GeometrySize of;
         of.divide(1u << 31 | 4u << 22 | 8u << 12 | 12, 4u << 22 | 8u << 12 | 12);
-        constexpr std::uint32_t kEach = 4096, kDraws = 40;
+        constexpr std::uint32_t kEach = 4096;
+        constexpr std::uint32_t kDraws = 40;
         unsigned half = 0;  // of the pages, so that those that were only begun do not count
         for (std::uint32_t n = 0; n < kEach * kDraws; n++) {
-            const std::uint32_t t = n % kEach, square = t / 2 % 64 + t / 128 * 65;
+            const std::uint32_t t = n % kEach;
+            const std::uint32_t square = t / 2 % 64 + t / 128 * 65;
             if (n == kEach * kDraws / 2)
                 half = all();
             if (!t)
                 of.draw(k.bytes, 3 * kEach);
             std::array<std::array<float, 2>, 3> at{};
             std::array<std::uint32_t, 3> corners{3 * t, 3 * t + 1, 3 * t + 2};
-            if (k.where == Kind::Net)
+            if (k.where == Kind::Net) {
                 corners = t % 2 ? std::array{square + 65, square + 1, square + 66}
                                 : std::array{square, square + 1, square + 65};
+            }
             for (std::size_t c = 0; c < 3; c++) {
-                if (k.where == Kind::Net)
-                    at[c] = {(3 + static_cast<float>(corners[c] % 65)) / 32,
-                             (3 + static_cast<float>(corners[c] / 65)) / 32};
-                else
+                if (k.where == Kind::Net) {
+                    const std::uint32_t row = corners[c] / 65;
+                    const std::uint32_t column = corners[c] % 65;
+                    at[c] = {(3 + static_cast<float>(column)) / 32, (3 + static_cast<float>(row)) / 32};
+                } else {
                     at[c] = {
                         5.3f / 32 + (c == 1 ? k.wide : 0) + (k.where == Kind::InTurns ? static_cast<float>(t % 16) : 0),
                         5.3f / 32 + (c == 2 ? k.wide : 0) +
                             (k.where == Kind::InTurns ? static_cast<float>(t / 16 % 16) : 0)};
+                }
             }
             const auto [left, right] = std::minmax({at[0][0], at[1][0], at[2][0]});
             const auto [top, bottom] = std::minmax({at[0][1], at[1][1], at[2][1]});
@@ -842,7 +869,8 @@ TEST(gpu_units_geometry_size) {
                       corners, &at},
                      more);
         }
-        const double takes = (all() - half) * double{GeometrySize::kPage} / (kEach * kDraws / 2);
+        constexpr std::uint32_t kCounted = kEach * kDraws / 2;  // the second half of the draws
+        const double takes = (all() - half) * double{GeometrySize::kPage} / kCounted;
         CHECK(std::abs(takes / k.takes - 1) < 0.025);
     }
 }
@@ -855,7 +883,7 @@ TEST(gpu_units_depth_of_parts) {
         const std::uint32_t depth = w.put(Words(96 * 64, bits(0.125f)), 4096);
         w.detail_words = {
             {27, 0x10'0000 | 2u << 13 | 2u << 17 | 2u << 3}, {28, depth}, {29, depth}, {7, every ? 0x100 : 0}};
-        w.background = w.held(w.picture);
+        w.background = Units::held(w.picture);
         w.draw(sheet(-1, 0.5f, -0.75f, 1, 0.25f, 1, 0, 0, 1), {0, 1, 2, 2, 1, 3});  // in the first tile
         w.draw(sheet(-1, -1, 1, 1, 0.5f, 0, 1, 0, 1), {0, 1, 2, 2, 1, 3});          // and all over, behind it
         w.command_words = {{143, 1u << 31 | 1u << 22}};  // the second part of the picture starts with the second tile
@@ -870,3 +898,5 @@ TEST(gpu_units_depth_of_parts) {
     }
 }
 }  // namespace
+
+}  // namespace vitaemu

@@ -1,5 +1,6 @@
 // The debug SDIO blocks and the development kit's communication processor
 // (docs/hardware/debug-sdio.md). The test plays the ARM's part, register by register.
+#include <algorithm>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -21,7 +22,7 @@
 #include "hw/soc/perf_monitor.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 
@@ -69,7 +70,7 @@ struct Card {
     }
     // The driver of function 0's write, all of it.
     void kit_sends(unsigned n, const Bytes& message) {
-        const std::uint32_t size = static_cast<std::uint32_t>(message.size());
+        const auto size = static_cast<std::uint32_t>(message.size());
         if (size <= 0xE0) {
             copy_in(from_kit(n) + 0x20, message);
             descriptor(n, from_kit(n) + 0x20, size, 2);
@@ -93,7 +94,8 @@ struct Card {
     // And its read, after the status says something is there.
     Bytes kit_receives(unsigned n) {
         take_status(n, 3);
-        const std::uint32_t size = read(to_kit(n)), flags = read(to_kit(n) + 4);
+        const std::uint32_t size = read(to_kit(n));
+        const std::uint32_t flags = read(to_kit(n) + 4);
         if (flags & 2) {
             take_status(n, 4);
             const Bytes message = copy_out(to_kit(n) + 0x20, size);
@@ -166,7 +168,8 @@ TEST(debug_sdio_in) {
 
 TEST(debug_sdio_both_ways) {
     Card c;
-    const Bytes out = packet(0x250), in = packet(0x180);
+    const Bytes out = packet(0x250);
+    const Bytes in = packet(0x180);
     c.descriptor(0, from_kit(0), 0x250, 0);
     c.write(control(0), 2);
     c.take_status(0, 0x20000);
@@ -259,7 +262,7 @@ TEST(debug_sdio_unknown_stops) {
 TEST(debug_sdio_packets) {
     Card c;
     const Bytes p = packet(0x300);
-    for (auto [at, size] : {std::pair<std::size_t, std::size_t>{0, 16}, {16, 0x200}, {0x210, 0xF0}}) {
+    for (auto [at, size] : {std::pair<std::ptrdiff_t, std::ptrdiff_t>{0, 16}, {16, 0x200}, {0x210, 0xF0}}) {
         CHECK(c.got.empty());
         const Bytes part = Bytes(p.begin() + at, p.begin() + at + size);
         if (size <= 0xE0) {
@@ -692,7 +695,8 @@ TEST(cp_passes_packets) {
     k.sent.clear();
     k.at_pc.clear();
     // From the PC, by protocol; a start goes to the protocol it names.
-    const Bytes load = words(0x24000, {1, 2, 3}, 0x4000, 0x8000), file = words(0x11000, {4}, 0x4000, 0x8000);
+    const Bytes load = words(0x24000, {1, 2, 3}, 0x4000, 0x8000);
+    const Bytes file = words(0x11000, {4}, 0x4000, 0x8000);
     for (const Bytes& p : {load, file, start(0x11100)})
         k.cp.from_pc(p);
     CHECK(k.sent.empty());  // not at once
@@ -758,6 +762,10 @@ struct KitWithController : Kit {
     std::uint32_t result = 0;
     unsigned starts = 0, ups = 0;
     KitWithController() { pc.attached(cp, scheduler); }
+    KitWithController(const KitWithController&) = delete;
+    KitWithController& operator=(const KitWithController&) = delete;
+    KitWithController(KitWithController&&) = delete;
+    KitWithController& operator=(KitWithController&&) = delete;
     ~KitWithController() { pc.detached(); }
     bool runs = false;
     void tells() {
@@ -936,7 +944,8 @@ TEST(pc_controller_refused) {
 TEST(kit_packets_split) {
     Bytes buffer;
     CHECK(!deci4p::take_packet(buffer));
-    const Bytes a = packet(0x30), b = packet(0x11000);
+    const Bytes a = packet(0x30);
+    const Bytes b = packet(0x11000);
     buffer = a;
     buffer.insert(buffer.end(), b.begin(), b.end() - 1);
     CHECK(deci4p::take_packet(buffer) == a && !deci4p::take_packet(buffer) && buffer.size() == b.size() - 1);
@@ -960,7 +969,7 @@ struct PortWorld {
         port.attached(kit->cp, kit->scheduler);
     }
     template <typename F>
-    void until(F&& done) {
+    void until(const F& done) {
         for (int i = 0; i < 5000; i++) {
             kit->scheduler.advance(1'000 * kMicrosecond);
             if (done())
@@ -1057,7 +1066,8 @@ TEST(kit_port_connects) {
     w.kit->give(1, 0, notice(0x11100, true));
     w.kit->wait();
     CHECK(w.kit->sent.size() == 1 && w.kit->sent[0].packet == connection(true));
-    const Bytes ready = power(0, 1), again = notice(0x11100, true);
+    const Bytes ready = power(0, 1);
+    const Bytes again = notice(0x11100, true);
     CHECK(w.read(pc, ready.size()) == ready && w.read(pc, again.size()) == again);
 }
 
@@ -1066,7 +1076,7 @@ TEST(kit_port_bad_packet) {
     w.switch_on();
     w.kit->give(1, 0, power(0, 1));
     NetStream pc = w.connect();
-    w.until([&] { return w.kit->sent.size() >= 1 && w.kit->sent.back().packet == connection(true); });
+    w.until([&] { return !w.kit->sent.empty() && w.kit->sent.back().packet == connection(true); });
     const std::size_t said = w.said.size();
     pc.send(hex("0000000000000000000000000000000000"));
     CHECK(w.ends(pc) && w.said.size() == said + 1);
@@ -1087,7 +1097,7 @@ Bytes text_packet(std::uint32_t protocol, std::uint16_t port, std::uint8_t kind,
     wr32(p, 16, port | std::uint32_t{kind} << 16);
     wr32(p, 20, process);
     wr32(p, 40, static_cast<std::uint32_t>(text.size()));
-    std::copy(text.begin(), text.end(), p.begin() + 44);
+    std::ranges::copy(text, p.begin() + 44);
     return p;
 }
 
@@ -1159,7 +1169,12 @@ TEST(dmac_to_debug_sdio) {
     bus.map_ram(0x1000'0000, ram, 0, 0x10000, "ram");
     Dmac dmac(6, bus, diag, scheduler, [] { return Picoseconds{0}; });
     Card c(1, 2);
-    dmac.on_fifo_write = [&c](Addr at, ByteSpan data) { return at == 0xE581'0000 && (c.sdio.fifo_write(data), true); };
+    dmac.on_fifo_write = [&c](Addr at, ByteSpan data) {
+        const bool to_the_card = at == 0xE581'0000;
+        if (to_the_card)
+            c.sdio.fifo_write(data);
+        return to_the_card;
+    };
 
     const Bytes message = packet(0x1030, 0x2000);
     CHECK(bus.write_block(0x1000'0000, message));
@@ -1169,7 +1184,9 @@ TEST(dmac_to_debug_sdio) {
     c.write(control(0), 4);
     CHECK(c.read(control(0)) == 4 && c.got.empty());  // until the card has it all
     // Two tags, as the driver makes them: the whole blocks, and one for the rest.
-    constexpr std::uint32_t kFixed = 0x4000'0000, kCommand = 0x0010'0000, kBlock = 64 << 16;
+    constexpr std::uint32_t kFixed = 0x4000'0000;
+    constexpr std::uint32_t kCommand = 0x0010'0000;
+    constexpr std::uint32_t kBlock = 64 << 16;
     const auto tag = [&](Addr at, std::uint32_t src, std::uint32_t length, std::uint32_t command, std::uint32_t next) {
         const std::uint32_t all[8] = {src, 0xE581'0000, length | kFixed, command, 0, 0, kBlock, next};
         for (unsigned n = 0; n < 8; n++)
@@ -1225,9 +1242,11 @@ TEST(dmac_from_debug_sdio) {
     dmac.on_fifo_read = [&c](Addr at, std::size_t size) {
         return at == 0xE581'0000 ? c.sdio.fifo_read(size) : std::nullopt;
     };
-    constexpr std::uint32_t kFixed = 0x0400'0000, kCommand = 0xA000;
+    constexpr std::uint32_t kFixed = 0x0400'0000;
+    constexpr std::uint32_t kCommand = 0xA000;
     for (const std::size_t size : {0xE1u, 0x1000u, 0x1001u, 0x11000u}) {
-        const auto length = static_cast<std::uint32_t>(size), whole = length & ~63u;
+        const auto length = static_cast<std::uint32_t>(size);
+        const auto whole = length & ~63u;
         c.sdio.send(0, packet(size));
         c.sdio.send(0, packet(0x30));  // behind it
         c.take_status(0, 3);
@@ -1251,7 +1270,8 @@ TEST(dmac_from_debug_sdio) {
             rest ? 0x1003'0020 : 0xFFFF'FFFF);
         tag(0x1003'0020, 0x1002'0000, 64, kCommand | 0x1000, 0xFFFF'FFFF);
         dmac.write(0x80 + 0x20, 4, 0x1003'0000);
-        Bytes got(whole), tail(64);
+        Bytes got(whole);
+        Bytes tail(64);
         CHECK(bus.read_block(0x1000'0000, got) && bus.read_block(0x1002'0000, tail));
         got.insert(got.end(), tail.begin(), tail.begin() + (length - whole));
         CHECK(got == packet(size) && !diag.stopped() && !c.diag.stopped());
@@ -1604,3 +1624,5 @@ TEST(perf_monitor_marks) {
 }
 
 }  // namespace
+
+}  // namespace vitaemu

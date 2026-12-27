@@ -1,4 +1,5 @@
 // The GPU: its memory, small programs, textures and queues. docs/hardware/gpu.md.
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstring>
@@ -16,7 +17,8 @@
 #include "hw/gpu/workers.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
+
 using namespace gpu_test;
 
 namespace {
@@ -48,7 +50,8 @@ TEST(gpu_programs_known) {
     const ProgramCache::Known first = get(name);
     CHECK(first.program->instructions.size() == 1 && get(name).number == first.number &&
           get(name).program == first.program);
-    const std::uint32_t copy = w.shader({kStart, show(0, 2), kEnd}), other = w.shader({kStart, show(0, 4), kEnd});
+    const std::uint32_t copy = w.shader({kStart, show(0, 2), kEnd});
+    const std::uint32_t other = w.shader({kStart, show(0, 4), kEnd});
     CHECK(get(copy).number == first.number && get(other).number != first.number && get(name).number == first.number);
     CHECK(get(name, true).number != first.number);
     allow_eights(false);
@@ -61,7 +64,8 @@ TEST(gpu_programs_known) {
     w.memory().write(kCode + ((name >> 4) << 3) + 8, words, 8);
     CHECK(get(name).number == get(other).number && get(copy).number == first.number);
     // The same first phase, and a second one that differs
-    const std::uint32_t last = w.shader({kStart, show(4, 0), kEnd}), at = (last >> 4);
+    const std::uint32_t last = w.shader({kStart, show(4, 0), kEnd});
+    const std::uint32_t at = (last >> 4);
     const std::uint32_t two = phases(at, 2);
     const ProgramCache::Known both = get(two);
     CHECK(get(two).number == both.number);
@@ -71,9 +75,10 @@ TEST(gpu_programs_known) {
     CHECK(get(two).number != both.number);
     // The first phase at another place: the second one is still where it was, and not as far away.
     // What lies as far away there are the words that the second one had before.
-    const std::uint32_t second = w.shader({kStart, show(4, 0), kEnd}) >> 4,
-                        decoy = w.shader({kStart, show(4, 0), kEnd}) >> 4;
-    const std::uint32_t here = phases(second, 6), there = phases(second, 6);
+    const std::uint32_t second = w.shader({kStart, show(4, 0), kEnd}) >> 4;
+    const std::uint32_t decoy = w.shader({kStart, show(4, 0), kEnd}) >> 4;
+    const std::uint32_t here = phases(second, 6);
+    const std::uint32_t there = phases(second, 6);
     CHECK((there >> 4) - (here >> 4) == decoy - second);
     const ProgramCache::Known before = get(here);
     w.memory().write(kCode + (second << 3) + 8, words2, 8);
@@ -87,7 +92,8 @@ TEST(gpu_programs_known) {
     CHECK(get(w.shader(code)).program->instructions.empty());
     // What becomes of it with these uniforms
     UsseMachine::Uniforms uniforms{};
-    const ProgramCache::Known known = get(other), once = programs.settled(known, uniforms, machine);
+    const ProgramCache::Known known = get(other);
+    const ProgramCache::Known once = programs.settled(known, uniforms, machine);
     CHECK(programs.settled(known, uniforms, machine).program == once.program && once.number != known.number);
     CHECK(programs.settled(first, uniforms, machine).number != once.number);
     uniforms.back() = 1;
@@ -118,8 +124,10 @@ TEST(gpu_kept_tiles) {
     }
     CHECK(tiles.find(words(0), ++now));
     keep(8);  // in place of 1, which nobody has asked for in the longest time
-    CHECK(tiles.find(words(0), ++now) && tiles.find(words(2), ++now) && tiles.find(words(8), ++now) &&
-          !tiles.find(words(1), ++now));
+    CHECK(tiles.find(words(0), ++now));
+    CHECK(tiles.find(words(2), ++now));
+    CHECK(tiles.find(words(8), ++now));
+    CHECK(!tiles.find(words(1), ++now));
     // Other words with the same hash are other words, and take the place
     KeptTiles same;
     CHECK(!same.find(5, words(1), 1) && !same.find(5, words(1), 2) && same.wanted());
@@ -131,12 +139,13 @@ TEST(gpu_kept_tiles) {
     for (const std::size_t size : {1u, 31u, 32u, 33u, 75u}) {
         const std::uint64_t hash = hash_of(Words(size, 7));
         CHECK(hash != hash_of(Words(size + 1, 7)) && hash != hash_of(Words(size + 32, 7)));
-        for (std::size_t n = 0; n < size; n++)
+        for (std::size_t n = 0; n < size; n++) {
             for (unsigned bit = 0; bit < 32; bit++) {
                 Words changed(size, 7);
                 changed[n] ^= 1u << bit;
                 CHECK(hash_of(changed) != hash);
             }
+        }
     }
 }
 TEST(gpu_workers) {
@@ -342,7 +351,8 @@ TEST(gpu_texture_sampling) {
     t.width = t.height = 2;
     t.pixels = {0, 255, 255, 0};  // red, in a chequered pattern
     float out[4][64];
-    const float u[4] = {0.25f, 0.75f, 0.5f, 1.25f}, v[4] = {0.25f, 0.25f, 0.5f, 0.25f};
+    const float u[4] = {0.25f, 0.75f, 0.5f, 1.25f};
+    const float v[4] = {0.25f, 0.25f, 0.5f, 0.25f};
     t.sample(u, v, nullptr, out, 4);
     CHECK(out[0][0] == 0.0f && out[0][1] == 1.0f && out[0][2] == 0.0f && out[0][3] == 0.0f);
     t.smooth_large = true;
@@ -355,38 +365,56 @@ TEST(gpu_texture_sampling) {
 TEST(gpu_texture_eight_agree) {
     using Outside = Texture::Outside;
     std::mt19937 random(1);
-    float u[64], v[64], levels[64], many[4][64], one[4][64];
-    for (const auto& [width, height] : {std::pair{8u, 4u}, std::pair{5u, 3u}, std::pair{1u, 1u}, std::pair{960u, 544u}})
-        for (const Outside outside : {Outside::Repeat, Outside::Mirror, Outside::Clamp, Outside::MirrorOnce})
+    float u[64];
+    float v[64];
+    float levels[64];
+    float many[4][64];
+    float one[4][64];
+    // The level of the n-th of them
+    const auto level_of = [](unsigned n) {
+        if (n < 8)
+            return 1.0f;
+        if (n < 16)
+            return -0.5f;
+        if (n < 32)
+            return static_cast<float>(n % 2);
+        if (n < 40)
+            return 0.0f;
+        if (n < 48)
+            return 1.0f / 128;
+        return n < 56 ? 0.49f : -1.0f;
+    };
+    for (const auto& [width, height] :
+         {std::pair{8u, 4u}, std::pair{5u, 3u}, std::pair{1u, 1u}, std::pair{960u, 544u}}) {
+        for (const Outside outside : {Outside::Repeat, Outside::Mirror, Outside::Clamp, Outside::MirrorOnce}) {
             for (unsigned kind = 0; kind < 8; kind++) {
                 Texture t;
                 t.width = width;
                 t.height = height;
                 t.u = outside;
                 t.v = kind & 4 ? Outside::Clamp : outside;
-                t.kind = kind != 7                    ? Texture::Kind::Whole
-                         : outside == Outside::Clamp  ? Texture::Kind::Halves
-                         : outside == Outside::Mirror ? Texture::Kind::Words
-                                                      : t.kind;
+                if (kind != 7) {
+                    t.kind = Texture::Kind::Whole;
+                } else if (outside == Outside::Clamp) {
+                    t.kind = Texture::Kind::Halves;
+                } else if (outside == Outside::Mirror) {
+                    t.kind = Texture::Kind::Words;
+                }
                 t.most = {kind == 7 ? 127.0f : 255.0f, 255.0f, 255.0f, 255.0f};
                 t.smooth_large = kind & 1;
                 t.smooth_small = kind & 2;
-                for (unsigned n = 0; n < width * height; n++)
-                    if (kind == 7)
+                for (unsigned n = 0; n < width * height; n++) {
+                    if (kind == 7) {
                         t.floats.push_back(
                             {static_cast<float>(random() % 1000) - 500.0f, 1.0f, -0.0f, static_cast<float>(n)});
-                    else
+                    } else {
                         t.pixels.push_back(static_cast<std::uint32_t>(random()));
+                    }
+                }
                 for (unsigned n = 0; n < 64; n++) {
                     u[n] = static_cast<float>(random() % 8000) / 1000.0f - 4.0f;
                     v[n] = static_cast<float>(random() % 8000) / 1000.0f - 4.0f;
-                    levels[n] = n < 8    ? 1.0f
-                                : n < 16 ? -0.5f
-                                : n < 32 ? static_cast<float>(n % 2)
-                                : n < 40 ? 0.0f
-                                : n < 48 ? 1.0f / 128
-                                : n < 56 ? 0.49f
-                                         : -1.0f;
+                    levels[n] = level_of(n);
                 }
                 t.mixes = kind & 4;
                 if (height == 4) {  // and with a copy at half the size
@@ -395,8 +423,8 @@ TEST(gpu_texture_eight_agree) {
                     half.height = 2;
                     half.pixels.resize(half.pixels.empty() ? 0 : 8);
                     half.floats.resize(half.floats.empty() ? 0 : 8);
-                    std::reverse(half.pixels.begin(), half.pixels.end());
-                    std::reverse(half.floats.begin(), half.floats.end());
+                    std::ranges::reverse(half.pixels);
+                    std::ranges::reverse(half.floats);
                     t.smaller = {half};
                 }
                 u[0] = NAN;
@@ -420,14 +448,15 @@ TEST(gpu_texture_eight_agree) {
                 }
                 // Read and made into registers in one, or in two steps
                 using As = Texture::As;
-                for (const As as : {As::Stored, As::Half, As::Float})
+                for (const As as : {As::Stored, As::Half, As::Float}) {
                     for (const Texture::Share share : {Texture::Share{1, {3}}, Texture::Share{2, {0, 3}},
-                                                       Texture::Share{2, {1, 0}}, Texture::Share{}})
+                                                       Texture::Share{2, {1, 0}}, Texture::Share{}}) {
                         for (const float* const by :
                              {static_cast<const float*>(nullptr), static_cast<const float*>(levels)}) {
                             if (as == As::Stored && kind == 7)
                                 continue;
-                            std::uint32_t at_once[4][64], apart[4][64];
+                            std::uint32_t at_once[4][64];
+                            std::uint32_t apart[4][64];
                             for (const unsigned lanes : {64u, 21u}) {
                                 t.sample(u, v, by, many, lanes);
                                 const unsigned words = t.registers(as, share, many, apart, lanes);
@@ -436,7 +465,11 @@ TEST(gpu_texture_eight_agree) {
                                     CHECK(std::equal(apart[w], apart[w] + lanes, at_once[w]));
                             }
                         }
+                    }
+                }
             }
+        }
+    }
 }
 
 // A texture whose memory changed is taken apart anew, with its smaller copies and its palette.
@@ -526,7 +559,8 @@ TEST(gpu_texture_levels) {
         TextureCache cache;
         const Texture& t = cache.get(view, words);
         CHECK(t.asks_level() && t.smaller.size() == count - 1);
-        const float at[6] = {0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f}, levels[6] = {-1.0f, 0.0f, 0.40625f, 1.75f, 9.0f, NAN};
+        const float at[6] = {0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f};
+        const float levels[6] = {-1.0f, 0.0f, 0.40625f, 1.75f, 9.0f, NAN};
         float out[4][64];
         t.sample(at, at, levels, out, 6);
         std::array<int, 6> tenths{};  // of a level: 0 is the largest picture
@@ -534,7 +568,8 @@ TEST(gpu_texture_levels) {
             tenths[n] = static_cast<int>(std::lround((out[0][n] * 5.0f - 1.0f) * 100.0f));
         return tenths;
     };
-    constexpr std::uint32_t kNoBias = 31u << 21, kMixes = 0x200;
+    constexpr std::uint32_t kNoBias = 31u << 21;
+    constexpr std::uint32_t kMixes = 0x200;
     for (const std::uint32_t type : {0u, 3u}) {
         CHECK((shades(type, kNoBias, 4) == std::array<int, 6>{0, 0, 0, 200, 300, 0}));
         CHECK(
@@ -549,13 +584,15 @@ TEST(gpu_texture_levels) {
         words[0] |= kNoBias | 0x400;
         return words;
     }();
-    for (const std::uint32_t more : {0u, kMixes, 15u << 17})
+    for (const std::uint32_t more : {0u, kMixes, 15u << 17}) {
         for (const unsigned count : {1u, 8u}) {
             const auto smooth = [&](float level) {
                 TextureWords words = pair;
                 words[0] |= more;
                 TextureCache cache;
-                float at[8], levels[8], out[4][64];
+                float at[8];
+                float levels[8];
+                float out[4][64];
                 std::fill_n(at, 8, 0.25f);
                 std::fill_n(levels, 8, level);  // half way from one pixel to the next
                 cache.get(view, words).sample(at, at, levels, out, count);
@@ -564,6 +601,7 @@ TEST(gpu_texture_levels) {
             CHECK(smooth(2.0f) && smooth(0.0f) && smooth(1.0f / 128) && !smooth(-0.51f) && !smooth(NAN) &&
                   smooth(-0.5f) == !more && smooth(-1.0f / 64) == !more);
         }
+    }
 
     // How large it is shown: the longer of the ways to the next pixel and to the next line, and what is added
     Texture t;
@@ -619,8 +657,11 @@ TEST(gpu_microkernel) {
     bool line = false;
     gpu.on_interrupt = [&](bool level) { line = level; };
     GpuMemory memory = w.memory();
-    const std::uint32_t host = w.put(Words(16)), ring = w.put(Words(2)), commands = w.put(Words(8 * 256));
-    const std::uint32_t control = w.put(Words(64)), program = w.put({0, 0, 0, 0, control});
+    const std::uint32_t host = w.put(Words(16));
+    const std::uint32_t ring = w.put(Words(2));
+    const std::uint32_t commands = w.put(Words(8 * 256));
+    const std::uint32_t control = w.put(Words(64));
+    const std::uint32_t program = w.put({0, 0, 0, 0, control});
     memory.set_word(control + 0x04, host);
     memory.set_word(control + 0x08, ring);
     memory.set_word(control + 0xB4, commands);
@@ -662,9 +703,12 @@ TEST(gpu_queue_order) {
         World w;
         GpuMemory memory = w.memory();
         GpuQueues queues(w.bus);
-        const std::uint32_t pointers = w.put(Words(2)), ring = w.put(Words(2 * 256)),
-                            context = w.put({0, 0, static_cast<std::uint32_t>(kDirectory), ring, pointers});
-        const std::uint32_t status = w.put(Words(1)), target = w.put(Words(33)), targets = w.put(Words(4));
+        const std::uint32_t pointers = w.put(Words(2));
+        const std::uint32_t ring = w.put(Words(2 * 256));
+        const std::uint32_t context = w.put({0, 0, static_cast<std::uint32_t>(kDirectory), ring, pointers});
+        const std::uint32_t status = w.put(Words(1));
+        const std::uint32_t target = w.put(Words(33));
+        const std::uint32_t targets = w.put(Words(4));
         memory.set_word(target + 4 * 31, status);
         memory.set_word(target + 4 * 32, 0x10);
         Words c(256);
@@ -684,15 +728,21 @@ TEST(gpu_queue_order) {
     GpuQueues queues(w.bus);
     std::vector<std::string> done;
     queues.on_geometry = [&](GpuMemory&, const GpuQueues::Geometry& c) {
-        return done.push_back("geometry " + std::to_string(c[148])), 0;
+        done.push_back("geometry " + std::to_string(c[148]));
+        return 0;
     };
     queues.on_scene = [&](GpuMemory&, const GpuQueues::Geometry& c) {
-        return done.push_back("scene " + std::to_string(c[148])), 0;
+        done.push_back("scene " + std::to_string(c[148]));
+        return 0;
     };
-    const std::uint32_t pointers = w.put(Words(2)), ring = w.put(Words(2 * 256)),
-                        context = w.put({0, 0, static_cast<std::uint32_t>(kDirectory), ring, pointers});
-    const std::uint32_t source = w.put(Words(2)), status = w.put(Words(1)), target = w.put(Words(33)),
-                        targets = w.put(Words(4)), lock = w.put({1});
+    const std::uint32_t pointers = w.put(Words(2));
+    const std::uint32_t ring = w.put(Words(2 * 256));
+    const std::uint32_t context = w.put({0, 0, static_cast<std::uint32_t>(kDirectory), ring, pointers});
+    const std::uint32_t source = w.put(Words(2));
+    const std::uint32_t status = w.put(Words(1));
+    const std::uint32_t target = w.put(Words(33));
+    const std::uint32_t targets = w.put(Words(4));
+    const std::uint32_t lock = w.put({1});
     Words details(66);
     details[65] = lock;
     const std::uint32_t details_at = w.put(details);
@@ -726,3 +776,5 @@ TEST(gpu_queue_order) {
 }
 
 }  // namespace
+
+}  // namespace vitaemu

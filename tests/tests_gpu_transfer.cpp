@@ -10,7 +10,7 @@
 #include "hw/gpu/transfer.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 using Words = std::vector<std::uint32_t>;
@@ -32,7 +32,7 @@ struct Plane {  // memory that the GPU sees: 4 MiB from kGpu
         for (Addr n = 0; n < 1024; n++)
             bus.write(kTable + 4 * n, 4, (kData + n * 0x1000) | 1);
     }
-    GpuMemory memory() { return GpuMemory(bus, kDirectory); }
+    GpuMemory memory() { return {bus, kDirectory}; }
     void run(Words words) {
         words.push_back(kEnd);
         run_just(words);
@@ -58,22 +58,22 @@ struct Plane {  // memory that the GPU sees: 4 MiB from kGpu
 
 // The words of the three calls, from what each field means.
 enum : std::uint32_t {
-    U8,
-    U4444,
-    U1555,
-    U565,
-    U8U8,
-    U888,
-    U8888,
-    VYUY,
-    YVYU,
-    UYVY,
-    YUYV,
+    U8 = 0,
+    U4444 = 1,
+    U1555 = 2,
+    U565 = 3,
+    U8U8 = 4,
+    U888 = 5,
+    U8888 = 6,
+    VYUY = 7,
+    YVYU = 8,
+    UYVY = 9,
+    YUYV = 10,
     U2101010 = 13,
     RAW16 = 15,
     RAW32 = 17,
-    RAW64,
-    RAW128
+    RAW64 = 18,
+    RAW128 = 19
 };
 constexpr std::uint32_t kLinear = 0, kTiled = 0x0040'0000, kSwizzled = 0x0080'0000;
 constexpr std::uint32_t kFormats[] = {U8,   U4444, U1555, U565,     U8U8,  U888,  U8888, VYUY,
@@ -93,8 +93,8 @@ unsigned bytes_of(std::uint32_t format) {  // of a pixel
 }
 
 struct Side {
-    std::uint32_t format, at;
-    int stride;
+    std::uint32_t format = 0, at = 0;
+    int stride = 0;
     unsigned x = 0, y = 0;
     std::uint32_t layout = kLinear;
 };
@@ -141,9 +141,10 @@ Data pattern(std::size_t size, unsigned from = 1) {
 }
 Data bytes_of_words(const Words& words, unsigned bytes) {
     Data out;
-    for (const std::uint32_t w : words)
+    for (const std::uint32_t w : words) {
         for (unsigned n = 0; n < bytes; n++)
             out.push_back(static_cast<std::uint8_t>(w >> (8 * n)));
+    }
     return out;
 }
 
@@ -160,7 +161,7 @@ TEST(gpu_transfer_copy) {
     Data expected(48 * 8, 0xEE);
     for (unsigned y = 0; y < 3; y++) {
         const Data row = p.get(source + (2 + y) * 64 + 3 * 4, 20);
-        std::copy(row.begin(), row.end(), expected.begin() + (1 + y) * 48 + 4);
+        std::ranges::copy(row, expected.begin() + (1 + y) * 48 + 4);
     }
     CHECK(p.get(kDst, 48 * 8) == expected);
 
@@ -200,9 +201,10 @@ TEST(gpu_transfer_copy) {
                                          {32u, 8u, false},
                                          {32u, 16u, true},
                                          {16u, 16u, false},
-                                         {16u, 32u, true}})
+                                         {16u, 32u, true}}) {
         for (const bool key : {false, true}) {  // one that takes every pixel
-            const Side here{U8888, kSrc, 512}, there{U8888, kSrc, 512, 0, down};
+            const Side here{U8888, kSrc, 512};
+            const Side there{U8888, kSrc, 512, 0, down};
             const Data was = pattern(512 * 104);
             p.set(kSrc, was);
             p.run(key ? keyed(here, there, w, 64, 0, 0, true) : copy(here, there, w, 64));
@@ -212,6 +214,7 @@ TEST(gpu_transfer_copy) {
                       Data(was.begin() + from * 512, was.begin() + from * 512 + w * 4));
             }
         }
+    }
 
     // The places furthest out that the library takes, and the largest rectangle
     p.set(kSrc, pattern(16));
@@ -243,7 +246,10 @@ constexpr Sample kSamples[] = {
 };
 // And what a format makes of them: the top bits of each.
 std::uint32_t made(std::uint32_t format, std::uint32_t rgba) {
-    const std::uint32_t r = rgba & 255, g = rgba >> 8 & 255, b = rgba >> 16 & 255, a = rgba >> 24;
+    const std::uint32_t r = rgba & 255;
+    const std::uint32_t g = rgba >> 8 & 255;
+    const std::uint32_t b = rgba >> 16 & 255;
+    const std::uint32_t a = rgba >> 24;
     const auto ten = [](std::uint32_t v) { return v << 2 | v >> 6; };
     switch (format) {
     case U8: return r;
@@ -271,9 +277,10 @@ TEST(gpu_transfer_formats) {
         CHECK(p.get(kDst + 2 * stride, 16) == Data(16, 0x11));
     }
     // Every colour format to every other
-    for (const Sample& s : kSamples)
+    for (const Sample& s : kSamples) {
         for (const std::uint32_t format : kColours) {
-            const unsigned in = bytes_of(s.format), out = bytes_of(format);
+            const unsigned in = bytes_of(s.format);
+            const unsigned out = bytes_of(format);
             p.set(kSrc, bytes_of_words({s.raw, s.raw}, in));
             p.set(kDst, Data(32, 0));
             p.run(copy({s.format, kSrc, static_cast<int>(2 * in)}, {format, kDst, static_cast<int>(2 * out)}, 2, 1));
@@ -283,6 +290,7 @@ TEST(gpu_transfer_formats) {
             want.push_back(0);
             CHECK(got == want);
         }
+    }
 }
 
 // The bytes of a pair of pixels, in the order in which they lie.
@@ -301,11 +309,14 @@ Data laid(std::uint32_t format, const Pair& c) {
 
 TEST(gpu_transfer_yuv) {
     Plane p;
-    const Pair first{10, 20, 30, 40}, second{50, 60, 70, 80};
-    for (const std::uint32_t from : {VYUY, YVYU, UYVY, YUYV})
+    const Pair first{10, 20, 30, 40};
+    const Pair second{50, 60, 70, 80};
+    for (const std::uint32_t from : {VYUY, YVYU, UYVY, YUYV}) {
         for (const std::uint32_t to : {VYUY, YVYU, UYVY, YUYV}) {
-            Data source = laid(from, first), expected = laid(to, first);
-            const Data more = laid(from, second), more_expected = laid(to, second);
+            Data source = laid(from, first);
+            Data expected = laid(to, first);
+            const Data more = laid(from, second);
+            const Data more_expected = laid(to, second);
             source.insert(source.end(), more.begin(), more.end());
             expected.insert(expected.end(), more_expected.begin(), more_expected.end());
             p.set(kSrc, source);
@@ -313,6 +324,7 @@ TEST(gpu_transfer_yuv) {
             p.run(copy({from, kSrc, 8}, {to, kDst, 8}, 4, 1));
             CHECK(p.get(kDst, 8) == expected && p.get(kDst + 8, 8) == Data(8, 0));
         }
+    }
     // A pair from the middle to the middle
     p.set(kSrc, {1, 2, 3, 4, 5, 6, 7, 8});
     p.set(kDst, Data(16, 0));
@@ -325,7 +337,7 @@ TEST(gpu_transfer_yuv) {
         Data expected(24, 0x11);
         const Data one = laid(format, {0x40, 0x50, 0x40, 0x60});
         for (const unsigned at : {4u, 8u, 16u, 20u})
-            std::copy(one.begin(), one.end(), expected.begin() + at);
+            std::ranges::copy(one, expected.begin() + at);
         CHECK(p.get(kDst, 24) == expected);
     }
 }
@@ -344,15 +356,18 @@ unsigned high_index(unsigned x, unsigned y) {  // 4 x 16: y0 x0 y1 x1 y2 y3
 TEST(gpu_transfer_layouts) {
     Plane p;
     for (const std::uint32_t format : {U8, U888, U8888, VYUY}) {
-        const unsigned bytes = bytes_of(format), w = 64, h = 64;
+        const unsigned bytes = bytes_of(format);
+        const unsigned w = 64;
+        const unsigned h = 64;
         const int stride = static_cast<int>(w * bytes);
         const Data source = pattern(w * h * bytes, format);
         p.set(kSrc, source);
         // Linear to tiled, then back through a second tiled surface
         p.run(copy({format, kSrc, stride}, {format, kDst, stride, 0, 0, kTiled}, w, h));
-        for (const auto& [x, y] : {std::pair{0u, 0u}, {2u, 1u}, {32u, 0u}, {34u, 1u}, {0u, 32u}, {62u, 63u}})
+        for (const auto& [x, y] : {std::pair{0u, 0u}, {2u, 1u}, {32u, 0u}, {34u, 1u}, {0u, 32u}, {62u, 63u}}) {
             CHECK(p.get(kDst + tiled_index(x, y, w) * bytes, 2 * bytes) ==
                   Data(source.begin() + (y * w + x) * bytes, source.begin() + (y * w + x + 2) * bytes));
+        }
         p.run(copy({format, kDst, stride, 0, 0, kTiled}, {format, kDst + 0x1'0000, stride, 0, 0, kTiled}, w, h));
         p.run(copy({format, kDst + 0x1'0000, stride, 0, 0, kTiled}, {format, kDst + 0x2'0000, stride}, w, h));
         CHECK(p.get(kDst + 0x2'0000, w * h * bytes) == source);
@@ -362,20 +377,25 @@ TEST(gpu_transfer_layouts) {
         CHECK(p.get(kDst + tiled_index(0, 0, 32) * bytes, 2 * bytes) ==
               Data(source.begin() + 31 * stride, source.begin() + 31 * stride + 2 * bytes));
     }
-    for (const std::uint32_t format : {U8, U565, U888, U8888, RAW64, RAW128})
+    for (const std::uint32_t format : {U8, U565, U888, U8888, RAW64, RAW128}) {
         for (const bool wide : {true, false}) {
-            const unsigned bytes = bytes_of(format), w = wide ? 8 : 4, h = wide ? 4 : 16;
+            const unsigned bytes = bytes_of(format);
+            const unsigned w = wide ? 8 : 4;
+            const unsigned h = wide ? 4 : 16;
             const int stride = static_cast<int>(w * bytes);
             const Data source = pattern(w * h * bytes, format);
             p.set(kSrc, source);
             p.run(copy({format, kSrc, stride}, {format, kDst, stride, 0, 0, kSwizzled}, w, h));
-            for (unsigned y = 0; y < h; y++)
-                for (unsigned x = 0; x < w; x++)
+            for (unsigned y = 0; y < h; y++) {
+                for (unsigned x = 0; x < w; x++) {
                     CHECK(p.get(kDst + (wide ? wide_index(x, y) : high_index(x, y)) * bytes, bytes) ==
                           Data(source.begin() + (y * w + x) * bytes, source.begin() + (y * w + x + 1) * bytes));
+                }
+            }
             p.run(copy({format, kDst, stride, 0, 0, kSwizzled}, {format, kDst + 0x1'0000, stride}, w, h));
             CHECK(p.get(kDst + 0x1'0000, w * h * bytes) == source);
         }
+    }
     // A conversion on the way into a tiled surface
     p.set(kSrc, bytes_of_words(Words(32 * 32, 0x8765'4321), 4));
     p.run(copy({U8888, kSrc, 128}, {U565, kDst, 64, 0, 0, kTiled}, 32, 32));
@@ -386,7 +406,9 @@ TEST(gpu_transfer_key) {
     Plane p;
     const auto run = [&](std::uint32_t from, std::uint32_t to, const Words& pixels, std::uint32_t value,
                          std::uint32_t mask, bool pass) {
-        const unsigned in = bytes_of(from), out = bytes_of(to), n = static_cast<unsigned>(pixels.size());
+        const unsigned in = bytes_of(from);
+        const unsigned out = bytes_of(to);
+        const auto n = static_cast<unsigned>(pixels.size());
         p.set(kSrc, bytes_of_words(pixels, in));
         p.set(kDst, Data(n * out, 0));
         p.run(keyed({from, kSrc, static_cast<int>(n * in)}, {to, kDst, static_cast<int>(n * out)}, n, 1, value, mask,
@@ -424,7 +446,7 @@ TEST(gpu_transfer_key) {
         const Data first = laid(YUYV, {1, 2, 3, 4});
         Data expected(8, 0);
         const Data& kept = pass ? second : first;
-        std::copy(kept.begin(), kept.end(), expected.begin() + (pass ? 4 : 0));
+        std::ranges::copy(kept, expected.begin() + (pass ? 4 : 0));
         CHECK(p.get(kDst, 8) == expected);
     }
 }
@@ -441,9 +463,10 @@ TEST(gpu_transfer_fill) {
             p.run(filling(colour, {format, at, up ? -stride : stride, 2, 1}, 3, 2));
             Data expected(stride * 5, 0x11);
             const Data pixel = bytes_of_words({format == U2101010 ? colour : made(format, colour)}, bytes);
-            for (const unsigned y : {1u, 2u})
+            for (const unsigned y : {1u, 2u}) {
                 for (const unsigned x : {2u, 3u, 4u})
-                    std::copy(pixel.begin(), pixel.end(), expected.begin() + (up ? 4 - y : y) * stride + x * bytes);
+                    std::ranges::copy(pixel, expected.begin() + (up ? 4 - y : y) * stride + x * bytes);
+            }
             CHECK(p.get(kDst, stride * 5) == expected);
         }
     }
@@ -480,7 +503,7 @@ TEST(gpu_transfer_halve) {
     Data row(64, 0);
     for (unsigned x = 0; x < 8; x++) {
         const Data one = bytes_of_words({made(U565, x % 2 ? 0x1032'5476 : 0x8765'4321)}, 2);
-        std::copy(one.begin(), one.end(), row.begin() + (3 + x) * 2);
+        std::ranges::copy(one, row.begin() + (3 + x) * 2);
     }
     CHECK(p.get(kDst + 2 * 64, 64) == row && p.get(kDst + 3 * 64, 64) == Data(64, 0) &&
           p.get(kDst, 128) == Data(128, 0));
@@ -503,24 +526,28 @@ TEST(gpu_transfer_halve) {
     const Data before = pattern(16 * 4);
     p.set(kSrc, before);
     p.run(halving({U8, kSrc, 16}, {U8, kSrc, 16}, 16, 4));
-    for (unsigned y = 0; y < 2; y++)
+    for (unsigned y = 0; y < 2; y++) {
         for (unsigned x = 0; x < 8; x++) {
             const unsigned at = 32 * y + 2 * x;
             CHECK(p.get(kSrc + 16 * y + x, 1)[0] ==
                   ((before[at] + before[at + 1]) / 2 + (before[at + 16] + before[at + 17]) / 2) / 2);
         }
+    }
 }
 
 TEST(gpu_transfer_unknown) {
     Plane p;
-    const Side from{U8888, kSrc, 256}, to{U8888, kDst, 256};
+    const Side from{U8888, kSrc, 256};
+    const Side to{U8888, kDst, 256};
     const auto stops = [&](Words words) { return throws<GpuUnknown>([&] { p.run(words); }); };
     const auto with = [](Words words, unsigned at, std::uint32_t value) {
         words[at] = value;
         return words;
     };
-    const Words plain = copy(from, to, 32, 32), key = keyed(from, to, 32, 32, 0, 0, true);
-    const Words half = halving(from, to, 32, 32), full = filling(0, to, 32, 32);
+    const Words plain = copy(from, to, 32, 32);
+    const Words key = keyed(from, to, 32, 32, 0, 0, true);
+    const Words half = halving(from, to, 32, 32);
+    const Words full = filling(0, to, 32, 32);
     CHECK(!stops(plain) && !stops(key) && !stops(half) && !stops(full));
     CHECK(stops({}) && stops({2}) && stops(Words(plain.begin(), plain.end() - 1)));
     Words longer = plain;
@@ -611,11 +638,11 @@ struct TransferRing {
     }
     // One command: its size, the words, what it waits for and counts, and its status.
     void add(Plane& p, const Words& words, std::uint32_t wait_value, std::uint32_t wait_at, std::uint32_t done_at,
-             std::uint32_t status_at) {
+             std::uint32_t status_at) const {
         Words c(64);
         c[0] = 256;
         c[3] = static_cast<std::uint32_t>(words.size()) + 1;
-        *std::copy(words.begin(), words.end(), c.begin() + 4) = kEnd;
+        *std::ranges::copy(words, c.begin() + 4).out = kEnd;
         c[30] = 1;  // one source: this count must be reached, and goes up
         c[31] = wait_value;
         c[32] = wait_at;
@@ -634,26 +661,34 @@ TEST(gpu_transfer_order) {
     Plane p;
     GpuMemory memory = p.memory();
     GpuQueues queues(p.bus);
-    const std::uint32_t source_count = p.put(Words(1)), done_count = p.put(Words(1)), notification = p.put(Words(1));
+    const std::uint32_t source_count = p.put(Words(1));
+    const std::uint32_t done_count = p.put(Words(1));
+    const std::uint32_t notification = p.put(Words(1));
     p.set(kSrc, pattern(64));
     std::vector<std::string> events;
     queues.on_transfer = [&](GpuMemory& context, const Words& words) {
         CHECK(memory.word(notification) == 0 && memory.word(done_count) == 0);
         GpuView view(p.bus, context.directory());
         const std::uint64_t clocks = transfer(view, words);
-        events.push_back("transfer");
+        events.emplace_back("transfer");
         return clocks;
     };
-    queues.on_geometry = [&](GpuMemory&, const GpuQueues::Geometry&) { return events.push_back("geometry"), 0; };
-    queues.on_scene = [&](GpuMemory&, const GpuQueues::Geometry&) {
-        CHECK(p.get(kDst, 64) == pattern(64) && memory.word(notification) == 7 && memory.word(done_count) == 1);
-        events.push_back("scene");
+    queues.on_geometry = [&](GpuMemory&, const GpuQueues::Geometry&) {
+        events.emplace_back("geometry");
         return 0;
     };
-    const std::uint32_t pointers = p.put(Words(2)), ring = p.put(Words(256)),
-                        context = p.put({0, 0, static_cast<std::uint32_t>(kDirectory), ring, pointers});
-    const std::uint32_t status = p.put(Words(1)), target = p.put(Words(33)), targets = p.put(Words(4)),
-                        lock = p.put({1});
+    queues.on_scene = [&](GpuMemory&, const GpuQueues::Geometry&) {
+        CHECK(p.get(kDst, 64) == pattern(64) && memory.word(notification) == 7 && memory.word(done_count) == 1);
+        events.emplace_back("scene");
+        return 0;
+    };
+    const std::uint32_t pointers = p.put(Words(2));
+    const std::uint32_t ring = p.put(Words(256));
+    const std::uint32_t context = p.put({0, 0, static_cast<std::uint32_t>(kDirectory), ring, pointers});
+    const std::uint32_t status = p.put(Words(1));
+    const std::uint32_t target = p.put(Words(33));
+    const std::uint32_t targets = p.put(Words(4));
+    const std::uint32_t lock = p.put({1});
     Words details(66);
     details[65] = lock;
     Words c(256);
@@ -688,8 +723,11 @@ TEST(gpu_transfer_kick) {
     Scheduler scheduler;
     Sgx gpu(p.bus, diag, scheduler, [&] { return scheduler.now(); });
     GpuMemory memory = p.memory();
-    const std::uint32_t host = p.put(Words(16)), ring = p.put(Words(2)), commands = p.put(Words(8 * 256));
-    const std::uint32_t control = p.put(Words(64)), program = p.put({0, 0, 0, 0, control});
+    const std::uint32_t host = p.put(Words(16));
+    const std::uint32_t ring = p.put(Words(2));
+    const std::uint32_t commands = p.put(Words(8 * 256));
+    const std::uint32_t control = p.put(Words(64));
+    const std::uint32_t program = p.put({0, 0, 0, 0, control});
     memory.set_word(control + 0x04, host);
     memory.set_word(control + 0x08, ring);
     memory.set_word(control + 0xB4, commands);
@@ -720,3 +758,5 @@ TEST(gpu_transfer_kick) {
 }
 
 }  // namespace
+
+}  // namespace vitaemu

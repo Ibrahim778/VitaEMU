@@ -7,7 +7,8 @@
 #include "hw/gpu/event_translator.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
+
 using namespace gpu_test;
 using namespace event_code;
 
@@ -99,7 +100,8 @@ void gpu_events_tests_and_calls() {
 
 void gpu_events_memory() {
     Events w;
-    const std::uint32_t from = w.put({1, 2, 3, 4, 5, 0x0006'0007, 0x0908}), to = w.put(Words(56, 0xFFFF'FFFF));
+    const std::uint32_t from = w.put({1, 2, 3, 4, 5, 0x0006'0007, 0x0908});
+    const std::uint32_t to = w.put(Words(56, 0xFFFF'FFFF));
     w.core.shared(0) = from;
     w.core.shared(1) = to;
     w.task({kSteps,
@@ -156,9 +158,9 @@ void gpu_events_registers() {
 void gpu_events_programs() {
     Events w;
     // Bit 6 of the second word starts one task; bit 4 of the first, and nothing else, another; the rest a third
-    const std::uint32_t one = w.shader({bits(kOr, sa(10), num(1), num(0)), kDone}),
-                        two = w.shader({bits(kOr, sa(10), num(2), num(0)), kDone}),
-                        three = w.shader({bits(kOr, sa(10), pa(0), num(0)), bits(kOr, sa(11), pa(1), num(0)), kDone});
+    const std::uint32_t one = w.shader({bits(kOr, sa(10), num(1), num(0)), kDone});
+    const std::uint32_t two = w.shader({bits(kOr, sa(10), num(2), num(0)), kDone});
+    const std::uint32_t three = w.shader({bits(kOr, sa(10), pa(0), num(0)), bits(kOr, sa(11), pa(1), num(0)), kDone});
     w.core.set_code(w.bases, 0);
     const auto program = w.small({0, 0x100, 0x40, 0x10, one, 1, two, three},
                                  {0x0702'0806, 0x0702'1906,
@@ -217,6 +219,11 @@ template <void (*Test)()>
 void both_ways() {
     struct Back {
         unsigned patience = EventTranslator::patience_by_default;
+        Back() = default;
+        Back(const Back&) = delete;
+        Back& operator=(const Back&) = delete;
+        Back(Back&&) = delete;
+        Back& operator=(Back&&) = delete;
         ~Back() {
             Events::translated = false;
             EventTranslator::patience_by_default = patience;
@@ -227,7 +234,6 @@ void both_ways() {
     EventTranslator::patience_by_default = 0;
     Test();
 }
-}  // namespace
 
 TEST(gpu_events_numbers) { both_ways<gpu_events_numbers>(); }
 TEST(gpu_events_tests_and_calls) { both_ways<gpu_events_tests_and_calls>(); }
@@ -236,3 +242,6 @@ TEST(gpu_events_registers) { both_ways<gpu_events_registers>(); }
 TEST(gpu_events_programs) { both_ways<gpu_events_programs>(); }
 TEST(gpu_events_tasks) { both_ways<gpu_events_tasks>(); }
 TEST(gpu_events_ends) { both_ways<gpu_events_ends>(); }
+
+}  // namespace
+}  // namespace vitaemu

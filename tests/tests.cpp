@@ -8,6 +8,7 @@
 #include <unistd.h>
 #endif
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -30,9 +31,11 @@
 #include "firmware/slb2.h"
 #include "firmware/slsk.h"
 
+#include "test_firmware.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
+
 namespace fs = std::filesystem;
 
 namespace {
@@ -232,11 +235,14 @@ struct SpkgShape {
 
 // A system package whose payload is one compressed AES-CTR section, encrypted with made-up keys.
 Bytes build_spkg(const Bytes& payload, const Bytes& store_key, const Bytes& store_iv, const SpkgShape& shape = {}) {
-    const Bytes info_key = hex("66666666666666666666666666666666"), info_iv = hex("77777777777777777777777777777777");
-    const Bytes seg_key = hex("88888888888888888888888888888888"), seg_iv = hex("000000000000000000000000000000fe");
+    const Bytes info_key = hex("66666666666666666666666666666666");
+    const Bytes info_iv = hex("77777777777777777777777777777777");
+    const Bytes seg_key = hex("88888888888888888888888888888888");
+    const Bytes seg_iv = hex("000000000000000000000000000000fe");
     const std::size_t sections = static_cast<std::size_t>(shape.payload_section) + 1;
     const std::size_t body_size = (32 + sections * 48 + 32 + 15) / 16 * 16;
-    const std::size_t metadata_offset = 0x20, header_length = metadata_offset + 48 + 64 + body_size;
+    const std::size_t metadata_offset = 0x20;
+    const std::size_t header_length = metadata_offset + 48 + 64 + body_size;
     const std::size_t data_at = header_length + 0x80;
 
     const Bytes packed = shape.nothing ? Bytes() : zlib_deflate(payload);
@@ -432,8 +438,10 @@ KeyStore golden_keys(const fs::path& fallback) {
 bool same_content(const fs::path& a, const fs::path& b) {
     if (fs::file_size(a) != fs::file_size(b))
         return false;
-    std::ifstream fa(a, std::ios::binary), fb(b, std::ios::binary);
-    std::vector<char> ba(1 << 20), bb(1 << 20);
+    std::ifstream fa(a, std::ios::binary);
+    std::ifstream fb(b, std::ios::binary);
+    std::vector<char> ba(1 << 20);
+    std::vector<char> bb(1 << 20);
     while (fa && fb) {
         fa.read(ba.data(), static_cast<std::streamsize>(ba.size()));
         fb.read(bb.data(), static_cast<std::streamsize>(bb.size()));
@@ -504,7 +512,8 @@ TEST(golden_365) {
     const UnpackReport report = unpack_pup(fw / "PSP2UPDAT.PUP", out, keys);
     print_failures(report);
 
-    int bad = 0, compared = 0;
+    int bad = 0;
+    int compared = 0;
     for (const char* dir : {"PUP", "PUP_dec", "SLB2", "SLB2_dec"}) {
         const int n = compare_tree(out / dir, fw / dir, bad);
         std::printf("  %s: %d files compared\n", dir, n);
@@ -548,10 +557,7 @@ TEST(golden_400) {
 // ---------------------------------------------------------------- pipeline, no firmware needed
 
 bool any_contains(const std::vector<std::string>& lines, const std::string& text) {
-    for (const auto& l : lines)
-        if (l.find(text) != std::string::npos)
-            return true;
-    return false;
+    return std::ranges::any_of(lines, [&](const std::string& l) { return l.find(text) != std::string::npos; });
 }
 
 // A package that cannot be decrypted is reported by name and the rest is still written.
@@ -611,7 +617,10 @@ TEST(unpack_failures) {
     fs::remove_all(dir);
 }
 
-Bytes filled(std::size_t size, std::uint8_t value) { return Bytes(size, value); }
+Bytes filled(std::size_t size, std::uint8_t value) {
+    Bytes bytes(size, value);
+    return bytes;
+}
 
 // Payload grouping and joining, the rename of single-package partitions, the boot
 // partition hand-off, and carrying on after a package that cannot be decrypted.
@@ -619,7 +628,8 @@ TEST(unpack_join) {
     const fs::path dir = fs::temp_directory_path() / "vitaemu_unpack_join";
     fs::remove_all(dir);
     fs::create_directories(dir);
-    const Bytes key = hex(kFakeKey32), iv = hex(kFakeIv);
+    const Bytes key = hex(kFakeKey32);
+    const Bytes iv = hex(kFakeIv);
 
     // The boot partition: an SLB2 holding one loader image.
     const KeyIv loader_key{hex("99999999999999999999999999999999"), iv};
@@ -686,16 +696,23 @@ TEST(unpack_join) {
 
 }  // namespace
 
-// Builders shared with tests_m2.cpp.
-Bytes tu_spkg(const Bytes& payload, std::uint8_t kind, std::uint64_t part, std::uint64_t total) {
+namespace testfw {
+Bytes update_package(const Bytes& payload, std::uint8_t kind, std::uint64_t part, std::uint64_t total) {
     return build_spkg(payload, hex(kFakeKey32), hex(kFakeIv), SpkgShape{2, kind, part, total});
 }
-Bytes tu_pup(const std::vector<std::pair<std::uint64_t, Bytes>>& entries) { return build_pup(entries); }
-KeyStore tu_keys() { return store_with_spkg_key(kFakeKey32); }
+Bytes update_file(const std::vector<std::pair<std::uint64_t, Bytes>>& entries) { return build_pup(entries); }
+KeyStore update_keys() { return store_with_spkg_key(kFakeKey32); }
+}  // namespace testfw
+
+namespace {
 
 // Temporary files of this process alone, gone when it ends: another build's tests can run beside it.
 struct OwnTemp {
     fs::path dir;
+    OwnTemp(const OwnTemp&) = delete;
+    OwnTemp& operator=(const OwnTemp&) = delete;
+    OwnTemp(OwnTemp&&) = delete;
+    OwnTemp& operator=(OwnTemp&&) = delete;
     OwnTemp() {
         // What a run that was killed left behind, after a day
         std::error_code ignored;
@@ -725,6 +742,8 @@ struct OwnTemp {
     }
 };
 
+}  // namespace
+
 std::map<std::string, Test, std::less<>>& test_registry() {
     static std::map<std::string, Test, std::less<>> tests;
     return tests;
@@ -735,27 +754,31 @@ TestRegistration::TestRegistration(std::string_view name, Test test) {
         throw std::logic_error("two tests are called " + std::string(name));
 }
 
-int main(int argc, char** argv) {
+namespace {
+
+// A failing run must end with an exit status, never a dialog box waiting for a click.
+void no_dialog_boxes() {
 #ifdef _MSC_VER
-    // A failing run must end with an exit status, never a dialog box waiting for a click.
-    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX |
-                 SEM_NOOPENFILEERRORBOX);  // nor the system's own fault box
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);  // the system's own
     _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
     _set_error_mode(_OUT_TO_STDERR);
-    for ([[maybe_unused]] int kind : {_CRT_WARN, _CRT_ERROR, _CRT_ASSERT}) {
+    for ([[maybe_unused]] const int kind : {_CRT_WARN, _CRT_ERROR, _CRT_ASSERT}) {
         _CrtSetReportMode(kind, _CRTDBG_MODE_FILE);
         _CrtSetReportFile(kind, _CRTDBG_FILE_STDERR);
     }
 #endif
-    report_crashes();
-    const std::string_view asked = argc == 2 ? argv[1] : "";
-    if (asked == "--list") {
-        for (const auto& [name, test] : test_registry())
-            if (!test.manual)
-                std::printf("%s\n", name.c_str());
-        return EXIT_SUCCESS;
+}
+
+int list_tests() {
+    for (const auto& [name, test] : test_registry()) {
+        if (!test.manual)
+            std::printf("%s\n", name.c_str());
     }
-    const auto found = test_registry().find(asked);
+    return EXIT_SUCCESS;
+}
+
+int run_test(const std::string& name) {
+    const auto found = test_registry().find(name);
     if (found == test_registry().end()) {
         std::fprintf(stderr, "usage: vitaemu_tests <test>\n       vitaemu_tests --list\n");
         return 2;
@@ -764,12 +787,22 @@ int main(int argc, char** argv) {
     try {
         found->second.run();
     } catch (const TestSkip& e) {
-        std::printf("SKIP %s: %s\n", argv[1], e.what());
+        std::printf("SKIP %s: %s\n", name.c_str(), e.what());
         return 77;
     } catch (const std::exception& e) {
-        std::printf("FAIL %s: %s\n", argv[1], e.what());
+        std::printf("FAIL %s: %s\n", name.c_str(), e.what());
         return EXIT_FAILURE;
     }
-    std::printf("PASS %s\n", argv[1]);
+    std::printf("PASS %s\n", name.c_str());
     return EXIT_SUCCESS;
+}
+
+}  // namespace
+}  // namespace vitaemu
+
+int main(int argc, char** argv) {
+    vitaemu::no_dialog_boxes();
+    vitaemu::report_crashes();
+    const std::string asked = argc == 2 ? argv[1] : "";
+    return asked == "--list" ? vitaemu::list_tests() : vitaemu::run_test(asked);
 }

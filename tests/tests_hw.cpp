@@ -24,7 +24,7 @@
 #include "machine/cmep_machine.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 
@@ -34,7 +34,7 @@ Bytes ramp(std::size_t n, std::uint8_t first) {
         b[i] = static_cast<std::uint8_t>(first + i);
     return b;
 }
-Bytes span_copy(ByteSpan s) { return Bytes(s.begin(), s.end()); }
+Bytes span_copy(ByteSpan s) { return {s.begin(), s.end()}; }
 
 // ---------------------------------------------------------------- keyring
 
@@ -208,12 +208,13 @@ struct BigmacRig {
     std::shared_ptr<Bigmac> bigmac;
 
     explicit BigmacRig(bool with_sink = false) {
-        if (with_sink)
+        if (with_sink) {
             bigmac = std::make_shared<Bigmac>(
                 bus, keyring, diag, random,
                 [this](const std::string& kind, const std::string& text) { refusals.push_back(kind + ": " + text); });
-        else
+        } else {
             bigmac = std::make_shared<Bigmac>(bus, keyring, diag, random);
+        }
         bus.map_ram(kRam, ram, 0, 0x10000, "ram");
         bus.map_device(kBigmac, 0x300, bigmac);
         bus.map_device(0xE04E0000, 0x1000, dma_keyring);  // DMA controller 5's key slots
@@ -226,7 +227,7 @@ struct BigmacRig {
         return value;
     }
     void put(Addr addr, ByteSpan data) { CHECK(bus.write_block(addr, data)); }
-    Bytes get(Addr addr, std::size_t n) {
+    Bytes get(Addr addr, std::size_t n) const {
         Bytes out(n);
         CHECK(bus.read_block(addr, out));
         return out;
@@ -455,7 +456,8 @@ TEST(bigmac_other_hashes) {
 // what the engine still has from the block before.
 TEST(bigmac_more_into_slots) {
     BigmacRig rig;
-    const Bytes key = ramp(32, 0x21), seed = ramp(32, 0x90);
+    const Bytes key = ramp(32, 0x21);
+    const Bytes seed = ramp(32, 0x90);
     rig.external_key(key);
     rig.put(kRam, seed);
     CHECK(rig.op(0x10000004, 0, 0x30, 32) == 0 && span_copy(rig.keyring.value(0x30)) != Bytes(32, 0));
@@ -524,7 +526,8 @@ TEST(bigmac_unanswered) {
 
 TEST(bigmac_sha_hmac_vectors) {
     BigmacRig rig;
-    const std::string abc = "abc", two = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq";
+    const std::string abc = "abc";
+    const std::string two = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq";
     const auto text = [](const std::string& s) { return Bytes(s.begin(), s.end()); };
     rig.put(kRam, text(abc));
     CHECK(rig.op(0x2093, kRam, kRam + 0x100, 3) == 0);  // FIPS 180-2 B.1
@@ -575,7 +578,10 @@ TEST(bigmac_sha_hmac_vectors) {
 
 TEST(bigmac_slot_rules) {
     BigmacRig rig;
-    const Bytes k204 = ramp(32, 0x11), k206 = ramp(32, 0x33), k216 = ramp(32, 0x55), seed = ramp(16, 0xA0);
+    const Bytes k204 = ramp(32, 0x11);
+    const Bytes k206 = ramp(32, 0x33);
+    const Bytes k216 = ramp(32, 0x55);
+    const Bytes seed = ramp(16, 0xA0);
     rig.keyring.load(0x204, k204);
     rig.keyring.load(0x206, k206);
     rig.keyring.load(0x216, k216);
@@ -610,7 +616,8 @@ TEST(bigmac_slot_rules) {
     CHECK(span_copy(rig.keyring.value(0x502)) == Bytes(32, 0));
 
     // An ordinary slot key to memory: the loader's SNVS key derivation.
-    const Bytes iv = ramp(16, 0xE0), table = ramp(0x60, 3);
+    const Bytes iv = ramp(16, 0xE0);
+    const Bytes table = ramp(0x60, 3);
     rig.put(kRam + 0x400, iv);
     rig.put(kRam + 0x500, table);
     CHECK(rig.op(0x2309, kRam + 0x500, kRam + 0x600, 0x60, 0x216, kRam + 0x400) == 0);
@@ -685,10 +692,11 @@ TEST(bigmac_aes_ctr) {
         hex("874d6191b620e3261bef6864990db6ce9806f66b7970fdff8617187bb9fffdff"
             "5ae4df3edbd5d35e5b4f09020db03eab1e031dda2fbe03d1792170a0f3009cee");
     const auto reversed = [](Bytes b) {
-        std::reverse(b.begin(), b.end());
+        std::ranges::reverse(b);
         return b;
     };
-    const Addr iv = kRam + 0x400, out = kRam + 0x800;
+    const Addr iv = kRam + 0x400;
+    const Addr out = kRam + 0x800;
     {
         BigmacRig rig;
         rig.external_key(key);
@@ -735,7 +743,10 @@ TEST(bigmac_aes_ctr) {
 
 // What the stage's review found.
 TEST(bigmac_review_fixes) {
-    const Bytes k206 = ramp(32, 0x33), k344 = ramp(32, 0x44), k20 = ramp(32, 0x55), k216 = ramp(32, 0x66);
+    const Bytes k206 = ramp(32, 0x33);
+    const Bytes k344 = ramp(32, 0x44);
+    const Bytes k20 = ramp(32, 0x55);
+    const Bytes k216 = ramp(32, 0x66);
     const Bytes message = ramp(150, 7);
     {
         // CBC into a slot leaves the IV buffer alone: the chaining value is the slot's new content.
@@ -781,9 +792,10 @@ TEST(bigmac_review_fixes) {
         CHECK(rig.op(0x10002181, kRam, 8, 16) == 2);         // external key
         CHECK(rig.op(0x10002093, kRam, 0x20, 32) == 2);      // no key at all
         CHECK(rig.op(0x10000101, kRam, 0, 16, 0x216) == 2);  // an ordinary slot key
-        for (std::uint32_t slot : {0u, 8u, 0x20u})
+        for (std::uint32_t slot : {0u, 8u, 0x20u}) {
             CHECK(span_copy(rig.keyring.value(slot)) == Bytes(32, 0) &&
                   !(rig.keyring.flags(slot) & keyflag::has_value));
+        }
         // A slot in no group takes them.
         CHECK(rig.op(0x10002181, kRam, 0x30, 16) == 0);
         CHECK(rig.op(0x10000101, kRam, 0x31, 16, 0x216) == 0);
@@ -821,7 +833,9 @@ TEST(bigmac_rng_masked) {
         rig.random = Random::from_seed(hex(seed));
         return std::vector<std::uint32_t>{rig.r(0x3C), rig.r(0x3C), rig.r(0xBC)};
     };
-    const auto a = draw("0a0b0c0d"), b = draw("0a0b0c0d"), c = draw("0a0b0c0e");
+    const auto a = draw("0a0b0c0d");
+    const auto b = draw("0a0b0c0d");
+    const auto c = draw("0a0b0c0e");
     CHECK(a == b && a != c && a[0] != a[1] && a[1] != a[2]);
 
     BigmacRig rig;
@@ -902,7 +916,7 @@ TEST(pervasive_pulls_resets) {
     Pervasive p(diag, {}, 0x42);
     std::vector<Addr> pulled;
     p.on_block_reset = [&](Addr word) { pulled.push_back(word); };
-    const auto said = [&](std::vector<Addr> what) { return std::exchange(pulled, {}) == what; };
+    const auto said = [&](const std::vector<Addr>& what) { return std::exchange(pulled, {}) == what; };
     p.write(0x1050, 4, 1);
     CHECK(said({0x1050}));
     p.write(0x1050, 4, 1);  // held already
@@ -1116,7 +1130,8 @@ TEST(mailbox_arm_words) {
 TEST(mailbox_arm_side) {
     Mailbox m;
     const std::shared_ptr<Device> arm = m.arm_side();
-    std::vector<bool> message, request;
+    std::vector<bool> message;
+    std::vector<bool> request;
     int posts = 0;
     m.on_message_line = [&](bool level) { message.push_back(level); };
     m.on_request_line = [&](bool level) { request.push_back(level); };
@@ -1155,7 +1170,9 @@ TEST(mailbox_arm_side) {
 TEST(mailbox_second_word) {
     Mailbox m;
     const std::shared_ptr<Device> arm = m.arm_side();
-    std::vector<bool> message, request, first;
+    std::vector<bool> message;
+    std::vector<bool> request;
+    std::vector<bool> first;
     int posts = 0;
     m.on_arm_post = [&] { posts++; };
     m.on_second_message_line = [&](bool level) { message.push_back(level); };
@@ -1428,7 +1445,8 @@ TEST(soc_timer_clocks) {
                            {0x00700001, 0},
                            {0x00A0000D, 0},
                            {0x00F0001D, 0}}) {
-        TimerRig word(SocTimer::Kind::Word), wide(SocTimer::Kind::Long);
+        TimerRig word(SocTimer::Kind::Word);
+        TimerRig wide(SocTimer::Kind::Long);
         word.w(0x00, 0);
         wide.limit(0);
         word.w(0x04, 5);
@@ -1571,9 +1589,10 @@ TEST(soc_timer_unknown_settings) {
         TimerRig rig(kind);
         f(rig);
         return rig.diag.stopped() && rig.diag.report().kind == "unknown timer setting" &&
-               rig.diag.report().detail.find(rig.t.name()) == 0;
+               rig.diag.report().detail.starts_with(rig.t.name());
     };
-    constexpr auto Long = SocTimer::Kind::Long, Word = SocTimer::Kind::Word;
+    constexpr auto Long = SocTimer::Kind::Long;
+    constexpr auto Word = SocTimer::Kind::Word;
     CHECK(stops(Long, [](TimerRig& r) { r.w(0x1C, 0x2F34500F); }));
     CHECK(stops(Long, [](TimerRig& r) {
         r.w(0x1C, kLongRun);
@@ -1940,7 +1959,7 @@ TEST(pervasive_usb_ports) {
         told.push_back("device " + std::to_string(port) + (held ? " held" : " free") +
                        (clocked ? " clocked" : " still"));
     };
-    const auto said = [&](std::vector<std::string> what) { return std::exchange(told, {}) == what; };
+    const auto said = [&](const std::vector<std::string>& what) { return std::exchange(told, {}) == what; };
     CHECK(p.read(0x10F50, 4) == 0 && p.read(0x10F54, 4) == 0);
     CHECK(throws<UnmappedOffset>([&] { p.write(0x10F50, 4, 1); }));
 
@@ -1985,10 +2004,11 @@ TEST(pervasive_skbl_registers) {
         CHECK(!p.poke(o, 1));
     }
     std::vector<Addr> storage = {0x3C, 0x40, 0x48, 0xB0, 0xB4, 0x2F8, 0x3010, 0x3094, 0x30C0, 0x30C4, 0x10FC0};
-    for (Addr base : {Addr{0x1000}, Addr{0x2000}})
+    for (Addr base : {Addr{0x1000}, Addr{0x2000}}) {
         for (Addr o : {0x24, 0x28, 0x40, 0x44, 0x48, 0x50, 0x54, 0x58, 0x5C, 0x60, 0x64, 0x68, 0x154, 0x158, 0x164,
                        0x170, 0x174})
             storage.push_back(base + o);
+    }
     CHECK(storage.size() == 45);
     for (Addr o : storage) {
         CHECK(p.read(o, 4) == 0);
@@ -2026,12 +2046,15 @@ TEST(pervasive_kept_words) {
     Pervasive p(diag, {}, 0x42);
     // The Cmep's clock and the VIP's take only what is known. The PSP is held from the start.
     const auto value = [](Addr o) {
-        return o == 0x3040 ? 0x10004u : o == 0x3030 || o == 0x3020 ? 6u : 0xA5A0'0000u | static_cast<std::uint32_t>(o);
+        if (o == 0x3040)
+            return 0x10004u;
+        return o == 0x3030 || o == 0x3020 ? 6u : 0xA5A0'0000u | static_cast<std::uint32_t>(o);
     };
     const auto each = [](auto&& what) {
-        for (const auto& [first, last] : kRows)
+        for (const auto& [first, last] : kRows) {
             for (Addr o = first; o <= last; o += 4)
                 what(o);
+        }
     };
     const auto here = [](Addr o, bool good) {
         if (!good)
@@ -2050,11 +2073,12 @@ TEST(pervasive_kept_words) {
         p.write(o, 4, 0xFFFF'FFFF);
         CHECK(p.read(o, 4) == 0 && !p.poke(o, 1));
     }
-    for (const Addr first : {Addr{0x4040}, Addr{0x4060}})
+    for (const Addr first : {Addr{0x4040}, Addr{0x4060}}) {
         for (Addr o = first; o <= first + 0xC; o += 4) {
             CHECK(p.read(o, 4) == 0);
             CHECK(throws<UnmappedOffset>([&] { p.write(o, 4, 1); }));
         }
+    }
     // The first two bus operations, beside the ones SKBL starts.
     p.write(0xC0, 4, 1);
     p.write(0x54, 4, 1);
@@ -2078,8 +2102,8 @@ TEST(pervasive_told) {
     p.on_usb_host = [&](unsigned port, bool held) { note("usb host " + std::to_string(port), held); };
     p.on_arm_clock = [&](unsigned hz) { note("arm", hz); };
     p.on_gpu_clock = [&](unsigned mhz) { note("gpu", mhz); };
-    p.on_psp = [&] { told.push_back("psp"); };
-    const auto said = [&](std::vector<std::string> what) { return std::exchange(told, {}) == what; };
+    p.on_psp = [&] { told.emplace_back("psp"); };
+    const auto said = [&](const std::vector<std::string>& what) { return std::exchange(told, {}) == what; };
     p.write(0x1034, 4, 1);
     p.write(0x1034, 4, 2);
     CHECK(said({"vip reset 1", "vip reset 0"}));
@@ -2203,7 +2227,8 @@ TEST(gpio_arm_side) {
 TEST(uart_takes_time) {
     Events ev;
     Uart u(0, ev.sink());
-    Picoseconds now = 1000, each = 86'666'666;
+    Picoseconds now = 1000;
+    Picoseconds each = 86'666'666;
     u.take_time([&] { return now; }, [&] { return each; });
     CHECK(u.read(0x28, 4) == 0x300);
     u.write(0x70, 4, 'a');
@@ -2303,7 +2328,9 @@ TEST(pervasive_arm_side) {
     CHECK(p.read(0x2100, 4) == 1);
     // Each UART: into reset, clocked, out of reset, each read back; then its clock generator.
     for (Addr n = 0; n < 7; n++) {
-        const Addr reset = 0x1120 + 4 * n, gate = 0x2120 + 4 * n, clock = 0x5000 + 4 * n;
+        const Addr reset = 0x1120 + 4 * n;
+        const Addr gate = 0x2120 + 4 * n;
+        const Addr clock = 0x5000 + 4 * n;
         p.write(reset, 4, p.read(reset, 4) | 1);
         CHECK(p.read(reset, 4) == 1);
         p.write(gate, 4, p.read(gate, 4) | 1);
@@ -2322,3 +2349,5 @@ TEST(pervasive_arm_side) {
 }
 
 }  // namespace
+
+}  // namespace vitaemu

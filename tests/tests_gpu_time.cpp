@@ -1,4 +1,5 @@
 // How long the GPU takes: the formula against what a kit needed, and the parts that work together.
+#include <algorithm>
 #include <cmath>
 #include <map>
 #include <string>
@@ -11,7 +12,8 @@
 #include "hw/gpu/sgx.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
+
 using namespace gpu_test;
 
 namespace {
@@ -24,8 +26,10 @@ bool near_to(double clocks, double microseconds, double part) {
 // Microseconds of an own program on the kit, from the end of the scene's commands to the word that
 // the GPU writes after its geometry, and from there to the one after its picture.
 TEST(gpu_time_as_measured) {
-    constexpr unsigned kWidth = 960, kHeight = 544;
-    constexpr double kAll = kWidth * kHeight, kCovered = 557;  // tiles of the two triangles of a sheet
+    constexpr unsigned kWidth = 960;
+    constexpr unsigned kHeight = 544;
+    constexpr double kAll = kWidth * kHeight;
+    constexpr double kCovered = 557;  // tiles of the two triangles of a sheet
     struct Bare {
         unsigned width, height, samples;
         double geometry, picture;
@@ -80,7 +84,10 @@ TEST(gpu_time_as_measured) {
     const auto sheet = [](std::uint32_t instructions, bool opaque = true) {
         return PictureTime::Draw{.pixels = kAll, .shapes = 2, .instructions = instructions, .opaque = opaque};
     };
-    auto kills = sheet(2, false), one = sheet(0), four = sheet(3), asked = sheet(13);
+    auto kills = sheet(2, false);
+    auto one = sheet(0);
+    auto four = sheet(3);
+    auto asked = sheet(13);
     kills.late = true;
     one.textures = 1;
     one.texels = 4 * kAll;
@@ -105,7 +112,8 @@ TEST(gpu_time_as_measured) {
             time.draw(s.each);
         CHECK(near_to(static_cast<double>(time.clocks({kWidth, kHeight, 1})), s.picture, 0.15));
     }
-    PictureTime stored, small;
+    PictureTime stored;
+    PictureTime small;
     stored.draw(sheet(0));
     CHECK(near_to(static_cast<double>(stored.clocks({kWidth, kHeight, 1, false, false, true})), 1937, 0.05) &&
           near_to(static_cast<double>(stored.clocks({kWidth, kHeight, 1, false, true, true})), 2709, 0.05));
@@ -185,9 +193,10 @@ TEST(gpu_parts_together) {
 TEST(gpu_time_of_pictures) {
     const auto sheet = [](float right, float bottom, float w = 1) {
         Words out;
-        for (const auto& [x, y] : {std::pair{-1.0f, 1.0f}, {right, 1.0f}, {-1.0f, bottom}, {right, bottom}})
+        for (const auto& [x, y] : {std::pair{-1.0f, 1.0f}, {right, 1.0f}, {-1.0f, bottom}, {right, bottom}}) {
             for (const float v : {x * w, y * w, 0.0f, w, 1.0f, 0.0f, 0.0f, 1.0f})
                 out.push_back(bits(v));
+        }
         return out;
     };
     struct Time {
@@ -201,9 +210,13 @@ TEST(gpu_time_of_pictures) {
         const std::uint64_t geometry = s.renderer.geometry(kDirectory, c, s.bases);
         return Time{geometry, s.renderer.scene(kDirectory, c, s.bases)};
     };
-    const Time all = time(sheet(1, -1)), half = time(sheet(0, -1)), over = time(sheet(3, -3)),
-               away = time(sheet(-3, -1));
-    const Time turned = time(sheet(1, -1), 1), other = time(sheet(1, -1), 2), behind = time(sheet(1, -1, -1));
+    const Time all = time(sheet(1, -1));
+    const Time half = time(sheet(0, -1));
+    const Time over = time(sheet(3, -3));
+    const Time away = time(sheet(-3, -1));
+    const Time turned = time(sheet(1, -1), 1);
+    const Time other = time(sheet(1, -1), 2);
+    const Time behind = time(sheet(1, -1, -1));
     CHECK(all.picture > half.picture && half.picture > away.picture && all.geometry > half.geometry &&
           half.geometry > away.geometry);
     // Culled one way or the other, or behind the eye: as if they were nowhere
@@ -226,8 +239,11 @@ TEST(gpu_time_kick) {
             lines.push_back(level);
     };
     GpuMemory memory = w.memory();
-    const std::uint32_t host = w.put(Words(16)), ring = w.put(Words(2)), commands = w.put(Words(8 * 256));
-    const std::uint32_t control = w.put(Words(64)), program = w.put({0, 0, 0, 0, control});
+    const std::uint32_t host = w.put(Words(16));
+    const std::uint32_t ring = w.put(Words(2));
+    const std::uint32_t commands = w.put(Words(8 * 256));
+    const std::uint32_t control = w.put(Words(64));
+    const std::uint32_t program = w.put({0, 0, 0, 0, control});
     memory.set_word(control + 0x04, host);
     memory.set_word(control + 0x08, ring);
     memory.set_word(control + 0xB4, commands);
@@ -236,8 +252,10 @@ TEST(gpu_time_kick) {
     gpu.write(0x130, 4, 0x4000);  // its event is an interrupt
     gpu.write(0x8AC0, 4, 1);
     // A fill of 4 x 4 pixels, twice, with a status word each
-    const std::uint32_t to = w.put(Words(16)), status = w.put(Words(2)), pointers = w.put(Words(2)),
-                        transfers = w.put(Words(2 * 64));
+    const std::uint32_t to = w.put(Words(16));
+    const std::uint32_t status = w.put(Words(2));
+    const std::uint32_t pointers = w.put(Words(2));
+    const std::uint32_t transfers = w.put(Words(2 * 64));
     const std::uint32_t context = w.put({0, 0, static_cast<std::uint32_t>(kDirectory), transfers, pointers});
     for (std::uint32_t n = 0; n < 2; n++) {
         Words c(64);
@@ -252,7 +270,7 @@ TEST(gpu_time_kick) {
                          4u << 13 | 4,
                          0x8000'0000};
         c[3] = static_cast<std::uint32_t>(fill.size());
-        std::copy(fill.begin(), fill.end(), c.begin() + 4);
+        std::ranges::copy(fill, c.begin() + 4);
         c[55] = 1;
         c[56] = status + 4 * n;
         c[57] = 7;
@@ -282,3 +300,5 @@ TEST(gpu_time_kick) {
 }
 
 }  // namespace
+
+}  // namespace vitaemu

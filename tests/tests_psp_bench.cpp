@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <format>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -15,8 +16,9 @@
 #include "psp_programs.h"
 #include "test_util.h"
 
-using namespace vitaemu;
-using namespace vitaemu::pspprograms;
+namespace vitaemu {
+
+using namespace pspprograms;
 
 namespace {
 
@@ -45,9 +47,10 @@ std::uint32_t at(const Picture& p, unsigned x, unsigned y) { return p.pixels[y *
 
 std::uint64_t fnv(const Picture& p) {
     std::uint64_t h = 0xCBF29CE484222325ull;
-    for (const std::uint32_t v : p.pixels)
+    for (const std::uint32_t v : p.pixels) {
         for (int i = 0; i < 4; i++)
             h = (h ^ (v >> (8 * i) & 0xFF)) * 0x100000001B3ull;
+    }
     return h;
 }
 
@@ -126,10 +129,12 @@ TEST(psp_bench_bars) {
     keep(*bench, "bars");
     const Picture& p = bench->picture();
     CHECK(p.width == 480 && p.height == 272);
-    for (unsigned n = 0; n < 8; n++)
-        for (unsigned y : {0u, 135u, 271u})
+    for (unsigned n = 0; n < 8; n++) {
+        for (unsigned y : {0u, 135u, 271u}) {
             for (unsigned x : {0u, 30u, 59u})
                 CHECK(at(p, n * 60 + x, y) == kBars[n]);
+        }
+    }
     CHECK(bench->kermit().cpu().sleeping());
 }
 
@@ -180,8 +185,10 @@ TEST(psp_bench_cube_vfpu) {
 // The program translated and interpreted: the same after every picture, to the last register.
 TEST(psp_bench_cube_both_ways) {
     for (const bool vfpu : {false, true}) {
-        const auto one = start(cube(vfpu)), other = start(cube(vfpu));
-        Allegrex &x = one->kermit().cpu(), &y = other->kermit().cpu();
+        const auto one = start(cube(vfpu));
+        const auto other = start(cube(vfpu));
+        Allegrex& x = one->kermit().cpu();
+        Allegrex& y = other->kermit().cpu();
         x.translated(true);
         y.translated(false);
         for (unsigned n = 1; n <= 20; n++) {
@@ -259,12 +266,15 @@ TEST(psp_bench_exact) {
         to_picture(*bench, 12);
         return bench;
     };
-    const auto plain = turned(false), exact = turned(true);
+    const auto plain = turned(false);
+    const auto exact = turned(true);
     keep(*plain, "exact-off");
     keep(*exact, "exact-on");
-    int other = 0, far = 0;
+    int other = 0;
+    int far = 0;
     for (std::size_t i = 0; i < plain->picture().pixels.size(); i++) {
-        const std::uint32_t a = plain->picture().pixels[i], b = exact->picture().pixels[i];
+        const std::uint32_t a = plain->picture().pixels[i];
+        const std::uint32_t b = exact->picture().pixels[i];
         int most = 0;
         for (const int shift : {0, 8, 16})
             most = std::max(most, std::abs(static_cast<int>(a >> shift & 0xFF) - static_cast<int>(b >> shift & 0xFF)));
@@ -292,7 +302,7 @@ TEST(psp_ge_joined) {
     a.org(kLoad + 0x100);
     for (const float x : {0.0f, 480.0f}) {
         a.word(bits(x));
-        a.word(bits(x ? 272.0f : 0.0f));
+        a.word(bits(x != 0 ? 272.0f : 0.0f));
         a.word(bits(0));
     }
     a.label("start");
@@ -371,7 +381,9 @@ TEST(psp_ge_stops) {
 MANUAL_TEST(psp_write_programs) {
     const std::string dir = env_or_skip("VITAEMU_PSP_OUT");
     for (const auto& [name, elf] : all_programs())
-        write_file(dir + "/" + name + ".elf", elf);
+        write_file(std::format("{}/{}.elf", dir, name), elf);
 }
 
 }  // namespace
+
+}  // namespace vitaemu

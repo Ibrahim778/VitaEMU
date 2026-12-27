@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <initializer_list>
 
-namespace event_code {
+namespace vitaemu::event_code {
 
 using Code = std::array<std::uint32_t, 2>;  // high, low
 
@@ -21,16 +21,25 @@ inline Arg num(std::uint32_t n) { return {4, n}; }
 inline Arg by_index(unsigned bank, unsigned more) { return {5, bank << 5 | more}; }
 inline constexpr Arg kIndex{6, 1};
 
+// A source's bank as its two bits name it
+inline unsigned source_bank(unsigned bank) {
+    if (bank == 4)
+        return 2;
+    return bank == 5 ? 0 : bank;
+}
 // The second and third source: their bits of the high word and of the low one
-inline Code second(Arg a) {
-    return {a.bank >= 4 ? 1u << 17 : 0, (a.bank == 4 ? 2 : a.bank == 5 ? 0 : a.bank) << 30 | a.n << 7};
+inline Code second(Arg a) { return {a.bank >= 4 ? 1u << 17 : 0, source_bank(a.bank) << 30 | a.n << 7}; }
+inline Code third(Arg a) { return {a.bank >= 4 ? 1u << 16 : 0, source_bank(a.bank) << 28 | (a.n & 127)}; }
+// A target's bank as the high word names it
+inline unsigned target_bank(unsigned bank) {
+    switch (bank) {
+    case 3: return 1u << 19;
+    case 5: return 3;
+    case 6: return 1u << 19 | 2;
+    default: return bank;
+    }
 }
-inline Code third(Arg a) {
-    return {a.bank >= 4 ? 1u << 16 : 0, (a.bank == 4 ? 2 : a.bank == 5 ? 0 : a.bank) << 28 | (a.n & 127)};
-}
-inline Code target(Arg a) {
-    return {a.bank == 3 ? 1u << 19 : a.bank == 6 ? 1u << 19 | 2 : a.bank == 5 ? 3 : a.bank, a.n << 21};
-}
+inline Code target(Arg a) { return {target_bank(a.bank), a.n << 21}; }
 inline Code first(Arg a) {
     return {(a.bank == 3 ? 1u << 18 : 0) | (a.bank >= 2 ? 4u : 0), a.n << 14};
 }  // of a memory address
@@ -117,4 +126,4 @@ inline Code emit(unsigned size, unsigned program, unsigned events, unsigned pipe
 }
 inline const Code kDone = join({bits(kOr, r(0), r(0), num(0)), {1u << 18, 0}});
 
-}  // namespace event_code
+}  // namespace vitaemu::event_code

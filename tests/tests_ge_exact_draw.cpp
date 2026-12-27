@@ -11,8 +11,9 @@
 #include "ge_rig.h"
 #include "hw/psp/ge_exact.h"
 
-using namespace vitaemu;
-using namespace vitaemu::ge_test;
+namespace vitaemu {
+
+using namespace ge_test;
 
 namespace {
 
@@ -55,14 +56,17 @@ TEST(ge_exact_sprites) {
         r.textured(kSprites, {{float(t.u0), 0, kWhite, float(t.x0), float(t.y0), 0},
                               {float(t.u1), 1, kWhite, float(t.x1), float(t.y1), 0}});
         r.run();
-        int less = 0, other = 0;
-        for (int y = t.y0; y < t.y1; y++)
+        int less = 0;
+        int other = 0;
+        for (int y = t.y0; y < t.y1; y++) {
             for (int x = t.x0; x < t.x1; x++) {
                 // Two texels to a pixel: its middle is where one ends.
-                const int right = t.u0 + (x - t.x0) * step + (step == 2 ? 1 : 0), got = static_cast<int>(r.rgb(x, y));
+                const int right = t.u0 + (x - t.x0) * step + (step == 2 ? 1 : 0);
+                const int got = static_cast<int>(r.rgb(x, y));
                 less += got == ((right - 1) & 255);
                 other += got != (right & 255) && got != ((right - 1) & 255) && (right & 255) != 0;
             }
+        }
         CHECK(other == 0);
         CHECK(t.exact ? less == 0 : less > (t.x1 - t.x0) * (t.y1 - t.y0) / 2);
     }
@@ -74,11 +78,12 @@ TEST(ge_exact_sprites) {
     for (const bool triangles : {false, true}) {
         Exact r;
         r.texture(r.store(rows), 9, 5, 512);
-        if (triangles)
+        if (triangles) {
             r.textured(kTriangles,
                        {{0, 20, kWhite, 0, 33, 0}, {280, 20, kWhite, 480, 33, 0}, {280, 0, kWhite, 480, 0, 0}});
-        else
+        } else {
             r.textured(kSprites, {{0, 0, kWhite, 0, 0, 0}, {280, 20, kWhite, 480, 33, 0}});
+        }
         r.run();
         CHECK(r.rgb(400, 16) == (triangles ? 10u : 9u));
         CHECK(r.rgb(400, 15) == 9 && r.rgb(400, 17) == 10);
@@ -109,6 +114,7 @@ TEST(ge_exact_triangles) {
     };
     for (int n = 0; n < 40; n++) {
         std::vector<Flat> v;
+        v.reserve(3);
         for (int i = 0; i < 3; i++)
             v.push_back({kWhite, place(500), place(290), 0});
         Rig plain;
@@ -131,7 +137,7 @@ TEST(ge_exact_triangles) {
             r->run();
         }
         int more = 0;
-        for (int y = 0; y < 272; y++)
+        for (int y = 0; y < 272; y++) {
             for (int x = 0; x < 480; x++) {
                 // The side from (0, -1400) to (400, 1400).
                 const bool ends = left ? x % 4 == 0 : x % 4 == 3;
@@ -141,6 +147,7 @@ TEST(ge_exact_triangles) {
                 CHECK((exact.rgb(x, y) != 0) == expected);
                 more += expected && !there;
             }
+        }
         CHECK(more > 100);
     }
     // Colours go across without rounding up: a third of each corner's is 84 and a bit, or 85.
@@ -165,7 +172,8 @@ TEST(ge_exact_triangles) {
 TEST(ge_exact_lines) {
     // The alpha that the smooth edge of a line has: what the engine gave for these, ends in sixteenths of a pixel.
     struct Case {
-        int x0, y0, x1, y1, x, y;
+        float x0, y0, x1, y1;
+        int x, y;
         unsigned alpha;
     };
     for (const Case& t : {Case{5832, 1205, 6108, 1039, 364, 75, 80},
@@ -485,16 +493,19 @@ TEST(ge_exact_vertices) {
             r.draw(kColor | kPosF, kTriangles, v);
             r.run();
             count[exact] = 480 * 272 - r.count(0);
-            for (int y = 0; y < 272; y += 5)
+            for (int y = 0; y < 272; y += 5) {
                 for (int x = 0; x < 480; x += 5)
                     color[exact].push_back(r.rgb(x, y));
+            }
         }
         CHECK((count[1] > 0) == (behind < 3) && std::abs(count[0] - count[1]) <= 100);
         int off = 0;
-        for (std::size_t i = 0; i < color[0].size(); i++)
-            for (const int shift : {0, 8, 16})
+        for (std::size_t i = 0; i < color[0].size(); i++) {
+            for (const int shift : {0, 8, 16}) {
                 off += std::abs(static_cast<int>(color[0][i] >> shift & 0xFF) -
                                 static_cast<int>(color[1][i] >> shift & 0xFF)) > 4;
+            }
+        }
         CHECK(off == 0);
     }
     // Flat shading takes the newest corner's colour, also in a strip.
@@ -550,11 +561,13 @@ TEST(ge_exact_curves) {
         auto r = std::make_unique<Rig>(2, exact);
         r->camera();
         std::vector<Flat> v;
-        for (unsigned y = 0; y < down; y++)
-            for (unsigned x = 0; x < across; x++)
+        for (unsigned y = 0; y < down; y++) {
+            for (unsigned x = 0; x < across; x++) {
                 v.push_back(
                     {0xFF000000 | 60 * x | 60 * y << 8, -0.5f + static_cast<float>(x) / static_cast<float>(across - 1),
                      0.5f - static_cast<float>(y) / static_cast<float>(down - 1), x % 3 && y % 3 ? 0.4f : 0.0f});
+            }
+        }
         r->cmd(c::vtype, kColor | kPosF);
         r->pointer(c::vadr, r->store(v));
         r->cmd(c::divide, cut);
@@ -565,16 +578,19 @@ TEST(ge_exact_curves) {
     };
     for (const auto& [command, across, down] :
          {std::tuple<unsigned, unsigned, unsigned>{c::bezier, 4, 4}, {c::spline, 5, 4}, {c::spline, 4, 4}}) {
-        const auto plain = drawn(false, command, across, down, 0, 6 | 8 << 8),
-                   exact = drawn(true, command, across, down, 0, 6 | 8 << 8);
-        int off = 0, missing = 0;
-        for (int y = 0; y < 272; y++)
+        const auto plain = drawn(false, command, across, down, 0, 6 | 8 << 8);
+        const auto exact = drawn(true, command, across, down, 0, 6 | 8 << 8);
+        int off = 0;
+        int missing = 0;
+        for (int y = 0; y < 272; y++) {
             for (int x = 0; x < 480; x++) {
-                const std::uint32_t a = plain->rgb(x, y), b = exact->rgb(x, y);
+                const std::uint32_t a = plain->rgb(x, y);
+                const std::uint32_t b = exact->rgb(x, y);
                 missing += (plain->at(x, y) >> 24 | a) != 0 && b == 0 && a > 0x000202;
                 for (const int shift : {0, 8, 16})
                     off += std::abs(static_cast<int>(a >> shift & 0xFF) - static_cast<int>(b >> shift & 0xFF)) > 4;
             }
+        }
         CHECK(missing < 700 && off < 900);
     }
     // A step is 256 / n of the way, rounded down to the middle and up after it: a third is 85 and two thirds 171.
@@ -582,19 +598,22 @@ TEST(ge_exact_curves) {
     r.camera();
     r.cmd(c::vtype, kColor | kPosF);
     std::vector<Flat> v;
-    for (int y = 0; y < 4; y++)
+    for (int y = 0; y < 4; y++) {
         for (int x = 0; x < 4; x++)
             v.push_back({kWhite, -0.5f + static_cast<float>(x) / 3, 0.5f - static_cast<float>(y) / 3, 0});
+    }
     r.pointer(c::vadr, r.store(v));
     r.cmd(c::divide, 3 | 1 << 8);
     r.cmd(c::ppm, 2);
     r.cmd(c::bezier, 4 | 4 << 8);
     r.run();
     std::set<int> columns;
-    for (int x = 0; x < 480; x++)
-        for (int y = 0; y < 272; y++)
+    for (int x = 0; x < 480; x++) {
+        for (int y = 0; y < 272; y++) {
             if (r.rgb(x, y))
                 columns.insert(x);
+        }
+    }
     // 120, 360 and between them 240 x 85 / 256 = 79.7 and 160.3 further.
     CHECK((columns == std::set<int>{120, 199, 280, 360}));
 }
@@ -621,7 +640,8 @@ TEST(ge_exact_copies) {
         return Bytes(bytes, bytes + 1024);
     };
     const auto value = [](unsigned i) { return static_cast<std::uint8_t>(i % 251); };
-    const Bytes on = copied(true, 0, 1, 32), plain = copied(false, 0, 1, 32);
+    const Bytes on = copied(true, 0, 1, 32);
+    const Bytes plain = copied(false, 0, 1, 32);
     for (unsigned i = 0; i < 1024; i++) {
         const bool inside = i >= 4 && i < 132;
         CHECK(plain[i] == value(inside ? i - 4 : i));
@@ -634,7 +654,7 @@ TEST(ge_exact_copies) {
 TEST(ge_exact_depth_order) {
     // The depth buffer is stored in an order of its own, which two mirrors of the video RAM undo: one for a picture of
     // 16 bits, one for 32. The driver chooses it by the width.
-    for (const std::uint32_t order : {0u, 0x200u, 0x400u, 0x1000u})
+    for (const std::uint32_t order : {0u, 0x200u, 0x400u, 0x1000u}) {
         for (const bool wide : {false, true}) {
             Exact r;
             r.ge->edram_control()->write(0x70, 4, order ? 0 : 1);
@@ -656,8 +676,9 @@ TEST(ge_exact_depth_order) {
             r.cmd(c::xstart, 0);
             r.data = kData + 0x100000;
             r.run();
-            int linear = 0, raw = 0;
-            for (unsigned y = 0; y < 64; y++)
+            int linear = 0;
+            int raw = 0;
+            for (unsigned y = 0; y < 64; y++) {
                 for (unsigned x = 0; x < 200; x++) {
                     std::uint16_t z;
                     std::memcpy(&z, r.ram->bytes().data() + (kData - kRam) + (y * 512 + x) * 2, 2);
@@ -665,8 +686,10 @@ TEST(ge_exact_depth_order) {
                     linear += std::abs(z - expected) <= 2;
                     raw += std::abs(r.at16(kDepth + (y * 512 + x) * 2) - expected) <= 2;
                 }
+            }
             CHECK(linear == 64 * 200 && raw <= 64 * 200 / 2);
         }
+    }
     // Region 1 is taken off where a pixel goes: across by fours, and an odd one turns each four round.
     for (const unsigned left : {4u, 5u, 6u}) {
         Exact r;
@@ -750,9 +773,11 @@ TEST(ge_exact_workers) {
             r.cmd(c::dith1, random() & 0xFFFF);
             r.cmd(c::shade, random() % 2);
             std::vector<Textured> v;
-            for (int i = 0; i < 12; i++)
+            v.reserve(12);
+            for (int i = 0; i < 12; i++) {
                 v.push_back({place(100), place(100), static_cast<std::uint32_t>(random()), place(520), place(300),
                              static_cast<float>(random() % 65536)});
+            }
             r.textured(static_cast<unsigned>(random() % 7), v);
         }
         r.run();
@@ -764,3 +789,5 @@ TEST(ge_exact_workers) {
 }
 
 }  // namespace
+
+}  // namespace vitaemu

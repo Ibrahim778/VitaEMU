@@ -14,9 +14,7 @@
 #include "hw/motion/motion_calibration.h"
 #include "test_util.h"
 
-using namespace vitaemu;
-
-Bytes motion_flash_365();
+namespace vitaemu {
 
 namespace {
 
@@ -30,6 +28,17 @@ struct Entry {
     std::uint8_t id;
     Bytes data;
 };
+
+Bytes motion_flash_365() {
+    const auto file = std::filesystem::path(env_or_skip("VITAEMU_FW_365")) / "PUP_dec/motionC-01.bin";
+    if (!std::filesystem::exists(file))
+        throw TestSkip("no " + file.string());
+    Bytes flash = motion_flash_image(parse_motion_program(read_file(file)), kMotionBoardType);
+    const Bytes blocks[] = {neutral_inertial_block({}), neutral_compass_block({})};
+    for (unsigned n = 0; n < 2; n++)
+        std::ranges::copy(blocks[n], flash.begin() + kMotionBlockAt[n]);
+    return flash;
+}
 
 struct Host {
     Diagnostics diag;
@@ -87,19 +96,20 @@ struct Host {
         CHECK(sum == in[size - 1]);
         for (std::size_t at = 1; in[at]; at += in[at + 1]) {
             CHECK(in[at + 1] >= 2 && at + in[at + 1] <= size - 2);
-            got.push_back({in[at], Bytes(in.begin() + at + 2, in.begin() + at + in[at + 1])});
+            got.push_back({in[at], Bytes(in.data() + at + 2, in.data() + at + in[at + 1])});
         }
     }
 
     // The next answer with this number, asked for with empty frames.
     Bytes wait(std::uint8_t id, unsigned frames = 100) {
         while (frames--) {
-            for (std::size_t i = 0; i < got.size(); i++)
+            for (std::size_t i = 0; i < got.size(); i++) {
                 if (got[i].id == id) {
                     const Bytes data = got[i].data;
-                    got.erase(got.begin(), got.begin() + i + 1);
+                    got.erase(got.begin(), got.begin() + static_cast<std::ptrdiff_t>(i + 1));
                     return data;
                 }
+            }
             got.clear();
             send({});
         }
@@ -147,10 +157,12 @@ void unpack(const std::vector<Entry>& entries, Samples& out) {
                 three(out.field);
         }
     }
-    for (auto* list : {&out.turn, &out.pull})
-        for (auto& t : *list)
+    for (auto* list : {&out.turn, &out.pull}) {
+        for (auto& t : *list) {
             for (int& v : t)
                 v &= 0xFFFF;
+        }
+    }
 }
 
 TEST(motion_device_info) {
@@ -241,8 +253,9 @@ Bytes block_of(Host& host, std::uint8_t number) {
         host.send({{kReadBlock, {number, part}}});
         const Bytes data = host.wait(kBlockData);
         CHECK(data.at(0) == number && le16(data, 3) == all.size());
-        const std::size_t total = le16(data, 1), here = data.at(5);
-        all.insert(all.end(), data.begin() + 6, data.begin() + 6 + here);
+        const std::size_t total = le16(data, 1);
+        const std::size_t here = data.at(5);
+        all.insert(all.end(), data.begin() + 6, data.begin() + static_cast<std::ptrdiff_t>(6 + here));
         if (all.size() >= total)
             return total ? all : Bytes{};
     }
@@ -304,13 +317,4 @@ TEST(motion_slices) {
 
 }  // namespace
 
-Bytes motion_flash_365() {
-    const auto file = std::filesystem::path(env_or_skip("VITAEMU_FW_365")) / "PUP_dec/motionC-01.bin";
-    if (!std::filesystem::exists(file))
-        throw TestSkip("no " + file.string());
-    Bytes flash = motion_flash_image(parse_motion_program(read_file(file)), kMotionBoardType);
-    const Bytes blocks[] = {neutral_inertial_block({}), neutral_compass_block({})};
-    for (unsigned n = 0; n < 2; n++)
-        std::copy(blocks[n].begin(), blocks[n].end(), flash.begin() + kMotionBlockAt[n]);
-    return flash;
-}
+}  // namespace vitaemu

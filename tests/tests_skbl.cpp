@@ -35,7 +35,8 @@
 #include "test_firmware.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
+
 using fs_path = std::filesystem::path;
 using testfw::RealFirmware;
 
@@ -100,27 +101,30 @@ struct Skbl {
     // What a port has sent since the release, byte for byte.
     std::string sent_since_release(unsigned port) { return vm.cmep.uart(port).text().substr(sent_at_release[port]); }
     // The progress codes shown since the release, each with who showed it.
-    std::vector<std::pair<std::string, unsigned>> codes_since_release() {
+    std::vector<std::pair<std::string, unsigned>> codes_since_release() const {
         std::vector<std::pair<std::string, unsigned>> out;
         const std::vector<MachineEvent>& events = vm.cmep.events();
-        for (std::size_t i = events_at_release; i < events.size(); i++)
+        for (std::size_t i = events_at_release; i < events.size(); i++) {
             if (events[i].kind == "progress")
                 out.emplace_back(events[i].source, static_cast<unsigned>(std::stoul(events[i].text, nullptr, 16)));
+        }
         return out;
     }
     // Core 0's event for `code`: it carries the core's instruction count and its time.
-    const MachineEvent& arm_event(unsigned code) {
-        for (const MachineEvent& e : vm.cmep.events())
+    const MachineEvent& arm_event(unsigned code) const {
+        for (const MachineEvent& e : vm.cmep.events()) {
             if (e.kind == "progress" && e.source == "arm0" && std::stoul(e.text, nullptr, 16) == code)
                 return e;
+        }
         throw TestFailure("core 0 never showed progress code " + std::to_string(code));
     }
     // Nothing but core 0 has caused an event since the release.
-    bool only_arm0_since_release() {
+    bool only_arm0_since_release() const {
         const std::vector<MachineEvent>& events = vm.cmep.events();
-        for (std::size_t i = events_at_release; i < events.size(); i++)
+        for (std::size_t i = events_at_release; i < events.size(); i++) {
             if (events[i].source != "arm0")
                 return false;
+        }
         return true;
     }
     // Runs until core 0 shows 0x83, and no further than its turn goes.
@@ -150,24 +154,26 @@ struct Skbl {
         // Who has called the secure monitor since core 0's 0xA1, and the last code that
         // core had shown by then. And everything the interrupt controller says.
         std::vector<std::pair<unsigned, unsigned>> monitor_calls;
-        for (unsigned n = 0; n < 4; n++)
+        for (unsigned n = 0; n < 4; n++) {
             vm.core(n).on_trace = [this, n, &monitor_calls](const std::string& what) {
                 if (what.find("exception: smc at ") == std::string::npos)
                     return;
-                const std::vector<unsigned> zeros = codes_of("arm0"), own = codes_of("arm" + std::to_string(n));
-                if (std::find(zeros.begin(), zeros.end(), 0xA1u) != zeros.end())
+                const std::vector<unsigned> zeros = codes_of("arm0");
+                const std::vector<unsigned> own = codes_of("arm" + std::to_string(n));
+                if (std::ranges::find(zeros, 0xA1u) != zeros.end())
                     monitor_calls.emplace_back(n, own.empty() ? 0u : own.back());
             };
+        }
         unsigned interrupts = 0;
         const auto gic_trace = vm.gic().on_trace;
         vm.gic().on_trace = [&](const std::string&) { interrupts++; };
         const VitaMachine::End end = vm.run(kLimit, 0xA9);
         // The cores show it within some 35,000 instructions of each other.
         const auto all_there = [this] {
-            for (const char* who : {"arm0", "arm1", "arm2", "arm3"})
-                if (const std::vector<unsigned> own = codes_of(who); own.empty() || own.back() != 0xA9)
-                    return false;
-            return true;
+            return std::ranges::all_of(std::array{"arm0", "arm1", "arm2", "arm3"}, [this](const char* who) {
+                const std::vector<unsigned> own = codes_of(who);
+                return !own.empty() && own.back() == 0xA9;
+            });
         };
         for (int i = 0; i < 1000 && !all_there() && !vm.cmep.diag.stopped(); i++)
             vm.run(100);
@@ -191,7 +197,8 @@ struct Skbl {
         CHECK(monitor_calls == (std::vector<std::pair<unsigned, unsigned>>{{0, 0xA1}, {0, 0xA8}}));
         // The interrupt controller is on for both worlds, as core 0 sees it from the secure
         // one, and has had nothing to do.
-        std::uint32_t interface = 0, distributor = 0;
+        std::uint32_t interface = 0;
+        std::uint32_t distributor = 0;
         CHECK(vm.arm_bus.read(armmap::gic_cpu, 4, interface) &&
               vm.arm_bus.read(armmap::gic_distributor, 4, distributor));
         CHECK(interface == 0xB && distributor == 3 && interrupts == 0);
@@ -233,11 +240,12 @@ struct Skbl {
         return out;
     }
     // The codes one processor has shown since the release, in order.
-    std::vector<unsigned> codes_of(const std::string& source) {
+    std::vector<unsigned> codes_of(const std::string& source) const {
         std::vector<unsigned> out;
-        for (const auto& [who, code] : codes_since_release())
+        for (const auto& [who, code] : codes_since_release()) {
             if (who == source)
                 out.push_back(code);
+        }
         return out;
     }
 };
@@ -274,20 +282,24 @@ TEST(skbl_reaches_83) {
     // is below 0x8000, which second_loader put at 0x1F000000 (the same memory).
     const Bytes self = slb2_read(real.pup.images.at("boot_slb2"), "kernel_boot_loader.self");
     const std::vector<SceSegment> segments = sce_decrypt(self, KeyStore::load_sceutils_dir(key_dir));
-    const std::size_t elf_at = static_cast<std::size_t>(rd64(self, 0x40)),
-                      phdr_at = static_cast<std::size_t>(rd64(self, 0x48));
+    const auto elf_at = static_cast<std::size_t>(rd64(self, 0x40));
+    const auto phdr_at = static_cast<std::size_t>(rd64(self, 0x48));
     const std::uint32_t entry = rd32(self, elf_at + 0x18);
     const unsigned phnum = rd16(self, elf_at + 0x2C);
-    unsigned loads = 0, low_loads = 0;
+    unsigned loads = 0;
+    unsigned low_loads = 0;
     for (unsigned i = 0; i < phnum; i++) {
         const std::size_t ph = phdr_at + 32 * i;
-        const std::uint32_t type = rd32(self, ph), paddr = rd32(self, ph + 12), filesz = rd32(self, ph + 16);
+        const std::uint32_t type = rd32(self, ph);
+        const std::uint32_t paddr = rd32(self, ph + 12);
+        const std::uint32_t filesz = rd32(self, ph + 16);
         if (type != 1)
             continue;
         const SceSegment* seg = nullptr;
-        for (const SceSegment& candidate : segments)
+        for (const SceSegment& candidate : segments) {
             if (candidate.data.size() == filesz)
                 seg = &candidate;
+        }
         CHECK(seg != nullptr);
         loads++;
         CHECK(ram(vm.arm_bus, paddr, filesz) == seg->data);  // where the ARM will find it
@@ -329,7 +341,7 @@ TEST(skbl_reaches_83) {
     std::vector<std::size_t> lengths;
     for (const std::string& line : lines) {
         lengths.push_back(line.size());
-        CHECK(std::all_of(line.begin(), line.end(), [](char c) { return c >= 0x20 && c < 0x7F; }));
+        CHECK(std::ranges::all_of(line, [](char c) { return c >= 0x20 && c < 0x7F; }));
     }
     std::printf("  banner: %zu bytes in %zu lines on UART 1\n", text.size(), lines.size());
     CHECK(lengths == (std::vector<std::size_t>{51, 50, 19, 37, 18, 45}));
@@ -466,7 +478,7 @@ void boot_for_digest(const std::string& test, RealFirmware& real, const MachineO
 // that erases. A run that gets as far as the mounting of the partitions writes blocks too.
 // `also` sees every line too.
 void note_card_commands(Skbl& s, std::map<unsigned, unsigned>& commands,
-                        std::function<void(const std::string&)> also = {}) {
+                        const std::function<void(const std::string&)>& also = {}) {
     s.vm.cmep.diag.set_sink([&commands, also](const std::string& line) {
         if (also)
             also(line);
@@ -482,7 +494,7 @@ void known_commands(const std::map<unsigned, unsigned>& commands, bool writes = 
         std::printf("  CMD%u: %u\n", index, count);
         const std::vector<unsigned> known = {0, 1,  2,  3,  5,  6,  7,  8,
                                              9, 13, 16, 17, 18, 23, 30, 55};  // 30 asks about write protection
-        CHECK(std::find(known.begin(), known.end(), index) != known.end() || (writes && (index == 24 || index == 25)));
+        CHECK(std::ranges::find(known, index) != known.end() || (writes && (index == 24 || index == 25)));
     }
 }
 
@@ -530,9 +542,10 @@ TEST(kernel_starts_silent) {
                                              "W32 e3320000 00000087"};
     std::vector<std::string> seen;
     note_card_commands(s, commands, [&](const std::string& line) {
-        for (const std::string& w : wanted)
-            if (line.find(w) != std::string::npos && std::find(seen.begin(), seen.end(), w) == seen.end())
+        for (const std::string& w : wanted) {
+            if (line.find(w) != std::string::npos && std::ranges::find(seen, w) == seen.end())
                 seen.push_back(w);
+        }
     });
     s.vm.cmep.diag.enable(Channel::Mmio, true);
     // This one does not stop: on to the first switch from one thread to another.
@@ -555,11 +568,12 @@ TEST(kernel_shows_logo) {
     RealFirmware real(fw, key_dir, {32});
     Skbl s(real);
     std::vector<std::uint32_t> last;
-    unsigned same = 0, frames = 0;
+    unsigned same = 0;
+    unsigned frames = 0;
     s.vm.on_picture = [&] {
         Picture picture;
         if (!s.vm.picture(picture) ||
-            std::all_of(picture.pixels.begin(), picture.pixels.end(), [](std::uint32_t p) { return !(p & 0xFFFFFF); }))
+            std::ranges::all_of(picture.pixels, [](std::uint32_t p) { return !(p & 0xFFFFFF); }))
             return;
         frames++;
         same = picture.pixels == last ? same + 1 : 0;
@@ -571,9 +585,10 @@ TEST(kernel_shows_logo) {
     CHECK(!s.vm.cmep.diag.stopped() && same >= 15);
     CHECK(s.vm.motion() && s.vm.motion()->instructions() > 100'000);  // the kernel has let the sensor chip start
     Bytes shown;
-    for (std::uint32_t pixel : last)
+    for (std::uint32_t pixel : last) {
         shown.insert(shown.end(), {static_cast<std::uint8_t>(pixel), static_cast<std::uint8_t>(pixel >> 8),
                                    static_cast<std::uint8_t>(pixel >> 16)});
+    }
     std::printf("  %u frames, %s\n", frames, hex_of(sha256(shown)).c_str());
     CHECK(hex_of(sha256(shown)) == "7d7d89c978704045f6f6d6540809ad84c18e6f203bb1854bbbdc9f53ecf90285");
 }
@@ -595,10 +610,11 @@ TEST(kernel_second_boot) {
         };
         while (s.vm.scheduler.now() < 9'000'000'000'000 && !s.vm.cmep.diag.stopped()) {
             s.vm.run(1'000'000);
-            if (iftu(0x2020) != 2)
+            if (iftu(0x2020) != 2) {
                 at = 0;
-            else if (!at)
+            } else if (!at) {
                 at = s.vm.scheduler.now();
+            }
         }
         CHECK(!s.vm.cmep.diag.stopped() && at != 0 && iftu(0x10A0) == 1);
     }
@@ -612,14 +628,14 @@ void finds_adapter(NetAdapter::Kind kind) {
     const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
     RealFirmware real(fw, key_dir, {32});
     struct Nobody : NetLink {
-        void attached(Scheduler&, Turn) override {}
+        void attached(Scheduler& /*scheduler*/, Turn /*turn*/) override {}
         void detached() override {}
-        void send(ByteSpan) override {}
+        void send(ByteSpan /*frame*/) override {}
     } network;
     struct Program : MtpProgram {
-        void attached(MtpLink&) override {}
+        void attached(MtpLink& /*link*/) override {}
         void detached() override {}
-        void event(const MtpMessage&) override {}
+        void event(const MtpMessage& /*message*/) override {}
     };
     Skbl s(real);
     s.vm.attach_usb(std::make_unique<Program>(), [](const std::string&) {});
@@ -627,7 +643,8 @@ void finds_adapter(NetAdapter::Kind kind) {
     Controls in;
     in.network_adapter = true;
     s.vm.set_controls(in);
-    std::uint32_t port = 0, command = 0;
+    std::uint32_t port = 0;
+    std::uint32_t command = 0;
     for (int i = 0; i < 4000 && !(port & 4) && !s.vm.cmep.diag.stopped(); i++) {
         s.vm.run(1'000'000);
         CHECK(s.vm.arm_bus.read(armmap::usb_host[2] + 0x54, 4, port) &&
@@ -667,9 +684,9 @@ void finds_hub(NetAdapter::Kind kind) {
     const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
     RealFirmware real(fw, key_dir, {32});
     struct Nobody : NetLink {
-        void attached(Scheduler&, Turn) override {}
+        void attached(Scheduler& /*scheduler*/, Turn /*turn*/) override {}
         void detached() override {}
-        void send(ByteSpan) override {}
+        void send(ByteSpan /*frame*/) override {}
     } network;
     Skbl s(real);
     s.vm.attach_network(network, {2, 1, 2, 3, 4, 5}, true, kind);
@@ -686,24 +703,27 @@ void finds_hub(NetAdapter::Kind kind) {
     for (int i = 0; i < 15000 && !found && !s.vm.cmep.diag.stopped(); i++) {
         s.vm.run(1'000'000);
         std::uint32_t at = word(armmap::usb_host[2] + 0x228);
-        for (int n = 0; n < 16 && at && !found; n++, at = word(at + 12) & ~15u)
+        for (int n = 0; n < 16 && at && !found; n++, at = word(at + 12) & ~15u) {
             if ((word(at) & 0x7F) > 1 && (word(at) >> 7 & 0x3F) == 0x21 && (word(at) >> 16 & 0x7FF) == 64 &&
                 (word(at + 8) ^ word(at + 4)) & ~15u)
                 found = at;
+        }
     }
     CHECK(found);
     // Its transfers: how long, and whether they take a short packet and then interrupt.
-    std::vector<std::uint32_t> sizes, silent;
+    std::vector<std::uint32_t> sizes;
+    std::vector<std::uint32_t> silent;
     for (std::uint32_t td = word(found + 8) & ~15u; td != (word(found + 4) & ~15u) && sizes.size() < 8;
          td = word(td + 8) & ~15u) {
         CHECK(word(td) & 0x40000);
         sizes.push_back(word(td + 12) - word(td + 4) + 1);
         silent.push_back((word(td) >> 21 & 7) == 7);
     }
-    if (kind == NetAdapter::Kind::Smsc)
+    if (kind == NetAdapter::Kind::Smsc) {
         CHECK((sizes == std::vector<std::uint32_t>{0x1EC0} && silent == std::vector<std::uint32_t>{0}));
-    else
+    } else {
         CHECK((sizes == std::vector<std::uint32_t>{0x2000, 0x2000} && silent == std::vector<std::uint32_t>{1, 0}));
+    }
     const std::uint32_t port = word(armmap::usb_host[2] + 0x254);
     CHECK(!s.vm.cmep.diag.stopped() && found && (port & 0x103) == 0x103 && word(armmap::usb_host[2] + 0x54) & 0x2000);
     s.vm.set_controls({});
@@ -788,11 +808,13 @@ TEST(skbl_same_run) {
     // skbl_slice_1 ends at 0xA9, and the syscon goes on talking after it: of that run the
     // codes are compared, not the last thing the syscon said.
     const auto progress_of = [](const std::string& digest) { return digest.substr(0, digest.find("syscon ")); };
-    for (const char* test : {"skbl_repeatable", "skbl_slice_1", "skbl_slice_16", "skbl_slice_4096", "skbl_fresh"})
+    for (const char* test : {"skbl_repeatable", "skbl_slice_1", "skbl_slice_16", "skbl_slice_4096", "skbl_fresh"}) {
         if (std::string(test) == "skbl_slice_1" ? progress_of(digest_of(test)) != progress_of(codes)
-                                                : digest_of(test) != reference)
+                                                : digest_of(test) != reference) {
             throw TestFailure(std::string(test) + " did not run as kernel_starts did: compare their files in " +
                               digest_file(test).parent_path().string());
+        }
+    }
 }
 
 // A window that is closed puts the console to sleep, and the next run wakes it: the shell is there
@@ -819,13 +841,14 @@ TEST(console_sleeps_between_runs) {
         request.out = [&](const std::string& line) { lines.push_back(line); };
         request.pace = [&](Picoseconds time) { now = time; };
         request.show = [&](const Picture&) { pictures++; };
-        request.show_later = [&](RunRequest::Draw draw) {  // every other one is drawn here, and the others not at all
-            Picture picture;
-            if (pictures++ % 2)
-                draw(picture);
-            CHECK(picture.pixels.empty() ||
-                  (picture.width == 960 && picture.height == 544 && picture.pixels.size() == 960 * 544));
-        };
+        request.show_later =
+            [&](const RunRequest::Draw& draw) {  // every other one is drawn here, and the others not at all
+                Picture picture;
+                if (pictures++ % 2)
+                    draw(picture);
+                CHECK(picture.pixels.empty() ||
+                      (picture.width == 960 && picture.height == 544 && picture.pixels.size() == 960 * 544));
+            };
         request.quit = [&] { return now >= closed_at; };
         request.sleeping = asleep;
         request.keep_sleeping = [&](const SleepingConsole& console) {
@@ -871,7 +894,7 @@ TEST(kit_text_real_365) {
         unsigned machines = 0;
         bool there = false;
         KitText text{[this](const std::string& line) { lines[line.substr(0, line.find(']') + 1)]++; }};
-        void attached(Cp& cp, Scheduler&) override {
+        void attached(Cp& cp, Scheduler& /*scheduler*/) override {
             cp.to_pc = [this](ByteSpan packet) { text.packet(packet); };
             cp.pc(true);
             machines++;
@@ -886,8 +909,9 @@ TEST(kit_text_real_365) {
     request.syscon = ernie_config_for(real.console, real.page);
     request.machine.cp_clock.seconds = 1'800'000'000;
     request.kit = pc;
-    bool beyond = false, switched = false;
-    request.out = [&](const std::string& line) { beyond = beyond || line.find("stopped beyond") == 0; };
+    bool beyond = false;
+    bool switched = false;
+    request.out = [&](const std::string& line) { beyond = beyond || line.starts_with("stopped beyond"); };
     request.picture_wanted = [] { return false; };
     request.show = [](const Picture&) {};
     request.quit = [&] { return pc->lines.size() == 4 && pc->lines["[kernel 0]"] >= 20; };
@@ -921,11 +945,11 @@ TEST(run_command_real_to_a9) {
     };
     // Where a line is; the end if there is none.
     const auto index_of = [](const std::vector<std::string>& lines, const std::string& line) {
-        return static_cast<std::size_t>(std::find(lines.begin(), lines.end(), line) - lines.begin());
+        return static_cast<std::size_t>(std::ranges::find(lines, line) - lines.begin());
     };
     const auto starting = [](const std::vector<std::string>& lines, const std::string& prefix) {
         return std::count_if(lines.begin(), lines.end(),
-                             [&](const std::string& line) { return line.find(prefix) == 0; });
+                             [&](const std::string& line) { return line.starts_with(prefix); });
     };
 
     std::vector<std::string> to_a9;
@@ -956,9 +980,10 @@ TEST(run_command_real_to_a9) {
         CHECK(starting(whole, std::string(who) + ": progress: 0xa9") == 1);
     CHECK(starting(whole, "stopped beyond what this build models") == 0);
     std::size_t next = 0;  // the modules' lines, in order
-    for (const std::string& line : whole)
-        next += next < kModules.size() && line.find("arm0: uart: [" + kModules[next] + " ") == 0 &&
+    for (const std::string& line : whole) {
+        next += next < kModules.size() && line.starts_with("arm0: uart: [" + kModules[next] + " ") &&
                 line.find(" OK") != std::string::npos;
+    }
     CHECK(next == kModules.size());
     CHECK(index_of(whole, "second_loader reported success: the ARM is released to run the kernel boot loader") <
           whole.size());
@@ -984,7 +1009,8 @@ TEST(kernel_refuses_memory_stick) {
     s.vm.cmep.diag.enable(Channel::Emmc, true);
     auto file = std::make_shared<MemoryBlockDevice>(65536);
     s.vm.attach_memory_stick(file);
-    Controls in, out;
+    Controls in;
+    Controls out;
     in.memory_stick = true;
     s.vm.set_controls(in);
     const auto run = [&](unsigned ms) {
@@ -1009,8 +1035,6 @@ TEST(kernel_refuses_memory_stick) {
         CHECK(said[n] == refusal[n % refusal.size()]);
 }
 
-}  // namespace
-
 // The real firmware and an ordinary SD card in the memory card slot (--sd-card). The kernel mounts it
 // without the proof of a Vita memory card, and keeps the slot's supply on.
 TEST(kernel_takes_sd_card) {
@@ -1025,7 +1049,8 @@ TEST(kernel_takes_sd_card) {
             said.push_back(line.substr(at + 14));
     });
     s.vm.cmep.diag.enable(Channel::Emmc, true);
-    constexpr std::uint32_t kSectors = 65536, kFirst = 0x800;
+    constexpr std::uint32_t kSectors = 65536;
+    constexpr std::uint32_t kFirst = 0x800;
     auto file = std::make_shared<MemoryBlockDevice>(kSectors);
     Bytes mbr(512);
     mbr[0x1BE + 4] = 7;
@@ -1051,7 +1076,7 @@ TEST(kernel_takes_sd_card) {
           }) == 1);
     CHECK(said.size() >= 4 && said[0] == "power on" && said[1] == "command 24" && said[2] == "command 20");
     for (const char* never : {"power off", "command 48", "command 4b"})
-        CHECK(std::find(said.begin(), said.end(), never) == said.end());
+        CHECK(std::ranges::find(said, never) == said.end());
 }
 
 // The real firmware and an SD card on a passive adapter (--sd-adapter): the driver sends the packet with
@@ -1062,11 +1087,13 @@ TEST(kernel_passes_over_adapter) {
     const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
     RealFirmware real(fw, key_dir, {32});
     Skbl s(real);
-    unsigned packets = 0, others = 0;
+    unsigned packets = 0;
+    unsigned others = 0;
     s.vm.cmep.diag.set_sink([&](const std::string& line) {
-        if (line.find("sd adapter: packet ") != std::string::npos)
+        if (line.find("sd adapter: packet ") != std::string::npos) {
             (line.find("packet 8004 on one line, 82 clocks: nobody is ready") != std::string::npos ? packets
                                                                                                    : others)++;
+        }
     });
     s.vm.cmep.diag.enable(Channel::Emmc, true);
     s.vm.attach_sd_adapter(std::make_shared<MemoryBlockDevice>(65536));
@@ -1105,9 +1132,10 @@ TEST(kernel_uses_adapter) {
         s.vm.run(1'000'000);  // it would have taken the supply away by now
     std::printf("%s\n", s.vm.sd_adapter()->report().c_str());
     std::vector<std::string> said;
-    for (const MachineEvent& e : s.vm.cmep.events())
+    for (const MachineEvent& e : s.vm.cmep.events()) {
         if (e.kind == "sd adapter")
             said.push_back(e.text);
+    }
     CHECK(!s.vm.cmep.diag.stopped() && card.sectors_read == 1);
     CHECK(said == std::vector<std::string>{"its driver is in the place of the firmware's memory card driver"});
 }
@@ -1130,7 +1158,8 @@ TEST(kernel_memory_card_authenticates) {
     });
     s.vm.cmep.diag.enable(Channel::Emmc, true);
 
-    constexpr std::uint32_t kSectors = 65536, kFirst = 0x800;  // 32 MB
+    constexpr std::uint32_t kSectors = 65536;
+    constexpr std::uint32_t kFirst = 0x800;  // 32 MB
     auto file = std::make_shared<MemoryBlockDevice>(kSectors);
     Bytes mbr(512);
     mbr[0x1BE + 4] = 7;  // one partition, exFAT
@@ -1142,13 +1171,13 @@ TEST(kernel_memory_card_authenticates) {
 
     CardAuth::Identity id{};
     const Bytes mid = hex("a0a1a2a3a4a5a6a7a8a9aaabacadaeaf");
-    std::copy(mid.begin(), mid.end(), id.media_id.begin());
+    std::ranges::copy(mid, id.media_id.begin());
     id.capacity_exponent = 25;
     s.vm.attach_memory_card(file, CardAuth(rmauth_seed_from_emmc(real.dev, KeyStore::load_sceutils_dir(key_dir)), id));
     Controls in;
     in.memory_stick = true;
     s.vm.set_controls(in);
-    const auto off = [&] { return std::find(said.begin(), said.end(), "power off") != said.end(); };
+    const auto off = [&] { return std::ranges::find(said, "power off") != said.end(); };
     for (unsigned i = 0; i < 30000 && !off() && !s.vm.cmep.diag.stopped(); i++)
         s.vm.run(1'000'000);
     if (s.vm.cmep.diag.stopped())
@@ -1179,3 +1208,7 @@ TEST(kernel_finds_realtek_hub) { finds_hub(NetAdapter::Kind::Realtek); }
 TEST(skbl_slice_1) { skbl_slice(1); }
 TEST(skbl_slice_16) { skbl_slice(16); }
 TEST(skbl_slice_4096) { skbl_slice(4096); }
+
+}  // namespace
+
+}  // namespace vitaemu

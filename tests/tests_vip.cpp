@@ -12,8 +12,9 @@
 #include "mep_asm.h"
 #include "test_util.h"
 
-using namespace vitaemu;
-using namespace vitaemu::mepasm;
+namespace vitaemu {
+
+using namespace mepasm;
 
 namespace {
 
@@ -49,7 +50,7 @@ struct Swapped {
 TEST(mep_swapped_lanes) {
     Swapped s;
     const std::uint8_t bytes[8] = {0x10, 0x11, 0x12, 0x13, 0x94, 0x95, 0x96, 0x97};
-    std::copy(std::begin(bytes), std::end(bytes), s.main->bytes().begin() + 0x100);
+    std::ranges::copy(bytes, s.main->bytes().begin() + 0x100);
     Asm a(0x0080'0000);
     a.nop();
     a.movh(r1, 0x80);
@@ -81,7 +82,7 @@ TEST(mep_swapped_lanes) {
     // Words that lie across two: these cores read bytes from the high end, so the shift is the other way.
     for (unsigned at = 0; at < 4; at++) {
         Swapped u;
-        std::copy(std::begin(bytes), std::end(bytes), u.main->bytes().begin() + 0x100);
+        std::ranges::copy(bytes, u.main->bytes().begin() + 0x100);
         Asm b(0x0080'0000);
         b.movh(r1, 0x80);
         b.or3(r1, r1, static_cast<std::uint16_t>(0x100 + at));
@@ -168,7 +169,7 @@ struct Chip {
         vip.windows = [] { return VipWindows{kImageAt, {0x4020'0000, 0x4040'0000}}; };
         vip.on_interrupt = [this](unsigned slot, bool level) { line.emplace_back(slot, level); };
     }
-    void load(const Asm& a) { load_swapped(memory->bytes().subspan(kImageAt - kMemory), a); }
+    void load(const Asm& a) const { load_swapped(memory->bytes().subspan(kImageAt - kMemory), a); }
     std::uint32_t word(Addr at) const {  // as the ARM reads it
         const auto b = memory->bytes().subspan(at - kMemory, 4);
         return b[0] | b[1] << 8 | b[2] << 16 | static_cast<std::uint32_t>(b[3]) << 24;
@@ -320,26 +321,26 @@ struct Control {
         for (std::size_t i = 0; i < 0x80'0000; i++)
             memory->bytes()[i] = static_cast<std::uint8_t>(i * 7 + (i >> 8));
     }
-    std::uint32_t get(std::uint32_t reg) {
+    std::uint32_t get(std::uint32_t reg) const {
         std::uint32_t v = 0;
         CHECK(regs->read(reg, v));
         return v;
     }
-    void put(std::uint32_t reg, std::uint32_t v) { CHECK(regs->write(reg, v)); }
+    void put(std::uint32_t reg, std::uint32_t v) const { CHECK(regs->write(reg, v)); }
     void dma(std::uint32_t flags, std::uint32_t external, std::uint32_t local, std::uint32_t p0 = 0,
-             std::uint32_t p1 = 0) {
+             std::uint32_t p1 = 0) const {
         put(0x1002, flags);
         put(0x1003, external);
         put(0x1004, local);
         put(0x1005, p0);
         put(0x1006, p1);
     }
-    void word0(std::size_t at, std::uint32_t v) {  // as a core writes one into bank 0
+    void word0(std::size_t at, std::uint32_t v) const {  // as a core writes one into bank 0
         for (unsigned i = 0; i < 4; i++)
             bank0->bytes()[(at ^ 4) + i] = static_cast<std::uint8_t>(v >> 8 * i);
     }
     static bool same(std::span<const std::uint8_t> a, std::span<const std::uint8_t> b) {
-        return std::equal(a.begin(), a.end(), b.begin(), b.end());
+        return std::ranges::equal(a, b);
     }
 };
 
@@ -717,8 +718,9 @@ TEST(vip_takes_time) {
         return c.word(0x4000'0104);
     };
     for (const std::uint64_t length : {64, 50'000}) {
-        const std::uint32_t bank = clocks(0x0020'0000, length, true), image = clocks(0x0080'2000, length, true),
-                            memory = clocks(0x4000'2000, length, true);
+        const std::uint32_t bank = clocks(0x0020'0000, length, true);
+        const std::uint32_t image = clocks(0x0080'2000, length, true);
+        const std::uint32_t memory = clocks(0x4000'2000, length, true);
         CHECK(bank >= 5000 && bank < 5010);
         CHECK(image - bank == 72'000 && memory == image);
         CHECK(clocks(0x0080'2000, length, false) < 7020);
@@ -849,3 +851,5 @@ TEST(vip_long_turns) {
 }
 
 }  // namespace
+
+}  // namespace vitaemu

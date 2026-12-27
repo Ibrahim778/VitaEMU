@@ -7,7 +7,8 @@
 #include "mixer_code.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
+
 using namespace mixer_code;
 
 namespace {
@@ -190,11 +191,14 @@ TEST(mixer_core_frames) {
     const auto keeps = [](unsigned from, unsigned to) {
         return move(r04, from) + move(r05, from) + store(to, r04) + store(to + 1, r05) + Code{0xea00, 0};
     };
-    const Code first = keeps(input0, 0x10), second = keeps(input1, 0x12);
+    const Code first = keeps(input0, 0x10);
+    const Code second = keeps(input1, 0x12);
     const Code gives = load(r02, 0x10) + move(out, r02) + load(r02, 0x11) + move(out, r02) + load(r02, 0x12) +
                        move(out, r02) + load(r02, 0x13) + move(out, r02) + Code{0xea00};
-    const unsigned a = kBegin, b = a + static_cast<unsigned>(first.size()),
-                   c = b + static_cast<unsigned>(second.size()), d = c + static_cast<unsigned>(gives.size());
+    const unsigned a = kBegin;
+    const unsigned b = a + static_cast<unsigned>(first.size());
+    const unsigned c = b + static_cast<unsigned>(second.size());
+    const unsigned d = c + static_cast<unsigned>(gives.size());
     // Its loop counts how often it goes round.
     const Code loop = set(enables, 0x77) + load(r02, 0x20) + alu(kAdd, kUnit, kX) + store(0x20, r08) +
                       branch(kNoCommand, d + 2) + move(r06, command) + move(r07, port) + Code{0xf166, 0x40} +
@@ -237,3 +241,5 @@ TEST(mixer_core_unknown) {
 }
 
 }  // namespace
+
+}  // namespace vitaemu

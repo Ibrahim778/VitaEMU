@@ -13,7 +13,7 @@
 #include "storage/block_device.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 
@@ -252,7 +252,7 @@ struct HostRig {
         cmd(7, 0x10000, 0x1A);
         ack();
     }
-    Bytes mem(Addr addr, std::size_t n) {
+    Bytes mem(Addr addr, std::size_t n) const {
         Bytes b(n);
         CHECK(bus.read_block(addr, b));
         return b;
@@ -338,11 +338,15 @@ TEST(sdif_command_status_bits) {
         cid = other.ok(2, 0);
     }
     std::array<std::uint32_t, 4> rebuilt{};
-    const std::uint32_t r0 = rig.r(0x10, 4), r1 = rig.r(0x14, 4), r2 = rig.r(0x18, 4), r3 = rig.r(0x1C, 4);
+    const std::uint32_t r0 = rig.r(0x10, 4);
+    const std::uint32_t r1 = rig.r(0x14, 4);
+    const std::uint32_t r2 = rig.r(0x18, 4);
+    const std::uint32_t r3 = rig.r(0x1C, 4);
     rebuilt = {r0 << 8, (r0 >> 24) | (r1 << 8), (r1 >> 24) | (r2 << 8), (r2 >> 24) | (r3 << 8)};
-    for (unsigned i = 0; i < 4; i++)
+    for (unsigned i = 0; i < 4; i++) {
         CHECK(rebuilt[i] == (cid.wide[4 * i] | cid.wide[4 * i + 1] << 8 | cid.wide[4 * i + 2] << 16 |
                              static_cast<std::uint32_t>(cid.wide[4 * i + 3]) << 24));
+    }
     rig.ack();
     CHECK(rig.cmd(3, 0x10000, 0x1A) == 0x0001 && (rig.r(0x10, 4) & kStatusErrors) == 0);
     rig.ack();
@@ -460,7 +464,8 @@ TEST(sdif_writes) {
     rig.w(0x0C, 2, 0x23);
     rig.w(0x0E, 2, 25 << 8 | 0x3A);
     CHECK(rig.r(0x30, 2) == 0x0003);
-    Bytes seen(1024), both = sector_pattern(100);
+    Bytes seen(1024);
+    Bytes both = sector_pattern(100);
     const Bytes second = sector_pattern(101);
     both.insert(both.end(), second.begin(), second.end());
     rig.dev.read(9, 2, seen);
@@ -518,7 +523,8 @@ TEST(sdif_takes_time) {
         CHECK(rig.r(0x30, 2) == 0x0001 && interrupt());
         rig.ack();
         CHECK(!interrupt() && (rig.r(0x24, 4) & 0x307) == busy);
-        const Picoseconds from = scheduler.now(), left = scheduler.until_next_event();
+        const Picoseconds from = scheduler.now();
+        const Picoseconds left = scheduler.until_next_event();
         CHECK(left != UINT64_MAX);
         scheduler.advance(left - 1);
         CHECK(rig.r(0x30, 2) == 0 && !interrupt());
@@ -528,7 +534,9 @@ TEST(sdif_takes_time) {
     };
     const auto near = [](std::uint64_t ns, std::uint64_t wanted) { return ns >= wanted - 1 && ns <= wanted + 1; };
     // A sector is 512 clocks and 18 for its ends and its checksum
-    constexpr std::uint64_t kSector = 11042, kAccess = 230'000, kRead = 25'600;  // of the card: 20 MB/s
+    constexpr std::uint64_t kSector = 11042;
+    constexpr std::uint64_t kAccess = 230'000;
+    constexpr std::uint64_t kRead = 25'600;  // of the card: 20 MB/s
     rig.descriptor(table, 0, kRam + 0x1000, 0x800, 0x23);
     rig.adma_read(table, 5, 1);
     CHECK(near(takes(0x206), kAccess + kRead) && rig.r(0x30, 2) == 0x0002 && interrupt() && alarms == 1);
@@ -650,7 +658,8 @@ TEST(scratch_block_device) {
     base->write(2, 1, sector_pattern(2));
     ScratchBlockDevice scratch(base);
     scratch.write(3, 1, sector_pattern(30));
-    Bytes seen(1024), kept(512);
+    Bytes seen(1024);
+    Bytes kept(512);
     scratch.read(2, 2, seen);
     CHECK(Bytes(seen.begin(), seen.begin() + 512) == sector_pattern(2) &&
           Bytes(seen.begin() + 512, seen.end()) == sector_pattern(30));
@@ -670,7 +679,8 @@ TEST(sdif_commands_take_time) {
     rig.w(0x3A, 2, 0xFFFF);
     const auto takes = [&](std::uint32_t status) {
         CHECK(rig.r(0x30, 2) == 0 && (rig.r(0x24, 4) & 1) == 1);
-        const Picoseconds from = scheduler.now(), left = scheduler.until_next_event();
+        const Picoseconds from = scheduler.now();
+        const Picoseconds left = scheduler.until_next_event();
         CHECK(left != UINT64_MAX);
         scheduler.advance(left - 1);
         CHECK(rig.r(0x30, 2) == 0);
@@ -824,3 +834,5 @@ TEST(sdif_unknown_register_stops) {
 }
 
 }  // namespace
+
+}  // namespace vitaemu

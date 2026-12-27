@@ -14,8 +14,9 @@
 #include "mep_asm.h"
 #include "test_util.h"
 
-using namespace vitaemu;
-using namespace vitaemu::mepasm;
+namespace vitaemu {
+
+using namespace mepasm;
 
 namespace {
 constexpr std::uint32_t kMain = 0x801000, kData = 0x810000, kFar = 0x40000;
@@ -268,11 +269,12 @@ TEST(mep_clock_uses) {
         a.r[17] = cpu.ctrl[mepreg::lo];
         a.pc = cpu.pc();
         a.lp = cpu.ctrl[mepreg::lp];
-        for (std::uint32_t at : reached)
+        for (std::uint32_t at : reached) {
             for (unsigned n = 0; n < 4; n++) {
                 a.memory[at] = a.memory[at] << 8 | ram->bytes()[at + n];
                 ram->bytes()[at + n] = filled(at + n);
             }
+        }
         if (!a.ok)
             core = std::make_unique<Core>(ram);
         return a;
@@ -280,7 +282,8 @@ TEST(mep_clock_uses) {
     std::mt19937 random(1);
     std::map<std::string, unsigned> times;
     for (unsigned n = 0; n < 60'000; n++) {
-        const std::uint32_t op = random() & 0xFFFF, ext = random() & (n % 3 ? 0xFFFF : 0x7FFF);
+        const std::uint32_t op = random() & 0xFFFF;
+        const std::uint32_t ext = random() & (n % 3 ? 0xFFFF : 0x7FFF);
         const MepInsn* const insn = mep_decode(static_cast<std::uint16_t>(op), static_cast<std::uint16_t>(ext));
         if (!insn || times[insn->name]++ >= 30)
             continue;
@@ -304,9 +307,10 @@ TEST(mep_clock_uses) {
             if (matters && !(uses.reads & (changed < 16 ? 1u << changed : MepUses::kProduct)))
                 throw TestFailure(std::string(insn->name) + " reads register " + std::to_string(changed));
         }
-        for (unsigned g = 0; g < 16 && uses.delay; g++)
+        for (unsigned g = 0; g < 16 && uses.delay; g++) {
             if (before.r[g] != r[g] && !(uses.late >> g & 1))
                 throw TestFailure(std::string(insn->name) + " writes register " + std::to_string(g));
+        }
     }
     CHECK(times.size() > 140);
 }
@@ -339,3 +343,5 @@ TEST(cmep_takes_time) {
     CHECK(clocks(cmepmap::dram, true, 166) == 6 + 2 * 59);
 }
 }  // namespace
+
+}  // namespace vitaemu

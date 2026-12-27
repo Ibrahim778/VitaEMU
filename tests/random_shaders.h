@@ -8,6 +8,8 @@
 #include "gpu_world.h"
 #include "hw/gpu/usse.h"
 
+namespace vitaemu {
+
 class RandomShaders {
 public:
     explicit RandomShaders(unsigned seed) : random_(seed) {}
@@ -23,13 +25,12 @@ public:
         };
         if (!half)
             return gpu_test::bits(one());
-        const std::uint32_t low = vitaemu::to_half(one());
-        return low | vitaemu::to_half(one()) << 16;
+        const std::uint32_t low = to_half(one());
+        return low | to_half(one()) << 16;
     }
 
     // after_first: the one before is the first of a pair. more: another one follows.
-    vitaemu::UsseInstruction instruction(bool halves, bool after_first, bool more) {
-        using namespace vitaemu;
+    UsseInstruction instruction(bool halves, bool after_first, bool more) {
         using Operation = UsseInstruction::Operation;
         using Bank = UsseOperand::Bank;
         constexpr Operation kFloats[] = {Operation::Mad,      Operation::Mul,        Operation::Add,
@@ -48,11 +49,18 @@ public:
                                            UsseFormat::S16, UsseFormat::C10};
         UsseInstruction i{};
         const unsigned kind = below(16);
-        const bool packs = kind < 3, blends = kind == 3, words = kind == 4 || kind == 5, floats = kind > 5;
-        i.operation = packs    ? Operation::Pack
-                      : blends ? Operation::Blend
-                      : words  ? kWords[below(7)]
-                               : kFloats[below(12)];
+        const bool packs = kind < 3;
+        const bool blends = kind == 3;
+        const bool words = kind == 4 || kind == 5;
+        const bool floats = kind > 5;
+        const auto operation = [&] {
+            if (packs)
+                return Operation::Pack;
+            if (blends)
+                return Operation::Blend;
+            return words ? kWords[below(7)] : kFloats[below(12)];
+        };
+        i.operation = operation();
         i.from = kFormats[below(packs ? 10 : 2)];
         i.to = kFormats[below(packs ? 10 : 2)];
         if (packs && below(2))
@@ -83,11 +91,12 @@ public:
             kTargets[below(blends || (packs && i.to != UsseFormat::F16 && i.to != UsseFormat::F32) ? 3 : 4)];
         i.target.reg = static_cast<std::uint8_t>(i.target.bank == Bank::Internal ? below(3) : below(8));
         using Of = UsseInstruction::Factor::Of;
-        for (auto* const side : {&i.colour, &i.alpha})
+        for (auto* const side : {&i.colour, &i.alpha}) {
             for (auto& f : *side) {
                 f.of = static_cast<Of>(below(5));
                 f.inverted = below(2) != 0;
             }
+        }
         i.colour_meets = static_cast<std::uint8_t>(below(4));
         i.alpha_meets = static_cast<std::uint8_t>(below(4));
         return i;
@@ -96,3 +105,5 @@ public:
 private:
     std::mt19937 random_;
 };
+
+}  // namespace vitaemu

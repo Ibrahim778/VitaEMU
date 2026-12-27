@@ -14,8 +14,9 @@
 #include "hw/psp/kermit.h"
 #include "test_util.h"
 
-using namespace vitaemu;
-using namespace vitaemu::allegrexasm;
+namespace vitaemu {
+
+using namespace allegrexasm;
 
 namespace {
 
@@ -253,7 +254,8 @@ TEST(allegrex_caches_code) {
     // A function that gives a number, and another over it.
     const auto run = [](std::uint32_t around, const std::function<void(Asm&)>& step) {
         Rig r;
-        Asm f(kData), g(kData);
+        Asm f(kData);
+        Asm g(kData);
         for (const auto& [a, n] : {std::pair{&f, 1}, {&g, 2}}) {
             a->jr(ra);
             a->addiu(v0, zero, n);
@@ -336,3 +338,5 @@ TEST(allegrex_caches_stops) {
 }
 
 }  // namespace
+
+}  // namespace vitaemu

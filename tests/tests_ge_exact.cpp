@@ -11,8 +11,9 @@
 #include "hw/psp/ge_exact.h"
 #include "test_util.h"
 
-using namespace vitaemu;
-using namespace vitaemu::ge_exact;
+namespace vitaemu {
+
+using namespace ge_exact;
 
 namespace {
 
@@ -37,9 +38,11 @@ TEST(ge_exact_floats) {
     CHECK(add(1 + two(-15), 1) == 2 + two(-15));  // one bit more than fits
     CHECK(sum(1 + two(-15), 1.0f) == 2);
 
-    const float ones[] = {1, 1, 1}, small[] = {1, two(-16), two(-16)};
+    const float ones[] = {1, 1, 1};
+    const float small[] = {1, two(-16), two(-16)};
     CHECK(dot(ones, small) == 1);
-    const float a[] = {2, 3, 0}, b[] = {0.5f, 0.25f, 9};
+    const float a[] = {2, 3, 0};
+    const float b[] = {0.5f, 0.25f, 9};
     CHECK(dot(a, b) == 1.75f);
     CHECK(sum({term(1, 1), term(-1, 1)}) == 0);
     // A row's sum has no order; two sums one after the other would lose what this keeps.
@@ -64,9 +67,10 @@ TEST(ge_exact_reciprocals) {
         {13869, 46047}, {14837, 45110}, {15497, 44494}, {16762, 43357}, {17635, 42606}, {18007, 42294}, {21093, 39871},
         {24689, 37376}, {24729, 37350}, {26789, 36057}, {26951, 35960}, {27112, 35863}, {27453, 35660}, {28359, 35131},
         {28463, 35072}, {31067, 33641}, {31123, 33612}, {32767, 32769}};
-    for (const auto& [i, v] : kMeasured)
+    for (const auto& [i, v] : kMeasured) {
         CHECK(reciprocal(of(0x3F800000 | static_cast<std::uint32_t>(i) << 8)) ==
               std::ldexp(static_cast<float>(v), -16));
+    }
     CHECK(reciprocal(-2) == -0.5f && reciprocal(0.25f) == 4);
     CHECK(root(1) == 1 && root(4) == 0.5f && root(0.25f) == 2 && root(2) == std::ldexp(46340.0f, -16));
     // The rest of the two tables is within what 16 bits after the point can be off by.
@@ -88,7 +92,8 @@ TEST(ge_exact_slopes) {
         {60100, 34186}, {60570, 34058}, {63526, 33278}, {65534, 32768}, {41275, 40211}};
     for (const auto& [i, q] : kMeasured) {
         const std::uint64_t size = 65536 + static_cast<std::uint64_t>(i);
-        const Setup one(size), more(size << 5 | 31);  // 16 bits count
+        const Setup one(size);
+        const Setup more(size << 5 | 31);  // 16 bits count
         CHECK(one.part == q && one.shift == 18 && more.part == q && more.shift == 23);
     }
     CHECK(Setup(9668772).part == 56859);
@@ -125,7 +130,7 @@ TEST(ge_exact_depth_places) {
     CHECK(depth_place(0, 0x400, false) == 0x2040 && depth_place(0x23, 0x200, false) == 0x1063);
     // Bits 5 to 8 go round: 0x100 becomes 0x20, 0x20 becomes 0x40.
     CHECK(depth_place(0x100, 0x200, true) == (0x20 ^ 0x1040) && depth_place(0x20, 0x200, true) == (0x40 ^ 0x1040));
-    for (const std::uint32_t order : {0u, 0x200u, 0x400u, 0x800u, 0x1000u})
+    for (const std::uint32_t order : {0u, 0x200u, 0x400u, 0x800u, 0x1000u}) {
         for (const bool wide : {false, true}) {
             const std::uint32_t block = depth_block(order);
             std::set<std::uint32_t> places;
@@ -136,6 +141,9 @@ TEST(ge_exact_depth_places) {
             }
             CHECK(places.size() == block / 2);
         }
+    }
 }
 
 }  // namespace
+
+}  // namespace vitaemu

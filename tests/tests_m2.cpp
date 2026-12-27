@@ -31,11 +31,8 @@
 #include "test_firmware.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
-Bytes tu_spkg(const Bytes& payload, std::uint8_t kind, std::uint64_t part, std::uint64_t total);
-Bytes tu_pup(const std::vector<std::pair<std::uint64_t, Bytes>>& entries);
-KeyStore tu_keys();
 namespace fs = std::filesystem;
 
 namespace {
@@ -134,10 +131,11 @@ std::string hex_text(ByteSpan data, bool spaced, std::size_t per_line = 16) {
     for (std::size_t i = 0; i < data.size(); i++) {
         out += digits[data[i] >> 4];
         out += digits[data[i] & 15];
-        if ((i + 1) % per_line == 0 && i + 1 != data.size())
+        if ((i + 1) % per_line == 0 && i + 1 != data.size()) {
             out += "\n";
-        else if (spaced && i + 1 != data.size())
+        } else if (spaced && i + 1 != data.size()) {
             out += ' ';
+        }
     }
     return out;
 }
@@ -153,13 +151,14 @@ std::string synthetic_keys_page(const std::string& omit = "") {
         const std::string bar(level, '=');
         page += bar + " " + heading + " " + bar + "\n\n" + body;
     };
-    for (int set = 0; set < 2; set++)
+    for (int set = 0; set < 2; set++) {
         for (int slot = 0x208; slot <= 0x20D; slot++) {
             char name[64];
             std::snprintf(name, sizeof name, "Static Keyslot 0x%03X (Type %d)", slot, set + 2);
             section(name,
                     pre(hex_text(ramp(32, static_cast<std::uint8_t>(slot + set * 0x40)), true)) + "* credits\n\n");
         }
+    }
     {
         std::string rom;
         for (int slot = 0; slot < 256; slot++) {
@@ -185,22 +184,25 @@ std::string synthetic_keys_page(const std::string& omit = "") {
             3);
     section("SLSK IV (Confirmed)", pre(hex_text(ramp(16, 0x92), false)), 3);
     {
-        std::string ivs, aux;
-        for (int i = 0; i < 6; i++)
+        std::string ivs;
+        std::string aux;
+        for (int i = 0; i < 6; i++) {
             ivs +=
                 hex_text(ramp(16, static_cast<std::uint8_t>(0xA0 + i)), false) + " Index " + std::to_string(i) + "\n";
+        }
         for (int i = 0; i < 5; i++)
             aux += hex_text(ramp(16, static_cast<std::uint8_t>(0xB0 + i)), false) + " \n";
         section("SLSK KEY IVs", pre(ivs), 3);
         section("Auxiliary IVs", pre(aux) + "* Never seen used\n\n", 3);
     }
     section("SMI Modulus", pre(hex_text(ramp(256, 0xC0), false)), 3);
-    if (omit != "SMI (Slot 0x213)")
+    if (omit != "SMI (Slot 0x213)") {
         page += std::string("=== SMI (Slot 0x213) ===\n<pre>\n") + hex_text(ramp(32, 0xD0), false, 32) +
                 " Seed First Derivation SMI\n\n" + hex_text(ramp(16, 0xD1), false) + " IV First Derivation SMI \n\n" +
                 hex_text(ramp(16, 0xD2), false) + " IV First Decryption SMI\n\n" + hex_text(ramp(32, 0xD3), false, 32) +
                 " Seed Second Derivation SMI\n\n" + hex_text(ramp(16, 0xD4), false) + " IV Second Derivation SMI\n\n" +
                 hex_text(ramp(16, 0xD5), false) + " IV Second Decryption SMI\n</pre>\n\n";
+    }
     section("Keyset 0xB (command 0xA0)", "", 4);
     section("SharedKey_B_A", pre(hex_text(ramp(16, 0xE0), false) + " (2F1C)") + "Initial key.\n\n", 5);
     section("SharedKey_B_B", pre(hex_text(ramp(16, 0xE1), false) + " (2F2C)"), 5);
@@ -352,9 +354,10 @@ TEST(keys_page_errors) {
 // The user's saved page: sizes only, never values.
 TEST(keys_page_real) {
     const KeysPage page = KeysPage::load(fs::path(env_or_skip("VITAEMU_KEYS")) / "keys_page.txt");
-    for (int set = 0; set < 2; set++)
+    for (int set = 0; set < 2; set++) {
         for (std::uint32_t slot = 0x208; slot <= 0x20D; slot++)
             CHECK(page.common_slot(set, slot).size() == 32);
+    }
     CHECK(page.common_slot(0, 0x208) != page.common_slot(1, 0x208));
     std::printf("  ROM slots: %zu, loader RSA keys: %zu\n", page.rom_slot_count(), page.rsa_modulus_count());
     CHECK(page.rom_slot_count() == 256);
@@ -374,14 +377,18 @@ TEST(keys_page_real) {
     CHECK(page.smi_inner_key_iv().size() == 16 && page.smi_inner_iv().size() == 16);
     CHECK(page.keyset(0xB).key_a.size() == 16 && page.keyset(0xB).key_b.size() == 16);
     CHECK(page.keyset(0xF).key_a.size() == 16 && page.keyset(0xF).master.size() == 16);
-    const KeyIv ours = page.syscon_update_key(0x00416000), other = page.syscon_update_key(0x00601000);
+    const KeyIv ours = page.syscon_update_key(0x00416000);
+    const KeyIv other = page.syscon_update_key(0x00601000);
     CHECK(ours.key.size() == 16 && ours.iv.size() == 16 && other.key.size() == 16 && other.iv.size() == 16);
     CHECK(ours.key != other.key);
 }
 
 // ---------------------------------------------------------------- storage
 
-Bytes sector_of(std::uint8_t value) { return Bytes(kSectorSize, value); }
+Bytes sector_of(std::uint8_t value) {
+    Bytes sector(kSectorSize, value);
+    return sector;
+}
 
 TEST(blockdev_memory) {
     MemoryBlockDevice dev(16);
@@ -446,6 +453,7 @@ int note(std::string* to, void* exception) {
 
 __declspec(noinline) int report_of_a_fault(std::string* to) {
     __try {
+        // NOLINTNEXTLINE(performance-no-int-to-ptr): a read of an address where nothing is is what is wanted
         return reads_from_nowhere(reinterpret_cast<const int*>(std::uintptr_t{0x1238}));
     } __except (note(to, GetExceptionInformation())) {
         return -1;
@@ -461,8 +469,8 @@ TEST(crash_report_names_the_place) {
     const auto has = [&](const char* what) { return report.find(what) != std::string::npos; };
     CHECK(has("exception c0000005") && has("reading 0000000000001238"));
     // The function that failed, then who called it
-    const std::size_t first = report.find("reads_from_nowhere (tests_m2.cpp:"),
-                      second = report.find("report_of_a_fault (tests_m2.cpp:");
+    const std::size_t first = report.find("reads_from_nowhere (tests_m2.cpp:");
+    const std::size_t second = report.find("report_of_a_fault (tests_m2.cpp:");
     CHECK(first != std::string::npos && second != std::string::npos && first < second);
     CHECK(report.find("crash_report_names_the_place", second) != std::string::npos);
     CHECK(has("  rax ") && has("r15 ") && has("the memory there: free") && has("the code there: "));
@@ -470,7 +478,8 @@ TEST(crash_report_names_the_place) {
 }
 
 TEST(held_file) {
-    const fs::path dir = scratch_dir("held_file"), file = dir / "sign";
+    const fs::path dir = scratch_dir("held_file");
+    const fs::path file = dir / "sign";
     CHECK(throws<std::runtime_error>([&] { HeldFile none(file); }));
     write_file(file, Bytes{1, 2, 3});
     unsigned waits = 0;
@@ -496,7 +505,8 @@ TEST(held_file) {
 TEST(blockdev_overlay) {
     const fs::path dir = scratch_dir("blockdev_overlay");
     const fs::path file = dir / "changes.vemu-overlay";
-    const Bytes mark_a(32, 0xA1), mark_b(32, 0xB2);
+    const Bytes mark_a(32, 0xA1);
+    const Bytes mark_b(32, 0xB2);
     auto base = std::make_shared<MemoryBlockDevice>(32);
     base->write(4, 1, sector_of(0x44));
     Bytes out(kSectorSize);
@@ -654,7 +664,8 @@ TEST(idstorage_table) {
 
 TEST(smi_roundtrip) {
     const SmiKeys keys = fake_smi_keys();
-    const Bytes slot213 = ramp(32, 0x21), other213 = ramp(32, 0x22);
+    const Bytes slot213 = ramp(32, 0x21);
+    const Bytes other213 = ramp(32, 0x22);
     const Bytes leaf = build_smi_leaf(0x03650000, slot213, keys, test_rsa());
     {
         // The layer keys are the seeds ENCRYPTED with slot 0x213: second_loader starts
@@ -765,9 +776,10 @@ TEST(console_cp_words) {
     const auto word = [](const Bytes& pad, unsigned n) { return rd32(pad, kDipSwitchOffset + 4 * n); };
     const auto is = [&](const Bytes& pad, std::initializer_list<std::uint32_t> words) {
         unsigned n = 0;
-        for (std::uint32_t w : words)
+        for (std::uint32_t w : words) {
             if (word(pad, n++) != w)
                 return false;
+        }
         return true;
     };
     // One that has heard nothing yet: development mode and the memory size, as a CP is shipped.
@@ -952,9 +964,10 @@ LoaderKeys fake_loader_keys() {
     k.iv_layer_slot8 = ramp(16, 0x31);
     k.seed_slot20 = ramp(32, 0x32);
     k.slot_344 = ramp(32, 0x33);
-    for (int set = 0; set < 2; set++)
+    for (int set = 0; set < 2; set++) {
         for (int rev = 0; rev < 6; rev++)
             k.slot_208[set][rev] = ramp(32, static_cast<std::uint8_t>(0x40 + set * 0x10 + rev));
+    }
     for (int rev = 0; rev < 6; rev++)
         k.iv_loader_key[rev] = ramp(16, static_cast<std::uint8_t>(0x60 + rev));
     for (int i = 0; i < 5; i++)
@@ -991,9 +1004,10 @@ Bytes build_signed_loader(const Bytes& body, const LoaderKeys& k, const LoaderSh
     const Bytes slot_a = ramp(32, 0x90);
     const Bytes& master = k.slot_208[shape.set][shape.key_rev];
     put(image, auth, aes_cbc_encrypt(master, k.iv_loader_key[shape.key_rev], slot_a));
-    for (int i = 0; i < 5; i++)
+    for (int i = 0; i < 5; i++) {
         put(image, auth + 32 * (i + 1),
             aes_cbc_encrypt(master, k.iv_aux_key[i], ramp(32, static_cast<std::uint8_t>(0x91 + i))));
+    }
     const Bytes encrypted = aes_cbc_encrypt(ByteSpan(slot_a).first(16), k.iv_body, body);
     put(image, header_size, encrypted);
     const Bytes slot20 = aes_ecb_encrypt(k.slot_344, k.seed_slot20);
@@ -1016,7 +1030,7 @@ Bytes loader_body(std::size_t size = 0x400, std::uint8_t first = 0) {
     return body;
 }
 
-Bytes own(ByteSpan s) { return Bytes(s.begin(), s.end()); }
+Bytes own(ByteSpan s) { return {s.begin(), s.end()}; }
 
 TEST(personalise_roundtrip) {
     const LoaderKeys k = fake_loader_keys();
@@ -1218,10 +1232,11 @@ Bytes fat_image(std::uint32_t sectors, std::size_t size, std::uint8_t fill) {
     Bytes image(size, fill);
     std::fill(image.begin(), image.begin() + 0x200, std::uint8_t{0});
     wr16(image, 0x0B, 512);
-    if (sectors < 0x10000)
+    if (sectors < 0x10000) {
         wr16(image, 0x13, static_cast<std::uint16_t>(sectors));
-    else
+    } else {
         wr32(image, 0x20, sectors);
+    }
     image[0x1FE] = 0x55;
     image[0x1FF] = 0xAA;
     return image;
@@ -1241,8 +1256,8 @@ SyntheticFirmware synthetic_firmware(std::uint32_t version = 0x03650000, std::ui
     SyntheticFirmware fw;
     fw.second_loader = second_loader ? *second_loader : loader_body(0x1200, static_cast<std::uint8_t>(0x10 + tag));
     fw.secure_kernel = loader_body(0x900, static_cast<std::uint8_t>(0x20 + tag));
-    const Bytes sl = build_signed_loader(fw.second_loader, k),
-                sk = build_signed_loader(fw.secure_kernel, k, {1, 2, 1, 0});
+    const Bytes sl = build_signed_loader(fw.second_loader, k);
+    const Bytes sk = build_signed_loader(fw.secure_kernel, k, {1, 2, 1, 0});
     fw.slb2 = build_slb2({{"second_loader.enp", Bytes(sl.size(), 0xEE)},  // someone else's layer: must be replaced
                           {"second_loader.enc", sl},
                           {"secure_kernel.enp", Bytes(sk.size(), 0xEE)},
@@ -1303,16 +1318,16 @@ TEST(slb2_replace) {
 TEST(unpack_memory_matches_disk) {
     const fs::path dir = scratch_dir("unpack_memory");
     const Bytes slb2 = build_slb2({{"prog_rvk.bin", Bytes(300, 5)}});
-    const Bytes pup = tu_pup({
-        {0x301, tu_spkg(Bytes(3000, 0xB2), 0x0A, 2, 2)},  // vs0 part 2, stored first
-        {0x302, tu_spkg(Bytes(2000, 0xB1), 0x0A, 1, 2)},
-        {0x303, tu_spkg(Bytes(500, 0xA0), 0x01, 1, 1)},  // os0
-        {0x304, tu_spkg(Bytes(400, 0xC0), 0x16, 1, 2)},  // vs0_tarpatch
-        {0x305, tu_spkg(Bytes(64, 0xD0), 0x0B, 1, 1)},   // cp firmware
-        {0x306, tu_spkg(slb2, 0x09, 1, 1)},
+    const Bytes pup = testfw::update_file({
+        {0x301, testfw::update_package(Bytes(3000, 0xB2), 0x0A, 2, 2)},  // vs0 part 2, stored first
+        {0x302, testfw::update_package(Bytes(2000, 0xB1), 0x0A, 1, 2)},
+        {0x303, testfw::update_package(Bytes(500, 0xA0), 0x01, 1, 1)},  // os0
+        {0x304, testfw::update_package(Bytes(400, 0xC0), 0x16, 1, 2)},  // vs0_tarpatch
+        {0x305, testfw::update_package(Bytes(64, 0xD0), 0x0B, 1, 1)},   // cp firmware
+        {0x306, testfw::update_package(slb2, 0x09, 1, 1)},
     });
     write_file(dir / "test.pup", pup);
-    const KeyStore keys = tu_keys();
+    const KeyStore keys = testfw::update_keys();
     const PupImages mem = unpack_pup_to_memory(dir / "test.pup", keys);
     unpack_pup(dir / "test.pup", dir / "out", keys);
     CHECK(mem.version == 0x03650000 && mem.report.failures.empty());
@@ -1332,13 +1347,14 @@ TEST(unpack_memory_matches_disk) {
 // The syscon's packages, one for each board: kept apart, and still not for the storage.
 TEST(unpack_syscon_updates) {
     const fs::path dir = scratch_dir("unpack_syscon_updates");
-    const Bytes first(700, 0x51), second(900, 0x52);
-    write_file(dir / "test.pup", tu_pup({
-                                     {0x301, tu_spkg(first, 0x08, 1, 1)},
-                                     {0x302, tu_spkg(Bytes(500, 0xA0), 0x01, 1, 1)},  // os0
-                                     {0x303, tu_spkg(second, 0x08, 1, 1)},
+    const Bytes first(700, 0x51);
+    const Bytes second(900, 0x52);
+    write_file(dir / "test.pup", testfw::update_file({
+                                     {0x301, testfw::update_package(first, 0x08, 1, 1)},
+                                     {0x302, testfw::update_package(Bytes(500, 0xA0), 0x01, 1, 1)},  // os0
+                                     {0x303, testfw::update_package(second, 0x08, 1, 1)},
                                  }));
-    const PupImages mem = unpack_pup_to_memory(dir / "test.pup", tu_keys());
+    const PupImages mem = unpack_pup_to_memory(dir / "test.pup", testfw::update_keys());
     CHECK(mem.report.failures.empty() && mem.images.size() == 1);
     CHECK(mem.syscon_updates == (std::vector<Bytes>{first, second}));
     CHECK(std::count(mem.skipped.begin(), mem.skipped.end(), "pervasive8") == 1);
@@ -1360,13 +1376,15 @@ TEST(install_refuses_unknown_loader) {
     write_file(image, old_image);
     const auto snapshot = [&] {
         std::map<std::string, Bytes> files;
-        for (const auto& item : fs::recursive_directory_iterator(dir))
+        for (const auto& item : fs::recursive_directory_iterator(dir)) {
             if (item.is_regular_file())
                 files[fs::relative(item.path(), dir).generic_string()] = read_file(item.path());
+        }
         return files;
     };
     const auto before = snapshot();
-    const Bytes idstorage = console.idstorage().bytes(), nvs = console.nvs();
+    const Bytes idstorage = console.idstorage().bytes();
+    const Bytes nvs = console.nvs();
     std::string message;
     try {
         install_console_image(console, dir / "c", fw.pup, fake_loader_keys(), fake_smi_keys(), image);
@@ -1374,7 +1392,8 @@ TEST(install_refuses_unknown_loader) {
         message = e.what();
     }
     CHECK(message.find("not a known build") != std::string::npos);
-    std::size_t run = 0, longest = 0;
+    std::size_t run = 0;
+    std::size_t longest = 0;
     for (char ch : message) {
         run = std::isxdigit(static_cast<unsigned char>(ch)) ? run + 1 : 0;
         longest = std::max(longest, run);
@@ -1399,7 +1418,9 @@ TEST(volume_fat16) {
         CHECK(std::string(boot.begin() + 0x36, boot.begin() + 0x3E) == "FAT16   " && rd32(boot, 0x27) == 0x12345678);
         CHECK((rd16(boot, 0x13) != 0 ? rd16(boot, 0x13) : rd32(boot, 0x20)) == size.sectors);
         CHECK((rd16(boot, 0x13) != 0) != (rd32(boot, 0x20) != 0) && rd32(boot, 0x1C) == 0x800);
-        const std::uint32_t reserved = rd16(boot, 0x0E), fats = boot[0x10], fat = rd16(boot, 0x16);
+        const std::uint32_t reserved = rd16(boot, 0x0E);
+        const std::uint32_t fats = boot[0x10];
+        const std::uint32_t fat = rd16(boot, 0x16);
         const std::uint32_t data = reserved + fats * fat + rd16(boot, 0x11) * 32 / 512;
         const std::uint32_t clusters = (size.sectors - data) / size.cluster;
         CHECK(clusters >= 4085 && clusters < 65525 && fat * 256 >= clusters + 2);
@@ -1433,14 +1454,18 @@ TEST(volume_exfat) {
         CHECK(rd64(boot, 0x40) == 0x800 && rd64(boot, 0x48) == sectors && rd32(boot, 0x64) == 0x12345678);
         CHECK(rd16(boot, 0x68) == 0x100 && rd16(boot, 0x6A) == 0 && boot[0x6C] == 9 && boot[0x6E] == 1);
         std::uint32_t sum = 0;
-        for (std::size_t i = 0; i < 11 * 512; i++)
+        for (std::size_t i = 0; i < 11 * 512; i++) {
             if (i != 106 && i != 107 && i != 112)
                 sum = (sum << 31 | sum >> 1) + boot[i];
+        }
         for (std::size_t i = 11 * 512; i < 12 * 512; i += 4)
             CHECK(rd32(boot, i) == sum);
 
-        const std::uint32_t fat_at = rd32(boot, 0x50), fat_length = rd32(boot, 0x54), heap = rd32(boot, 0x58);
-        const std::uint32_t clusters = rd32(boot, 0x5C), per_cluster = 1u << boot[0x6D];
+        const std::uint32_t fat_at = rd32(boot, 0x50);
+        const std::uint32_t fat_length = rd32(boot, 0x54);
+        const std::uint32_t heap = rd32(boot, 0x58);
+        const std::uint32_t clusters = rd32(boot, 0x5C);
+        const std::uint32_t per_cluster = 1u << boot[0x6D];
         CHECK(fat_at >= 24 && fat_at + fat_length <= heap && fat_length * 128 >= clusters + 2);
         CHECK(heap + std::uint64_t{clusters} * per_cluster <= sectors);
         const Bytes fat = at(fat_at, fat_length * 512ull);
@@ -1457,7 +1482,8 @@ TEST(volume_exfat) {
         const Bytes root = chain(rd32(boot, 0x60));
         CHECK(root[0] == 0x81 && root[0x20] == 0x82);
         CHECK(std::all_of(root.begin() + 0x40, root.end(), [](std::uint8_t b) { return b == 0; }));
-        const Bytes bitmap = chain(rd32(root, 0x14)), upcase = chain(rd32(root, 0x34));
+        const Bytes bitmap = chain(rd32(root, 0x14));
+        const Bytes upcase = chain(rd32(root, 0x34));
         CHECK(rd64(root, 0x18) == (clusters + 7) / 8 && bitmap.size() >= rd64(root, 0x18));
         // Exactly the clusters those three chains hold are in use.
         for (std::uint32_t c = 0; c < bitmap.size() * 8 && c < 4096; c++)
@@ -1476,7 +1502,9 @@ TEST(volume_exfat) {
 
 // Files on an exFAT volume, found again by following its records.
 TEST(volume_files) {
-    constexpr std::uint32_t kFirst = 0x800, kSectors = 0x4800, kEach = 0x8000;
+    constexpr std::uint32_t kFirst = 0x800;
+    constexpr std::uint32_t kSectors = 0x4800;
+    constexpr std::uint32_t kEach = 0x8000;
     MemoryBlockDevice dev(kFirst + kSectors);
     format_exfat(dev, kFirst, kSectors, 1);
     const Bytes boot = dev.read_bytes(kFirst * 512, 512);
@@ -1495,10 +1523,11 @@ TEST(volume_files) {
         for (std::size_t at = 0; directory[at] != 0; at += 32) {
             if (directory[at] != 0x85)
                 continue;
-            const Bytes set(directory.begin() + at, directory.begin() + at + (directory[at + 1] + 1) * 32);
+            const Bytes set = own(directory.subspan(at, (directory[at + 1] + std::size_t{1}) * 32));
             CHECK(set[32] == 0xC0 && set[1] == 1 + (set[35] + 14) / 15);
             std::string found;
-            std::uint16_t hash = 0, sum = 0;
+            std::uint16_t hash = 0;
+            std::uint16_t sum = 0;
             for (std::size_t i = 0; i < set[35]; i++) {
                 CHECK(set[64 + i / 15 * 32] == 0xC1);
                 const std::uint16_t c = rd16(set, 66 + i / 15 * 32 + i % 15 * 2);
@@ -1507,9 +1536,10 @@ TEST(volume_files) {
                 for (const int b : {up & 0xFF, up >> 8})
                     hash = static_cast<std::uint16_t>((hash << 15 | hash >> 1) + b);
             }
-            for (std::size_t i = 0; i < set.size(); i++)
+            for (std::size_t i = 0; i < set.size(); i++) {
                 if (i != 2 && i != 3)
                     sum = static_cast<std::uint16_t>((sum << 15 | sum >> 1) + set[i]);
+            }
             CHECK(rd16(set, 36) == hash && rd16(set, 2) == sum);
             if (found == name)
                 return set;
@@ -1538,7 +1568,8 @@ TEST(volume_files) {
     const std::uint32_t when = exfat_time(2026, 12, 23, 14, 5, 58);
     CHECK((when >> 25) + 1980 == 2026 && (when >> 21 & 15) == 12 && (when >> 16 & 31) == 23 &&
           (when >> 11 & 31) == 14 && (when >> 5 & 63) == 5 && (when & 31) == 29);
-    const Bytes a = pattern(3 * kEach + 5, 1), b = pattern(kEach, 2);
+    const Bytes a = pattern(3 * kEach + 5, 1);
+    const Bytes b = pattern(kEach, 2);
     ExFatVolume volume(dev, kFirst);
     const std::uint64_t before = volume.free_bytes();
     volume.add_file("video/A holiday by the sea, 2.mp4", a, when);
@@ -1582,7 +1613,8 @@ TEST(install_synthetic) {
     adopt_firmware(console, fw.pup, smi, fake_console_seeds(), fake_loader_keys());
     CHECK(console.installed_version() == 0x03650000);
     MemoryBlockDevice dev(required_sectors(fw.pup));
-    const Bytes before_idstorage = console.idstorage().bytes(), before_nvs = console.nvs();
+    const Bytes before_idstorage = console.idstorage().bytes();
+    const Bytes before_nvs = console.nvs();
     const InstallResult result = write_firmware(fw.pup, console, k, dev);
     // write_firmware reads the console and leaves it alone.
     CHECK(console.idstorage().bytes() == before_idstorage && console.nvs() == before_nvs);
@@ -1590,8 +1622,10 @@ TEST(install_synthetic) {
     const MasterBlock mb = MasterBlock::parse(dev.read_bytes(0, 512));
     CHECK(mb == result.layout && mb.size == dev.sector_count() && mb.partitions.size() == 13);
     CHECK(mb.partitions[0].code == PartCode::IdStorage && mb.partitions[0].offset == 0x200);
-    const Partition boot = *mb.find(PartCode::Slb2, true), boot2 = *mb.find(PartCode::Slb2, false);
-    const Partition os = *mb.find(PartCode::Os0, true), os2 = *mb.find(PartCode::Os0, false);
+    const Partition boot = *mb.find(PartCode::Slb2, true);
+    const Partition boot2 = *mb.find(PartCode::Slb2, false);
+    const Partition os = *mb.find(PartCode::Os0, true);
+    const Partition os2 = *mb.find(PartCode::Os0, false);
     CHECK(boot.offset < boot2.offset && os.offset < os2.offset);  // the active one comes first
     CHECK(mb.current_bl_lba == boot.offset && mb.bank0_lba == boot.offset && mb.bank1_lba == boot2.offset);
     CHECK(mb.current_os_lba == os.offset);
@@ -1625,9 +1659,10 @@ TEST(install_synthetic) {
     // and now called .enp, the update's own .enp files kept as .enp_, the other files the same.
     const Bytes stored = partition_bytes(dev, boot, fw.slb2.size());
     CHECK(stored == partition_bytes(dev, boot2, fw.slb2.size()));
-    const std::vector<Slb2Entry> now = parse_slb2(stored), shipped = parse_slb2(fw.slb2);
-    const char* const names[] = {"second_loader.enp_", "second_loader.enp", "secure_kernel.enp_", "secure_kernel.enp",
-                                 "kernel_boot_loader.self"};
+    const std::vector<Slb2Entry> now = parse_slb2(stored);
+    const std::vector<Slb2Entry> shipped = parse_slb2(fw.slb2);
+    constexpr std::string_view names[] = {"second_loader.enp_", "second_loader.enp", "secure_kernel.enp_",
+                                          "secure_kernel.enp", "kernel_boot_loader.self"};
     CHECK(now.size() == shipped.size() && now.size() == std::size(names));
     for (std::size_t i = 0; i < now.size(); i++)
         CHECK(now[i].name == names[i] && now[i].offset == shipped[i].offset && now[i].size == shipped[i].size);
@@ -1764,7 +1799,8 @@ TEST(stage0_synthetic) {
     {
         // Another update with the same layout and the same loader sizes is a different base,
         // and rebuilding the same one gives the same fingerprint.
-        MemoryBlockDevice again(base->sector_count()), other(base->sector_count());
+        MemoryBlockDevice again(base->sector_count());
+        MemoryBlockDevice other(base->sector_count());
         CHECK(base_fingerprint(write_firmware(fw.pup, console, k, again), console) == mark);
         const SyntheticFirmware next = synthetic_firmware(0x03650000, 5);
         const InstallResult other_result = write_firmware(next.pup, console, k, other);
@@ -1913,12 +1949,14 @@ TEST(stage0_365) {
     // The boot partition has the update's files, but its two loaders are this console's.
     const Bytes shipped = read_file(fw / "PUP_dec" / "boot_slb2-00.bin");
     const Bytes stored = dev.read_bytes(std::uint64_t{mb.current_bl_lba} * 512, shipped.size());
-    const std::vector<Slb2Entry> before = parse_slb2(shipped), after = parse_slb2(stored);
+    const std::vector<Slb2Entry> before = parse_slb2(shipped);
+    const std::vector<Slb2Entry> after = parse_slb2(stored);
     CHECK(before.size() == after.size());
     int loaders = 0;
     for (std::size_t i = 0; i < before.size(); i++) {
         const std::string& name = before[i].name;
-        const bool enc = name.ends_with(".enc"), enp = name.ends_with(".enp");
+        const bool enc = name.ends_with(".enc");
+        const bool enp = name.ends_with(".enp");
         const bool ours = enc && (name == "second_loader.enc" || name == "secure_kernel.enc");
         CHECK(after[i].name == (ours ? name.substr(0, name.size() - 4) + ".enp" : enp ? name + "_" : name));
         CHECK((slb2_read(stored, after[i].name) == slb2_read(shipped, name)) == !ours);
@@ -1930,6 +1968,7 @@ TEST(stage0_365) {
 }  // namespace
 
 namespace testfw {
+
 Firmware firmware(const Bytes* second_loader) {
     SyntheticFirmware fw = synthetic_firmware(0x03650000, 0, second_loader);
     return Firmware{fw.second_loader, fw.secure_kernel, fw.pup};
@@ -1938,6 +1977,8 @@ Bytes signed_loader(const Bytes& body) { return build_signed_loader(body, fake_l
 LoaderKeys loader_keys() { return fake_loader_keys(); }
 SmiKeys smi_keys() { return fake_smi_keys(); }
 ConsoleSeeds console_seeds() { return fake_console_seeds(); }
-const Console& console_a() { return ::console_a(); }
-const Console& console_b() { return ::console_b(); }
+const Console& console_a() { return vitaemu::console_a(); }
+const Console& console_b() { return vitaemu::console_b(); }
 }  // namespace testfw
+
+}  // namespace vitaemu

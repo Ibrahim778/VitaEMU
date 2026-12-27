@@ -16,8 +16,7 @@
 #include "cpu/cortexm/cortex_m3.h"
 #include "test_util.h"
 
-namespace cm3rig {
-using namespace vitaemu;
+namespace vitaemu::cm3rig {
 using namespace cm3asm;
 
 constexpr std::uint32_t kFlash = 0x08000000, kRam = 0x20000000, kStack = 0x20005000, kDevice = 0x40000000;
@@ -39,12 +38,19 @@ struct TestDevice : Device {
         return words[offset / 4] >> (8 * (offset & 3)) & (0xFFFFFFFFu >> (32 - 8 * size));
     }
     void write(Addr offset, unsigned size, std::uint32_t value) override {
-        if (offset == 0xF00)
-            return cpu->set_irq(value, true);
-        if (offset == 0xF04)
-            return cpu->set_irq(value, false);
-        if (offset == 0xF08)
-            return cpu->set_irq(value, true), cpu->set_irq(value, false);
+        if (offset == 0xF00) {
+            cpu->set_irq(value, true);
+            return;
+        }
+        if (offset == 0xF04) {
+            cpu->set_irq(value, false);
+            return;
+        }
+        if (offset == 0xF08) {
+            cpu->set_irq(value, true);
+            cpu->set_irq(value, false);
+            return;
+        }
         if (offset >= 4 * words.size())
             throw UnmappedOffset("test device", offset);
         log.push_back("w" + std::to_string(offset) + "/" + std::to_string(size));
@@ -59,7 +65,7 @@ struct TestDevice : Device {
 struct FlashWrites : Device {
     std::vector<std::array<std::uint32_t, 3>> seen;
     const char* name() const override { return "flash writes"; }
-    std::uint32_t read(Addr offset, unsigned) override { throw UnmappedOffset("flash writes", offset); }
+    std::uint32_t read(Addr offset, unsigned /*size*/) override { throw UnmappedOffset("flash writes", offset); }
     void write(Addr offset, unsigned size, std::uint32_t value) override { seen.push_back({offset, size, value}); }
 };
 
@@ -80,6 +86,10 @@ struct Rig {
         vector(1, kMain | 1);
     }
     Rig(const Rig&) = delete;
+    Rig& operator=(const Rig&) = delete;
+    Rig(Rig&&) = delete;
+    Rig& operator=(Rig&&) = delete;
+    ~Rig() = default;
 
     void vector(unsigned n, std::uint32_t value) { put32(flash, 4 * n, value); }
     static void put32(Bytes& to, std::size_t at, std::uint32_t v) {
@@ -95,14 +105,14 @@ struct Rig {
     }
     // The handler of exception n, at its own place.
     template <typename F>
-    void handler(unsigned n, F&& body) {
+    void handler(unsigned n, const F& body) {
         Asm a(kHandlers + 0x80 * n);
         vector(n, a.base | 1);
         body(a);
         load(a);
     }
     template <typename F>
-    void main(F&& body) {
+    void main(const F& body) {
         Asm a(kMain);
         body(a);
         load(a);
@@ -119,9 +129,10 @@ struct Rig {
     std::uint32_t nzcv() const { return cpu.xpsr() >> 28; }
     RunResult run(std::uint64_t cycles = 100000) {
         const RunResult result = cpu.run(cycles);
-        if (diag.stopped())
+        if (diag.stopped()) {
             throw TestFailure("stopped at " + std::to_string(diag.report().pc) + ": " + diag.report().kind + ": " +
                               diag.report().detail);
+        }
         return result;
     }
     void halt() { CHECK(run().reason == StopReason::Sleep); }
@@ -131,4 +142,4 @@ struct Rig {
     }
 };
 
-}  // namespace cm3rig
+}  // namespace vitaemu::cm3rig

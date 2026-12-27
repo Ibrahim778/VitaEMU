@@ -24,7 +24,7 @@
 #include "machine/vita_machine.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 
@@ -96,7 +96,8 @@ struct Socket {
         const auto level = [&](unsigned pin, bool mine) {
             return mine && (!(out.driven >> pin & 1) || (out.high >> pin & 1));
         };
-        const bool c = level(SdCard::kCmd, cmd_out), d = level(SdCard::kDat0, dat0_out);
+        const bool c = level(SdCard::kCmd, cmd_out);
+        const bool d = level(SdCard::kDat0, dat0_out);
         cmd.push_back(c);
         dat0.push_back(d);
         card.clock(static_cast<std::uint8_t>(0xE | c << SdCard::kCmd | (d ? 1 : 0)), now += period);
@@ -115,14 +116,14 @@ struct Socket {
     Bits ask(unsigned index, std::uint32_t argument, unsigned size = 48) {
         tell(command_bits(index, argument));
         clocks(64);
-        const auto start = std::find(cmd.begin(), cmd.end(), 0);
+        const auto start = std::ranges::find(cmd, 0);
         if (start == cmd.end())
             return {};
         const std::size_t at = static_cast<std::size_t>(start - cmd.begin());
         CHECK(at == 8);
         while (cmd.size() < at + size)
             clock();
-        return Bits(cmd.begin() + at, cmd.begin() + at + size);
+        return {cmd.data() + at, cmd.data() + at + size};
     }
     std::uint32_t status(unsigned index, std::uint32_t argument) {
         const Bits a = ask(index, argument);
@@ -147,9 +148,9 @@ struct Socket {
     }
     // The next block on DAT0.
     Bytes block() {
-        while (dat0.empty() || std::find(dat0.begin(), dat0.end(), 0) == dat0.end())
+        while (dat0.empty() || std::ranges::find(dat0, 0) == dat0.end())
             clock();
-        dat0.erase(dat0.begin(), std::find(dat0.begin(), dat0.end(), 0));
+        dat0.erase(dat0.begin(), std::ranges::find(dat0, 0));
         while (dat0.size() < 1 + 4096 + 17)
             clock();
         Bytes out;
@@ -473,7 +474,10 @@ struct Driver {
         line.insert(line.end(), c.begin(), c.end());
         ones(line, answer ? 64 + answer + 8 : 8);
     }
-    static Bits quiet() { return Bits(56, 1); }  // so long that nothing on the line before was a command
+    static Bits quiet() {  // so long that nothing on the line before was a command
+        Bits line(56, 1);
+        return line;
+    }
     std::uint32_t tell(const Bits& line, unsigned patience = 1) {
         s.bus_of(4, patience);
         return s.send(0xD, nibbles(line));
@@ -537,7 +541,8 @@ struct Driver {
         return false;
     }
     std::uint32_t sectors() {
-        std::uint32_t is = 0, is_not = 0x8000'0000;
+        std::uint32_t is = 0;
+        std::uint32_t is_not = 0x8000'0000;
         while (is_not - is > 1) {
             const std::uint32_t middle = is + (is_not - is) / 2;
             (sector_exists(middle) ? is : is_not) = middle;
@@ -552,12 +557,12 @@ struct Driver {
         Bits bits;
         for (const std::uint8_t b : s.receive(0x2, 0x7FF).value_or(Bytes{}))
             put(bits, b, 8);
-        const std::size_t at =
-            static_cast<std::size_t>(std::find(bits.begin() + std::min<std::size_t>(8, bits.size()), bits.end(), 0) -
-                                     bits.begin()) +
-            1;
+        const std::size_t at = static_cast<std::size_t>(std::find(bits.data() + std::min<std::size_t>(8, bits.size()),
+                                                                  bits.data() + bits.size(), 0) -
+                                                        bits.data()) +
+                               1;
         if (at + 4096 + 16 > bits.size() ||
-            number(bits, at + 4096, 16) != SdCard::crc16(Bits(bits.begin() + at, bits.begin() + at + 4096))) {
+            number(bits, at + 4096, 16) != SdCard::crc16(Bits(bits.data() + at, bits.data() + at + 4096))) {
             stop();
             return std::nullopt;
         }
@@ -645,7 +650,7 @@ struct Console {
     ArmCore core{0, s.bus, s.diag};
     std::map<std::uint32_t, Addr> functions;
 
-    void put(Addr at, std::initializer_list<std::uint32_t> words) {
+    void put(Addr at, std::initializer_list<std::uint32_t> words) const {
         for (const std::uint32_t word : words)
             std::memcpy(ram->bytes().data() + std::exchange(at, at + 4), &word, 4);
     }
@@ -664,7 +669,8 @@ struct Console {
         const auto text = [&](Addr at, const char* name) {
             std::copy_n(name, std::strlen(name) + 1, ram->bytes().begin() + at);
         };
-        const Addr tables = kInfo + 0x5C, names = tables + 0x100;
+        const Addr tables = kInfo + 0x5C;
+        const Addr names = tables + 0x100;
         put(kInfo, {0x01010007});
         text(kInfo + 4, "SceMsif");
         put(kInfo + 0x24,
@@ -710,7 +716,8 @@ struct Console {
         return core.reg(0);
     }
     Bytes buffer(std::size_t size, Addr at = kBuffer) const {
-        return Bytes(ram->bytes().begin() + at, ram->bytes().begin() + at + size);
+        const ByteSpan part = ByteSpan(ram->bytes()).subspan(at, size);
+        return {part.begin(), part.end()};
     }
 };
 
@@ -771,9 +778,10 @@ TEST(adapter_driver_code) {
         CHECK(c.buffer(512, Console::kBuffer + 4 + 512 * i) == pattern(i));
     CHECK(c.call(Console::kRead, kSectors - 1, Console::kBuffer, 1) == 0 && c.buffer(512) == pattern(kSectors - 1));
     // Writes: one, several, and zeros
-    const Bytes mine = pattern(77), other = pattern(78);
-    std::copy(mine.begin(), mine.end(), c.ram->bytes().begin() + Console::kBuffer);
-    std::copy(other.begin(), other.end(), c.ram->bytes().begin() + Console::kBuffer + 512);
+    const Bytes mine = pattern(77);
+    const Bytes other = pattern(78);
+    std::ranges::copy(mine, c.ram->bytes().begin() + Console::kBuffer);
+    std::ranges::copy(other, c.ram->bytes().begin() + Console::kBuffer + 512);
     CHECK(c.call(Console::kWrite, 9, Console::kBuffer, 1) == 0 && sector_of(*c.s.file, 9) == mine &&
           sector_of(*c.s.file, 10) == pattern(10));
     CHECK(c.call(Console::kWrite, 3, Console::kBuffer, 2) == 0 && sector_of(*c.s.file, 3) == mine &&
@@ -842,3 +850,5 @@ TEST(adapter_in_the_machine) {
 }
 
 }  // namespace
+
+}  // namespace vitaemu

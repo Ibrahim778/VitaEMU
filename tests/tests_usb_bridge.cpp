@@ -12,7 +12,7 @@
 #include "host/usb/qcma_bridge.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 
@@ -118,8 +118,7 @@ struct World {
         until(done, [this] { step(); });
     }
     bool said(const std::string& part) const {
-        return std::any_of(log.begin(), log.end(),
-                           [&](const std::string& l) { return l.find(part) != std::string::npos; });
+        return std::ranges::any_of(log, [&](const std::string& l) { return l.find(part) != std::string::npos; });
     }
 
     std::string read_line(NetStream& stream, Bytes& in) {
@@ -261,7 +260,8 @@ TEST(net_socket_loopback) {
 
     // Nobody reads: send takes less and less, and returns.
     const Bytes block(1 << 20, 0x5A);
-    std::size_t sent = 0, took = 1;
+    std::size_t sent = 0;
+    std::size_t took = 1;
     for (int i = 0; i < 256 && took; i++)
         sent += took = client.send(block);
     CHECK(took == 0 && sent > 0);
@@ -415,7 +415,8 @@ Bytes pattern(std::size_t size, unsigned seed) {
 TEST(qcma_bridge_large) {
     World w;
     w.connect();
-    const Bytes to = pattern(5'000'000, 1), from = pattern(6'000'001, 2);
+    const Bytes to = pattern(5'000'000, 1);
+    const Bytes from = pattern(6'000'001, 2);
 
     w.send(command(0x100D, 1));
     w.send(start_data(1, to.size()));
@@ -461,3 +462,5 @@ TEST(qcma_bridge_malformed) {
 }
 
 }  // namespace
+
+}  // namespace vitaemu

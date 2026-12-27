@@ -6,7 +6,7 @@
 #include <initializer_list>
 #include <vector>
 
-namespace cm3asm {
+namespace vitaemu::cm3asm {
 
 enum Cond : unsigned { EQ, NE, CS, CC, MI, PL, VS, VC, HI, LS, GE, LT, GT, LE, AL };
 // The operation field of the 16-bit register forms (010000 oooo).
@@ -102,7 +102,8 @@ struct Asm {
     void bkpt(unsigned imm = 0) { h(0xBE00 | imm); }
     // `pattern` is the letters after "IT": "", "T", "E", "TE", ...
     void it(Cond first, const char* pattern = "") {
-        unsigned mask = 0, n = 0;
+        unsigned mask = 0;
+        unsigned n = 0;
         for (; pattern[n]; n++)
             mask |= ((first & 1) ^ (pattern[n] == 'E' ? 1u : 0u)) << (3 - n);
         mask |= 1u << (3 - n);
@@ -160,18 +161,20 @@ struct Asm {
         w(single(load, size, sign) | 0x80 | n, t << 12 | offset);
     }
     void ls_imm8(bool load, Size size, bool sign, unsigned t, unsigned n, int offset, bool index, bool wback) {
-        const unsigned add = offset >= 0, imm = static_cast<unsigned>(offset >= 0 ? offset : -offset);
+        const unsigned add = offset >= 0;
+        const auto imm = static_cast<unsigned>(offset >= 0 ? offset : -offset);
         w(single(load, size, sign) | n, t << 12 | 0x800 | (index ? 0x400 : 0) | add << 9 | (wback ? 0x100 : 0) | imm);
     }
     void ls_reg(bool load, Size size, bool sign, unsigned t, unsigned n, unsigned m, unsigned shift) {
         w(single(load, size, sign) | n, t << 12 | shift << 4 | m);
     }
     void ls_lit(Size size, bool sign, unsigned t, int offset) {
-        const unsigned imm = static_cast<unsigned>(offset >= 0 ? offset : -offset);
+        const auto imm = static_cast<unsigned>(offset >= 0 ? offset : -offset);
         w(single(true, size, sign) | (offset >= 0 ? 0x80 : 0) | 15, t << 12 | imm);
     }
     void dual(bool load, unsigned t, unsigned t2, unsigned n, int offset, bool index, bool wback) {
-        const unsigned add = offset >= 0, imm = static_cast<unsigned>(offset >= 0 ? offset : -offset);
+        const unsigned add = offset >= 0;
+        const auto imm = static_cast<unsigned>(offset >= 0 ? offset : -offset);
         w(0xE840 | (index ? 0x100 : 0) | add << 7 | (wback ? 0x20 : 0) | (load ? 16 : 0) | n,
           t << 12 | t2 << 8 | imm / 4);
     }
@@ -180,7 +183,9 @@ struct Asm {
     }
     void branch_long(unsigned kind, std::uint32_t target) {  // 0x9000: B.W, 0xD000: BL
         const std::uint32_t offset = target - (here() + 4);
-        const unsigned s = offset >> 24 & 1, j1 = ~((offset >> 23) ^ s) & 1, j2 = ~((offset >> 22) ^ s) & 1;
+        const unsigned s = offset >> 24 & 1;
+        const unsigned j1 = ~((offset >> 23) ^ s) & 1;
+        const unsigned j2 = ~((offset >> 22) ^ s) & 1;
         w(0xF000 | s << 10 | (offset >> 12 & 0x3FF), kind | j1 << 13 | j2 << 11 | (offset >> 1 & 0x7FF));
     }
     void b_w(std::uint32_t target) { branch_long(0x9000, target); }
@@ -195,4 +200,4 @@ struct Asm {
     void wfi_w() { w(0xF3AF, 0x8003); }
 };
 
-}  // namespace cm3asm
+}  // namespace vitaemu::cm3asm

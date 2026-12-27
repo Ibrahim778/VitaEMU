@@ -11,13 +11,15 @@
 #include "random_shaders.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
+
 using namespace gpu_test;
 
 namespace {
 TEST(gpu_half_floats) {
     // Every one of them, by itself (never the host's own instructions) and in groups (which may).
-    std::vector<std::uint32_t> all(65536), back(65536);
+    std::vector<std::uint32_t> all(65536);
+    std::vector<std::uint32_t> back(65536);
     std::vector<float> values(65536);
     for (std::uint32_t n = 0; n < 65536; n++)
         all[n] = n << 16 | (n ^ 0xFFFF);
@@ -33,7 +35,9 @@ TEST(gpu_half_floats) {
     // Between two of them: the nearest, or the even one; and what is too large or too small.
     std::vector<float> between;
     for (std::uint32_t n = 0; n < 0x7C00; n++) {
-        const float a = from_half(n), b = n == 0x7BFF ? 65536.0f : from_half(n + 1), middle = (a + b) / 2;
+        const float a = from_half(n);
+        const float b = n == 0x7BFF ? 65536.0f : from_half(n + 1);
+        const float middle = (a + b) / 2;
         between.insert(between.end(), {middle, std::nextafter(middle, 0.0f), std::nextafter(middle, 1e9f)});
     }
     between.insert(between.end(), {65519.0f, 65520.0f, 1e9f, 1e-9f, -1e-9f, 0.0f, -0.0f, INFINITY});
@@ -72,8 +76,8 @@ TEST(gpu_usse_arithmetic) {
     lab.run({{0x0020'9184 | 0x0000'0001, 2u << 30 | 2u << 28 | 2u << 22 | 0u << 12 | 2u << 6 | 1u}}, in);
     CHECK(lab.out(4) == bits(1.0f * -5.0f + 3.0f) && lab.out(5) == bits(2.0f * 6.0f + 4.0f));
     // o0.xyzw = pa0.xyzw op pa4.xyzw, for add, multiply, minimum, maximum; the first has 3 bits for each channel
-    const std::uint32_t high = 0x0800'0000 | 4u << 12 | 15u << 7 | 1u << 2 | 1u,
-                        low = 2u << 30 | 2u << 28 | 1u << 18 | 2u;
+    const std::uint32_t high = 0x0800'0000 | 4u << 12 | 15u << 7 | 1u << 2 | 1u;
+    const std::uint32_t low = 2u << 30 | 2u << 28 | 1u << 18 | 2u;
     const std::uint32_t w3 = 1u << 21 | 1u << 18;  // the fourth of the first operand is w
     const auto each = [&](std::uint32_t operation, float (*f)(float, float)) {
         lab.run({{high | w3, low | operation << 12}}, in);
@@ -123,9 +127,11 @@ TEST(gpu_usse_slopes) {
     program.push_back(kEnd);
     GpuView view = lab.w.view();
     const UsseProgram decoded = read_usse(view, lab.w.bases, lab.w.shader(program), false);
-    for (unsigned n = 0; n < 64; n++)
-        lab.machine.primary[0][n] =
-            bits(static_cast<float>(n % 8 + n / 16 * 8) * 3.0f + static_cast<float>(n % 16 / 8) * 5.0f);
+    for (unsigned n = 0; n < 64; n++) {
+        const unsigned across = n % 8 + n / 16 * 8;
+        const unsigned down = n % 16 / 8;
+        lab.machine.primary[0][n] = bits(static_cast<float>(across) * 3.0f + static_cast<float>(down) * 5.0f);
+    }
     lab.machine.run(decoded, lab.uniforms, {}, 64);
     for (unsigned n = 0; n < 64; n++)
         CHECK(lab.machine.output[0][n] == bits(3.0f) && lab.machine.output[2][n] == bits(5.0f));
@@ -134,7 +140,7 @@ TEST(gpu_usse_slopes) {
         lab.machine.primary[0][n] = bits(static_cast<float>(n * n));
     lab.machine.run(decoded, lab.uniforms, {}, 64);
     for (unsigned n = 0; n < 64; n++) {
-        const float first = static_cast<float>(n & ~9u);
+        const auto first = static_cast<float>(n & ~9u);
         CHECK(lab.machine.output[0][n] == bits(2 * first + 1) && lab.machine.output[2][n] == bits(16 * first + 64));
     }
     // The chip's difference, which a PC has as 0x40077342
@@ -147,7 +153,7 @@ TEST(gpu_usse_slopes) {
     // Of vertices, four that follow each other are such a group; what one lacks is no slope
     lab.machine.run(decoded, lab.uniforms, {}, 62, nullptr, false);
     for (unsigned n = 0; n < 62; n++) {
-        const float first = static_cast<float>(n & ~3u);
+        const auto first = static_cast<float>(n & ~3u);
         CHECK(lab.machine.output[0][n] == bits(2 * first + 1) &&
               lab.machine.output[2][n] == (n < 60 ? bits(4 * first + 4) : 0));
     }
@@ -202,8 +208,8 @@ TEST(gpu_usse_lanes_agree) {
     op.source[0].bank = op.source[1].bank = Bank::Primary;
     op.operation = UsseInstruction::Operation::Blend;
     op.source[1].reg = 1;
-    for (unsigned meets = 0; meets < 4; meets++)
-        for (unsigned a = 0; a < 5; a++)
+    for (unsigned meets = 0; meets < 4; meets++) {
+        for (unsigned a = 0; a < 5; a++) {
             for (unsigned b = 0; b < 10; b++) {
                 op.colour_meets = static_cast<std::uint8_t>(meets);
                 op.alpha_meets = static_cast<std::uint8_t>(3 - meets);
@@ -213,29 +219,38 @@ TEST(gpu_usse_lanes_agree) {
                 op.mask = b == 9 ? 6 : 15;
                 all.push_back(op);
             }
+        }
+    }
     op.operation = UsseInstruction::Operation::Pack;
     op.source[1] = op.source[2] = op.source[0];
     op.source[1].reg = 2;
     op.mask = 15;
-    for (const UsseFormat to : {UsseFormat::U8, UsseFormat::S8, UsseFormat::U16, UsseFormat::S16})
+    for (const UsseFormat to : {UsseFormat::U8, UsseFormat::S8, UsseFormat::U16, UsseFormat::S16}) {
         for (const bool normalize : {false, true}) {
             op.to = to;
             op.normalize = normalize;
             op.from = UsseFormat::F32;
             all.push_back(op);
         }
+    }
     const float odd[] = {0.0f,   -0.0f,    0.5f,      -0.5f, 1.0f,   2.0f,   -3.0f,    1e20f,
                          -1e20f, INFINITY, -INFINITY, NAN,   254.5f, 255.5f, 0.00196f, 127.5f};
-    auto many = std::make_unique<UsseMachine>(), one = std::make_unique<UsseMachine>();
+    auto many = std::make_unique<UsseMachine>();
+    auto one = std::make_unique<UsseMachine>();
     UsseMachine::Uniforms uniforms{};
     for (const UsseInstruction& i : all) {
         const bool floats = i.operation == UsseInstruction::Operation::Pack;
-        for (unsigned reg = 0; reg < 4; reg++)
+        const auto number = [&](unsigned n) -> std::uint32_t {
+            if (floats)
+                return bits(n < 16 ? odd[n] : static_cast<float>(random() % 4000) / 1000.0f - 1.5f);
+            if (n < 4)
+                return n & 1 ? 0xFFFF'FFFF : 0;
+            return static_cast<std::uint32_t>(random());
+        };
+        for (unsigned reg = 0; reg < 4; reg++) {
             for (unsigned n = 0; n < 64; n++)
-                many->primary[reg][n] =
-                    floats  ? bits(n < 16 ? odd[n] : static_cast<float>(random() % 4000) / 1000.0f - 1.5f)
-                    : n < 4 ? (n & 1 ? 0xFFFF'FFFF : 0)
-                            : static_cast<std::uint32_t>(random());
+                many->primary[reg][n] = number(n);
+        }
         UsseProgram program;
         program.instructions = {i};
         many->run(program, uniforms, {}, 64);
@@ -260,10 +275,12 @@ TEST(gpu_usse_eights_agree) {
     using Bank = UsseOperand::Bank;
     RandomShaders shaders(7);
     const auto below = [&](unsigned n) { return shaders.below(n); };
-    auto quick = std::make_unique<UsseMachine>(), plain = std::make_unique<UsseMachine>(),
-         bare = std::make_unique<UsseMachine>();
+    auto quick = std::make_unique<UsseMachine>();
+    auto plain = std::make_unique<UsseMachine>();
+    auto bare = std::make_unique<UsseMachine>();
     UsseMachine::Uniforms uniforms{};
-    unsigned done = 0, taken = 0;
+    unsigned done = 0;
+    unsigned taken = 0;
     std::array<unsigned, 64> of{};  // how many of each operation had a quick way
     for (unsigned round = 0; round < 6000; round++) {
         const bool halves = below(2) != 0;
@@ -282,9 +299,10 @@ TEST(gpu_usse_eights_agree) {
                 shaders.instruction(halves, k && program.instructions[k - 1].with_next, k + 1 < count));
         }
         // What comes after a pair's first is one that computes, and only what computes is a pair's.
-        for (unsigned k = 1; k < count; k++)
+        for (unsigned k = 1; k < count; k++) {
             if (program.instructions[k - 1].with_next && program.instructions[k].operation > Operation::Exp2)
                 program.instructions[k - 1].with_next = false;
+        }
         if (below(4) == 0) {  // some of the lanes only
             UsseInstruction i{};
             i.operation = Operation::Test;
@@ -304,20 +322,23 @@ TEST(gpu_usse_eights_agree) {
         allow_eights(true);
         UsseMachine::prepare(program);
         done += static_cast<unsigned>(program.instructions.size());
-        for (std::size_t k = 0; k < program.eights.size(); k++)
+        for (std::size_t k = 0; k < program.eights.size(); k++) {
             if (program.eights[k].kernel) {
                 taken++;
                 of[static_cast<unsigned>(program.instructions[k].operation)]++;
             }
+        }
         quick->run(program, uniforms, {}, lanes);
-        for (const UsseMachine* const other : {quick.get(), bare.get()})
-            for (unsigned reg = 0; reg < 12; reg++)
+        for (const UsseMachine* const other : {quick.get(), bare.get()}) {
+            for (unsigned reg = 0; reg < 12; reg++) {
                 CHECK(std::equal(plain->temporary[reg].begin(), plain->temporary[reg].begin() + lanes,
                                  other->temporary[reg].begin()) &&
                       std::equal(plain->primary[reg].begin(), plain->primary[reg].begin() + lanes,
                                  other->primary[reg].begin()) &&
                       std::equal(plain->output[reg].begin(), plain->output[reg].begin() + lanes,
                                  other->output[reg].begin()));
+            }
+        }
     }
     CHECK(done > 15000);
     if (eights()) {
@@ -388,7 +409,10 @@ TEST(gpu_usse_special_values) {
     struct One {
         std::uint32_t in, reciprocal, root, log2, exp2, fraction;
     };
-    constexpr std::uint32_t kNone = 0x7FFF'FFFF, kMost = 0x7F80'0000, kLeast = 0xFF80'0000, kOne = 0x3F80'0000;
+    constexpr std::uint32_t kNone = 0x7FFF'FFFF;
+    constexpr std::uint32_t kMost = 0x7F80'0000;
+    constexpr std::uint32_t kLeast = 0xFF80'0000;
+    constexpr std::uint32_t kOne = 0x3F80'0000;
     for (const One& t :
          {One{0, kMost, kMost, kLeast, kOne, 0}, One{0x8000'0000, kLeast, kLeast, kLeast, kOne, 0},
           One{1, kMost, kMost, kLeast, kOne, 0}, One{0x8000'0001, kLeast, kLeast, kLeast, kOne, 0},
@@ -595,9 +619,10 @@ TEST(gpu_usse_index_of_floats) {
         lab.machine.run(read_usse(view, lab.w.bases, lab.w.shader(steps), false), lab.uniforms, {}, kLanes, &view);
     };
     const auto all = [&](auto&& right) {
-        for (unsigned n = 0; n < kLanes; n++)
+        for (unsigned n = 0; n < kLanes; n++) {
             if (!right(n))
                 return false;
+        }
         return true;
     };
     const auto out = [&](unsigned r, unsigned n) { return lab.machine.output[r][n]; };
@@ -640,7 +665,8 @@ TEST(gpu_usse_index_of_floats) {
     };
     run({low, high, add(0, 0, 3 << 4 | 5), add(2, 3, 3 << 4 | 5)});
     CHECK(all([&](unsigned n) {
-        const unsigned at = 10 + 2 * (n % 4), back = 10 - 2 * (n % 3);
+        const unsigned at = 10 + 2 * (n % 4);
+        const unsigned back = 10 - 2 * (n % 3);
         return out(0, n) == bits(static_cast<float>(at) + 0.5f + pa(4, n)) &&
                out(1, n) == bits(static_cast<float>(at) + 1.5f + pa(5, n)) &&
                out(2, n) == bits(static_cast<float>(back) + 0.5f + pa(4, n)) &&
@@ -846,25 +872,34 @@ TEST(gpu_usse_kept_and_stepped) {
     }
 }
 
+#if VITAEMU_EIGHTS
+// Of eight numbers each: `which` is the operation, as in the test below.
+VITAEMU_AVX2 __m256 eight_of(char which, const __m256 (&v)[8], unsigned pairs) {
+    namespace eights = chip::eights;
+    switch (which) {
+    case '*': return eights::product(v[0], v[4]);
+    case '+': return eights::sum(v[0], v[4]);
+    case '.': return eights::sum_of_products(v, v + 4, pairs);
+    case '1': return eights::reciprocal(v[0]);
+    case 'r': return eights::reciprocal_root(v[0]);
+    case 'l': return eights::log2(v[0]);
+    default: return eights::exp2(v[0]);
+    }
+}
+#endif
+
 // Sums, products and functions of 32-bit floats: hashes of what a dev kit's shaders gave for the same
 // numbers, by programs of our own, for one number at a time and for eight. Of the products and sums
 // that is every fourth of 65,536 answers to each of five sets of numbers.
 VITAEMU_AVX2 void eight_floats(char which, const float* const in[8], unsigned pairs, float* out, std::size_t count) {
 #if VITAEMU_EIGHTS
-    using namespace chip;
     for (std::size_t n = 0; n < count; n += 8) {
         __m256 v[8]{};
-        for (unsigned k = 0; k < 8; k++)
+        for (unsigned k = 0; k < 8; k++) {
             if (in[k])
                 v[k] = _mm256_loadu_ps(in[k] + n);
-        const __m256 r = which == '*'   ? eights::product(v[0], v[4])
-                         : which == '+' ? eights::sum(v[0], v[4])
-                         : which == '.' ? eights::sum_of_products(v, v + 4, pairs)
-                         : which == '1' ? eights::reciprocal(v[0])
-                         : which == 'r' ? eights::reciprocal_root(v[0])
-                         : which == 'l' ? eights::log2(v[0])
-                                        : eights::exp2(v[0]);
-        _mm256_storeu_ps(out + n, r);
+        }
+        _mm256_storeu_ps(out + n, eight_of(which, v, pairs));
     }
     _mm256_zeroupper();
 #endif
@@ -885,25 +920,30 @@ TEST(gpu_shader_floats) {
         seed ^= seed >> 17;
         return seed ^= seed << 5;
     };
-    for (unsigned set = 0; set < 5; set++)
-        for (Numbers& numbers : sets[set])
+    for (unsigned set = 0; set < 5; set++) {
+        for (Numbers& numbers : sets[set]) {
             for (unsigned n = 0; n < 65536; n++) {
-                const std::uint32_t v = next(), spread = std::array{0u, 2u, 6u, 14u, 3u}[set];
+                const std::uint32_t v = next();
+                const std::uint32_t spread = std::array{0u, 2u, 6u, 14u, 3u}[set];
                 const std::uint32_t is = set ? (set == 4 ? 0 : v & 0x8000'0000) |
                                                    (127 - spread + next() % (2 * spread + 1)) << 23 | (v & 0x7F'FFFF)
                                              : kOdd[v >> 8 & 31];
                 if (n % 4 == 0)
                     numbers.push_back(std::bit_cast<float>(is));
             }
+        }
+    }
 
     const auto one = [](char which, const float* a, const float* b, unsigned pairs) {
-        return which == '*'   ? chip::product(*a, *b)
-               : which == '+' ? chip::sum(*a, *b)
-               : which == '.' ? chip::sum_of_products(a, b, pairs)
-               : which == '1' ? chip::reciprocal(*a)
-               : which == 'r' ? chip::reciprocal_root(*a)
-               : which == 'l' ? chip::log2(*a)
-                              : chip::exp2(*a);
+        switch (which) {
+        case '*': return chip::product(*a, *b);
+        case '+': return chip::sum(*a, *b);
+        case '.': return chip::sum_of_products(a, b, pairs);
+        case '1': return chip::reciprocal(*a);
+        case 'r': return chip::reciprocal_root(*a);
+        case 'l': return chip::log2(*a);
+        default: return chip::exp2(*a);
+        }
     };
     const auto run = [&](bool eight, char which, const float* const in[8], unsigned pairs, std::size_t count) {
         Numbers out(count);
@@ -936,11 +976,15 @@ TEST(gpu_shader_floats) {
                 Numbers sizes = set[0];
                 for (float& v : sizes)
                     v = std::bit_cast<float>(bits(v) & 0x7FFF'FFFF);
+                // Where the numbers of a place are: none below 0, their sizes at 8.
+                const auto numbers_at = [&](int place) -> const float* {
+                    if (place < 0)
+                        return nullptr;
+                    return place == 8 ? sizes.data() : set[static_cast<std::size_t>(place)].data();
+                };
                 const float* in[8]{};
                 for (unsigned k = 0; k < 8; k++)
-                    in[k] = places[k] < 0    ? nullptr
-                            : places[k] == 8 ? sizes.data()
-                                             : set[static_cast<std::size_t>(places[k])].data();
+                    in[k] = numbers_at(places[k]);
                 hash(all, run(eight, which, in, pairs, kCount));
             }
             return all;
@@ -974,7 +1018,10 @@ TEST(gpu_shader_floats) {
             const float* const from[8] = {in.data()};
             hash(sum_of_all, run(eight, which, from, 0, count));
         };
-        std::uint64_t reciprocals = kEmpty, roots = kEmpty, logarithms = kEmpty, powers = kEmpty;
+        std::uint64_t reciprocals = kEmpty;
+        std::uint64_t roots = kEmpty;
+        std::uint64_t logarithms = kEmpty;
+        std::uint64_t powers = kEmpty;
         const auto dense = [](std::size_t n) {
             return std::bit_cast<float>(0x3F80'0000 + 16 * static_cast<std::uint32_t>(n));
         };
@@ -1015,18 +1062,20 @@ TEST(gpu_shader_floats) {
                 in[k].push_back(n % 16 < 8 ? any() : near());
             from[k] = in[k].data();
         }
-        for (const char which : {'*', '+', '.', '1', 'r', 'l', 'e'})
+        for (const char which : {'*', '+', '.', '1', 'r', 'l', 'e'}) {
             for (const unsigned pairs : {2u, 3u, 4u}) {
-                const Numbers a = run(false, which, from, pairs, 65536), b = run(true, which, from, pairs, 65536);
+                const Numbers a = run(false, which, from, pairs, 65536);
+                const Numbers b = run(true, which, from, pairs, 65536);
                 CHECK(std::memcmp(a.data(), b.data(), a.size() * 4) == 0);
             }
+        }
     }
 }
 
 // The logarithm and the power of 2: close to what 64 bits give, exact where that is a whole number.
 TEST(gpu_usse_powers) {
     const auto near = [](float got, double wanted) {
-        const float right = static_cast<float>(wanted);
+        const auto right = static_cast<float>(wanted);
         if (got == right)
             return true;
         const float step = std::max(std::abs(std::nextafter(right, INFINITY) - right), 0x1p-149f);
@@ -1034,18 +1083,20 @@ TEST(gpu_usse_powers) {
     };
     std::mt19937 random(5);
     for (unsigned n = 0; n < 200000; n++) {
-        const float any = std::bit_cast<float>(static_cast<std::uint32_t>(random()) & 0x7FFF'FFFF),
-                    one = 0.5f + static_cast<float>(random() % 1000001) / 1000000.0f;
-        for (const float v : {any, one})
+        const auto any = std::bit_cast<float>(static_cast<std::uint32_t>(random()) & 0x7FFF'FFFF);
+        const float one = 0.5f + static_cast<float>(random() % 1000001) / 1000000.0f;
+        for (const float v : {any, one}) {
             if (std::isfinite(v) && v > 0)
                 CHECK(near(log2_of(v), std::log2(static_cast<double>(v))));
+        }
         const float power = static_cast<float>(static_cast<int>(random() % 2800001) - 1500000) / 10000.0f;
         CHECK(near(exp2_of(power), std::exp2(static_cast<double>(power))) || power >= 128.0f);
         CHECK(power < 128.0f || exp2_of(power) == INFINITY);
     }
-    for (int n = -149; n < 128; n++)
+    for (int n = -149; n < 128; n++) {
         CHECK(log2_of(std::ldexp(1.0f, n)) == static_cast<float>(n) &&
               exp2_of(static_cast<float>(n)) == std::ldexp(1.0f, n));
+    }
     CHECK(log2_of(0.0f) == -INFINITY && log2_of(-0.0f) == -INFINITY && log2_of(INFINITY) == INFINITY &&
           std::isnan(log2_of(-1.0f)) && std::isnan(log2_of(NAN)));
     CHECK(exp2_of(INFINITY) == INFINITY && exp2_of(-INFINITY) == 0.0f && exp2_of(-1e30f) == 0.0f &&
@@ -1064,20 +1115,31 @@ TEST(gpu_usse_settled) {
     constexpr Operation kSome[] = {Operation::Move, Operation::Move,  Operation::Mad, Operation::Mul,
                                    Operation::Or,   Operation::Or,    Operation::And, Operation::RotateLeft,
                                    Operation::Pack, Operation::Blend, Operation::Dot, Operation::Reciprocal};
-    auto machine = std::make_unique<UsseMachine>(), plain = std::make_unique<UsseMachine>();
+    auto machine = std::make_unique<UsseMachine>();
+    auto plain = std::make_unique<UsseMachine>();
     UsseMachine::Uniforms uniforms{};
-    unsigned same = 0, untouched = 0, elsewhere = 0, unneeded = 0, shorter = 0;
+    unsigned same = 0;
+    unsigned untouched = 0;
+    unsigned elsewhere = 0;
+    unsigned unneeded = 0;
+    unsigned shorter = 0;
     for (unsigned round = 0; round < 6000; round++) {
         UsseProgram program;
-        const unsigned count = 1 + below(6), fixed = below(4);
+        const unsigned count = 1 + below(6);
+        const unsigned fixed = below(4);
         for (unsigned k = 0; k < count; k++) {
             UsseInstruction i{};
             i.operation = kSome[below(12)];
             const bool words =
                 i.operation == Operation::Or || i.operation == Operation::And || i.operation == Operation::RotateLeft;
             i.from = below(2) ? UsseFormat::F32 : UsseFormat::F16;
-            i.to = i.operation == Operation::Pack ? UsseFormat::U8 : below(2) ? UsseFormat::F32 : UsseFormat::F16;
-            i.mask = static_cast<std::uint8_t>(below(2) ? 1 + below(15) : i.to == UsseFormat::F32 ? 1 : 15);
+            if (i.operation == Operation::Pack) {
+                i.to = UsseFormat::U8;
+            } else {
+                i.to = below(2) ? UsseFormat::F32 : UsseFormat::F16;
+            }
+            const unsigned whole = i.to == UsseFormat::F32 ? 1 : 15;
+            i.mask = static_cast<std::uint8_t>(below(2) ? 1 + below(15) : whole);
             i.normalize = true;
             i.single = i.operation == Operation::Reciprocal;
             i.channels = 2;
@@ -1088,9 +1150,10 @@ TEST(gpu_usse_settled) {
                 o.bank = kBanks[below(3) ? below(6) : below(fixed + 1)];
                 o.reg = static_cast<std::uint8_t>(below(3));
                 o.value = below(3) ? random() : 0;
-                if (below(2))
+                if (below(2)) {
                     o.swizzle = {static_cast<std::uint8_t>(below(4)), static_cast<std::uint8_t>(below(4)),
                                  static_cast<std::uint8_t>(below(4)), static_cast<std::uint8_t>(below(4))};
+                }
             }
             i.source[1].swizzle = i.source[0].swizzle;
             if (words && below(2)) {
@@ -1102,9 +1165,10 @@ TEST(gpu_usse_settled) {
             i.target.bank = kTargets[below(i.operation == Operation::Pack || i.operation == Operation::Blend ? 4 : 5)];
             i.target.reg = static_cast<std::uint8_t>(below(3));
             using Of = UsseInstruction::Factor::Of;
-            for (auto* const side : {&i.colour, &i.alpha})
+            for (auto* const side : {&i.colour, &i.alpha}) {
                 for (auto& f : *side)
                     f = {static_cast<Of>(below(5)), below(2) != 0};
+            }
             program.instructions.push_back(i);
         }
         program.temporaries = 8;
@@ -1114,16 +1178,18 @@ TEST(gpu_usse_settled) {
         CHECK(program.direct && program.steps.size() == count);
         UsseProgram settled = program;
         machine->settle(settled, uniforms);
-        for (unsigned reg = 0; reg < 8; reg++)
+        for (unsigned reg = 0; reg < 8; reg++) {
             for (unsigned n = 0; n < 64; n++) {
                 machine->primary[reg][n] = plain->primary[reg][n] = random();
                 machine->output[reg][n] = plain->output[reg][n] = random();
             }
-        for (unsigned o = 0; o < 2; o++)  // so that whoever needs it after all is found out
+        }
+        for (unsigned o = 0; o < 2; o++) {  // so that whoever needs it after all is found out
             if (const auto& r = settled.results[o]; !r.needs_there && !r.untouched) {
                 machine->output[o].fill(0xDEAD'0000 + o);
                 unneeded++;
             }
+        }
         program.eights.clear();
         program.direct = false;
         const unsigned lanes = 16 * (1 + below(4));
@@ -1170,7 +1236,11 @@ TEST(gpu_lanes) {
                 return v != v ? 0x7FFF'FF00
                               : bits(static_cast<float>(std::ldexp(std::trunc(std::ldexp(part, 16)), up - 16)));
             };
-            float x[64], y[64], w[64], out[64], over[64];
+            float x[64];
+            float y[64];
+            float w[64];
+            float out[64];
+            float over[64];
             for (unsigned n = 0; n < 64; n++) {
                 x[n] = static_cast<float>(random() % 512) / 16;
                 y[n] = static_cast<float>(random() % 512) / 16;
@@ -1193,25 +1263,32 @@ TEST(gpu_lanes) {
                                       shortened(3e38f),
                                       shortened(2e-38f)}[random() % 7];
                 };
-                w[n] = random() % 8   ? shortened(some())
-                       : random() % 4 ? std::ldexp(random() % 2 ? 1.0f : -1.0f, static_cast<int>(random() % 9) - 4)
-                                      : odd();
+                const auto divisor = [&]() -> float {
+                    if (random() % 8)
+                        return shortened(some());
+                    if (random() % 4)
+                        return std::ldexp(random() % 2 ? 1.0f : -1.0f, static_cast<int>(random() % 9) - 4);
+                    return odd();
+                };
+                w[n] = divisor();
                 out[n] = random() % 16 ? shortened(some()) : odd();
             }
             for (const unsigned lanes : {64u, 24u, 8u, 5u}) {
-                Divisors by;
+                Divisors by{};
                 find_divisors(w, by, lanes);
                 std::copy_n(out, 64, over);
                 divide(over, by, lanes);
                 for (unsigned n = 0; n < 64; n++) {
-                    const float plain = out[n] * (1.0f / w[n]), size = std::abs(plain);
+                    const float plain = out[n] * (1.0f / w[n]);
+                    const float size = std::abs(plain);
                     int power = 0;
-                    if (n >= lanes)
+                    if (n >= lanes) {
                         CHECK(bits(over[n]) == bits(out[n]));
-                    else if (std::abs(std::frexp(w[n], &power)) == 0.5f || !(size > 1e-37f && size < INFINITY))
+                    } else if (std::abs(std::frexp(w[n], &power)) == 0.5f || !(size > 1e-37f && size < INFINITY)) {
                         CHECK(bits(over[n]) == shorter(plain) || size < 1e-37f);
-                    else
+                    } else {
                         CHECK((bits(over[n]) & 0xFF) == 0 && std::abs(over[n] / plain - 1) < 1e-4f);
+                    }
                     products = (products ^ (n < lanes ? bits(over[n]) : 0)) * 0x100'0000'01B3;
                 }
             }
@@ -1220,7 +1297,8 @@ TEST(gpu_lanes) {
             for (unsigned n = 0; n < 8; n++)
                 CHECK(out[n] == static_cast<float>(pixel + n) + 0.5f);
             // Numbers of the size that a triangle across the guard band has
-            std::int64_t start[3], across[3];
+            std::int64_t start[3];
+            std::int64_t across[3];
             for (unsigned n = 0; n < 3; n++) {
                 across[n] = (static_cast<std::int64_t>(random() % 2'000'001) - 1'000'000) * (round % 2 ? 1 : 4096);
                 start[n] = round % 4 == 3 ? 0 : -across[n] * static_cast<std::int64_t>(random() % 40);
@@ -1234,32 +1312,40 @@ TEST(gpu_lanes) {
                 return sides.start[k] + sides.across[k] * x_at + sides.down[k] * y_at;
             };
             sides.narrow = true;
-            for (unsigned k = 0; k < 3; k++)
-                for (const unsigned x_at : {0u, 31u})
+            for (unsigned k = 0; k < 3; k++) {
+                for (const unsigned x_at : {0u, 31u}) {
                     for (const unsigned y_at : {0u, 31u})
                         sides.narrow &= std::abs(side(k, x_at, y_at)) < 1 << 30;
+                }
+            }
             narrow += sides.narrow;
             const std::uint32_t columns = round % 3 ? ~0u >> (random() % 32) << (random() % 32) : ~0u;
-            const unsigned first = random() % 32, last = first + random() % (32 - first);
+            const unsigned first = random() % 32;
+            const unsigned last = first + random() % (32 - first);
             std::uint32_t lines[32];
             inside_lines(sides, first, last, columns, lines);
-            for (unsigned y_at = first; y_at <= last; y_at++)
-                for (unsigned x_at = 0; x_at < 32; x_at++)
-                    if (columns >> x_at & 1)
+            for (unsigned y_at = first; y_at <= last; y_at++) {
+                for (unsigned x_at = 0; x_at < 32; x_at++) {
+                    if (columns >> x_at & 1) {
                         CHECK((lines[y_at] >> x_at & 1) ==
                               (side(0, x_at, y_at) >= 0 && side(1, x_at, y_at) >= 0 && side(2, x_at, y_at) >= 0 ? 1u
                                                                                                                 : 0u));
-            for (unsigned n = 0; n < 32; n++)
+                    }
+                }
+            }
+            for (unsigned n = 0; n < 32; n++) {
                 CHECK((inside >> n & 1) ==
                       (start[0] + across[0] * n >= 0 && start[1] + across[1] * n >= 0 && start[2] + across[2] * n >= 0
                            ? 1u
                            : 0u));
+            }
 
             // Values as 16-bit floats and as bytes
             float four[4][64];
-            for (auto& channel : four)
+            for (auto& channel : four) {
                 for (float& v : channel)
                     v = any();
+            }
             std::uint32_t words[64];
             for (const unsigned lanes : {64u, 16u, 5u}) {
                 // What is not a number always has the same bits, without a sign
@@ -1277,14 +1363,20 @@ TEST(gpu_lanes) {
                 std::copy_n(std::initializer_list<const float*>{four[0], four[1], four[2], four[3]}.begin(), count,
                             from);
                 as_bytes(from, words, lanes);
-                for (unsigned n = 0; n < lanes; n++)
+                for (unsigned n = 0; n < lanes; n++) {
                     for (unsigned c = 0; c < 4; c++) {
                         const float v = four[c][n];
-                        const unsigned byte = c >= count || !(v > 0.0f) ? 0
-                                              : v >= 1.0f               ? 255
-                                                                        : static_cast<unsigned>(v * 255.0f + 0.5f);
-                        CHECK((words[n] >> (8 * c) & 255) == byte);
+                        const auto byte = [&]() -> unsigned {
+                            if (c >= count || !(v > 0.0f))
+                                return 0;
+                            if (v >= 1.0f)
+                                return 255;
+                            // NOLINTNEXTLINE(bugprone-incorrect-roundings): std::lround differs just below a half
+                            return static_cast<unsigned>(v * 255.0f + 0.5f);
+                        };
+                        CHECK((words[n] >> (8 * c) & 255) == byte());
                     }
+                }
             }
 
             // The depth of a row
@@ -1297,9 +1389,11 @@ TEST(gpu_lanes) {
                 row.plane.across = row.plane.down = 0;
             if (round % 23 == 0)
                 row.plane.start = none;
-            float kept[32], was[32];
+            float kept[32];
+            float was[32];
             for (unsigned n = 0; n < 32; n++) {  // cut off to a float
-                const double exact = row.plane.start + row.plane.down * row.y + row.plane.across * (n + row.x);
+                const double exact =
+                    row.plane.start + row.plane.down * row.y + row.plane.across * (static_cast<float>(n) + row.x);
                 const float z = row.depth_at(n);
                 CHECK(exact != exact ? z != z
                                      : std::abs(z) <= std::abs(exact) &&
@@ -1308,7 +1402,8 @@ TEST(gpu_lanes) {
             const auto depth_at = [&](unsigned n) { return row.depth_at(n); };
             for (unsigned n = 0; n < 32; n++)
                 was[n] = kept[n] = random() % 3 ? unit() : std::max(depth_at(n), 0.0f);
-            const std::uint32_t bits_of = random() % 5 ? random() : ~0u, passed = test_depth(row, bits_of, kept);
+            const std::uint32_t bits_of = random() % 5 ? random() : ~0u;
+            const std::uint32_t passed = test_depth(row, bits_of, kept);
             for (unsigned n = 0; n < 32; n++) {
                 const float z = std::max(depth_at(n), 0.0f);
                 const bool passes =
@@ -1317,7 +1412,8 @@ TEST(gpu_lanes) {
                 CHECK((passed >> n & 1) == (passes ? 1u : 0u) &&
                       bits(kept[n]) == bits(passes && !row.stays ? z : was[n]));
             }
-            std::uint32_t to[8], from[8];
+            std::uint32_t to[8];
+            std::uint32_t from[8];
             for (unsigned n = 0; n < 8; n++) {
                 to[n] = n;
                 from[n] = 100 + n;
@@ -1327,7 +1423,8 @@ TEST(gpu_lanes) {
                 CHECK(to[n] == (round >> n & 1 ? 100 + n : n));
 
             // Rows of 32 pixels: one colour for some, where two differ, and the mean of four
-            std::uint32_t rows[4][32], mixed[32];
+            std::uint32_t rows[4][32];
+            std::uint32_t mixed[32];
             for (unsigned n = 0; n < 32; n++) {
                 rows[0][n] = random();
                 rows[2][n] = random();
@@ -1337,13 +1434,14 @@ TEST(gpu_lanes) {
             CHECK(unlike(rows[0], rows[1]) == ~bits_of);
             std::copy_n(rows[0], 32, mixed);
             mean_of_bytes(mixed, rows[1], rows[2], rows[3]);
-            for (unsigned n = 0; n < 32; n++)
+            for (unsigned n = 0; n < 32; n++) {
                 for (unsigned at = 0; at < 32; at += 8) {
                     unsigned sum = 0;
                     for (const auto& row_of : rows)
                         sum += row_of[n] >> at & 255;
                     CHECK((mixed[n] >> at & 255) == sum / 4);
                 }
+            }
             place_colour(rows[2], 0x1234'5678, bits_of);
             for (unsigned n = 0; n < 32; n++)
                 CHECK((bits_of >> n & 1) == 0 || rows[2][n] == 0x1234'5678);
@@ -1511,7 +1609,9 @@ TEST(gpu_usse_branches) {
     for (unsigned n = 0; n < 64; n++)
         CHECK(lab.machine.output[0][n] == 0 && lab.machine.output[1][n] == 100 + n * 7 % 20 * 2);
     // Only some lanes, without a branch; and an end that others go past
-    auto some = show(0, 2), others = show(0, 4), last = show(2, 6);
+    auto some = show(0, 2);
+    auto others = show(0, 4);
+    auto last = show(2, 6);
     some[0] |= 1u << 24;    // where p0 is true
     others[0] |= 5u << 24;  // where it is not
     for (unsigned n = 0; n < 64; n++)
@@ -1583,8 +1683,9 @@ TEST(gpu_usse_selects) {
     // pa2 = a byte for each of four channels, and pa3 = 0: pa0.xyzw > sa4.xyzw. Of the second
     // operand only two 32-bit numbers are read, the other two are 0. This and what follows is
     // what a dev kit gives.
+    constexpr float kSecond[4] = {2.0f, 2.0f, -2.0f, 6.0f};
     for (unsigned n = 0; n < 4; n++)
-        lab.uniforms[4 + n] = f(n < 2 ? 2.0f : n == 2 ? -2.0f : 6.0f);
+        lab.uniforms[4 + n] = f(kSecond[n]);
     const Words four{f(3), f(1), f(-1), f(5)};
     lab.run({{0x7800'8A82, 0xB033'8002}}, four);
     CHECK(lab.machine.primary[2][0] == 0xFF00'00FF && lab.machine.primary[3][0] == 0 && lab.machine.primary[4][0] == 0);
@@ -1811,12 +1912,14 @@ TEST(gpu_usse_texture_forms) {
                             {&texture}, 1);
         };
         shadow(depths, 0.5f, 0.375f);  // between the second and third across, a quarter into the first line
-        const float across = 0.5f, down = 0.25f;
-        const float share[4] = {(1 - across) * (1 - down), across * (1 - down), (1 - across) * down, across * down},
-                    pixel[4] = {1, 4, 25, 36};
-        for (unsigned n = 0; n < 4; n++)
+        const float across = 0.5f;
+        const float down = 0.25f;
+        const float share[4] = {(1 - across) * (1 - down), across * (1 - down), (1 - across) * down, across * down};
+        const float pixel[4] = {1, 4, 25, 36};
+        for (unsigned n = 0; n < 4; n++) {
             CHECK(got(n) == bits(pixel[n]) &&
                   from_half(got(4 + (3 - n) / 2) >> 16 * ((3 - n) % 2) & 0xFFFF) == share[n]);
+        }
         shadow(depths, 0, 0);  // held at the corner
         CHECK(got(0) == 0 && got(1) == 0 && got(2) == 0 && got(3) == 0);
         CHECK(throws<GpuUnknown>([&] { shadow(depths, 0, 0, 2); }));
@@ -2032,7 +2135,9 @@ int over_255(int v) { return static_cast<int>(std::floor((v + 127) / 255.0)); }
 // Sums and products of 10-bit fixed point: register numbers from 64 on, of what are bytes otherwise.
 TEST(gpu_usse_fixed_sums) {
     Lab lab;
-    const std::array<int, 4> a{510, -510, 100, -77}, b{255, 200, -300, 33}, c{-5, 400, 510, -255};
+    const std::array<int, 4> a{510, -510, 100, -77};
+    const std::array<int, 4> b{255, 200, -300, 33};
+    const std::array<int, 4> c{-5, 400, 510, -255};
     const auto put = [&](unsigned reg, const std::array<int, 4>& v) {
         const auto words = tens(v[0], v[1], v[2], v[3]);
         lab.machine.primary[reg].fill(words[0]);
@@ -2149,16 +2254,19 @@ TEST(gpu_usse_fixed_sums) {
 // Four bytes at once: a * b + c of whole numbers, and the factors of colours as they are numbered.
 TEST(gpu_usse_four_bytes) {
     Lab lab;
-    const std::uint32_t a = 0x80FE'1003, b = 0x0203'0405, c = 0xFF01'0A7F;
+    const std::uint32_t a = 0x80FE'1003;
+    const std::uint32_t b = 0x0203'0405;
+    const std::uint32_t c = 0xFF01'0A7F;
     const auto byte = [](std::uint32_t v, unsigned n) { return static_cast<int>(v >> (8 * n) & 255); };
     const auto run = [&](std::array<std::uint32_t, 2> word) {
         lab.machine.output[0].fill(0x1234'5678);
         lab.run({word}, {a, b, c});
     };
     const auto is = [&](auto&& f) {
-        for (unsigned n = 0; n < 4; n++)
+        for (unsigned n = 0; n < 4; n++) {
             if (byte(lab.out(0), n) != (f(n) & 255))
                 return false;
+        }
         return true;
     };
     // o0 = pa0 * pa1 + pa2, and what else a bit says
@@ -2269,8 +2377,9 @@ TEST(gpu_usse_phases) {
 // whole numbers lie that go into an internal register.
 TEST(gpu_usse_packs_as_measured) {
     Lab lab;
-    enum : unsigned { U8, S8, U16 = 3, S16, F16, F32 };
-    constexpr unsigned kOutput = 1, kInternal0 = 124;
+    enum : unsigned { U8 = 0, S8 = 1, U16 = 3, S16 = 4, F16 = 5, F32 = 6 };
+    constexpr unsigned kOutput = 1;
+    constexpr unsigned kInternal0 = 124;
     // From pa0 on, or from pa0 alone, to the register of that bank; parts: one for each channel that is written
     const auto packing = [](unsigned from, unsigned to, unsigned mask, std::array<unsigned, 4> parts,
                             unsigned normalize = 0, unsigned bank = 1, unsigned reg = 0) {
@@ -2406,7 +2515,8 @@ TEST(gpu_usse_shorts) {
 // ldl32 r4, [sa8, pa1].
 TEST(gpu_usse_local_memory) {
     Lab lab;
-    constexpr std::array<std::uint32_t, 2> kStore = {0xF0A4'0404, 0x0002'0002}, kLoad = {0xE8A5'0404, 0xA082'0080};
+    constexpr std::array<std::uint32_t, 2> kStore = {0xF0A4'0404, 0x0002'0002};
+    constexpr std::array<std::uint32_t, 2> kLoad = {0xE8A5'0404, 0xA082'0080};
     const auto run = [&](const std::vector<std::array<std::uint32_t, 2>>& code, unsigned lanes) {
         GpuView view = lab.w.view();
         lab.machine.run(read_usse(view, lab.w.bases, lab.w.shader(code), false), lab.uniforms, {}, lanes, nullptr);
@@ -2426,7 +2536,8 @@ TEST(gpu_usse_local_memory) {
     CHECK(lab.machine.temporary[4][0] == 77 && lab.machine.temporary[4][1] == 77);
     // Both in one number: the word in four bits, and above it how many pairs of words the part has.
     // stl32 [sa8, 0x45], r2 and ldl32 r4, [sa8, 0x42]; bit 22 is set in the second of two in a row.
-    constexpr std::array<std::uint32_t, 2> kStoreAt = {0xF0A6'0404, 0x8002'2282}, kLoadAt = {0xE8A7'0404, 0xA082'2100};
+    constexpr std::array<std::uint32_t, 2> kStoreAt = {0xF0A6'0404, 0x8002'2282};
+    constexpr std::array<std::uint32_t, 2> kLoadAt = {0xE8A7'0404, 0xA082'2100};
     for (const std::uint32_t second : {0u, 0x40'0000u}) {
         run({kStart, set(0, 0x0020'0008), value, {kStore[0] | second, kStore[1]}, kLoadAt, kEnd}, 2);
         CHECK(lab.machine.temporary[4][0] == 77 && lab.machine.temporary[4][1] == 77);
@@ -2455,7 +2566,8 @@ TEST(gpu_usse_byte_tests) {
                         lab.uniforms, {}, 1);
         return lab.machine.temporary[0][0] == 1;
     };
-    constexpr std::uint32_t kDiffers = 0x4808'0281, kLower = 0x4808'0681;
+    constexpr std::uint32_t kDiffers = 0x4808'0281;
+    constexpr std::uint32_t kLower = 0x4808'0681;
     CHECK(holds(kDiffers, 1, 0));
     CHECK(!holds(kDiffers, 0xFFFF'FF00, 0x0000'0000));  // only the lowest byte counts
     CHECK(holds(kLower, 1, 0x80));                      // and it has no sign
@@ -2478,3 +2590,5 @@ TEST(gpu_usse_unknown) {
 }
 
 }  // namespace
+
+}  // namespace vitaemu

@@ -14,7 +14,7 @@
 #include "firmware/syscon_update.h"
 #include "k0r_case.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 
@@ -25,7 +25,8 @@ TEST(k0r_table_counts) {
     const int with_es[] = {79, 36, 72, 24};
     std::set<std::string> texts;
     for (int m = 0; m < 4; ++m) {
-        int n = 0, es = 0;
+        int n = 0;
+        int es = 0;
         for (int op = 0; op < 256; ++op) {
             const K0rInsn* insn = k0r_decode(kMaps[m], static_cast<std::uint8_t>(op));
             if (!insn)
@@ -52,7 +53,10 @@ TEST(k0r_table_counts) {
 }
 
 TEST(k0r_table_rows) {
-    constexpr K0rMap m1 = K0rMap::First, m61 = K0rMap::After61, m71 = K0rMap::After71, m31 = K0rMap::After31;
+    constexpr K0rMap m1 = K0rMap::First;
+    constexpr K0rMap m61 = K0rMap::After61;
+    constexpr K0rMap m71 = K0rMap::After71;
+    constexpr K0rMap m31 = K0rMap::After31;
     const struct {
         K0rMap map;
         int op;
@@ -137,6 +141,17 @@ namespace {
 
 enum class Variant { Plain, FlagsSet, Prefix };
 
+// The map that a case's opcode is decoded in, and the opcode there.
+std::pair<K0rMap, std::uint8_t> opcode_of(const Bytes& code) {
+    const std::uint8_t first = code.at(0);
+    switch (first) {
+    case 0x61: return {K0rMap::After61, code.at(1)};
+    case 0x71: return {K0rMap::After71, code.at(1)};
+    case 0x31: return {K0rMap::After31, code.at(1)};
+    default: return {K0rMap::First, first};
+    }
+}
+
 void run_variant(const K0rCase& c, Variant variant, bool skipped) {
     const auto fail = [&](const std::string& what) {
         const char* names[] = {"", " (flags set)", " (ES:)"};
@@ -196,13 +211,16 @@ void run_variant(const K0rCase& c, Variant variant, bool skipped) {
         fail("PSW " + std::to_string(rig.cpu.psw()) + ", not " + std::to_string(want.psw));
     if (rig.cpu.sp() != want.sp || rig.cpu.es() != want.es || rig.cpu.cs() != want.cs)
         fail("SP, ES or CS");
-    for (std::size_t i = 0; i < rig.ram.size(); ++i)
-        if (rig.ram[i] != expected.ram[i])
+    for (std::size_t i = 0; i < rig.ram.size(); ++i) {
+        if (rig.ram[i] != expected.ram[i]) {
             fail("RAM at " + std::to_string(K0rCpu::kRamBase + i) + " is " + std::to_string(rig.ram[i]) + ", not " +
                  std::to_string(expected.ram[i]));
-    for (const auto& [addr, value] : expected.regs)
+        }
+    }
+    for (const auto& [addr, value] : expected.regs) {
         if (rig.regs[addr] != value)
             fail("device register");
+    }
     if (rig.cpu.instructions() != 1)
         fail("more than one instruction");
 }
@@ -210,11 +228,8 @@ void run_variant(const K0rCase& c, Variant variant, bool skipped) {
 }  // namespace
 
 void run_case(const K0rCase& c) {
-    const std::uint8_t first = c.code.at(0);
-    const K0rInsn* insn = first == 0x61   ? k0r_decode(K0rMap::After61, c.code.at(1))
-                          : first == 0x71 ? k0r_decode(K0rMap::After71, c.code.at(1))
-                          : first == 0x31 ? k0r_decode(K0rMap::After31, c.code.at(1))
-                                          : k0r_decode(K0rMap::First, first);
+    const auto [map, opcode] = opcode_of(c.code);
+    const K0rInsn* insn = k0r_decode(map, opcode);
     if (!insn || insn->text != c.text || insn->length != c.code.size())
         throw TestFailure("the table has " + std::string(insn ? insn->text : "nothing") + " for the case " + c.text);
     run_variant(c, Variant::Plain, false);
@@ -261,26 +276,20 @@ TEST(k0r_skips) {
 
 TEST(k0r_every_opcode_has_a_case) {
     std::set<std::pair<K0rMap, std::uint8_t>> covered;
-    for (const auto& cases : {transfer_cases(), arithmetic_cases(), bit_cases(), flow_cases()})
-        for (const K0rCase& c : cases) {
-            const std::uint8_t first = c.code.at(0);
-            if (first == 0x61 || first == 0x71 || first == 0x31)
-                covered.emplace(first == 0x61   ? K0rMap::After61
-                                : first == 0x71 ? K0rMap::After71
-                                                : K0rMap::After31,
-                                c.code.at(1));
-            else
-                covered.emplace(K0rMap::First, first);
-        }
+    for (const auto& cases : {transfer_cases(), arithmetic_cases(), bit_cases(), flow_cases()}) {
+        for (const K0rCase& c : cases)
+            covered.insert(opcode_of(c.code));
+    }
     std::set<std::string> left;
-    for (const K0rMap map : {K0rMap::First, K0rMap::After61, K0rMap::After71, K0rMap::After31})
+    for (const K0rMap map : {K0rMap::First, K0rMap::After61, K0rMap::After71, K0rMap::After31}) {
         for (unsigned opcode = 0; opcode < 256; ++opcode) {
             const K0rInsn* insn = k0r_decode(map, static_cast<std::uint8_t>(opcode));
-            if (!insn || covered.count({map, static_cast<std::uint8_t>(opcode)}))
+            if (!insn || covered.contains({map, static_cast<std::uint8_t>(opcode)}))
                 continue;
             std::printf("no case: %s\n", insn->text);
             left.insert(insn->text);
         }
+    }
     // These have tests of their own.
     CHECK(left == (std::set<std::string>{"BRK", "RETI", "RETB", "HALT", "STOP"}));
 }
@@ -432,13 +441,14 @@ struct Requests : K0rInterruptController {
     std::vector<std::uint16_t> accepted;
 
     bool pending() const override {
-        return std::any_of(waiting.begin(), waiting.end(), [](const Request& r) { return !r.masked; });
+        return std::ranges::any_of(waiting, [](const Request& r) { return !r.masked; });
     }
     std::optional<K0rInterrupt> highest() const override {
         std::optional<K0rInterrupt> best;
-        for (const Request& r : waiting)
+        for (const Request& r : waiting) {
             if (!r.masked && (!best || std::pair(r.level, r.vector) < std::pair(best->level, best->vector)))
                 best = K0rInterrupt{r.vector, r.level};
+        }
         return best;
     }
     void accept(std::uint16_t vector) override {
@@ -457,7 +467,7 @@ struct InterruptRig : K0rRig {
         cpu.set_psw(0x86);
         cpu.set_pc(0x02000);
     }
-    Bytes stack() const { return Bytes(ram.begin() + (0xFDFC - 0xCF00), ram.begin() + (0xFE00 - 0xCF00)); }
+    Bytes stack() const { return {ram.begin() + (0xFDFC - 0xCF00), ram.begin() + (0xFE00 - 0xCF00)}; }
 };
 
 TEST(k0r_interrupt_entry) {
@@ -486,8 +496,8 @@ TEST(k0r_interrupt_entry) {
 }
 
 TEST(k0r_interrupt_levels) {
-    for (unsigned level = 0; level < 4; ++level)
-        for (unsigned isp = 0; isp < 4; ++isp)
+    for (unsigned level = 0; level < 4; ++level) {
+        for (unsigned isp = 0; isp < 4; ++isp) {
             for (const bool enabled : {true, false}) {
                 InterruptRig rig;
                 rig.requests.waiting = {{0x0008, level}};
@@ -499,6 +509,8 @@ TEST(k0r_interrupt_levels) {
                 const unsigned next[] = {0, 0, 1, 2};
                 CHECK(!taken || rig.cpu.psw() == next[level] << 1);
             }
+        }
+    }
     InterruptRig rig;
     rig.requests.waiting = {{0x0008, 2}, {0x000A, 1}};
     rig.cpu.run(1);
@@ -516,7 +528,7 @@ TEST(k0r_interrupt_holds) {
         rig.cpu.set_psw(psw);
         rig.cpu.set_reg(1, 0x86);
         const Bytes frame = hex("00210086");  // for RETI and RETB; POP PSW takes its high byte
-        std::copy(frame.begin(), frame.end(), &rig.at(0xFFE00));
+        std::ranges::copy(frame, &rig.at(0xFFE00));
         if (std::string(code) == "61CD")
             rig.at(0xFFE01) = 0x86;
         rig.cpu.run(1);
@@ -543,9 +555,10 @@ TEST(k0r_interrupt_holds) {
                  {"61C8", 0x87},   {"61C8", 0x86},     {"61D8", 0x87}, {"61D8", 0x86},   {"61E8", 0xC6},
                  {"61E8", 0x86},   {"61F8", 0xC6},     {"61F8", 0x86}, {"61E3", 0x86},   {"61E3", 0x87},
                  {"61F3", 0x86},   {"61F3", 0x87}};
-    for (const auto& h : holds)
+    for (const auto& h : holds) {
         if (instructions_before(h.code, h.psw) != 1)
             throw TestFailure(std::string("no hold after ") + h.code);
+    }
     // A prefix and its instruction are one.
     InterruptRig rig;
     rig.code(0x02000, hex("118B"));
@@ -811,7 +824,8 @@ TEST(k0r_rom_call_takes_time) {
 }
 
 TEST(k0r_real_start) {
-    const std::filesystem::path firmware = env_or_skip("VITAEMU_FW_365"), keys = env_or_skip("VITAEMU_KEYS");
+    const std::filesystem::path firmware = env_or_skip("VITAEMU_FW_365");
+    const std::filesystem::path keys = env_or_skip("VITAEMU_KEYS");
     const KeysPage page = KeysPage::load(keys / "keys_page.txt");
     const PupImages pup = unpack_pup_to_memory(firmware / "PSP2UPDAT.PUP", KeyStore::load_sceutils_dir(keys));
     for (const Bytes& package : pup.syscon_updates) {
@@ -833,3 +847,5 @@ TEST(k0r_real_start) {
 }
 
 }  // namespace
+
+}  // namespace vitaemu

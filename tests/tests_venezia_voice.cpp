@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <numbers>
 #include <random>
 #include <string>
 #include <vector>
@@ -13,7 +14,8 @@
 #include "test_util.h"
 #include "venezia_firmware.h"
 
-using namespace vitaemu;
+namespace vitaemu {
+
 using testvnz::Console;
 
 namespace {
@@ -26,7 +28,8 @@ Sound voice(unsigned rate, unsigned samples) {
     double phase = 0;
     std::array<std::array<double, 2>, 3> state{};
     for (unsigned i = 0; i < samples; i++) {
-        const double t = static_cast<double>(i) / rate, loud = std::max(0.0, std::sin(2 * 3.14159265 * 3.1 * t));
+        const double t = static_cast<double>(i) / rate;
+        const double loud = std::max(0.0, std::sin(2 * std::numbers::pi * 3.1 * t));
         phase += (130 + 20 * std::sin(5 * t)) / rate;
         double pulse = 0;
         if (phase >= 1) {
@@ -36,8 +39,8 @@ Sound voice(unsigned rate, unsigned samples) {
         double sum = 0;
         const double formants[] = {500 + 200 * std::sin(4 * t), 1400 + 300 * std::sin(3 * t + 1), 2500};
         for (unsigned n = 0; n < 3; n++) {
-            const double r = std::exp(-3.14159265 * 90 / rate),
-                         c = 2 * r * std::cos(2 * 3.14159265 * formants[n] / rate);
+            const double r = std::exp(-std::numbers::pi * 90 / rate);
+            const double c = 2 * r * std::cos(2 * std::numbers::pi * formants[n] / rate);
             const double y = pulse / (n + 1) + c * state[n][0] - r * r * state[n][1];
             state[n] = {y, state[n][0]};
             sum += y;
@@ -51,7 +54,9 @@ Sound voice(unsigned rate, unsigned samples) {
 double likeness(const Sound& a, const Sound& b, unsigned most_delay, unsigned* delay = nullptr) {
     double best = -1;
     for (unsigned d = 0; d <= most_delay; d++) {
-        double ab = 0, aa = 0, bb = 0;
+        double ab = 0;
+        double aa = 0;
+        double bb = 0;
         for (std::size_t i = 0; i + d < b.size() && i < a.size(); i++) {
             ab += static_cast<double>(a[i]) * b[i + d];
             aa += static_cast<double>(a[i]) * a[i];
@@ -101,7 +106,9 @@ struct Coder {
 // Through a coder and its decoder, `frame` samples at a time.
 void there_and_back(Console& c, const char* name, Coder& encoder, Coder& decoder, const Sound& sound, unsigned frame,
                     double alike, std::size_t least, std::size_t most, bool late = false) {
-    const Addr pcm = c.allocate(8192), stream = c.allocate(4096), out = c.allocate(16384);
+    const Addr pcm = c.allocate(8192);
+    const Addr stream = c.allocate(4096);
+    const Addr out = c.allocate(16384);
     Sound got;
     std::size_t bytes = 0;
     for (std::size_t at = 0; at + frame <= sound.size(); at += frame) {
@@ -118,10 +125,12 @@ void there_and_back(Console& c, const char* name, Coder& encoder, Coder& decoder
         std::memcpy(&got[end], c.bytes(out, written), written);
     }
     unsigned delay = 0;
-    const double r = likeness(sound, got, 1000, &delay), loud = energy(got, 0) / energy(sound, 0);
-    if (std::getenv("VITAEMU_TEST_PRINT"))
+    const double r = likeness(sound, got, 1000, &delay);
+    const double loud = energy(got, 0) / energy(sound, 0);
+    if (std::getenv("VITAEMU_TEST_PRINT")) {
         std::printf("%s: %zu bytes for %zu samples, %.3f alike, %u later, energy %.2f\n", name, bytes, sound.size(), r,
                     delay, loud);
+    }
     CHECK(r > alike && loud > 0.6 && loud < 1.4 && bytes >= least && bytes <= most);
     encoder.close();
     decoder.close();
@@ -131,8 +140,8 @@ TEST(venezia_celp) {
     Console c;
     const Sound sound = voice(8000, 160 * 50);
     for (const auto& [rate, frame] : {std::pair{6600u, 160u}, {12200u, 80u}}) {
-        Coder encoder(c, 264, 265, 266, 267, {16, 1, 8000, rate}),
-            decoder(c, 256, 257, 258, 259, {20, 1, 8000, rate, 0});
+        Coder encoder(c, 264, 265, 266, 267, {16, 1, 8000, rate});
+        Coder decoder(c, 256, 257, 258, 259, {20, 1, 8000, rate, 0});
         there_and_back(c, "CELP", encoder, decoder, sound, frame, 0.8, rate / 8 * 9 / 10, rate / 8 * 11 / 10, true);
     }
 }
@@ -142,8 +151,8 @@ TEST(venezia_silk) {
     for (const std::uint32_t rate : {8000u, 16000u}) {
         const Sound sound = voice(rate, rate);
         const std::uint32_t bits = rate == 8000 ? 12000 : 24000;
-        Coder encoder(c, 280, 281, 282, 283, {28, rate, rate, bits, 0, 2, 0}),
-            decoder(c, 272, 273, 274, 275, {8, rate});
+        Coder encoder(c, 280, 281, 282, 283, {28, rate, rate, bits, 0, 2, 0});
+        Coder decoder(c, 272, 273, 274, 275, {8, rate});
         there_and_back(c, "SILK", encoder, decoder, sound, rate / 50, 0.9, bits / 24, bits / 8);
     }
 }
@@ -154,10 +163,11 @@ std::vector<double> spectrum(const Sound& s) {
     for (unsigned bin = 10; bin <= 96; bin++) {
         double power = 0;
         for (std::size_t at = 4096; at + 512 <= s.size(); at += 512) {
-            double re = 0, im = 0;
+            double re = 0;
+            double im = 0;
             for (std::size_t i = 0; i < 512; i++) {
-                const double angle = 2 * 3.14159265358979 * bin * static_cast<double>(i) / 512,
-                             window = 1 - std::cos(2 * 3.14159265358979 * static_cast<double>(i) / 512);
+                const double angle = 2 * std::numbers::pi * bin * static_cast<double>(i) / 512;
+                const double window = 1 - std::cos(2 * std::numbers::pi * static_cast<double>(i) / 512);
                 re += window * s[at + i] * std::cos(angle);
                 im += window * s[at + i] * std::sin(angle);
             }
@@ -179,7 +189,10 @@ TEST(venezia_echo) {
     for (std::size_t i = 0; i < near.size(); i++)
         near[i] = static_cast<std::int16_t>((i >= 200 ? far[i - 200] * 0.4 : 0) + static_cast<int>(random() % 7) - 3);
     const auto run = [&](const Sound& microphone, const Sound& speaker, std::uint32_t how) {
-        const Addr control = c.allocate(64), in = c.allocate(1024), other = c.allocate(1024), curve = c.allocate(64);
+        const Addr control = c.allocate(64);
+        const Addr in = c.allocate(1024);
+        const Addr other = c.allocate(1024);
+        const Addr curve = c.allocate(64);
         c.ask(416, {control});
         c.put(control + 16, c.decoder_memory(c.get(control + 20)));
         c.ask(417, {control, c.resource});
@@ -197,19 +210,24 @@ TEST(venezia_echo) {
         c.ask(418, {control});
         return got;
     };
-    const Sound left = run(near, far, 0), kept = run(far, Sound(far.size()), 0);
+    const Sound left = run(near, far, 0);
+    const Sound kept = run(far, Sound(far.size()), 0);
     const double gone = 10 * std::log10(energy(near, near.size() / 2) / (energy(left, left.size() / 2) + 1));
-    const std::vector<double> before = spectrum(far), after = spectrum(kept);
-    double both = 0, one = 0, other = 0;
+    const std::vector<double> before = spectrum(far);
+    const std::vector<double> after = spectrum(kept);
+    double both = 0;
+    double one = 0;
+    double other = 0;
     for (std::size_t i = 0; i < before.size(); i++) {
         both += before[i] * after[i];
         one += before[i] * before[i];
         other += after[i] * after[i];
     }
     const double alike = both / std::sqrt(one * other);
-    if (std::getenv("VITAEMU_TEST_PRINT"))
+    if (std::getenv("VITAEMU_TEST_PRINT")) {
         std::printf("an echo %.1f dB weaker; a voice's tones %.3f alike, %.2f times as loud\n", gone, alike,
                     std::sqrt(other / one));
+    }
     CHECK(gone > 30 && alike > 0.9 && other > one / 4);
 
     // Without all of that, only its last part is left: louder by 12 dB, and late by the 31 samples it looks ahead to
@@ -233,13 +251,15 @@ TEST(venezia_firmware_counters) {
     CHECK(c.call(4, {}, 8) == 0 && c.call(2, {}, 8) == 0);
     const std::uint64_t began = c.venezia.instructions();
     const Sound sound = voice(8000, 160 * 10);
-    Coder encoder(c, 280, 281, 282, 283, {28, 8000, 8000, 12000, 0, 2, 0}), decoder(c, 272, 273, 274, 275, {8, 8000});
+    Coder encoder(c, 280, 281, 282, 283, {28, 8000, 8000, 12000, 0, 2, 0});
+    Coder decoder(c, 272, 273, 274, 275, {8, 8000});
     there_and_back(c, "SILK", encoder, decoder, sound, 160, 0.9, 100, 500);
     const std::uint64_t passed = (c.venezia.instructions() - began) * Venezia::kClocksOf16 / 16;
     CHECK(c.call(3, {sums, 41}, 8) == 0);
     std::uint64_t awake = 0;
     for (unsigned n = 0; n < 7; n++) {
-        const std::uint32_t busy = c.get(sums + 8 * n), clocks = c.get(sums + 8 * n + 4);
+        const std::uint32_t busy = c.get(sums + 8 * n);
+        const std::uint32_t clocks = c.get(sums + 8 * n + 4);
         CHECK(clocks >= passed && clocks < passed + 20'000 && busy <= clocks && busy > 0);
         awake += busy;
     }
@@ -248,3 +268,5 @@ TEST(venezia_firmware_counters) {
 }
 
 }  // namespace
+
+}  // namespace vitaemu

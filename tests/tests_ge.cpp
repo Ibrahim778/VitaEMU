@@ -12,9 +12,9 @@
 
 #include "ge_rig.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
-using namespace vitaemu::ge_test;
+using namespace ge_test;
 
 namespace {
 
@@ -121,15 +121,18 @@ TEST(ge_lists) {
 
 TEST(ge_branches) {
     // BBOX says whether a box could be seen; BJUMP jumps when it could not.
-    for (const bool through : {false, true})
+    for (const bool through : {false, true}) {
         for (const float x : {0.0f, 5000.0f}) {
             Rig rig;
             rig.camera();
-            const float cx = through ? 100 + x : x, size = through ? 50.0f : 0.5f;
+            const float cx = through ? 100 + x : x;
+            const float size = through ? 50.0f : 0.5f;
             std::vector<Flat> box;
-            for (int n = 0; n < 8; n++)
+            box.reserve(8);
+            for (int n = 0; n < 8; n++) {
                 box.push_back(
                     {0, cx + (n & 1 ? size : 0), (through ? 100.0f : 0.0f) + (n & 2 ? size : 0), n & 4 ? size : 0});
+            }
             rig.cmd(c::vtype, kColor | kPosF | (through ? kThrough : 0));
             rig.pointer(c::vadr, rig.store(box));
             rig.cmd(c::bbox, 8);
@@ -141,6 +144,7 @@ TEST(ge_branches) {
             rig.run();
             CHECK((rig.rgb(0, 0) == 0xFFFFFF) == (x == 0));
         }
+    }
     CHECK(stop_of([](Rig& r) { r.cmd(c::ret); }).find("RET") != std::string::npos);
     CHECK(stop_of([](Rig& r) {
               r.cmd(c::base, 0x080000);
@@ -180,20 +184,20 @@ TEST(ge_commands) {
     };
     CHECK(!with(c::fpf, 4).empty() && !with(c::aae, 1).empty() && !with(c::fbw, 0).empty());
     CHECK(!with(c::fbp, 0x200000).empty() && !with(c::fbw, 0x080200).empty());
-    CHECK(stop_of([&](Rig& r) {
-              r.cmd(c::ste, 1);
-              r.cmd(c::sop, 6);
-              r.flat(kSprites, one);
-          }) != "");
-    CHECK(stop_of([&](Rig& r) {
-              r.cmd(c::abe, 1);
-              r.cmd(c::blend, 11);
-              r.flat(kSprites, one);
-          }) != "");
-    CHECK(stop_of([&](Rig& r) { r.flat(7, one); }) != "");  // goes on with the one before
-    CHECK(stop_of([&](Rig& r) { r.draw(kPosF | 2u << 2 | kThrough, kSprites, one); }) != "");
-    CHECK(stop_of([&](Rig& r) { r.draw(kColor | kThrough, kSprites, one); }) != "");  // no position
-    CHECK(stop_of([&](Rig& r) { r.draw(kPosF | 3u << 11 | kThrough, kSprites, one); }) != "");
+    CHECK(!stop_of([&](Rig& r) {
+               r.cmd(c::ste, 1);
+               r.cmd(c::sop, 6);
+               r.flat(kSprites, one);
+           }).empty());
+    CHECK(!stop_of([&](Rig& r) {
+               r.cmd(c::abe, 1);
+               r.cmd(c::blend, 11);
+               r.flat(kSprites, one);
+           }).empty());
+    CHECK(!stop_of([&](Rig& r) { r.flat(7, one); }).empty());  // goes on with the one before
+    CHECK(!stop_of([&](Rig& r) { r.draw(kPosF | 2u << 2 | kThrough, kSprites, one); }).empty());
+    CHECK(!stop_of([&](Rig& r) { r.draw(kColor | kThrough, kSprites, one); }).empty());  // no position
+    CHECK(!stop_of([&](Rig& r) { r.draw(kPosF | 3u << 11 | kThrough, kSprites, one); }).empty());
     // Addresses with no memory behind them.
     CHECK(stop_of([](Rig& r) {
               r.cmd(c::base, 0x0A0000);
@@ -233,7 +237,10 @@ TEST(ge_shapes) {
     // A strip and a fan of the same square; a strip of lines.
     for (const unsigned type : {kStrip, kFan}) {
         rig.clear(0);
-        const Flat a{kWhite, 0, 0, 0}, b{kWhite, 4, 0, 0}, d{kWhite, 0, 4, 0}, e{kWhite, 4, 4, 0};
+        const Flat a{kWhite, 0, 0, 0};
+        const Flat b{kWhite, 4, 0, 0};
+        const Flat d{kWhite, 0, 4, 0};
+        const Flat e{kWhite, 4, 4, 0};
         rig.flat(type, type == kStrip ? std::vector<Flat>{a, b, d, e} : std::vector<Flat>{a, b, e, d});
         rig.run();
         CHECK(rig.count(kWhite) == 16);
@@ -405,10 +412,12 @@ TEST(ge_transform) {
     const std::vector<Flat> square = {{kWhite, -0.5f, 0.5f, 0}, {kWhite, 0.5f, 0.5f, 0}, {kWhite, -0.5f, -0.5f, 0}};
     const std::uint32_t type = kColor | kPosF;
     const auto at = [](Rig& r) {
-        for (int y = 0; y < 272; y++)
-            for (int x = 0; x < 480; x++)
+        for (int y = 0; y < 272; y++) {
+            for (int x = 0; x < 480; x++) {
                 if (r.rgb(x, y))
                     return std::make_pair(x, y);
+            }
+        }
         return std::make_pair(-1, -1);
     };
     {
@@ -431,6 +440,7 @@ TEST(ge_transform) {
             float x, y, z;
         };
         std::vector<V> v;
+        v.reserve(square.size());
         for (const Flat& s : square)
             v.push_back({0.5f, 0.5f, s.color, s.x, s.y, s.z});
         rig.draw(type | 3u << 9 | 1u << 14, kTriangles, v);
@@ -454,7 +464,7 @@ TEST(ge_transform) {
         CHECK(at(rig) == std::make_pair(180, 68));
     }
     // Culling: the square's corners go clockwise on the screen.
-    for (unsigned side = 0; side < 2; side++)
+    for (unsigned side = 0; side < 2; side++) {
         for (const unsigned enabled : {0u, 1u}) {
             Rig rig;
             rig.camera();
@@ -464,6 +474,7 @@ TEST(ge_transform) {
             rig.run();
             CHECK((rig.count(kWhite) > 0) == (!enabled || side == 0));
         }
+    }
     {
         Rig rig;  // in a strip every other triangle is turned back
         rig.camera();
@@ -575,7 +586,7 @@ TEST(ge_lights) {
               r.f(c::lka0 + 2, 1);
           }) == 0x202020);
     // A spot: inside its cone, then outside.
-    for (const float cutoff : {0.5f, 1.01f})
+    for (const float cutoff : {0.5f, 1.01f}) {
         CHECK(lit([&](Rig& r) {
                   r.cmd(c::le0, 1);
                   r.cmd(c::ltype0, 2 << 8);
@@ -585,6 +596,7 @@ TEST(ge_lights) {
                   r.f(c::lks0, 1);
                   r.f(c::lko0, cutoff);
               }) == (cutoff < 1 ? 0x808080u : 0u));
+    }
     // A reversed normal turns from the light; the vertex colour takes the place of the material.
     CHECK(lit([](Rig& r) {
               r.cmd(c::le0, 1);
@@ -619,9 +631,10 @@ TEST(ge_textures) {
         rig.textured(kSprites, {{0, 0, kWhite, 0, 0, 0}, {8, 8, kWhite, 8, 8, 0}});
         rig.run();
         std::vector<std::uint32_t> out;
-        for (int y = 0; y < 8; y++)
+        for (int y = 0; y < 8; y++) {
             for (int x = 0; x < 8; x++)
                 out.push_back(rig.rgb(x, y));
+        }
         return out;
     };
     const auto none = [](Rig&) {};
@@ -705,12 +718,16 @@ TEST(ge_textures) {
         }
         return out;
     };
+    // What follows a block's colours: nothing, alpha as it is, or two levels of it and indices
+    const auto alpha_part = [](unsigned format) {
+        if (format == 8)
+            return std::vector<std::uint8_t>{};
+        if (format == 9)
+            return std::vector<std::uint8_t>(8, 0xFF);
+        return std::vector<std::uint8_t>{0, 0, 0, 0, 0, 0, 255, 0};
+    };
     for (const unsigned format : {8u, 9u, 10u}) {
-        got = shown(format,
-                    blocks(format == 8   ? std::vector<std::uint8_t>{}
-                           : format == 9 ? std::vector<std::uint8_t>(8, 0xFF)
-                                         : std::vector<std::uint8_t>{0, 0, 0, 0, 0, 0, 255, 0}),
-                    none);
+        got = shown(format, blocks(alpha_part(format)), none);
         CHECK(got[0] == 0x0000FF && got[8] == 0x00FF00 && got[16] == 0x0055AA && got[24] == 0x00AA55 &&
               got[4] == 0x0000FF);
     }
@@ -737,38 +754,41 @@ TEST(ge_textures) {
           })[0] == 0x0000FF);
 
     // Swizzled: blocks of 16 bytes by 8 rows. 32 texels of 4 bytes make 8 blocks to the row.
-    std::vector<std::uint32_t> straight(32 * 16), swizzled(32 * 16);
-    for (unsigned y = 0; y < 16; y++)
+    std::vector<std::uint32_t> straight(32 * 16);
+    std::vector<std::uint32_t> swizzled(32 * 16);
+    for (unsigned y = 0; y < 16; y++) {
         for (unsigned x = 0; x < 32; x++) {
             straight[y * 32 + x] = 0xFF000000 | y << 8 | x;
             swizzled[(y / 8 * 8 + x / 4) * 32 + y % 8 * 4 + x % 4] = straight[y * 32 + x];
         }
+    }
     Rig rig;
     rig.texture(rig.store(swizzled), 5, 4, 32);
     rig.cmd(c::tmode, 1);
     rig.textured(kSprites, {{0, 0, kWhite, 0, 0, 0}, {32, 16, kWhite, 32, 16, 0}});
     rig.run();
-    for (int y = 0; y < 16; y++)
+    for (int y = 0; y < 16; y++) {
         for (int x = 0; x < 32; x++)
             CHECK(rig.rgb(x, y) == (straight[y * 32 + x] & 0xFFFFFF));
+    }
 
-    CHECK(stop_of([](Rig& r) {
-              r.texture(kData, 3, 3, 8, 11);
-              r.rect(0, 0, 1, 1, 0);
-          }) != "");
+    CHECK(!stop_of([](Rig& r) {
+               r.texture(kData, 3, 3, 8, 11);
+               r.rect(0, 0, 1, 1, 0);
+           }).empty());
     CHECK(stop_of([](Rig& r) {
               r.texture(kData, 10, 3, 8);
               r.rect(0, 0, 1, 1, 0);
-          }) == "");
-    CHECK(stop_of([](Rig& r) {
-              r.texture(kData, 3, 3, 8, 8);
-              r.cmd(c::tmode, 1);
-              r.rect(0, 0, 1, 1, 0);
-          }) != "");
-    CHECK(stop_of([](Rig& r) {
-              r.texture(kData, 3, 3, 0);
-              r.rect(0, 0, 1, 1, 0);
-          }) != "");
+          }).empty());
+    CHECK(!stop_of([](Rig& r) {
+               r.texture(kData, 3, 3, 8, 8);
+               r.cmd(c::tmode, 1);
+               r.rect(0, 0, 1, 1, 0);
+           }).empty());
+    CHECK(!stop_of([](Rig& r) {
+               r.texture(kData, 3, 3, 0);
+               r.rect(0, 0, 1, 1, 0);
+           }).empty());
 }
 
 TEST(ge_sampling) {
@@ -804,9 +824,12 @@ TEST(ge_sampling) {
     // Levels: each a colour of its own. 8 texels over 2 pixels is level 2.
     const auto level = [](unsigned filter, std::uint32_t tlevel, float texels) {
         Rig r;
-        const std::vector<std::uint32_t> red(64, kRed), green(16, kGreen), blue(4, kBlue);
+        const std::vector<std::uint32_t> red(64, kRed);
+        const std::vector<std::uint32_t> green(16, kGreen);
+        const std::vector<std::uint32_t> blue(4, kBlue);
         r.texture(r.store(red), 3, 3, 8);
-        const Addr g = r.store(green), b = r.store(blue);
+        const Addr g = r.store(green);
+        const Addr b = r.store(blue);
         r.cmd(c::tbp0 + 1, g);
         r.cmd(c::tbw0 + 1, 0x080004);
         r.cmd(c::tsize0 + 1, 2 | 2 << 8);
@@ -836,7 +859,10 @@ TEST(ge_sampling) {
     struct V {
         float u, v, x, y, z;
     };
-    const V nl{0, 0, -0.8f, -0.8f, -1}, nr{0, 0, 0.8f, -0.8f, -1}, fl{0, 1, -0.8f, 1.8f, -3}, fr{0, 1, 0.8f, 1.8f, -3};
+    const V nl{0, 0, -0.8f, -0.8f, -1};
+    const V nr{0, 0, 0.8f, -0.8f, -1};
+    const V fl{0, 1, -0.8f, 1.8f, -3};
+    const V fr{0, 1, 0.8f, 1.8f, -3};
     deep.draw(kTexF | kPosF, kStrip, std::vector<V>{nl, nr, fl, fr});
     deep.run();
     // On the screen y runs from -0.8 (w 1) to 0.6 (w 3); v is a half where y = 0.25, not at -0.1.
@@ -1064,10 +1090,12 @@ TEST(ge_curves) {
     // A flat patch of control points that spans a square: the surface is the square.
     const auto points = [](unsigned n) {
         std::vector<Flat> v;
-        for (unsigned y = 0; y < n; y++)
-            for (unsigned x = 0; x < n; x++)
-                v.push_back(
-                    {kWhite, -0.5f + static_cast<float>(x) / (n - 1), 0.5f - static_cast<float>(y) / (n - 1), 0});
+        for (unsigned y = 0; y < n; y++) {
+            for (unsigned x = 0; x < n; x++) {
+                v.push_back({kWhite, -0.5f + static_cast<float>(x) / static_cast<float>(n - 1),
+                             0.5f - static_cast<float>(y) / static_cast<float>(n - 1), 0});
+            }
+        }
         return v;
     };
     const auto patch = [&](unsigned command, std::uint32_t arg, const std::vector<Flat>& v, unsigned kind,
@@ -1107,19 +1135,20 @@ TEST(ge_curves) {
     lit.cmd(c::lac0 + 1, 0xFFFFFF);
     lit.f(lz(0), 1);
     std::vector<Place> v;
-    for (int y = 0; y < 4; y++)
+    for (int y = 0; y < 4; y++) {
         for (int x = 0; x < 4; x++)
-            v.push_back({-0.5f + x / 3.0f, -0.5f + y / 3.0f, 0});
+            v.push_back({-0.5f + static_cast<float>(x) / 3.0f, -0.5f + static_cast<float>(y) / 3.0f, 0});
+    }
     lit.cmd(c::vtype, kPosF);
     lit.pointer(c::vadr, lit.store(v));
     lit.cmd(c::divide, 4 | 4 << 8);
     lit.cmd(c::bezier, 4 | 4 << 8);
     lit.run();
     CHECK(lit.rgb(240, 136) == 0xFFFFFF);
-    CHECK(stop_of([](Rig& r) {
-              r.cmd(c::vtype, kPosF);
-              r.cmd(c::bezier, 4 | 4 << 8);
-          }) != "");
+    CHECK(!stop_of([](Rig& r) {
+               r.cmd(c::vtype, kPosF);
+               r.cmd(c::bezier, 4 | 4 << 8);
+           }).empty());
 }
 
 // A scene of everything at once, from a fixed seed: textured and blended triangles with depth,
@@ -1149,10 +1178,19 @@ void scene(Rig& rig, unsigned seed, bool aliased) {
         rig.cmd(c::zbp, 0x4000);  // the depth buffer lies in the frame buffer
     for (int batch = 0; batch < 20; batch++) {
         std::vector<Textured> v;
-        for (int n = 0; n < 90; n++)
+        v.reserve(90);
+        for (int n = 0; n < 90; n++) {
             v.push_back({below(128), below(128), static_cast<std::uint32_t>(random()), below(560) - 40, below(350) - 40,
                          below(65000)});
-        rig.textured(batch % 4 == 3 ? kLines : batch % 5 == 4 ? kPoints : batch % 7 == 6 ? kSprites : kTriangles, v);
+        }
+        const auto shape_of = [](int n) {
+            if (n % 4 == 3)
+                return kLines;
+            if (n % 5 == 4)
+                return kPoints;
+            return n % 7 == 6 ? kSprites : kTriangles;
+        };
+        rig.textured(shape_of(batch), v);
     }
 }
 
@@ -1228,7 +1266,8 @@ TEST(ge_takes_time) {
 
 // Which lines the texture cache brings.
 TEST(ge_texture_cache) {
-    const auto swizzled = GeTextureClock::level(3, true, false), linear = GeTextureClock::level(3, false, false);
+    const auto swizzled = GeTextureClock::level(3, true, false);
+    const auto linear = GeTextureClock::level(3, false, false);
     CHECK(swizzled.line < linear.line && GeTextureClock::level(3, false, true).line < swizzled.line);
     struct Shape {
         unsigned format, wide, sets_across, sets_down;  // of a line, in texels; until the sets repeat, in lines
@@ -1241,7 +1280,8 @@ TEST(ge_texture_cache) {
             clock.read(level, number, x * s.wide, y * 8);
             return clock.lines() - before;
         };
-        CHECK(lines(0, 0, 0) == 1 && lines(0, 0, 0) == 0);
+        CHECK(lines(0, 0, 0) == 1);
+        CHECK(lines(0, 0, 0) == 0);
         clock.read(level, 0, s.wide - 1, 7);
         CHECK(clock.lines() == 1 && lines(1, 0, 0) == 1);  // another level is another line
         // Four of a set have room, and the fifth takes the place of the one used longest ago.
@@ -1252,10 +1292,12 @@ TEST(ge_texture_cache) {
         CHECK(lines(0, 0, 0) == 0 && lines(0, s.sets_across, 0) == 1);
         // All sixteen sets are different ones: 64 lines have room.
         clock.flush();
-        for (int again = 0; again < 2; again++)
-            for (unsigned y = 0; y < s.sets_down * 2; y++)
+        for (int again = 0; again < 2; again++) {
+            for (unsigned y = 0; y < s.sets_down * 2; y++) {
                 for (unsigned x = 0; x < s.sets_across * 2; x++)
                     CHECK(lines(0, x, y) == (again ? 0 : 1));
+            }
+        }
     }
 
     // In a list: the lines stay until the program drops them, from one list to the next too.
@@ -1265,23 +1307,26 @@ TEST(ge_texture_cache) {
     const auto draw = [&](bool flush) {
         const Picoseconds before = rig.scheduler.now();
         rig.texture(picture, 5, 5, 32);
-        if (flush)
+        if (flush) {
             rig.cmd(c::tflush);
-        else
+        } else {
             rig.cmd(c::tsync);
+        }
         rig.textured(kSprites, {{0, 0, kWhite, 0, 0, 0}, {32, 32, kWhite, 32, 32, 0}});
         rig.run();
         return rig.scheduler.now() - before;
     };
     draw(true);  // and the set-up
-    const Picoseconds first = draw(true), again = draw(false);
+    const Picoseconds first = draw(true);
+    const Picoseconds again = draw(false);
     CHECK(first - again == 32 * linear.line * 1'000'000ull && draw(true) == first);
 }
 
 // The picture is the same, whatever it is timed with.
 TEST(ge_timed_pictures) {
     for (const bool aliased : {false, true}) {
-        Rig timed(3), other(3);
+        Rig timed(3);
+        Rig other(3);
         timed.ge->take_time([] { return 111'000'000; });
         for (Rig* rig : {&timed, &other}) {
             scene(*rig, 11, aliased);
@@ -1301,6 +1346,7 @@ void speed_of(bool exact) {
     const Addr texture = kRam + 0x400000;
     CHECK(rig.bus.write_block(texture,
                               ByteSpan(reinterpret_cast<const std::uint8_t*>(texels.data()), texels.size() * 4)));
+    constexpr const char* kShapes[] = {"sprites", "triangles", "small sprites"};
     for (const int shape : {0, 1, 2}) {
         // Three layers over the screen: bilinear, modulated, blended, depth tested.
         rig.data = kData;
@@ -1313,14 +1359,20 @@ void speed_of(bool exact) {
         rig.cmd(c::blend, 2 | 3 << 4);
         for (int layer = 0; layer < 3; layer++) {
             // Strips across the screen, or many small squares, one primitive command each.
-            const int step = shape == 2 ? 16 : 32, high = shape == 2 ? 16 : 272;
+            const int step = shape == 2 ? 16 : 32;
+            const int high = shape == 2 ? 16 : 272;
             for (int y = 0; y < 272; y += high) {
                 std::vector<Textured> v;
                 for (int x = 0; x < 480; x += step) {
-                    const float l = static_cast<float>(x), r = l + step, t = static_cast<float>(y), b = t + high;
-                    const Textured a{l / 2, t / 2, 0xC0FFFFFF, l, t, 100}, o{r / 2, b / 2, 0xC0FFFFFF, r, b, 100};
+                    const auto l = static_cast<float>(x);
+                    const float r = l + static_cast<float>(step);
+                    const auto t = static_cast<float>(y);
+                    const float b = t + static_cast<float>(high);
+                    const Textured a{l / 2, t / 2, 0xC0FFFFFF, l, t, 100};
+                    const Textured o{r / 2, b / 2, 0xC0FFFFFF, r, b, 100};
                     if (shape == 1) {
-                        const Textured d{l / 2, b / 2, 0xC0FFFFFF, l, b, 100}, e{r / 2, t / 2, 0xC0FFFFFF, r, t, 100};
+                        const Textured d{l / 2, b / 2, 0xC0FFFFFF, l, b, 100};
+                        const Textured e{r / 2, t / 2, 0xC0FFFFFF, r, t, 100};
                         v.insert(v.end(), {a, e, d, e, o, d});
                     } else if (shape == 2) {
                         rig.textured(kSprites, {a, o});
@@ -1342,13 +1394,9 @@ void speed_of(bool exact) {
             rig.wait();
         }
         const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-        const double drawn = static_cast<double>(rig.ge->pixels() - before);
+        const auto drawn = static_cast<double>(rig.ge->pixels() - before);
         std::printf("%s%s: %.0f million textured pixels a second with %u workers (%.0f frames of 3 layers a second)\n",
-                    exact ? "exact " : "",
-                    shape == 0   ? "sprites"
-                    : shape == 1 ? "triangles"
-                                 : "small sprites",
-                    drawn / seconds / 1e6, rig.ge->workers(), kFrames / seconds);
+                    exact ? "exact " : "", kShapes[shape], drawn / seconds / 1e6, rig.ge->workers(), kFrames / seconds);
         rig.list.clear();
     }
 }
@@ -1358,3 +1406,5 @@ MANUAL_TEST(ge_speed) {
 }
 
 }  // namespace
+
+}  // namespace vitaemu

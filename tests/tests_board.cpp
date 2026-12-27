@@ -27,7 +27,7 @@
 #include "hw/soc/spi_master.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 
@@ -232,10 +232,12 @@ TEST(spi_takes_time) {
 
 // Units of nine bits, each with its bits the other way round, packed into words of 16.
 std::vector<std::uint8_t> say(OledPanel& panel, const std::vector<std::uint32_t>& units) {
-    std::vector<bool> out, in;
-    for (const std::uint32_t u : units)
+    std::vector<bool> out;
+    std::vector<bool> in;
+    for (const std::uint32_t u : units) {
         for (int bit = 8; bit >= 0; bit--)
             out.push_back(u >> bit & 1);
+    }
     while (out.size() % 16)
         out.push_back(false);
     panel.begin();
@@ -301,9 +303,10 @@ struct Finger {
     std::uint32_t object(std::uint8_t type) {
         const std::size_t count = read(6, 1)[0];
         const Bytes table = read(7, 6 * count);
-        for (std::size_t n = 0; n < count; n++)
+        for (std::size_t n = 0; n < count; n++) {
             if (table[6 * n] == type)
                 return table[6 * n + 1] | table[6 * n + 2] << 8;
+        }
         throw TestFailure("no such object");
     }
 };
@@ -816,7 +819,8 @@ TEST(dmac_takes_time) {
                 {0x1000, 0x2000'0000, 0x5000'0000, 6936},
                 {0x1000, 0x2000'0000, 0x2400'0000, 3929}};
     for (const auto& k : kKit) {
-        const double here = Dmac::time_of(k.command, k.from, k.to, 4 << 20) / 1e6 + (k.command & 0x0C ? 52 : 57);
+        const double here =
+            static_cast<double>(Dmac::time_of(k.command, k.from, k.to, 4 << 20)) / 1e6 + (k.command & 0x0C ? 52 : 57);
         CHECK((here > k.kit * 0.98 && here < k.kit * 1.02));
     }
     // By itself
@@ -861,7 +865,9 @@ TEST(dmac_takes_time) {
 
 // Published examples: FIPS 197, SP 800-38A's counter form of it, FIPS 180, RFC 2202 and RFC 4231.
 TEST(dmac_ciphers_and_hashes) {
-    constexpr Addr kIn = 0x1000'0000, kOut = 0x1000'0400, kState = 0x1000'0800;
+    constexpr Addr kIn = 0x1000'0000;
+    constexpr Addr kOut = 0x1000'0400;
+    constexpr Addr kState = 0x1000'0800;
     const auto put = [](Dma& d, Addr at, const Bytes& bytes) { CHECK(d.bus.write_block(at, bytes)); };
     const auto get = [](Dma& d, Addr at, std::size_t size) {
         Bytes out(size);
@@ -886,7 +892,8 @@ TEST(dmac_ciphers_and_hashes) {
         for (std::uint32_t at = 0; at < 0x40; at += 4)
             d.dmac.write(0x200 + at, 4, at < key.size() ? rd32(key, at) : 0);
     };
-    const Bytes key = hex("000102030405060708090a0b0c0d0e0f"), plain = hex("00112233445566778899aabbccddeeff");
+    const Bytes key = hex("000102030405060708090a0b0c0d0e0f");
+    const Bytes plain = hex("00112233445566778899aabbccddeeff");
     const Bytes cipher = hex("69c4e0d86a7b0430d8cdb78070b4c55a");
     Dma d(5);
     const auto keys = std::make_shared<DmaKeyring>();
@@ -941,7 +948,8 @@ TEST(dmac_ciphers_and_hashes) {
         CHECK(run(d, what | 0xC00, 128 | kOnePlace));
         put(d, kIn, Bytes(longer.begin() + 192, longer.end()));
         CHECK(run(d, what | 0x800, 108 | kOnePlace));
-        const std::size_t size = what & 0x10 ? 32 : what & 0x08 ? 28 : 20;
+        const std::size_t of_a_short_one = what & 0x08 ? 28 : 20;  // SHA-224 or SHA-1
+        const std::size_t size = what & 0x10 ? 32 : of_a_short_one;
         CHECK(get(d, kOut, size) == Bytes(whole.begin(), whole.begin() + size));
     }
     // What is not modelled, or makes no sense: DES with 256 bits, a hash without a name, half a block, part of a block
@@ -977,7 +985,7 @@ struct Crypto : Dma {
         for (std::uint32_t at = 0; at < 0x40; at += 4)
             dmac.write(0x200 + at, 4, at < key.size() ? rd32(key, at) : 0);
     }
-    void slot(unsigned number, ByteSpan key) {
+    void slot(unsigned number, ByteSpan key) const {
         for (std::uint32_t at = 0; at < key.size(); at += 4)
             keys->write(number * 0x20 + at, 4, rd32(key, at));
     }
@@ -1026,7 +1034,7 @@ const Bytes kNist128 = hex("2b7e151628aed2a6abf7158809cf4f3c"),
 const Bytes kNist256 = hex("603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4");
 
 Bytes reversed(Bytes bytes) {
-    std::reverse(bytes.begin(), bytes.end());
+    std::ranges::reverse(bytes);
     return bytes;
 }
 
@@ -1046,15 +1054,15 @@ TEST(dmac_counter_mode) {
                "db67aada613c2dd08457941a6")}}) {
         Crypto d;
         d.external(key);
-        d.put(d.kIn, kNistPlain);
-        d.put(d.kState, reversed(counter));
+        d.put(Crypto::kIn, kNistPlain);
+        d.put(Crypto::kState, reversed(counter));
         CHECK(d.run(0xA1 | size, 64) && d.get(d.kOut, 64) == cipher);
         CHECK(d.get(d.kState, 16) == reversed(hex("f0f1f2f3f4f5f6f7f8f9fafbfcfdff03")));
         // The other way, in two pieces, each its own operation
         for (const auto& [from, length] : {std::pair{0u, 16u}, {16u, 48u}}) {
             if (!from)
-                d.put(d.kState, reversed(counter));
-            d.put(d.kIn, ByteSpan(cipher).subspan(from, length));
+                d.put(Crypto::kState, reversed(counter));
+            d.put(Crypto::kIn, ByteSpan(cipher).subspan(from, length));
             CHECK(d.run(0xA2 | size, length) &&
                   d.get(d.kOut, length) == Bytes(kNistPlain.begin() + from, kNistPlain.begin() + from + length));
         }
@@ -1064,8 +1072,8 @@ TEST(dmac_counter_mode) {
                                    {"ffffffffffffffffffffffffffffffff", "00000000000000000000000000000001"}}) {
         Crypto d;
         d.external(kNist128);
-        d.put(d.kIn, Bytes(32));
-        d.put(d.kState, reversed(hex(from)));
+        d.put(Crypto::kIn, Bytes(32));
+        d.put(Crypto::kState, reversed(hex(from)));
         Bytes blocks = hex(from);
         const Bytes next = [&] {
             Bytes b = hex(to);
@@ -1091,44 +1099,45 @@ TEST(dmac_counter_mode) {
 
 // FIPS 81 for one key; SP 800-67, appendix B, for three; SP 800-38B, D.5, for two.
 TEST(dmac_des) {
-    const Bytes text = hex("4e6f77206973207468652074696d6520666f7220616c6c20"), iv = hex("1234567890abcdef");
-    const Bytes ecb = hex("3fa40e8a984d48156a271787ab8883f9893d51ec4b563b53"),
-                cbc = hex("e5c7cdde872bf27c43e934008c389c0f683788499a7c05f6");
+    const Bytes text = hex("4e6f77206973207468652074696d6520666f7220616c6c20");
+    const Bytes iv = hex("1234567890abcdef");
+    const Bytes ecb = hex("3fa40e8a984d48156a271787ab8883f9893d51ec4b563b53");
+    const Bytes cbc = hex("e5c7cdde872bf27c43e934008c389c0f683788499a7c05f6");
     const Bytes after = hex("aaaaaaaaaaaaaaaa");  // behind the IV, of which only 8 bytes are used
     Crypto d;
     d.external(hex("0123456789abcdef"));
-    d.put(d.kIn, text);
+    d.put(Crypto::kIn, text);
     CHECK(d.run(0xC1, 24) && d.get(d.kOut, 24) == ecb);
-    d.put(d.kState, iv);
-    d.put(d.kState + 8, after);
+    d.put(Crypto::kState, iv);
+    d.put(Crypto::kState + 8, after);
     CHECK(d.run(0xC9, 24) && d.get(d.kOut, 24) == cbc && d.get(d.kState, 8) == Bytes(cbc.begin() + 16, cbc.end()) &&
           d.get(d.kState + 8, 8) == after);
-    d.put(d.kIn, ecb);
+    d.put(Crypto::kIn, ecb);
     CHECK(d.run(0xC2, 24) && d.get(d.kOut, 24) == text);
-    d.put(d.kIn, cbc);
-    d.put(d.kState, iv);
+    d.put(Crypto::kIn, cbc);
+    d.put(Crypto::kState, iv);
     CHECK(d.run(0xCA, 16) && d.get(d.kOut, 16) == Bytes(text.begin(), text.begin() + 16) &&
           d.get(d.kState, 8) == Bytes(cbc.begin() + 8, cbc.begin() + 16));
-    d.put(d.kIn, ByteSpan(cbc).subspan(16));
+    d.put(Crypto::kIn, ByteSpan(cbc).subspan(16));
     CHECK(d.run(0xCA, 8) && d.get(d.kOut, 8) == Bytes(text.begin() + 16, text.end()) &&
           d.get(d.kState + 8, 8) == after);
 
     // Out of a slot, as the kernel's users of it do
-    const Bytes three = hex("0123456789abcdef23456789abcdef01456789abcdef0123"),
-                fox = hex("54686520717566636b2062726f776e20666f78206a756d70");
+    const Bytes three = hex("0123456789abcdef23456789abcdef01456789abcdef0123");
+    const Bytes fox = hex("54686520717566636b2062726f776e20666f78206a756d70");
     const Bytes hidden = hex("a826fd8ce53b855fcce21c8112256fe668d5c05dd9b6b900");
     d.slot(0x1D, three);
-    d.put(d.kIn, fox);
+    d.put(Crypto::kIn, fox);
     CHECK(d.run(0x241, 24, 0x1D) && d.get(d.kOut, 24) == hidden);
-    d.put(d.kIn, hidden);
+    d.put(Crypto::kIn, hidden);
     CHECK(d.run(0x242, 24, 0x1D) && d.get(d.kOut, 24) == fox);
     // Two keys: the first once more as the third. The key manager writes it out like that.
     const Bytes two = hex("4cf15134a2850dd58a3d10ba80570d38");
     d.slot(0x1C, two);
-    d.put(d.kIn, Bytes(8));
+    d.put(Crypto::kIn, Bytes(8));
     CHECK(d.run(0x141, 8, 0x1C) && d.get(d.kOut, 8) == hex("c7679b9f6b8d7d7a"));
     CHECK(d.run(0x142, 8, 0x1C));
-    const Bytes back = d.get(d.kOut, 8);
+    const Bytes back = d.get(Crypto::kOut, 8);
     Bytes both(two);
     both.insert(both.end(), two.begin(), two.end());
     d.slot(0x1C, both);
@@ -1155,24 +1164,25 @@ TEST(dmac_cmac) {
         Crypto d;
         d.external(key);
         d.slot(0x1C, key);
-        d.put(d.kIn, kNistPlain);
-        d.put(d.kState, beyond);
-        d.put(d.kOut + 16, beyond);
-        for (const auto& [length, mac] : {std::pair{16u, one}, {40u, some}, {64u, all}})
+        d.put(Crypto::kIn, kNistPlain);
+        d.put(Crypto::kState, beyond);
+        d.put(Crypto::kOut + 16, beyond);
+        for (const auto& [length, mac] : {std::pair{16u, one}, {40u, some}, {64u, all}}) {
             CHECK(d.run(0xBB | size, length | kOnePlace) && d.get(d.kOut, 16) == mac &&
                   d.run(0x3B | size, length, 0x1C) && d.get(d.kOut, 16) == mac);
+        }
         CHECK(d.get(d.kState, 16) == beyond && d.get(d.kOut + 16, 16) == beyond);
         // In pieces: only the last gives a result, and 16 bytes are kept between them.
         for (const std::uint32_t length : {40u, 64u}) {
-            d.put(d.kOut, beyond);
-            d.put(d.kState, beyond);
-            d.put(d.kState + 16, beyond);
-            d.put(d.kIn, kNistPlain);
+            d.put(Crypto::kOut, beyond);
+            d.put(Crypto::kState, beyond);
+            d.put(Crypto::kState + 16, beyond);
+            d.put(Crypto::kIn, kNistPlain);
             CHECK(d.run(0x4BB | size, 16) &&
                   d.get(d.kState, 16) == aes_ecb_encrypt(key, ByteSpan(kNistPlain).first(16)));
-            d.put(d.kIn, ByteSpan(kNistPlain).subspan(16));
+            d.put(Crypto::kIn, ByteSpan(kNistPlain).subspan(16));
             CHECK(d.run(0xCBB | size, 16) && d.get(d.kOut, 16) == beyond);
-            d.put(d.kIn, ByteSpan(kNistPlain).subspan(32));
+            d.put(Crypto::kIn, ByteSpan(kNistPlain).subspan(32));
             CHECK(d.run(0x8BB | size, length - 32) && d.get(d.kOut, 16) == (length == 40 ? some : all) &&
                   d.get(d.kState + 16, 16) == beyond);
         }
@@ -1196,15 +1206,16 @@ TEST(dmac_chains_ciphers) {
                                          {0x2C9u, 8u}}) {
         Crypto d;
         d.external(kNist192);
-        d.put(d.kIn, kNistPlain);
+        d.put(Crypto::kIn, kNistPlain);
         const Bytes iv(kNist256.begin(), kNist256.begin() + 16);
-        d.put(d.kState, iv);
+        d.put(Crypto::kState, iv);
         CHECK(d.run(command, 64));
-        const Bytes whole = d.get(d.kOut, 64), left = d.get(d.kState, 16);
-        d.put(d.kOut, Bytes(64));
-        d.put(d.kState, iv);
+        const Bytes whole = d.get(Crypto::kOut, 64);
+        const Bytes left = d.get(Crypto::kState, 16);
+        d.put(Crypto::kOut, Bytes(64));
+        d.put(Crypto::kState, iv);
         CHECK(d.chain({{command, block}, {command, 64 - 2 * block}, {command, block}}, false));
-        CHECK(d.get(d.kOut, 64) == whole && d.get(d.kState, 16) == left);
+        CHECK(d.get(Crypto::kOut, 64) == whole && d.get(Crypto::kState, 16) == left);
     }
     for (const auto& [command, size] :
          {std::pair{0x1BBu, 16u}, {0x3A3u, 20u}, {0x3B3u, 32u}, {0x03u, 20u}, {0x13u, 32u}}) {
@@ -1213,10 +1224,10 @@ TEST(dmac_chains_ciphers) {
         Bytes text(200);
         for (std::size_t n = 0; n < text.size(); n++)
             text[n] = static_cast<std::uint8_t>(n * 5);
-        d.put(d.kIn, text);
+        d.put(Crypto::kIn, text);
         CHECK(d.run(command, 200));
-        const Bytes whole = d.get(d.kOut, size);
-        d.put(d.kOut, Bytes(32));
+        const Bytes whole = d.get(Crypto::kOut, size);
+        d.put(Crypto::kOut, Bytes(32));
         CHECK(d.chain({{command | 0x400, 64}, {command | 0xC00, 64}, {command | 0x800, 72}}, true));
         CHECK(d.get(d.kOut, size) == whole);
     }
@@ -1225,7 +1236,7 @@ TEST(dmac_chains_ciphers) {
 // A key of 128 bits fills half a slot; what is behind it was never written.
 TEST(dma_keyring_words) {
     Crypto d;
-    d.put(d.kIn, kNistPlain);
+    d.put(Crypto::kIn, kNistPlain);
     d.slot(4, kNist128);
     CHECK(d.keys->key(4).size() == 16 && d.keys->key(5).empty() && d.run(0x101, 16, 4) &&
           d.get(d.kOut, 16) == hex("3ad77bb40d7a3660a89ecaf32466ef97"));
@@ -1246,7 +1257,7 @@ TEST(dma_keyring_words) {
     CHECK(throws<UnmappedOffset>([&] { arm->write(0x404, 4, 0xFFFF'FFFE); }));
 }
 
-Bytes frames(std::vector<std::int16_t> samples) {
+Bytes frames(const std::vector<std::int16_t>& samples) {
     Bytes bytes;
     for (const std::int16_t s : samples) {
         bytes.push_back(static_cast<std::uint8_t>(s));
@@ -1374,16 +1385,20 @@ TEST(scene_directions) {
     // light and dark, and no two parts are alike.
     std::vector<std::vector<int>> parts;
     for (int turn = 0; turn < 24; turn++) {
-        const double a = turn * 0.2617993877991494, x = std::sin(a), y = std::cos(a);
+        const double a = turn * 0.2617993877991494;
+        const double x = std::sin(a);
+        const double y = std::cos(a);
         std::vector<int> part;
-        int low = 255, high = 0;
-        for (int i = -8; i < 8; i++)
+        int low = 255;
+        int high = 0;
+        for (int i = -8; i < 8; i++) {
             for (int j = -8; j < 8; j++) {
                 const Scene::Colour c = room_colour({x + y * i / 60, y - x * i / 60, j / 60.0});
                 part.push_back(static_cast<int>(c[1]));
                 low = std::min(low, part.back());
                 high = std::max(high, part.back());
             }
+        }
         CHECK(high - low > 60);
         for (const auto& other : parts) {
             int apart = 0;
@@ -1399,7 +1414,7 @@ TEST(scene_directions) {
 struct Looking {
     CameraSensor camera;
     ConsoleAxes held;
-    explicit Looking(bool front, Scene::Paint paint) : camera(front) {
+    explicit Looking(bool front, const Scene::Paint& paint) : camera(front) {
         camera.look_at(std::make_shared<Scene>(256, paint), [this] { return held; });
         MotionPose pose;
         pose.set({900, 0, 0, false});  // upright: the camera behind looks to the north
@@ -1434,14 +1449,17 @@ struct Looking {
     // How far to the right and up in the picture the bright spot of `spot` is, from its middle.
     std::array<double, 2> spot(unsigned width = 32, unsigned height = 24) {
         const CameraPicture p = *camera.see(0, width, height);
-        double sum = 0, x = 0, y = 0;
-        for (unsigned j = 0; j < height; j++)
+        double sum = 0;
+        double x = 0;
+        double y = 0;
+        for (unsigned j = 0; j < height; j++) {
             for (unsigned i = 0; i < width; i++) {
                 const double v = p.planes[0][j * width + i];
                 sum += v;
                 x += v * (i + 0.5);
                 y += v * (j + 0.5);
             }
+        }
         CHECK(sum > 0);
         return {x / sum - width / 2.0, height / 2.0 - y / sum};
     }
@@ -1450,8 +1468,8 @@ struct Looking {
 // White round `to`, black everywhere else.
 Scene::Paint spot(Vec3 to) {
     return [to](const Vec3& d) {
-        const double dot = d.x * to.x + d.y * to.y + d.z * to.z,
-                     all = (d.x * d.x + d.y * d.y + d.z * d.z) * (to.x * to.x + to.y * to.y + to.z * to.z);
+        const double dot = d.x * to.x + d.y * to.y + d.z * to.z;
+        const double all = (d.x * d.x + d.y * d.y + d.z * d.z) * (to.x * to.x + to.y * to.y + to.z * to.z);
         const double v = dot > 0 && dot * dot > 0.995 * all ? 255 : 0;
         return Scene::Colour{v, v, v};
     };
@@ -1572,7 +1590,8 @@ TEST(camera_port_fills_buffers) {
     bus.map_ram(0x1000'0000, std::make_shared<Ram>(0x1'0000), 0, 0x1'0000, "ram");
     const auto receiver = make_csi_receiver();
     CameraPort port(0, receiver, bus, diag, scheduler);
-    bool on = false, level = false;
+    bool on = false;
+    bool level = false;
     port.period = [&]() -> std::optional<Picoseconds> { return on ? std::optional(kFrame) : std::nullopt; };
     port.see = [](std::uint64_t number, unsigned width, unsigned height) {
         const auto plane = [&](unsigned part, std::uint8_t value) {
@@ -1597,9 +1616,10 @@ TEST(camera_port_fills_buffers) {
                                     {0x18u, 1u}})
         port.write(at, 4, value);
     constexpr Addr kPlanes[3][3] = {{0x4C, 0x54, 0x58}, {0x78, 0x7C, 0x80}, {0x84, 0x88, 0x8C}};
-    for (unsigned b = 0; b < 3; b++)
+    for (unsigned b = 0; b < 3; b++) {
         for (unsigned p = 0; p < 3; p++)
             port.write(kPlanes[b][p], 4, 0x1000'0000 + 0x1000 * b + 0x100 * p);
+    }
     CHECK(port.read(0x08, 4) == 0);
     port.write(0x04, 4, 1);
     receiver->write(0x000, 4, 1);
@@ -1647,15 +1667,16 @@ struct Ports : SoundPorts {
     bool there = true;
     std::vector<std::pair<std::uint64_t, std::size_t>> given, taken;  // from which frame on, how many
     SoundFrame first{};
-    std::optional<SoundRate> rate(std::optional<Addr>, std::optional<Addr>) override {
+    std::optional<SoundRate> rate(std::optional<Addr> /*from*/, std::optional<Addr> /*to*/) override {
         return there ? std::optional(at_rate) : std::nullopt;
     }
     unsigned order(std::optional<Addr> from) const override { return from ? 1 : 0; }
-    std::vector<SoundFrame> take(Addr, std::uint64_t at, std::size_t count) override {
+    std::vector<SoundFrame> take(Addr /*from*/, std::uint64_t at, std::size_t count) override {
         taken.emplace_back(at, count);
         return std::vector<SoundFrame>(count, SoundFrame{0x0102, -2});
     }
-    void give(Addr, std::uint64_t at, SoundRate, bool, std::vector<SoundFrame> frames) override {
+    void give(Addr /*to*/, std::uint64_t at, SoundRate /*rate*/, bool /*goes_on*/,
+              std::vector<SoundFrame> frames) override {
         given.emplace_back(at, frames.size());
         first = frames[0];
     }
@@ -1663,7 +1684,8 @@ struct Ports : SoundPorts {
 
 TEST(dmac_paces_sound) {
     constexpr Picoseconds kMillisecond = 1'000'000'000;
-    constexpr std::uint32_t kAsks = 1u << 19, kPort = 0x5000'0000 | 192;  // a millisecond of sound, to a device
+    constexpr std::uint32_t kAsks = 1u << 19;
+    constexpr std::uint32_t kPort = 0x5000'0000 | 192;  // a millisecond of sound, to a device
     Dma d(4);
     const auto ports = std::make_shared<Ports>();
     d.dmac.sound = ports;
@@ -1749,3 +1771,5 @@ TEST(register_list_starts) {
     CHECK(list.read(0x00, 4) == 0 && list.peek(0x00) == 5);
 }
 }  // namespace
+
+}  // namespace vitaemu

@@ -11,7 +11,7 @@
 #include "hw/arm/gic.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 
@@ -41,14 +41,14 @@ struct Rig {
         as = {core, secure};
         return *this;
     }
-    std::uint32_t c(Addr o) { return cpu->read(o, 4); }
-    void c(Addr o, std::uint32_t v) { cpu->write(o, 4, v); }
-    std::uint32_t d(Addr o) { return dist->read(o, 4); }
-    void d(Addr o, std::uint32_t v) { dist->write(o, 4, v); }
-    std::uint32_t b(Addr o) { return dist->read(o, 1); }  // one byte
-    void b(Addr o, std::uint32_t v) { dist->write(o, 1, v); }
+    std::uint32_t c(Addr o) const { return cpu->read(o, 4); }
+    void c(Addr o, std::uint32_t v) const { cpu->write(o, 4, v); }
+    std::uint32_t d(Addr o) const { return dist->read(o, 4); }
+    void d(Addr o, std::uint32_t v) const { dist->write(o, 4, v); }
+    std::uint32_t b(Addr o) const { return dist->read(o, 1); }  // one byte
+    void b(Addr o, std::uint32_t v) const { dist->write(o, 1, v); }
 
-    bool said(const std::string& what) const { return std::find(trace.begin(), trace.end(), what) != trace.end(); }
+    bool said(const std::string& what) const { return std::ranges::find(trace, what) != trace.end(); }
 
     // As SKBL sets the controller up: interrupts 128 to 159 secure, everything else not,
     // secure ones are FIQs.
@@ -275,7 +275,8 @@ TEST(gic_delivery) {
 // The clear-pending registers drop what was remembered of an edge. A line that is high
 // is not theirs to clear, nor is what a core sent, nor what is of the other world.
 TEST(gic_clear_pending) {
-    constexpr Addr kSet = 0x200, kClear = 0x280;
+    constexpr Addr kSet = 0x200;
+    constexpr Addr kClear = 0x280;
     Rig g;
     g.start();
     g.on(0, true).d(0xC00 + 4 * (40 / 16), 0xAAAAAAAA);  // 32 to 47 by their edge
@@ -559,7 +560,8 @@ TEST(core_watch_registers) {
     CHECK(throws<UnmappedOffset>([&] { watch.read(0x200, 2); }));
     CHECK(throws<UnmappedOffset>([&] { watch.write(0x200, 4, 0); }));
 
-    std::uint32_t asked = ~0u, set = 0;
+    std::uint32_t asked = ~0u;
+    std::uint32_t set = 0;
     ArmWays w;
     watch.watch_float = [&](std::uint32_t flags) {
         asked = flags;
@@ -613,3 +615,5 @@ TEST(core_watch_registers) {
 }
 
 }  // namespace
+
+}  // namespace vitaemu

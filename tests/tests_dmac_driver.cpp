@@ -21,7 +21,7 @@
 #include "hw/soc/dmac.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 
@@ -36,7 +36,7 @@ struct Host : Device {
     std::array<std::uint32_t, 4> given{};
     std::uint32_t result = 0;
     const char* name() const override { return "host"; }
-    std::uint32_t read(Addr offset, unsigned) override {
+    std::uint32_t read(Addr offset, unsigned /*size*/) override {
         if (offset % 0x20 != 0x10)
             throw UnmappedOffset(name(), offset);
         return result;
@@ -92,7 +92,7 @@ struct Driver {
         CHECK(bus.read(at, 2, v));
         return v;
     }
-    Bytes get(Addr at, std::size_t size) {
+    Bytes get(Addr at, std::size_t size) const {
         Bytes out(size);
         CHECK(bus.read_block(at, out));
         return out;
@@ -100,7 +100,8 @@ struct Driver {
     void put(Addr at, ByteSpan bytes) { CHECK(bus.write_block(at, bytes)); }
 
     void load(const Bytes& elf) {
-        const std::uint32_t entry = rd32(elf, 24), headers = rd32(elf, 28);
+        const std::uint32_t entry = rd32(elf, 24);
+        const std::uint32_t headers = rd32(elf, 28);
         Addr first = 0;
         for (unsigned n = 0; n < rd16(elf, 44); n++) {
             const std::size_t h = headers + 32 * n;
@@ -112,16 +113,17 @@ struct Driver {
                 put(rd32(elf, h + 8), ByteSpan(elf).subspan(rd32(elf, h + 4), rd32(elf, h + 16)));
         }
         const Addr info = first + (entry & 0x3FFF'FFFF);
-        for (Addr at = first + word(info + 0x24); at < first + word(info + 0x28); at += half(at) & 0xFF)
+        for (Addr at = first + word(info + 0x24); at < first + word(info + 0x28); at += half(at) & 0xFF) {
             for (unsigned n = 0; n < half(at + 6); n++)
                 exports[word(word(at + 0x18) + 4 * n)] = word(word(at + 0x1C) + 4 * n);
+        }
         const auto known = kernel();
         for (Addr at = first + word(info + 0x2C); at < first + word(info + 0x30); at += half(at) & 0xFF) {
             const Addr table = at + ((half(at) & 0xFF) == 0x24 ? 0x14 : 0x1C);
             for (unsigned n = 0; n < half(at + 6); n++) {
                 const auto found = known.find(word(word(table) + 4 * n));
                 const Addr stub = word(word(table + 4) + 4 * n) & ~3u;
-                const std::uint32_t index = static_cast<std::uint32_t>(host->calls.size());
+                const auto index = static_cast<std::uint32_t>(host->calls.size());
                 const Addr glue = kGlue + 0x20 + 0x20 * index;
                 host->calls.push_back(found == known.end() ? nullptr : found->second);
                 CHECK(bus.write(stub, 4, 0xE51FF004) && bus.write(stub + 4, 4, glue));  // ldr pc, [pc, #-4]
@@ -138,9 +140,20 @@ struct Driver {
         const auto nothing = [](Given) { return 0u; };
         return {
             {0x0AB9BF5C,
-             [this](Given a) { return put(a[0], Bytes(a[2], static_cast<std::uint8_t>(a[1]))), a[0]; }},  // memset
-            {0x40C88316, [this](Given a) { return put(a[0], get(a[1], a[2])), a[0]; }},                   // memcpy
-            {0x8D160E65, [this](Given a) { return store(a[1], a[0]), 0u; }},  // the physical address
+             [this](Given a) {
+                 put(a[0], Bytes(a[2], static_cast<std::uint8_t>(a[1])));
+                 return a[0];
+             }},  // memset
+            {0x40C88316,
+             [this](Given a) {
+                 put(a[0], get(a[1], a[2]));
+                 return a[0];
+             }},  // memcpy
+            {0x8D160E65,
+             [this](Given a) {
+                 store(a[1], a[0]);
+                 return 0u;
+             }},  // the physical address
             {0x4DF40893, nothing},
             {0x2BB92967, nothing},
             {0xEE934615, nothing},
@@ -154,8 +167,16 @@ struct Driver {
                  CHECK(a[0] == 1 && a[1] == 0x13);
                  return 0u;
              }},  // it is for controller 5
-            {0x01A599E0, [this](Given a) { return setup(a[1]), 0u; }},
-            {0x543F54CF, [this](Given) { return dmac.write(0x1C, 4, 1), 0u; }},  // start
+            {0x01A599E0,
+             [this](Given a) {
+                 setup(a[1]);
+                 return 0u;
+             }},
+            {0x543F54CF,
+             [this](Given) {
+                 dmac.write(0x1C, 4, 1);
+                 return 0u;
+             }},  // start
             {0x397A917C,
              [this](Given) {
                  CHECK(done == 1);
@@ -193,11 +214,13 @@ struct Driver {
 
     std::uint32_t call(std::uint32_t function, const std::vector<std::uint32_t>& arguments) {
         const Addr stack = kStack - 0x100;
-        for (std::size_t n = 0; n < arguments.size(); n++)
-            if (n < 4)
+        for (std::size_t n = 0; n < arguments.size(); n++) {
+            if (n < 4) {
                 core.set_reg(static_cast<unsigned>(n), arguments[n]);
-            else
+            } else {
                 CHECK(bus.write(stack + 4 * static_cast<Addr>(n - 4), 4, arguments[n]));
+            }
+        }
         core.set_reg(13, stack);
         core.set_reg(14, kGlue);
         core.set_reg(15, exports.at(function));
@@ -236,12 +259,13 @@ TEST(dmac_driver_ciphers) {
         CHECK(d.call(function, a) == 0);
         return d.get(kOut, in.size());
     };
-    const Bytes counter = hex("fffefdfcfbfaf9f8f7f6f5f4f3f2f1f0"), iv = hex("000102030405060708090a0b0c0d0e0f");
+    const Bytes counter = hex("fffefdfcfbfaf9f8f7f6f5f4f3f2f1f0");
+    const Bytes iv = hex("000102030405060708090a0b0c0d0e0f");
     for (const auto& [key, ctr, cbc] :
          {std::tuple{k128, "874d6191b620e3261bef6864990db6ce", "7649abac8119b246cee98e9b12e9197d"},
           {k192, "1abc932417521ca24f2b0459fe7e6e0b", "4f021db243bc633d7178183a9fa071e8"},
           {k256, "601ec313775789a5b7a7f504bbf3d228", "f58c4c04d6e5f1ba779eabfb5f7bfbd6"}}) {
-        const std::uint32_t bits = static_cast<std::uint32_t>(key.size() * 8);
+        const auto bits = static_cast<std::uint32_t>(key.size() * 8);
         d.put(kKey, key);
         // With a counter: 0x82B5DCEF and 0x7D46768C
         d.put(kIv, counter);
@@ -265,16 +289,16 @@ TEST(dmac_driver_ciphers) {
         for (std::uint32_t at = 0; at < key.size(); at += 4)
             d.keys->write(number * 0x20 + at, 4, rd32(key, at));
     };
-    const Bytes text = hex("4e6f77206973207468652074696d6520666f7220616c6c20"),
-                one = hex("e5c7cdde872bf27c43e934008c389c0f683788499a7c05f6");
+    const Bytes text = hex("4e6f77206973207468652074696d6520666f7220616c6c20");
+    const Bytes one = hex("e5c7cdde872bf27c43e934008c389c0f683788499a7c05f6");
     slot(0x1C, hex("0123456789abcdef"));
     d.put(kIv, hex("1234567890abcdef"));
     CHECK(run(0x05B38698, text, 0x1C, 64, true) == one && d.get(kIv, 8) == Bytes(one.end() - 8, one.end()));
     d.put(kIv, hex("1234567890abcdef"));
     CHECK(run(0x926BCCF0, one, 0x1C, 64, true) == text);
     slot(0x1D, hex("0123456789abcdef23456789abcdef01456789abcdef0123"));
-    const Bytes fox = hex("54686520717566636b2062726f776e20666f78206a756d70"),
-                hidden = hex("a826fd8ce53b855fcce21c8112256fe668d5c05dd9b6b900");
+    const Bytes fox = hex("54686520717566636b2062726f776e20666f78206a756d70");
+    const Bytes hidden = hex("a826fd8ce53b855fcce21c8112256fe668d5c05dd9b6b900");
     CHECK(run(0x37DD5CBF, fox, 0x1D, 192, false) == hidden && run(0x8EAFB18A, hidden, 0x1D, 192, false) == fox);
     slot(0x1E, hex("4cf15134a2850dd58a3d10ba80570d38"));
     CHECK(run(0x37DD5CBF, Bytes(8), 0x1E, 128, false) == hex("c7679b9f6b8d7d7a"));
@@ -303,7 +327,7 @@ TEST(dmac_driver_hashes) {
     for (const auto& [key, mac] : {std::pair{k128, "51f0bebf7e3b9d92fc49741779363cfe"},
                                    {k192, "a1d5df0eed790f794d77589659f39a11"},
                                    {k256, "e1992190549f6ed5696a2c056c315410"}}) {
-        const std::uint32_t bits = static_cast<std::uint32_t>(key.size() * 8);
+        const auto bits = static_cast<std::uint32_t>(key.size() * 8);
         d.put(kKey, key);
         d.put(kIn, kPlain);
         for (std::uint32_t at = 0; at < key.size(); at += 4)
@@ -330,3 +354,5 @@ TEST(dmac_driver_hashes) {
 }
 
 }  // namespace
+
+}  // namespace vitaemu

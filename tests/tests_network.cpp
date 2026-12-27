@@ -6,7 +6,7 @@
 #include "machine/vita_machine.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 
@@ -29,7 +29,7 @@ struct FakeNetwork : NetLink {
         scheduler->now();
         scheduler = nullptr;
     }  // the clock is still there
-    void send(ByteSpan) override {}
+    void send(ByteSpan /*frame*/) override {}
 };
 
 struct Rig {
@@ -42,16 +42,20 @@ struct Rig {
         put(kPort + 0x50, 1);
         put(kPort + 0x54, 0x1000);
     }
-    void put(Addr at, std::uint32_t value) { CHECK(m->arm_bus.write(at, 4, value)); }
-    std::uint32_t port() {
+    void put(Addr at, std::uint32_t value) const { CHECK(m->arm_bus.write(at, 4, value)); }
+    std::uint32_t port() const {
         std::uint32_t v = 0;
         CHECK(m->arm_bus.read(kPort + 0x54, 4, v));
         return v;
     }
     // The vendor and the product, asked for as the host controller does: one queue head, a SETUP and an IN.
-    std::uint32_t who() {
-        constexpr Addr kHead = armmap::dram + 0x1000, kFirst = kHead + 0x80, kSecond = kHead + 0xC0,
-                       kLast = kHead + 0x100, kAsked = kHead + 0x200, kData = kHead + 0x300;
+    std::uint32_t who() const {
+        constexpr Addr kHead = armmap::dram + 0x1000;
+        constexpr Addr kFirst = kHead + 0x80;
+        constexpr Addr kSecond = kHead + 0xC0;
+        constexpr Addr kLast = kHead + 0x100;
+        constexpr Addr kAsked = kHead + 0x200;
+        constexpr Addr kData = kHead + 0x300;
         const auto transfer = [&](Addr at, Addr next, std::uint32_t token, Addr buffer) {
             put(at, next);
             put(at + 4, 1);
@@ -76,7 +80,8 @@ struct Rig {
         put(kPort + 0x28, kHead);
         put(kPort + 0x10, 0x21);
         m->scheduler.advance(10 * kMs);
-        std::uint32_t token = 0, out = 0;
+        std::uint32_t token = 0;
+        std::uint32_t out = 0;
         CHECK((m->arm_bus.read(kLast + 8, 4, token) && !(token & 0xC0)));
         CHECK(m->arm_bus.read(kData + 8, 4, out));
         return out;
@@ -141,9 +146,9 @@ TEST(network_refused) {
     Rig g;
     CHECK(throws<std::logic_error>([&] { g.m->attach_network(g.network, kMac); }));
     struct Program : MtpProgram {
-        void attached(MtpLink&) override {}
+        void attached(MtpLink& /*link*/) override {}
         void detached() override {}
-        void event(const MtpMessage&) override {}
+        void event(const MtpMessage& /*message*/) override {}
     };
     g.m->attach_usb(std::make_unique<Program>(), [](const std::string&) {});
     g.m->set_usb_cable(true);
@@ -159,3 +164,5 @@ TEST(network_refused) {
 }
 
 }  // namespace
+
+}  // namespace vitaemu

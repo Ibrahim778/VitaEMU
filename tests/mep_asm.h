@@ -253,7 +253,7 @@ public:
             const std::int64_t limit = std::int64_t{1} << (f.bits - 1);
             if (d < -limit || d >= limit || (d & 1))
                 throw std::logic_error("branch to " + f.target + " is out of range");
-            const std::uint32_t u = static_cast<std::uint32_t>(d);
+            const auto u = static_cast<std::uint32_t>(d);
             switch (f.bits) {
             case 8: out[f.index] |= u & 0xFE; break;
             case 12: out[f.index] |= u & 0xFFE; break;
@@ -262,6 +262,7 @@ public:
                 out[f.index] |= ((u >> 1) & 0x7F) << 4;
                 out[f.index + 1] = static_cast<std::uint16_t>(u >> 8);
                 break;
+            default: break;
             }
         }
         Bytes b;

@@ -14,7 +14,8 @@
 #include "cpu/cortexm/cortex_m3_decode.h"
 #include "cpu/cortexm/cortex_m3_translator.h"
 
-using namespace vitaemu;
+namespace vitaemu {
+
 using namespace cm3asm;
 using namespace cm3rig;
 using cm3::Op;
@@ -25,6 +26,11 @@ constexpr std::uint32_t kCode = 0x08002000, kLast = 0x0800FFF0, kSpin = 0xE7FE; 
 
 struct AtOnce {  // no place has to be reached twice
     unsigned before = std::exchange(CortexM3Translator::patience_by_default, 0u);
+    AtOnce() = default;
+    AtOnce(const AtOnce&) = delete;
+    AtOnce& operator=(const AtOnce&) = delete;
+    AtOnce(AtOnce&&) = delete;
+    AtOnce& operator=(AtOnce&&) = delete;
     ~AtOnce() { CortexM3Translator::patience_by_default = before; }
 };
 
@@ -34,21 +40,23 @@ struct Pair {
         one.cpu.translated(true);
         other.cpu.translated(false);
     }
-    Rig* begin_[2] = {&one, &other};
-    Rig** begin() { return begin_; }
-    Rig** end() { return begin_ + 2; }
+    Rig* both[2] = {&one, &other};
+    Rig** begin() { return both; }
+    Rig** end() { return both + 2; }
 
     std::string unlike() const {
-        const CortexM3 &x = one.cpu, &y = other.cpu;
+        const CortexM3& x = one.cpu;
+        const CortexM3& y = other.cpu;
         if (one.diag.stopped() != other.diag.stopped())
             return "only one of them stopped: " + (one.diag.stopped() ? one : other).diag.report().detail;
         if (one.diag.stopped() &&
             (one.diag.report().kind != other.diag.report().kind || one.diag.report().pc != other.diag.report().pc ||
              one.diag.report().detail != other.diag.report().detail))
             return "they stopped at different things";
-        for (unsigned n = 0; n < 16; n++)
+        for (unsigned n = 0; n < 16; n++) {
             if (x.reg(n) != y.reg(n))
                 return "r" + std::to_string(n) + " " + std::to_string(x.reg(n)) + ", not " + std::to_string(y.reg(n));
+        }
         if (x.xpsr() != y.xpsr())
             return "xPSR " + std::to_string(x.xpsr()) + ", not " + std::to_string(y.xpsr());
         if (x.instructions() != y.instructions())
@@ -56,16 +64,18 @@ struct Pair {
         if (x.sleeping() != y.sleeping() || x.cycles_to_systick() != y.cycles_to_systick() ||
             x.reset_requested() != y.reset_requested())
             return "sleep, SysTick or a reset";
-        if (one.ram != other.ram)
+        if (one.ram != other.ram) {
             return "RAM at " + std::to_string(std::mismatch(one.ram.begin(), one.ram.end(), other.ram.begin()).first -
                                               one.ram.begin());
+        }
         if (one.dev->log != other.dev->log || one.dev->words != other.dev->words ||
             one.programmed->seen != other.programmed->seen)
             return "accesses to devices";
         return {};
     }
     std::string run(std::uint64_t cycles) {
-        const RunResult x = one.cpu.run(cycles), y = other.cpu.run(cycles);
+        const RunResult x = one.cpu.run(cycles);
+        const RunResult y = other.cpu.run(cycles);
         return x.cycles != y.cycles || x.reason != y.reason
                    ? std::to_string(x.cycles) + " cycles, not " + std::to_string(y.cycles)
                    : unlike();
@@ -90,8 +100,8 @@ public:
                 continue;
             }
             // The upper bits of the second half say what it is, as often as not.
-            static constexpr std::uint16_t kSet[] = {0, 0, 0xF000, 0xF0F0, 0xF080, 0x0800, 0x8000, 0xD000},
-                                           kClear[] = {0, 0x8000, 0x0F00, 0x00F0, 0x00C0, 0, 0x00F0, 0};
+            static constexpr std::uint16_t kSet[] = {0, 0, 0xF000, 0xF0F0, 0xF080, 0x0800, 0x8000, 0xD000};
+            static constexpr std::uint16_t kClear[] = {0, 0x8000, 0x0F00, 0x00F0, 0x00C0, 0, 0x00F0, 0};
             for (unsigned n = 0; n < 8; n++)
                 take(a, static_cast<std::uint16_t>((any(0x10000) & ~kClear[n]) | kSet[n]));
         }
@@ -138,27 +148,32 @@ public:
                 if (c.insn.size == 4)
                     out.push_back(c.second);
             }
-            in_it = op == Op::It && !in_it ? 4 - static_cast<unsigned>(std::countr_zero(c.insn.imm & 15))
-                    : in_it                ? in_it - 1
-                                           : 0;
+            if (op == Op::It && !in_it) {
+                in_it = 4 - static_cast<unsigned>(std::countr_zero(c.insn.imm & 15));
+            } else if (in_it) {
+                in_it--;
+            }
         }
         return out;
     }
 
     // The same for both: a program in a flash of jumps to themselves, exceptions that return, registers.
     void start(Pair& p, const std::vector<std::uint16_t>& code, bool interrupts, std::uint32_t where = kCode) {
-        std::uint32_t regs[15], x = value(), y = value();
+        std::uint32_t regs[15];
+        std::uint32_t x = value();
+        std::uint32_t y = value();
         for (std::uint32_t& r : regs)
             r = value();
         regs[13] = any(12) ? kRam + 0x400 + 4 * any(0xF00) : value();
-        const std::uint32_t reload = 20 + any(300), enable = any(0x10000);
+        const std::uint32_t reload = 20 + any(300);
+        const std::uint32_t enable = any(0x10000);
         std::vector<std::uint8_t> bytes;
         for (std::uint16_t c : code) {
             bytes.push_back(static_cast<std::uint8_t>(c));
             bytes.push_back(static_cast<std::uint8_t>(c >> 8));
         }
         for (Rig* r : p) {
-            std::copy(before_.begin(), before_.end(), r->flash.begin());
+            std::ranges::copy(before_, r->flash.begin());
             put(r->flash, where - kFlash, bytes);
             Asm a(kMain);
             const auto set = [&a](std::uint32_t address, std::uint32_t v) {
@@ -241,7 +256,8 @@ TEST(cortexm_translated_programs) {
     const AtOnce at_once;
     Programs make(1);
     std::unique_ptr<Pair> p;
-    std::uint64_t instructions = 0, translated = 0;
+    std::uint64_t instructions = 0;
+    std::uint64_t translated = 0;
     unsigned whole = 0;
     for (unsigned round = 0; round < 8000; round++) {
         if (!p || p->one.diag.stopped() || round % 64 == 0) {
@@ -250,12 +266,14 @@ TEST(cortexm_translated_programs) {
         }
         std::vector<std::uint16_t> code =
             make.code(make.any(8) ? 3 + make.any(24) : 40 + make.any(30));  // or more than fit into a block
-        if (make.any(2) && code.size() < 100)                               // a loop
+        if (make.any(2) && code.size() < 100) {                             // a loop
             code.push_back(
                 static_cast<std::uint16_t>(0xE000 | ((0u - static_cast<unsigned>(code.size()) - 2) & 0x7FF)));
+        }
         const bool interrupts = make.any(2);
         make.start(*p, code, interrupts);
-        const std::uint64_t before = p->ran(), from = p->one.cpu.instructions();
+        const std::uint64_t before = p->ran();
+        const std::uint64_t from = p->one.cpu.instructions();
         std::string difference = p->unlike();
         for (unsigned turn = 0; turn < 12 && difference.empty() && !p->one.diag.stopped(); turn++) {
             if (interrupts && make.any(4) == 0) {
@@ -305,7 +323,8 @@ TEST(cortexm_translated_every_instruction) {
                 code.push_back(c.second);
             const std::uint32_t where = make.any(4) ? kCode : kLast;  // or where the flash ends
             make.start(*p, code, false, where);
-            const std::uint64_t before = p->ran(), from = p->one.cpu.instructions();
+            const std::uint64_t before = p->ran();
+            const std::uint64_t from = p->one.cpu.instructions();
             const std::string difference = p->run(80);
             if (!difference.empty())
                 throw TestFailure(text_of(code) + ": " + difference);
@@ -326,10 +345,10 @@ TEST(cortexm_translated_every_instruction) {
 // An IT block where a block of translated code is full: it must not be cut.
 TEST(cortexm_translated_whole_it_blocks) {
     const AtOnce at_once;
-    for (unsigned before = 25; before < 35; before++)
+    for (unsigned before = 25; before < 35; before++) {
         for (unsigned zero = 0; zero < 2; zero++) {
             Pair p;
-            for (Rig* r : p)
+            for (Rig* r : p) {
                 r->main([&](Asm& a) {
                     for (unsigned n = 0; n < before; n++)
                         a.adds8(0, 1);
@@ -342,24 +361,27 @@ TEST(cortexm_translated_whole_it_blocks) {
                     a.adds8(6, 5);
                     a.h(kSpin);
                 });
+            }
             for (unsigned turn = 0; turn < 3; turn++)
                 CHECK(p.run(100).empty());
             CHECK(p.one.r(2) == 1 - zero && p.one.r(3) == 2 * (1 - zero) && p.one.r(4) == 3 * zero &&
                   p.one.r(5) == 4 * zero && p.one.r(6) == 5);
         }
+    }
 }
 
 // The flash changes under translated code, as when the chip gets a new program.
 TEST(cortexm_translated_flash_changes) {
     const AtOnce at_once;
     Pair p;
-    for (Rig* r : p)
+    for (Rig* r : p) {
         r->main([](Asm& a) {
             a.adds8(0, 1);
             for (unsigned n = 0; n < 6; n++)
                 a.h(0xBF00);
             a.h(0xE000 | ((0u - 9) & 0x7FF));
         });
+    }
     for (unsigned turn = 0; turn < 60; turn++) {
         CHECK(p.run(331).empty());
         for (Rig* r : p) {
@@ -373,3 +395,5 @@ TEST(cortexm_translated_flash_changes) {
 }
 
 }  // namespace
+
+}  // namespace vitaemu

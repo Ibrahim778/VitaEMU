@@ -18,7 +18,7 @@
 #include "machine/vita_machine.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 
@@ -72,9 +72,10 @@ TEST(arm_caches_levels) {
     c.set_clock(3000);
 
     // Four ways: four lines that share a set stay, and of five one has to go, which nobody finds by itself any longer.
-    for (unsigned round = 0; round < 3; round++)
+    for (unsigned round = 0; round < 3; round++) {
         for (unsigned n = 0; n < 4; n++)
             c.load(kMain + 0x20 + n * 0x2000);
+    }
     CHECK(c.now().data_misses == 2 + 4);
     c.load(kMain + 0x20 + 4 * 0x2000);
     unsigned found = 0;
@@ -104,8 +105,8 @@ TEST(arm_caches_levels) {
     CHECK(c.go(Access::Preload, kMain + 0x40) == 0 && c.load(kMain + 0x40) == 0);
 
     // What is not kept is fetched each time, and the video memory is the slower one.
-    const unsigned plain = c.go(Access::Load, kMain + 0x100, 4, kPlain),
-                   video = c.go(Access::Load, 0x2000'0000, 4, kPlain);
+    const unsigned plain = c.go(Access::Load, kMain + 0x100, 4, kPlain);
+    const unsigned video = c.go(Access::Load, 0x2000'0000, 4, kPlain);
     CHECK(plain > 90 * kClock && c.go(Access::Load, kMain + 0x100, 4, kPlain) > 90 * kClock && video > plain);
     CHECK(!c.at_once(Access::Load, kMain + 0x100));
 }
@@ -184,9 +185,10 @@ TEST(arm_caches_cores) {
 TEST(arm_caches_translations) {
     const auto round = [](Caches& c, unsigned pages, std::uint32_t apart, std::uint32_t size) {
         std::uint64_t waited = 0;
-        for (unsigned n = 0; n < pages; n++)
+        for (unsigned n = 0; n < pages; n++) {
             waited += c.go(Access::Load, kMain + n * apart + n * 0x20 % 0x1000, 4,
                            kKept | ArmCaches::kWalked | ArmCaches::kGlobal | size << ArmCaches::kPageShift);
+        }
         return waited;
     };
     Caches c;
@@ -207,7 +209,8 @@ TEST(arm_caches_translations) {
 
 // Branches: patterns that the console's cores learn, and those they do not.
 TEST(arm_caches_branches) {
-    constexpr std::uint32_t kLoop = 0x8000, kIf = 0x8010;
+    constexpr std::uint32_t kLoop = 0x8000;
+    constexpr std::uint32_t kIf = 0x8010;
     // One that is not taken once in `period` turns of a loop, and how many of 1000 turns are guessed wrongly
     const auto wrong = [](unsigned period) {
         ArmCaches c;
@@ -230,9 +233,10 @@ TEST(arm_caches_branches) {
           8 * kClock);  // where it goes is seen only when it is there
     CHECK(c.branch(0, ArmBranch::Direct, 0x200, 0x204, 0x300) == 0);
     // Three in 16 bytes are more than it keeps.
-    for (unsigned n = 0; n < 10; n++)
+    for (unsigned n = 0; n < 10; n++) {
         for (std::uint32_t at = 0x400; at < 0x40C; at += 4)
             CHECK(c.branch(0, ArmBranch::Direct, at, at + 4, 0x500) != 0);
+    }
     // A return goes to where the last call came from, whoever called.
     c.branch(0, ArmBranch::Call, 0x600, 0x604, 0x700);
     c.branch(0, ArmBranch::Return, 0x710, 0x714, 0x604);
@@ -252,13 +256,15 @@ TEST(arm_caches_branches) {
 TEST(arm_caches_preloaded) {
     Caches c;
     c.set_shared(true);
-    const unsigned memory = c.load(kMain), shared = [&] {  // of a line that was thrown out of the first cache
+    const unsigned memory = c.load(kMain);
+    const unsigned shared = [&] {  // of a line that was thrown out of the first cache
         for (unsigned n = 1; n < 20; n++)
             c.load(kMain + n * 0x2000);
         return c.load(kMain);
     }();
     CHECK(shared < memory / 3);
-    const std::uint64_t before = c.now().data_misses, from = c.at;
+    const std::uint64_t before = c.now().data_misses;
+    const std::uint64_t from = c.at;
     c.preload(0, (kMain + 0x10'0000) / 32, c.at);
     CHECK(c.now().data_misses == before && !c.at_once(Access::Load, kMain + 0x10'0000));
     c.at += 100'000;
@@ -278,11 +284,13 @@ TEST(arm_caches_on_a_core) {
     struct Clock : Device {
         std::function<void()> on_read;
         const char* name() const override { return "clock"; }
-        std::uint32_t read(Addr, unsigned) override {
+        std::uint32_t read(Addr /*offset*/, unsigned /*size*/) override {
             on_read();
             return 0;
         }
-        void write(Addr offset, unsigned, std::uint32_t) override { throw UnmappedOffset(name(), offset); }
+        void write(Addr offset, unsigned /*size*/, std::uint32_t /*value*/) override {
+            throw UnmappedOffset(name(), offset);
+        }
         void reset() override {}
     };
     struct Seen {
@@ -291,7 +299,8 @@ TEST(arm_caches_on_a_core) {
         ArmCaches::Counts counts;
     };
     const auto run = [](bool with, std::uint64_t (*length)(std::uint32_t&), std::uint32_t state) {
-        constexpr std::uint32_t kSize = 0x20'0000, kTables = 0x4000;
+        constexpr std::uint32_t kSize = 0x20'0000;
+        constexpr std::uint32_t kTables = 0x4000;
         Bus bus;
         Diagnostics diag;
         const auto ram = std::make_shared<Ram>(kSize);
@@ -348,9 +357,11 @@ TEST(arm_caches_on_a_core) {
         return seen;
     };
     const auto whole = [](std::uint32_t&) -> std::uint64_t { return 1'000'000; };
-    const Seen with = run(true, whole, 0), without = run(false, whole, 0);
+    const Seen with = run(true, whole, 0);
+    const Seen without = run(false, whole, 0);
     CHECK(with.values == without.values && with.instructions == without.instructions);
-    const std::uint64_t took = with.when[5] - with.when[4], bare = without.when[5] - without.when[4];
+    const std::uint64_t took = with.when[5] - with.when[4];
+    const std::uint64_t bare = without.when[5] - without.when[4];
     // 4096 lines, of which few are still in the first cache and nearly all in the second
     CHECK(took > bare + 4096 * 5 && took < bare + 4096 * 30);
     CHECK(with.when[1] - with.when[0] < took * 2 && with.when[0] > took + 4096 * 10 &&
@@ -429,7 +440,8 @@ TEST(arm_caches_controller) {
         CHECK(monitor.read(0xD2, counts) - before == 5);
     }
 
-    VitaMachine plain, timed;
+    VitaMachine plain;
+    VitaMachine timed;
     timed.time_arm_caches();
     CHECK(!plain.arm_caches() && timed.arm_caches());
     timed.pl310().write(0x208, 4, 3 << 2);
@@ -438,3 +450,5 @@ TEST(arm_caches_controller) {
 }
 
 }  // namespace
+
+}  // namespace vitaemu

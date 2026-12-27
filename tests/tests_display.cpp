@@ -14,7 +14,7 @@
 #include "hw/gpu/lanes.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 constexpr Addr kRam = 0x4000'0000;
@@ -51,7 +51,8 @@ TEST(picture_formats) {
                                        0x8000u, 0x100u, 0x10000u, 0x20000u, 0x200000u}) {
         CHECK(kind_of(format) != PixelKind::Unknown);
         const Surface at{format, 4, 2, {kRam, kRam + 0x1000, kRam + 0x2000}, 8, 4};
-        const std::vector<std::uint16_t> all(8, 0x3FF), none(8, 0);
+        const std::vector<std::uint16_t> all(8, 0x3FF);
+        const std::vector<std::uint16_t> none(8, 0);
         Planes out;
         CHECK(store_surface(s.bus, at, {4, 2, 1, 1, {all, none, all}, {}}, Colours::Between) &&
               load_surface(s.bus, at, out) && out.width == 4 && out.height == 2);
@@ -76,13 +77,15 @@ TEST(picture_by_macroblocks) {
     Screen s;
     constexpr std::uint32_t kFormat = 0x8002'0000;
     const Surface at{kFormat, 32, 32, {kRam, kRam + 0x1000}, 16, 16};  // room for a third macroblock in each row
-    Planes in{32, 32, 1, 1, {}, {}}, out;
-    for (unsigned y = 0; y < 32; y++)
+    Planes in{32, 32, 1, 1, {}, {}};
+    Planes out;
+    for (unsigned y = 0; y < 32; y++) {
         for (unsigned x = 0; x < 32; x++) {
             in.c[0].push_back(static_cast<std::uint16_t>((y * 7 + x) << 2));
             in.c[1].push_back(static_cast<std::uint16_t>((y / 2 * 16 + x / 2) << 2));
             in.c[2].push_back(static_cast<std::uint16_t>((255 - y / 2 * 16 - x / 2) << 2));
         }
+    }
     s.ram->bytes()[0x250] = 0x5A;
     CHECK(store_surface(s.bus, at, in, Colours::Between));
     const auto byte = [&](Addr offset) { return s.ram->bytes()[offset]; };
@@ -92,10 +95,12 @@ TEST(picture_by_macroblocks) {
     CHECK(byte(0x250) == 0x5A);  // what is between the rows stays
     CHECK(load_surface(s.bus, at, out) && out.width == 32 && out.height == 32 && out.across == 2 && out.down == 2 &&
           out.alpha.empty());
-    for (unsigned y = 0; y < 32; y++)
-        for (unsigned x = 0; x < 32; x++)
+    for (unsigned y = 0; y < 32; y++) {
+        for (unsigned x = 0; x < 32; x++) {
             for (unsigned i = 0; i < 3; i++)
                 CHECK((i ? out.c[i][y / 2 * 16 + x / 2] : out.c[0][y * 32 + x]) >> 2 == in.c[i][y * 32 + x] >> 2);
+        }
+    }
     CHECK(kind_of(kFormat) == PixelKind::Converted && kind_of(0x8001'0000) == PixelKind::Unknown);
     CHECK(!load_surface(s.bus, {kFormat, 24, 32, {kRam, kRam + 0x1000}, 0, 0}, out) &&
           !load_surface(s.bus, {kFormat, 32, 24, {kRam, kRam + 0x1000}, 0, 0}, out));
@@ -108,30 +113,35 @@ TEST(picture_by_macroblocks) {
 TEST(picture_from_the_vip) {
     Screen s;
     const auto put = [&](unsigned x, unsigned y, bool colour, std::uint32_t value) {
-        const unsigned column = 8 + x / 16 * 4 + x % 16 / 8 * 2 + y % 2, field = y / 2;
+        const unsigned column = 8 + x / 16 * 4 + x % 16 / 8 * 2 + y % 2;
+        const unsigned field = y / 2;
         const unsigned line = 2 + (colour ? field * 3 + 1 : field / 2 * 3 + field % 2 * 2);
         CHECK(s.bus.write(kRam + line * 0x2000 + column * 8 + 7 - x % 8, 1, value));
     };
-    for (unsigned y = 0; y < 16; y++)
+    for (unsigned y = 0; y < 16; y++) {
         for (unsigned x = 0; x < 32; x++)
             put(x, y, false, (y * 32 + x) & 0xFF);
-    for (unsigned y = 0; y < 8; y++)
+    }
+    for (unsigned y = 0; y < 8; y++) {
         for (unsigned x = 0; x < 32; x++)
             put(x, y, true, (x % 2 ? 0x80 : 0) + y * 16 + x / 2);
+    }
     CHECK(kind_of(kVipPicture) == PixelKind::Converted);
     const auto right = [&](const Surface& from) {
         Planes out;
         if (!load_surface(s.bus, from, out) || out.width != 32 || out.height != from.height || out.across != 2 ||
             out.down != 2 || !out.alpha.empty())
             return false;
-        for (unsigned y = 0; y < from.height; y++)
+        for (unsigned y = 0; y < from.height; y++) {
             for (unsigned x = 0; x < 32; x++) {
                 const std::size_t colour = y / 2 * 16 + x / 2;
-                const int blue = static_cast<int>(y / 2 * 16 + x / 2), bright = static_cast<int>((y * 32 + x) & 0xFF);
+                const int blue = static_cast<int>(y / 2 * 16 + x / 2);
+                const int bright = static_cast<int>((y * 32 + x) & 0xFF);
                 if (out.c[0][y * 32 + x] >> 2 != bright || out.c[1][colour] >> 2 != blue ||
                     out.c[2][colour] >> 2 != 0x80 + blue)
                     return false;
             }
+        }
         return true;
     };
     // The line's low twelve bits, the column, the line's high four; where line 0 is, is apart.
@@ -174,19 +184,23 @@ TEST(picture_from_the_vip) {
 // The converter has a short way for a film's pictures, whose bytes only change places. What comes
 // out is what went in, as the readers of both formats see it, and nothing else is touched.
 TEST(picture_rearranged) {
-    constexpr std::uint32_t kSize = 0x4'0000, kLuma = 0x3'0000, kColour = 0x3'8000, kY = kRam + kLuma,
-                            kC = kRam + kColour;
-    for (const unsigned width : {16u, 32u, 48u})
-        for (const unsigned height : {2u, 13u, 14u, 16u, 30u, 32u})
-            for (const unsigned padding : {0u, 24u})
+    constexpr std::uint32_t kSize = 0x4'0000;
+    constexpr std::uint32_t kLuma = 0x3'0000;
+    constexpr std::uint32_t kColour = 0x3'8000;
+    constexpr std::uint32_t kY = kRam + kLuma;
+    constexpr std::uint32_t kC = kRam + kColour;
+    for (const unsigned width : {16u, 32u, 48u}) {
+        for (const unsigned height : {2u, 13u, 14u, 16u, 30u, 32u}) {
+            for (const unsigned padding : {0u, 24u}) {
                 for (const std::uint32_t filter : {0u, 1u}) {
                     Screen s(kSize);
                     std::uint32_t v = width * height;
                     for (Addr at = kRam; at < kRam + kSize; at += 4)
                         s.bus.write(at, 4, v = v * 1664525 + 1013904223);
-                    const Surface from{kVipPicture, width, height, {5 << 15, kRam}, 0, 0},
-                        to{0x10000, width, height, {kY, kC}, padding, 2 * padding};
-                    Planes before, after;
+                    const Surface from{kVipPicture, width, height, {5 << 15, kRam}, 0, 0};
+                    const Surface to{0x10000, width, height, {kY, kC}, padding, 2 * padding};
+                    Planes before;
+                    Planes after;
                     CHECK(load_surface(s.bus, from, before));
                     const Bytes all(s.ram->bytes().begin(), s.ram->bytes().end());
                     IftuConverter engine(s.bus, s.diag);
@@ -203,7 +217,8 @@ TEST(picture_rearranged) {
                     // The rest of memory stays as it was, the ends of the lines too.
                     std::size_t same = 0;
                     for (std::size_t at = 0; at < all.size(); at++) {
-                        const std::size_t y = at - kLuma, c = at - kColour;
+                        const std::size_t y = at - kLuma;
+                        const std::size_t c = at - kColour;
                         const bool given =
                             at >= kColour
                                 ? c / (width + 2 * padding) < height / 2 && c % (width + 2 * padding) < width
@@ -213,9 +228,13 @@ TEST(picture_rearranged) {
                     }
                     CHECK(same == all.size() - width * height - std::size_t{width} * (height / 2));
                 }
+            }
+        }
+    }
     // It says no, and writes nothing, where there is more to do or where it cannot.
     Screen s(kSize);
-    const Surface from{kVipPicture, 16, 16, {0, kRam}, 0, 0}, to{0x10000, 16, 16, {kY, kC}, 0, 0};
+    const Surface from{kVipPicture, 16, 16, {0, kRam}, 0, 0};
+    const Surface to{0x10000, 16, 16, {kY, kC}, 0, 0};
     s.bus.write(kRam, 4, 0x01020304);
     const Bytes all(s.ram->bytes().begin(), s.ram->bytes().end());
     const auto refuses = [&](Surface a, Surface b) {
@@ -326,8 +345,8 @@ TEST(iftu_inverted) {
             head.write(plane + most, 4, 0x3FF);
         head.write(plane + 0x180, 4, 1);
     }
-    const std::uint32_t under[4] = {0xFF00'00FF, 0xFFFF'FFFF, 0xFF00'0000, 0xFF20'4060},
-                        over[4] = {0x0000'0000, 0xFF10'2030, 0x8000'0000, 0x8000'0000};
+    const std::uint32_t under[4] = {0xFF00'00FF, 0xFFFF'FFFF, 0xFF00'0000, 0xFF20'4060};
+    const std::uint32_t over[4] = {0x0000'0000, 0xFF10'2030, 0x8000'0000, 0x8000'0000};
     for (unsigned i = 0; i < 4; i++) {
         s.bus.write(kRam + 4 * i, 4, under[i]);
         s.bus.write(kRam + 0x100 + 4 * i, 4, over[i]);
@@ -370,16 +389,23 @@ TEST(iftu_quick_planes) {
     Screen s;
     IftuHead head(0, s.bus, s.diag);
     std::uint32_t v = 12345;
+    const auto pixel = [&v](unsigned i) -> std::uint32_t {
+        if (i % 7 == 0)
+            return i << 8;
+        if (i % 7 == 1)
+            return 0xFF000000 | i;
+        return v = v * 1664525 + 1013904223;
+    };
     for (unsigned i = 0; i < 2048; i++)
-        s.bus.write(kRam + 4 * i, 4, i % 7 == 0 ? i << 8 : i % 7 == 1 ? 0xFF000000 | i : v = v * 1664525 + 1013904223);
+        s.bus.write(kRam + 4 * i, 4, pixel(i));
     head.write(0x2000, 4, 1);
     set_ones(head);
     constexpr std::uint32_t kFormats[][2] = {{0x10, 0x10},   {0x20, 0x10},     {0x10, 0x2000},
                                              {0x20, 0x2000}, {0x1000, 0x2000}, {0x2000, 0x10}};
-    for (unsigned round = 0; round < 2; round++)
-        for (const auto& [format, target] : kFormats)
-            for (const std::uint32_t way : {0u, 2u, 4u, 0x80u})  // 0x80: not blended
-                for (const std::uint32_t own : {0u, 1u})
+    for (unsigned round = 0; round < 2; round++) {
+        for (const auto& [format, target] : kFormats) {
+            for (const std::uint32_t way : {0u, 2u, 4u, 0x80u}) {  // 0x80: not blended
+                for (const std::uint32_t own : {0u, 1u}) {
                     for (const unsigned both : {1u, 2u, 3u}) {  // which planes show
                         Picture pictures[2];
                         for (const std::uint32_t cut : {0u, 1u}) {
@@ -404,6 +430,10 @@ TEST(iftu_quick_planes) {
                         CHECK(pictures[0].width == 32 && pictures[0].height == 15 && pictures[0].pixels.size() == 480);
                         CHECK(pictures[0].pixels == pictures[1].pixels);
                     }
+                }
+            }
+        }
+    }
     allow_eights(true);
 }
 
@@ -451,9 +481,12 @@ TEST(iftu_glance) {
 TEST(iftu_mixes) {
     for (const bool at_once : {false, true}) {
         allow_eights(at_once);
-        for (const bool added : {false, true})
+        for (const bool added : {false, true}) {
             for (std::uint32_t alpha = 0; alpha < 256; alpha++) {
-                std::vector<std::uint32_t> above(261), under(261), own, all;
+                std::vector<std::uint32_t> above(261);
+                std::vector<std::uint32_t> under(261);
+                std::vector<std::uint32_t> own;
+                std::vector<std::uint32_t> all;
                 for (std::uint32_t n = 0; n < 256; n++) {
                     above[n] = alpha << 24 | n | (n * 7 + 3 & 255) << 8 | (255 - n) << 16;
                     under[n] = (n * 31 + alpha) * 0x10204 & 0xFF'FFFF;
@@ -469,14 +502,16 @@ TEST(iftu_mixes) {
                 };
                 for (std::uint32_t n = 0; n < 256; n++) {
                     std::uint32_t to = 0xFF00'0000;
-                    for (unsigned at = 0; at < 24; at += 8)
+                    for (unsigned at = 0; at < 24; at += 8) {
                         to |= std::min(1023u, (wide(above[n], at) * (added ? 255 : alpha) +
                                                wide(under[n], at) * (255 - alpha) + 127) /
                                                   255) >>
                               2 << at;
+                    }
                     CHECK(own[n] == to && all[n] == to);
                 }
             }
+        }
     }
 }
 
@@ -493,9 +528,9 @@ TEST(iftu_rows) {
         Neighbours places;
         places.apart = true;
         for (std::size_t n = 0; n < count; n++) {
-            const std::int32_t first = n + 1 < count ? any(static_cast<std::uint32_t>(count) - 1)
-                                                     : static_cast<std::int32_t>(count) - 2,
-                               share = any(257);
+            const std::int32_t first =
+                n + 1 < count ? any(static_cast<std::uint32_t>(count) - 1) : static_cast<std::int32_t>(count) - 2;
+            const std::int32_t share = any(257);
             places.first.push_back(first);
             places.second.push_back(first + 1);
             places.shares.push_back(static_cast<std::uint32_t>((256 - share) | share << 16));
@@ -531,13 +566,14 @@ TEST(iftu_rows) {
             for (unsigned i = 0; i < 2; i++) {
                 r.across[i].resize(count + 1, -5);
                 mix_across(r.split[i].data(), places, r.across[i].data());
-                const std::int32_t last = static_cast<std::int32_t>(places.shares[count - 1] >> 16);
+                const auto last = static_cast<std::int32_t>(places.shares[count - 1] >> 16);
                 CHECK(r.across[i][count - 1] == r.split[i][count - 2] * (256 - last) + r.split[i][count - 1] * last &&
                       r.across[i][count] == -5);
             }
             for (unsigned i = 0; i < 3; i++) {
                 r.mixed[i].resize(count + 1, -5);
-                const auto &upper = r.across[i % 2], &lower = r.across[(i + 1) % 2];
+                const auto& upper = r.across[i % 2];
+                const auto& lower = r.across[(i + 1) % 2];
                 mix_down(upper.data(), lower.data(), share, r.mixed[i].data(), count);
                 for (std::size_t n = 0; n < count; n++)
                     CHECK(r.mixed[i][n] == (upper[n] * (256 - share) + lower[n] * share) >> 16);
@@ -549,10 +585,11 @@ TEST(iftu_rows) {
             to_words(r.mixed[0].data(), r.narrow.data(), count);
             r.joined.resize(count + 1, 5);
             join_row(r.narrow.data(), r.split[1].data(), r.split[2].data(), r.joined.data(), count);
-            for (std::size_t n = 0; n < count; n++)
+            for (std::size_t n = 0; n < count; n++) {
                 CHECK((r.narrow[n] == r.mixed[0][n] &&
                        r.joined[n] ==
                            (0xFF00'0000u | r.narrow[n] >> 2 | r.split[1][n] >> 2 << 8 | r.split[2][n] >> 2 << 16)));
+            }
             CHECK(r.narrow[count] == 0xABCD && r.joined[count] == 5);
         }
         CHECK(runs[0].joined == runs[1].joined);
@@ -578,7 +615,8 @@ TEST(picture_stretches) {
         for (std::size_t less = 0; less <= 2 * parts.size(); less++) {  // 0: all; then a byte at an end of each
             Bus bus;
             for (std::size_t n = 0; n < parts.size(); n++) {
-                const bool front = less == 2 * n + 1, back = less == 2 * n + 2;
+                const bool front = less == 2 * n + 1;
+                const bool back = less == 2 * n + 2;
                 const std::size_t size = static_cast<std::size_t>(parts[n].size) - front - back;
                 bus.map_ram(parts[n].at + front, std::make_shared<Ram>(size), 0, size, "part");
             }
@@ -607,9 +645,10 @@ TEST(iftu_converts) {
     iftu.write(0x50, 4, 1);
     iftu.write(0x00, 4, 1);
     CHECK(line && iftu.read(0x00, 4) == 0 && !s.diag.stopped());
-    for (unsigned y = 0; y < 4; y++)
+    for (unsigned y = 0; y < 4; y++) {
         for (unsigned x = 0; x < 4; x++)
             CHECK(s.word(kRam + 0x100 + 16 * y + 4 * x) == (0x7F00'0000 | (y / 2 * 2 + x / 2) * 0x40));
+    }
     iftu.write(0x40, 4, 0);
     CHECK(!line);
     iftu.write(0x280, 4, 0x100);
@@ -630,10 +669,12 @@ TEST(iftu_matrices) {
         for (unsigned i = 0; i < 9; i++)
             reg(at + 8 + 4 * i, static_cast<std::uint32_t>(m[i]) & 0xFFF);  // as the driver writes them
     };
-    constexpr Addr kPacked = kRam + 0x400, kBack = kRam + 0x800;
+    constexpr Addr kPacked = kRam + 0x400;
+    constexpr Addr kBack = kRam + 0x800;
     // White, red, blue and green, each two pixels wide, in three planes
-    const std::uint8_t luma[8] = {235, 235, 81, 81, 41, 41, 145, 145}, blue[4] = {128, 90, 240, 54},
-                       red[4] = {128, 240, 110, 34};
+    const std::uint8_t luma[8] = {235, 235, 81, 81, 41, 41, 145, 145};
+    const std::uint8_t blue[4] = {128, 90, 240, 54};
+    const std::uint8_t red[4] = {128, 240, 110, 34};
     for (unsigned i = 0; i < 8; i++)
         s.ram->bytes()[i] = luma[i];
     for (unsigned i = 0; i < 4; i++) {
@@ -664,11 +705,12 @@ TEST(iftu_matrices) {
     matrix(0x104, {596, 0, 817, 596, -200, -416, 596, 1033, 0});
     job(planes, packed);
     CHECK(!s.diag.stopped());
-    for (unsigned i = 0; i < 8; i++)
+    for (unsigned i = 0; i < 8; i++) {
         CHECK(s.word(kPacked + 4 * i) == (i < 2   ? 0xFFFF'FFFF
                                           : i < 4 ? 0xFF00'00FF
                                           : i < 6 ? 0xFFFF'0000
                                                   : 0xFF00'FF00));
+    }
     // What the picture leaves of the target is the background, a colour of the source's kind:
     // the JPEG driver has black as 64, 514, 514. Less brightness than that is no less than black
     for (const auto& [y, colour, wanted] : {std::array{64u, 514u, 0xFF00'0000u}, std::array{943u, 514u, 0xFFFF'FFFFu},
@@ -729,9 +771,10 @@ TEST(iftu_kinds) {
                 CHECK(converted(packed, other) == 0x20 && converted(other, packed) == 0x40);
             CHECK(converted(packed, 0x10) == 0x80);
         }
-        for (const std::uint32_t a : {0x1000u, 0x2000u, 0x10000u, 0x20000u, 0x200000u})
+        for (const std::uint32_t a : {0x1000u, 0x2000u, 0x10000u, 0x20000u, 0x200000u}) {
             for (const std::uint32_t b : {0x1000u, 0x2000u, 0x10000u, 0x20000u, 0x200000u})
                 CHECK(converted(a, b) == 0x80);
+        }
     }
     // For a panel the driver has a matrix ready for two of one kind, which the converter does not use: that stops
     for (const auto& [from, block] : {std::pair{0x2000u, 0x10Cu}, {0x10u, 0x138u}}) {
@@ -780,18 +823,22 @@ TEST(iftu_kinds) {
 TEST(iftu_fields) {
     Screen s;
     const auto put = [&](unsigned x, unsigned y, bool colour, std::uint32_t value) {
-        const unsigned column = x / 16 * 4 + x % 16 / 8 * 2 + y % 2, field = y / 2;
+        const unsigned column = x / 16 * 4 + x % 16 / 8 * 2 + y % 2;
+        const unsigned field = y / 2;
         CHECK(s.bus.write(
             kRam + (colour ? field * 3 + 1 : field / 2 * 3 + field % 2 * 2) * 0x2000 + column * 8 + 7 - x % 8, 1,
             value));
     };
-    for (unsigned y = 0; y < 16; y++)
+    for (unsigned y = 0; y < 16; y++) {
         for (unsigned x = 0; x < 16; x++)
             put(x, y, false, y * 16 + x);
-    for (unsigned y = 0; y < 8; y++)
+    }
+    for (unsigned y = 0; y < 8; y++) {
         for (unsigned x = 0; x < 16; x++)
             put(x, y, true, (x % 2 ? 0x80 : 0) + y * 8 + x / 2);
-    constexpr Addr kY = kRam + 0x1'E000, kC = kRam + 0x1'E400;
+    }
+    constexpr Addr kY = kRam + 0x1'E000;
+    constexpr Addr kC = kRam + 0x1'E400;
     const auto run = [&](std::uint32_t command, std::initializer_list<std::pair<Addr, std::uint32_t>> more) {
         Diagnostics diag;
         IftuConverter iftu(s.bus, diag);
@@ -812,12 +859,14 @@ TEST(iftu_fields) {
         for (Addr at = kY; at < kY + 0x800; at += 4)
             s.bus.write(at, 4, 0xEEEE'EEEE);
         CHECK(run(odd ? 13 : 5, {}));
-        for (unsigned y = 0; y < 8; y++)
+        for (unsigned y = 0; y < 8; y++) {
             for (unsigned x = 0; x < 16; x++)
                 CHECK(byte(kY + y * 16 + x) == (2 * y + odd) * 16 + x);
-        for (unsigned y = 0; y < 4; y++)
+        }
+        for (unsigned y = 0; y < 4; y++) {
             for (unsigned x = 0; x < 16; x++)
                 CHECK(byte(kC + y * 16 + x) == (x % 2 ? 0x80 : 0) + (2 * y + odd) * 8 + x / 2);
+        }
         CHECK(byte(kY + 8 * 16) == 0xEE && byte(kC + 4 * 16) == 0xEE);
     }
     // Two thirds as high: lines 0, 3, 6, ... of the picture, and between 1 and 2, 4 and 5, ...
@@ -924,7 +973,7 @@ TEST(iftu_as_on_a_kit) {
         const std::uint32_t second = at + width * height;
         return std::array{at, second, second + width / 2 * (format == 0x20'0000 ? height : height / 2)};
     };
-    for (const bool at_once : {false, true})
+    for (const bool at_once : {false, true}) {
         for (const Case& one : kCases) {
             allow_eights(at_once);
             const bool rgb = one.from < 0x100;
@@ -935,8 +984,8 @@ TEST(iftu_as_on_a_kit) {
             Diagnostics diag;
             IftuConverter iftu(bus, diag);
             const auto reg = [&](Addr offset, std::uint32_t value) { iftu.write(offset, 4, value); };
-            const auto from = planes(one.from, static_cast<std::uint32_t>(kRam), kSide, kSide),
-                       to = planes(one.to, static_cast<std::uint32_t>(kTo), one.width, one.height);
+            const auto from = planes(one.from, static_cast<std::uint32_t>(kRam), kSide, kSide);
+            const auto to = planes(one.to, static_cast<std::uint32_t>(kTo), one.width, one.height);
             for (unsigned i = 0; i < 3; i++) {
                 reg(0x200 + 4 * i, from[i]);
                 reg(0x280 + 4 * i, to[i]);
@@ -949,9 +998,10 @@ TEST(iftu_as_on_a_kit) {
             reg(0x2A8, one.height);
             reg(0x2C0, (kSide << 16) / one.width);
             reg(0x2C4, (kSide << 16) / one.height);
-            for (unsigned i = 0; i < 11; i++)
+            for (unsigned i = 0; i < 11; i++) {
                 reg((rgb ? 0x130 : 0x104) + 4 * i,
                     static_cast<std::uint32_t>((rgb ? kFromRgb : kToRgb)[one.matrix - 1][i]) & 0xFFF);
+            }
             const bool full = one.matrix > 2;
             reg(0x15C, full ? 1023 : 943);
             reg(0x160, full ? 0 : 64);
@@ -963,18 +1013,25 @@ TEST(iftu_as_on_a_kit) {
             reg(0, 1);
             CHECK(!diag.stopped());
             const std::size_t pixels = std::size_t{one.width} * one.height;
-            const std::size_t size = one.to >= 0x20'0000  ? pixels * 2
-                                     : one.to >= 0x1'0000 ? pixels * 3 / 2
-                                                          : pixels * (one.to < 0x10 ? 2 : 4);
+            const auto bytes_of_them = [&]() -> std::size_t {
+                if (one.to >= 0x20'0000)
+                    return pixels * 2;
+                if (one.to >= 0x1'0000)
+                    return pixels * 3 / 2;
+                return pixels * (one.to < 0x10 ? 2 : 4);
+            };
+            const std::size_t size = bytes_of_them();
             std::uint64_t hash = 0xCBF29CE484222325;
             for (std::size_t i = 0; i < size; i++)
                 hash = (hash ^ ram->bytes()[kTo - kRam + i]) * 0x100'0000'01B3;
-            if (hash != one.hash)
+            if (hash != one.hash) {
                 throw TestFailure("format " + std::to_string(one.from) + " to " + std::to_string(one.to) + ", " +
                                   std::to_string(one.width) + " by " + std::to_string(one.height) + ", matrix " +
                                   std::to_string(one.matrix) + ", colours " + std::to_string(one.colours) +
                                   ": not as on a kit");
+            }
         }
+    }
 }
 
 // An interlaced picture of noise as a dev kit's codec library handed it out, for one field and the other: the
@@ -1009,24 +1066,26 @@ TEST(iftu_fields_as_on_a_kit) {
     bus.map_ram(kRam, ram, 0, 0x20'0000, "ram");
     // The VIP's own layout: 128 lines of brightness, then 64 of Cb and Cr in turn
     std::uint32_t random = 2;
-    for (unsigned y = 0; y < kSide + kSide / 2; y++)
+    for (unsigned y = 0; y < kSide + kSide / 2; y++) {
         for (unsigned x = 0; x < kSide; x++) {
             random = random * 1103515245 + 12345;
             const bool colour = y >= kSide;
-            const unsigned line = colour ? y - kSide : y, field = line / 2;
-            const unsigned row = colour ? field * 3 + 1 : field / 2 * 3 + field % 2 * 2,
-                           column = x / 16 * 4 + x % 16 / 8 * 2 + line % 2;
+            const unsigned line = colour ? y - kSide : y;
+            const unsigned field = line / 2;
+            const unsigned row = colour ? field * 3 + 1 : field / 2 * 3 + field % 2 * 2;
+            const unsigned column = x / 16 * 4 + x % 16 / 8 * 2 + line % 2;
             ram->bytes()[row * 0x2000 + column * 8 + 7 - x % 8] = static_cast<std::uint8_t>((random >> 16) % 220 + 16);
         }
-    for (const bool at_once : {false, true})
+    }
+    for (const bool at_once : {false, true}) {
         for (const Case& one : kCases) {
             allow_eights(at_once);
             Diagnostics diag;
             IftuConverter iftu(bus, diag);
             iftu.vip_memory = [](unsigned) { return kRam; };
             const bool rgb = one.to == 0x10;
-            const std::size_t pixels = std::size_t{one.width} * one.height / 2,
-                              size = rgb ? pixels * 4 : pixels * 3 / 2;
+            const std::size_t pixels = std::size_t{one.width} * one.height / 2;
+            const std::size_t size = rgb ? pixels * 4 : pixels * 3 / 2;
             static constexpr int kToRgb[] = {64, 514, 596, 0, 817, 596, -200, -416, 596, 1032, 0};
             for (unsigned i = 0; i < 11; i++)
                 iftu.write(0x104 + 4 * i, 4, static_cast<std::uint32_t>(kToRgb[i]) & 0xFFF);
@@ -1053,11 +1112,13 @@ TEST(iftu_fields_as_on_a_kit) {
             std::uint64_t hash = 0xCBF29CE484222325;
             for (std::size_t i = 0; i < size; i++)
                 hash = (hash ^ ram->bytes()[kTo - kRam + i]) * 0x100'0000'01B3;
-            if (hash != one.hash)
+            if (hash != one.hash) {
                 throw TestFailure("the " + std::string(one.lower ? "lower" : "upper") + " field to format " +
                                   std::to_string(one.to) + ", " + std::to_string(one.width) + " by " +
                                   std::to_string(one.height) + ": not as on a kit");
+            }
         }
+    }
 }
 
 // One colour sample for two pixels: on the first of them, or in the middle between both.
@@ -1126,9 +1187,10 @@ TEST(iftu_places) {
     };
     const auto shows = [&](std::initializer_list<std::uint32_t> wanted) {
         unsigned i = 0;
-        for (const std::uint32_t w : wanted)
+        for (const std::uint32_t w : wanted) {
             if (s.word(kRam + 0x100 + 4 * i++) != w)
                 return false;
+        }
         return true;
     };
     for (unsigned i = 0; i < 4; i++) {
@@ -1309,3 +1371,5 @@ TEST(dsi_fields) {
 }
 
 }  // namespace
+
+}  // namespace vitaemu

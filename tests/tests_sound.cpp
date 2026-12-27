@@ -16,7 +16,7 @@
 #include "mixer_code.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 
@@ -26,9 +26,10 @@ constexpr Picoseconds kMillisecond = 1'000'000'000;
 
 Frames counted(std::size_t count, int from = 1) {
     Frames out;
-    for (std::size_t n = 0; n < count; n++)
+    for (std::size_t n = 0; n < count; n++) {
         out.push_back({static_cast<std::int16_t>(from + static_cast<int>(n)),
                        static_cast<std::int16_t>(-from - static_cast<int>(n))});
+    }
     return out;
 }
 
@@ -58,14 +59,16 @@ TEST(sound_line_changes_the_rate) {
     constexpr double kTone = 1000;
     SoundLine line;
     Frames in;
-    for (int n = 0; n < 44'100 / 10; n++)
+    for (int n = 0; n < 44'100 / 10; n++) {
         in.push_back(
             {static_cast<std::int16_t>(std::lround(20'000 * std::sin(2 * std::numbers::pi * kTone * n / 44'100))),
              10'000});
-    for (std::size_t n = 0; n < in.size(); n += 441)
+    }
+    for (std::size_t n = 0; n < in.size(); n += 441) {
         line.put(
             1000, {147, 160}, n != 0,
             Frames(in.begin() + static_cast<std::ptrdiff_t>(n), in.begin() + static_cast<std::ptrdiff_t>(n) + 441));
+    }
     Frames out;
     for (std::uint64_t at = 1000; at < 1000 + 5000; at++)
         out.push_back(line.take(at));
@@ -85,13 +88,14 @@ TEST(sound_line_changes_the_rate) {
 constexpr std::uint32_t kProgram[] = {0x120060, 11, 22, 33};
 Bytes program_digest() {
     Bytes all;
-    for (const std::uint32_t word : kProgram)
+    for (const std::uint32_t word : kProgram) {
         for (unsigned n = 0; n < 4; n++)
             all.push_back(static_cast<std::uint8_t>(word >> 8 * n));
+    }
     return sha256(all);
 }
 
-void packet(AudioMixer& mixer, std::vector<std::uint32_t> words) {
+void packet(AudioMixer& mixer, const std::vector<std::uint32_t>& words) {
     mixer.write(0x80, 4, 0);
     for (const std::uint32_t word : words)
         mixer.write(0x00, 4, word);
@@ -441,14 +445,19 @@ struct Way {
         path->on_sound = [this](Picoseconds from, ByteSpan samples) {
             for (std::size_t n = 0; n < samples.size(); n += 4) {
                 const std::uint32_t both = rd32(samples, n);
-                if (both)
+                if (both) {
                     heard.emplace_back(sound_frame(from) + n / 4, SoundFrame{static_cast<std::int16_t>(both),
                                                                              static_cast<std::int16_t>(both >> 16)});
+                }
             }
         };
         for (const auto& mixer : path->mixers) {
             mixer->before_change = catch_up;
-            programs ? start_program(*mixer) : start(*mixer);
+            if (programs) {
+                start_program(*mixer);
+            } else {
+                start(*mixer);
+            }
         }
         for (unsigned input = 0; input < 9; input++)
             clock(input, 512 | 1 << 16, 512 | 1 << 16);
@@ -463,11 +472,11 @@ struct Way {
         dmac.catch_up_sound();
         path->finish();
     }
-    void clock(unsigned input, std::uint32_t one, std::uint32_t other) {
+    void clock(unsigned input, std::uint32_t one, std::uint32_t other) const {
         clocks->write(0x08 + 8 * input, 4, one);
         clocks->write(0x0C + 8 * input, 4, other);
     }
-    void volume(unsigned below) {
+    void volume(unsigned below) const {
         tell(*codec, 0x28, 0xF9 - below);
         tell(*codec, 0x29, 0x1F9 - below);
     }
@@ -609,7 +618,8 @@ void records(bool programs) {
     w.transfer(6, 0xE043'0100, 0xE04C'0100, Way::kThrough | 192);
     w.transfer(8, 0xE04C'0200, 0x1000'0000, Way::kOut | 192);
     w.scheduler.advance(kMillisecond * 2);
-    std::uint32_t first = 0, last = 0;
+    std::uint32_t first = 0;
+    std::uint32_t last = 0;
     CHECK(w.bus.read(0x1000'0000, 4, first) && w.bus.read(0x1000'00BC, 4, last) && first == 0x0008'0007 &&
           last == first);
     CHECK(from == 48 && !w.diag.stopped());
@@ -705,7 +715,9 @@ TEST(vita_machine_sound) {
     codec(0x29, 0x1F9);
     write(0xE0490004, 1);
     write(0xE0490024, 1);
-    const Addr samples = 0x40002000, tags = 0x40004000, dmac = 0xE0400000;
+    const Addr samples = 0x40002000;
+    const Addr tags = 0x40004000;
+    const Addr dmac = 0xE0400000;
     for (Addr n = 0; n < 192; n++)
         write(samples + 4 * n, 0x01000100);
     const auto play = [&](unsigned channel, Addr to, std::uint32_t frames) {
@@ -725,7 +737,8 @@ TEST(vita_machine_sound) {
     }
     m.scheduler.advance(kMillisecond);
     codec(0x29, 0x1F9 - 6);  // the last of it is told of with the next change, or a little later
-    const SoundFrame loud{256, 256}, low{256, 128};
+    const SoundFrame loud{256, 256};
+    const SoundFrame low{256, 128};
     CHECK((pieces ==
            std::vector<std::pair<std::uint64_t, SoundFrame>>{{68, loud}, {28, low}, {24, low}, {24, low}, {48, low}}));
     // The clock of an input of mixer 1, at 24,000: 48 frames take two milliseconds.
@@ -744,3 +757,5 @@ TEST(vita_machine_sound) {
 }
 
 }  // namespace
+
+}  // namespace vitaemu

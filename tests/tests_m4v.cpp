@@ -1,4 +1,5 @@
 // The macroblock unit's MPEG-4 mode, with streams written code by code (ISO/IEC 14496-2).
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <vector>
@@ -7,7 +8,7 @@
 #include "hw/venezia/video_unit.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 constexpr Addr kAt = 0x1000'0000, kDescriptor = kAt, kData = kAt + 0x100, kTables = kAt + 0x1000;
@@ -29,8 +30,8 @@ struct Unit {
             set(0x43 + 2 * i, 0x800);
         }
     }
-    void set(unsigned index, std::uint32_t value) { unit->write(4 * index, 4, value); }
-    std::uint32_t get(unsigned index) { return unit->read(4 * index, 4); }
+    void set(unsigned index, std::uint32_t value) const { unit->write(4 * index, 4, value); }
+    std::uint32_t get(unsigned index) const { return unit->read(4 * index, 4); }
     void word(Addr at, std::uint32_t value) { CHECK(bus.write(at, 4, value)); }
 
     // Loads the bits (spaces ignored, zeros up to the byte), less `drop` bytes at the end.
@@ -45,7 +46,7 @@ struct Unit {
             bytes.back() |= static_cast<std::uint8_t>((c == '1' ? 1 : 0) << (7 - n++ % 8));
         }
         bytes.resize(bytes.size() - drop);
-        std::copy(bytes.begin(), bytes.end(), bus.ram(kData, bytes.size()));
+        std::ranges::copy(bytes, bus.ram(kData, bytes.size()));
         const std::uint32_t words[4] = {0, 2, kData, static_cast<std::uint32_t>(bytes.size())};
         for (unsigned i = 0; i < 4; i++)
             word(kDescriptor + 4 * i, words[i]);
@@ -53,14 +54,14 @@ struct Unit {
         set(0x07, 6);
     }
     // The registers of a packet that begins the picture: `width` macroblocks in a row.
-    void packet(unsigned width, unsigned quant, std::uint32_t vop, bool short_header = false) {
+    void packet(unsigned width, unsigned quant, std::uint32_t vop, bool short_header = false) const {
         set(0xC0, quant << 16 | (short_header ? 1u : 0u));
         set(0xC1, vop);
         set(0xC2, width);
         set(0xC3, 0);
         set(0x40, width);
     }
-    void run(std::uint32_t count) {
+    void run(std::uint32_t count) const {
         set(0x08, count);
         set(0x07, 16);
     }
@@ -74,9 +75,10 @@ struct Unit {
     }
     // Every value of `count` from `first` is zero but those given.
     bool block(unsigned table, unsigned first, unsigned count, std::map<unsigned, int> given, unsigned row = 0) {
-        for (unsigned i = 0; i < count; i++)
-            if (value(table, first + i, row) != (given.count(i) ? given[i] : 0))
+        for (unsigned i = 0; i < count; i++) {
+            if (value(table, first + i, row) != (given.contains(i) ? given[i] : 0))
                 return false;
+        }
         return true;
     }
 };
@@ -95,8 +97,8 @@ std::string stuffed(const std::string& bits) { return bits + "0" + std::string(7
 // DC of four, MCBPC stuffing, and the packet's end at the end of the data.
 TEST(m4v_intra) {
     Unit u;
-    const std::string first = "0001 1 00010 11  10 11 100 01111  011 011 011 11 11",
-                      second = "000000001 1 0 0011  110 011 011 011 11 11";
+    const std::string first = "0001 1 00010 11  10 11 100 01111  011 011 011 11 11";
+    const std::string second = "000000001 1 0 0011  110 011 011 011 11 11";
     u.load(stuffed(first + second));
     u.packet(2, 6, 0);
     u.run(2);
@@ -240,3 +242,5 @@ TEST(m4v_reset) {
     CHECK(u.get(0x0A) == 3 && (u.record(0, 0) == Record{3, 0, 0, 0, 0, 0, 0, 0}));
 }
 }  // namespace
+
+}  // namespace vitaemu

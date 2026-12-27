@@ -8,10 +8,11 @@
 #include "host/usb/folder_host.h"
 #include "test_util.h"
 
+namespace vitaemu {
+
 namespace {
 
 namespace fs = std::filesystem;
-using namespace vitaemu;
 
 constexpr std::int64_t kNow = 1'700'000'000;   // the made-up machine's date
 constexpr std::uint32_t kTarget = 0x2C000005;  // a made-up folder handle of the console
@@ -34,7 +35,7 @@ Bytes words(std::initializer_list<std::uint32_t> values) {
         add32(out, v);
     return out;
 }
-Bytes text_bytes(const std::string& s) { return Bytes(s.begin(), s.end()); }
+Bytes text_bytes(const std::string& s) { return {s.begin(), s.end()}; }
 
 struct Console final : MtpLink {
     Scheduler scheduler;
@@ -65,10 +66,10 @@ struct Console final : MtpLink {
                 return;
             Result result;
             const std::uint16_t code = sent.back().code;
-            result.response.code = codes.count(code) ? codes[code] : 0x2001;
+            result.response.code = codes.contains(code) ? codes[code] : 0x2001;
             if (code == 0x100C)
                 result.response.parameters = {0x10001, sent.back().parameters.at(1), 0x1234};
-            if (answers.count(code))
+            if (answers.contains(code))
                 result.data = answers[code];
             auto then = std::move(done);
             done = nullptr;
@@ -92,9 +93,10 @@ struct Console final : MtpLink {
                sent.back().parameters[0] == context && sent.back().parameters[1] == result;
     }
     const Sent* request(std::uint16_t code) const {
-        for (const Sent& s : sent)
+        for (const Sent& s : sent) {
             if (s.code == code)
                 return &s;
+        }
         return nullptr;
     }
     // The XML of a data phase that starts with its length.
@@ -104,7 +106,7 @@ struct Console final : MtpLink {
         const Bytes& d = *s->data;
         const std::uint32_t length = rd32(d, 0);
         CHECK(length > 0 && 4 + std::size_t(length) <= d.size() && d[3 + length] == 0);
-        return std::string(d.begin() + 4, d.begin() + 3 + length);
+        return {d.begin() + 4, d.begin() + 3 + length};
     }
     std::string list(std::uint32_t parent, std::uint32_t index = 0, std::uint32_t count = 100) {
         answers[0x9514] = words({parent, 0, index, count, 0});
@@ -120,12 +122,12 @@ void write_file(const fs::path& path, const Bytes& data) {
     out.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
     out.close();
     const auto at = std::chrono::sys_seconds(std::chrono::seconds(1'600'000'000));  // 2020-09-13 12:26:40
-    fs::last_write_time(path, vitaemu::file_time(at));
+    fs::last_write_time(path, file_time(at));
 }
 
 Bytes read_all(const fs::path& path) {
     std::ifstream in(path, std::ios::binary);
-    return Bytes(std::istreambuf_iterator<char>(in), {});
+    return {std::istreambuf_iterator<char>(in), {}};
 }
 
 bool has(const std::string& text, const std::string& part) { return text.find(part) != std::string::npos; }
@@ -192,6 +194,7 @@ TEST(folder_host_connects) {
     CHECK(c.sent.empty());  // the first request comes at a machine time, not from inside
     c.run();
     std::vector<std::uint16_t> codes;
+    codes.reserve(c.sent.size());
     for (const Sent& s : c.sent)
         codes.push_back(s.code);
     CHECK((codes == std::vector<std::uint16_t>{0x1001, 0x1002, 0x9511, 0x951C, 0x953B, 0x953C, 0x952A}));
@@ -234,7 +237,8 @@ TEST(folder_host_lists) {
     CHECK(has(top, "<folder index=\"1\" ohfiParent=\"3\" ohfi=\"261\" size=\"300\"") && has(top, "name=\"sub\""));
     CHECK(has(top, "type=\"67108865\"") && has(top, "numOfItems=\"1\"") && has(top, "numOfItems=\"2\""));
     const std::string videos = c.list(258);
-    const std::size_t a = videos.find("a.mp4"), b = videos.find("b.mp4");
+    const std::size_t a = videos.find("a.mp4");
+    const std::size_t b = videos.find("b.mp4");
     CHECK(a < b && b != std::string::npos && !has(videos, "note.txt") && !has(videos, "c.mp4") &&
           !has(videos, "<folder"));
     CHECK(has(videos, "<video index=\"0\" ohfiParent=\"258\" ohfi=\"259\""));
@@ -416,7 +420,7 @@ TEST(folder_host_mixed_lists) {
 // media is in the top list, however deep it lies, and none is in another.
 TEST(folder_host_flat) {
     const fs::path root = scratch_dir("usb_flat");
-    for (const fs::path sub : {fs::path("trip"), fs::path("trip") / "day 1"}) {
+    for (const fs::path& sub : {fs::path("trip"), fs::path("trip") / "day 1"}) {
         write_file(root / "Photos" / sub / "p.jpg", jpeg(8, 8));
         write_file(root / "Videos" / sub / "v.mp4", Bytes(10, 1));
     }
@@ -522,7 +526,8 @@ TEST(folder_host_paths) {
     CHECK(clean_file_name(std::string(300, 'a')).size() == 240 &&
           clean_file_name("a." + std::string(300, 'b')).size() <= 240);
 
-    const fs::path root = make_folder("usb_paths"), outside = scratch_dir("usb_paths_outside");
+    const fs::path root = make_folder("usb_paths");
+    const fs::path outside = scratch_dir("usb_paths_outside");
     write_file(outside / "secret.jpg", jpeg(1, 1));
     std::error_code ec;
     fs::create_directory_symlink(outside, root / "Photos" / "link", ec);  // needs a right on Windows
@@ -559,10 +564,12 @@ TEST(folder_host_repeatable) {
             c.event(code, {7, 3});
             all.insert(all.end(), c.sent.begin(), c.sent.end());
         }
-        for (Sent& s : all)
-            if (s.code == 0x9533)
+        for (Sent& s : all) {
+            if (s.code == 0x9533) {
                 std::fill_n(s.data->begin() + 8, 8,
                             std::uint8_t{0});  // what is free on this PC, which others change meanwhile
+            }
+        }
         return all;
     };
     const std::vector<Sent> first = talk();
@@ -607,3 +614,5 @@ TEST(folder_host_parsers) {
 }
 
 }  // namespace
+
+}  // namespace vitaemu
