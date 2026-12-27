@@ -203,6 +203,7 @@ It needs Xcode's command line tools, CMake, Ninja and Git, and says at the end w
 processor. `VITAEMU_ARCH=x86_64 tools/mac-build.sh` makes ones for Intel's, which Apple silicon runs with Rosetta 2, several times
 more slowly. There is no sound on a Mac yet, its window
 knows no game controllers, and only the emulated ARM processors are translated: the others are interpreted.
+This build is a contributor's, and changes are only tried on Windows before they go in: tell us if one breaks it.
 
 ## vitaemu-fw
 
