@@ -174,7 +174,8 @@ What libgxm lets a program ask for and VitaEMU cannot do, so that the run stops 
 | Dither on `S5S5U6`, the mean of 32-bit floats | the library refuses both |
 | A cube map that does not clamp; more copies than the size allows; Y, Cb and Cr in three planes with copies of less than 16 pixels a line | what is outside; the library lets these through unchecked or has them only for programs of older SDKs |
 | Transfers of swizzled Y, Cb and Cr | how the pairs lie |
-| Texture coordinates or colours that the pixel program wants and the vertex program does not give | what is there instead; the library only warns |
+| A fourth coordinate or alpha, a fog, or the place in a texture that the pixel program wants and the vertex program does not give | what is there instead; the library only warns. Of the first three values it is known: 0 |
+| Clip planes 4 to 7 | see "Clip planes" |
 
 `STANDINS.md`, 507, says what programs on a dev kit would settle it.
 
@@ -499,25 +500,26 @@ faces are those that run **with** the clock on the screen; cull mode 1 leaves th
 A sample right on a left or an upper side belongs to the triangle, one right on another side does not.
 
 **Clip planes.** A vertex program can give the distances to eight planes of its own (`CLP0` to `CLP7`). What has a
-distance below 0 to one of them is cut off, in the same way as at the near and the far plane, and after those,
-plane by plane. The instruction that works a distance out is a dot product with bit 54 set and the plane's number in bits 36:34,
+distance below 0 to one of them is cut off, in the same way as at the near and the far plane. The instruction that works a distance out is a dot product with bit 54 set and the plane's number in bits 36:34,
 and writes it where the vertex has it; the compiler's programs have the two always agree, and only the place counts here.
-Without the viewport nothing is cut.
+Without the viewport nothing is cut, on a dev kit as well. It was asked about planes 0 to 3. Plane 7 alone did not cut there
+by what the program gave, though that was the same as for plane 0; why is not known, so planes 4 to 7 stop the run.
 
 **The depth** of a corner is z / w times the viewport's third scale, plus its offset. With W buffering 1 / w takes the place of
-z / w; the shape is cut by z as before. A pixel's program can ask for the depth and for 1 / w at its place, as the third and the
-fourth value of its place on the screen (`WPOS`).
+z / w; the shape is cut by z as before. The depth is not held below 1, in memory neither: with a w of 0.25 it may be 2.5. A
+pixel's program can ask for the depth and for 1 / w at its place, as the third and the
+fourth value of its place on the screen (`WPOS`). It is given the depth as it is given any value between the corners, so its last
+bits are others than those of the depth in memory. A dev kit has all of that so: the place and 1 / w to the bit, the depth but for
+its last bits (`gpu_picture_place_of_a_pixel`).
 
-A triangle that is cut may have four corners or five. The chip draws what is left as a fan of
+A triangle that is cut may have four corners or more. The chip draws what is left as a fan of
 triangles round one corner, each with its own values, for the new corners are rounded to 1/16 of a
-pixel as well. It first cuts at both planes and then looks for the middle of the fan (`turn_fan` in
-`src/hw/gpu/renderer.cpp`). Say the triangle's own corners are A, B and C in their order, see below:
+pixel as well. It cuts at all planes first; which one comes before which is of no effect. The middle of the fan is
+the corner that comes last when what is left is gone round from the triangle's first corner on, over the second and the
+third, or from what is left of the first (`cut` in `src/hw/gpu/renderer.cpp`). So if the side from the first to the third
+was cut at one plane, the middle is the new corner on it (`gpu_picture_fan_of_a_cut_shape`).
 
-- If the side from A to C was cut, the middle is the new corner on it, the one nearest A if there are
-  two.
-- Otherwise it is the new corner on the side from A to B, the one nearest B.
-
-The order is that of y by size, before the division by w, to the last bit. Of two alike the one above
+The order of the three is that of y by size, before the division by w, to the last bit. Of two alike the one above
 0 comes first, and of two that have the same y the one with the lesser x by size. In which order they
 were drawn is of no effect. (With x alike as well but for its sign, the one above 0 is first here;
 that was not measured.)
@@ -528,7 +530,7 @@ side was cut at the other plane before, and is rounded once.
 A program on a dev kit drew 1,024 cut triangles: 704 with corners of the same y but for its sign, 128
 where they are nearly the same, and 192 with a w near 0 or below it. All of them have the kit's pixels
 here, none more and none less, and for every one of them the values are nearer to the kit's with this
-fan than with any other.
+fan than with any other. The same goes for eight that a second program had cut by up to four of a vertex program's own planes.
 
 The 1 / w of a corner is a table's, but not the one the shaders have: 128 parabolas over the way from
 1 to 2 (`one_over_w` in `src/hw/gpu/planes.cpp`). With `t` the 16 bits below the first 7, less 2^15:
@@ -547,6 +549,11 @@ last bit that a 32-bit float of that corner's depth has; then the slope factor t
 two slopes, whichever way they go. What is below 0 is 0.
 
 ### Values between the corners
+
+A corner has each of its two colours as four bytes: what the program gives is held from 0 to 1 and rounded to 1/255 there,
+not at the pixels, and once more at a new corner where the shape was cut. The other values stay 32-bit floats. A colour from
+2.5 to -0.7 is a ramp from 1 to 0 on a dev kit, over the whole way (`gpu_picture_colours_of_corners`). Texture coordinates or a colour that a
+pixel program asks for and the vertices do not have are 0.
 
 Each value, times 1 / w at its corner, changes evenly over the screen, and so does 1 / w. For each
 tile of 32 x 32 pixels the chip has three numbers of both: the value at the tile's upper left corner,

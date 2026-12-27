@@ -46,7 +46,10 @@ constexpr std::uint32_t kLeastW = 0x8000, kDepthByW = 0x4000;  // of the same: t
 constexpr std::uint32_t kCullKnown = 0x3 | kLeastW | kDepthByW | kNoViewport;  // the first two: which side is culled
 // What a vertex has, beside its place and texture coordinates: a bit for each plane that it gives its distance to, and
 constexpr std::uint32_t kPlanes = 0xFF, kSize = 0x100, kFog = 0x200, kColour1 = 0x400, kColour0 = 0x800;
-constexpr std::uint32_t kNoOutputs = 0x00FF'E000;   // no vertex has these
+constexpr std::uint32_t kNoOutputs = 0x00FF'E0F0;   // no vertex has these; bits 7:4 are planes that are not known well enough
+// The first of a vertex's values after its place and its colours. Those are held as bytes at each corner.
+constexpr unsigned end_of_colours(std::uint32_t outputs) { return 4 + (outputs & kColour0 ? 4 : 0) + (outputs & kColour1 ? 4 : 0); }
+float in_a_byte(float v) { return v > 0 ? std::floor(std::min(v, 1.0f) * 255 + 0.5f) / 255 : 0; }
 constexpr unsigned kFogRegisters = 2;               // that a vertex has for its fog, of which only the first counts
 constexpr std::uint32_t kClipKnown[2] = {0xC0FF'00FF, 0x00FF'00FF};
 
@@ -727,6 +730,7 @@ void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, con
             throw GpuUnknown("a vertex with too many registers");
         loaded[number.reg] = true;
     }
+    const unsigned colours_end = end_of_colours(state.outputs);
     const auto group = [&](unsigned worker, std::size_t number) {
         Corners& corners = *corner_machines_[worker];
         if (!corners.view)
@@ -763,6 +767,8 @@ void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, con
                 to[v] = std::bit_cast<float>(machine.output[v][lane]);
             for (const unsigned v : halves)
                 to[v] = from_half(to_half(to[v]));
+            for (unsigned v = 4; v < colours_end; v++)
+                to[v] = in_a_byte(to[v]);
         }
     };
     constexpr std::size_t kFew = 4;  // groups that are done before another thread is awake
@@ -937,14 +943,16 @@ Renderer::Shading Renderer::shading(GpuView& memory, const CodeBases& bases, con
     if (out.writes_memory && !of)
         throw GpuUnknown("a background whose program writes to memory");
 
-    // Where a vertex has the n-th of its texture coordinates, its colours or its fog.
+    // Where a vertex has the n-th of its texture coordinates, its colours or its fog. Of coordinates or a colour that it
+    // does not have none are given.
     const auto varying = [&](std::uint32_t which, int& at, unsigned& given) {
         const std::uint32_t outputs = of ? of->outputs : 0, coordinates = of ? of->coordinates : 0;
         int from = 4;
+        at = from, given = 0;
         const int colour0 = outputs & kColour0 ? 4 : 0, colour1 = outputs & kColour1 ? 4 : 0;
         if (which == 0xA || which == 0xB) {
             if (!(outputs & (which == 0xA ? kColour0 : kColour1)))
-                throw GpuUnknown("a colour that no vertex has");
+                return;
             at = from + (which == 0xB ? colour0 : 0);
             given = 4;
             return;
@@ -961,13 +969,13 @@ Renderer::Shading Renderer::shading(GpuView& memory, const CodeBases& bases, con
         std::uint32_t n = 0;
         for (unsigned c = 0; c < 10; c++)
             if (const unsigned kind = coordinates >> (3 * c) & 7) {
-                given = coordinate_values(kind);
-                at = from;
-                if (n++ == which)
+                if (n++ == which) {
+                    given = coordinate_values(kind);
+                    at = from;
                     return;
-                from += static_cast<int>(given);
+                }
+                from += static_cast<int>(coordinate_values(kind));
             }
-        throw GpuUnknown("texture coordinates that no vertex has: " + std::to_string(which));
     };
     for (const PdsInput& input : fetch.inputs) {
         const std::uint32_t it = input.iterator;
@@ -1015,6 +1023,8 @@ Renderer::Shading Renderer::shading(GpuView& memory, const CodeBases& bases, con
                     out.width = background->width, out.height = background->height;
                 } else {
                     varying(value, i.value, i.given);
+                    if (i.given == 0 && (background || i.channels > 3))
+                        throw GpuUnknown("values that no vertex has: " + std::to_string(value) + (background ? " of a background" : ", four of them"));
                     if (value == 0xC && i.channels > 1)
                         throw GpuUnknown("more than one value of a fog");
                 }
@@ -1028,6 +1038,8 @@ Renderer::Shading Renderer::shading(GpuView& memory, const CodeBases& bases, con
                     i.place = kInPoint;
                 else
                     varying(sampled, i.place, given);
+                if (given == 0)
+                    throw GpuUnknown("a texture at coordinates that no vertex has: " + std::to_string(sampled));
                 i.cube = taken == 3;
                 i.divisor = taken == 2 ? 3 : 0;
                 if ((taken == 2 && given != 4) || (taken == 3 && given < 3))
@@ -1109,6 +1121,7 @@ void Renderer::set_up(const Draw& draw, unsigned number, Picture& picture, Hand&
             if (!std::isfinite(v[k]))
                 return;
     }
+    const unsigned colours_end = end_of_colours(state.outputs);
     const float least = state.cull & kLeastW && state.least_w > 0 ? state.least_w : 1e-6f;
     // A new corner is worked out from the two of the triangle's own that its side runs between, also if
     // that was cut before, and rounded once: so two triangles have the same one on a side they share.
@@ -1139,44 +1152,15 @@ void Renderer::set_up(const Draw& draw, unsigned number, Picture& picture, Hand&
                 }
                 for (unsigned k = 0; k < stride; k++)
                     places[c + k] = static_cast<float>((places[to + k] * df - places[from + k] * dt) / (df - dt));
+                for (unsigned k = 4; k < colours_end; k++)
+                    places[c + k] = in_a_byte(places[c + k]);
             }
         }
         corners.swap(left);
     };
-    // What is left of a triangle is drawn as a fan round one of its corners: with its vertices in
-    // their order that is where the side from the first to the last was cut, nearest the first; or if
-    // it was not, where the one from the first to the second was, nearest the second. The order is
-    // that of y by size, before the division by w; of two alike the one above 0 is first, then the
-    // one with the lesser x by size.
-    const auto turn_fan = [&] {
-        std::array<std::size_t, 3> by_y{0, 1, 2};
-        const auto key = [&](std::size_t n) {
-            const float x = places[n * stride], y = places[n * stride + 1];
-            return std::tuple(std::abs(y), y < 0, std::abs(x), x < 0);
-        };
-        std::stable_sort(by_y.begin(), by_y.end(), [&](std::size_t a, std::size_t b) { return key(a) < key(b); });
-        const auto turned = [&](std::size_t across, std::size_t nearest) {
-            const float* const from = &places[nearest * stride];
-            auto best = corners.end();
-            float least_way = 0;
-            for (auto at = corners.begin(); at != corners.end(); ++at) {
-                if (hand.sides_of[*at / stride] != 1u << across)
-                    continue;
-                float way = 0;
-                for (unsigned k = 0; k < 4; k++)
-                    way += std::abs(places[*at + k] - from[k]);
-                if (best == corners.end() || way < least_way)
-                    best = at, least_way = way;
-            }
-            if (best == corners.end())
-                return false;
-            std::rotate(corners.begin(), best, corners.end());
-            return true;
-        };
-        if (!turned(by_y[1], by_y[0]))
-            turned(by_y[2], by_y[1]);
-    };
-    // What is left of the shape between these of the vertices
+    // What is left of the shape between these of the vertices. Of a triangle it is drawn as a fan round the corner that
+    // comes last when it is gone round from its first vertex on. The order of those is that of y by size, before the
+    // division by w; of two alike the one above 0 is first, then the one with the lesser x by size.
     const auto cut = [&](std::initializer_list<unsigned> vertices) {
         corners.clear();
         for (const unsigned n : vertices)
@@ -1186,13 +1170,22 @@ void Renderer::set_up(const Draw& draw, unsigned number, Picture& picture, Hand&
         places.resize(std::size_t{stride} * draw.ends);
         hand.sides_of.assign({6, 5, 3});
         hand.sides_of.resize(draw.ends);
+        const auto key = [&](std::size_t c) { return std::tuple(std::abs(places[c + 1]), places[c + 1] < 0, std::abs(places[c]), places[c] < 0); };
+        if (corners.size() == 3)
+            std::stable_sort(corners.begin(), corners.end(), [&](std::size_t a, std::size_t b) { return key(a) < key(b); });
+        const bool turned = corners.size() == 3 && (corners[1] + 2 * std::size_t{stride} - corners[0]) % (3 * std::size_t{stride}) == stride;
         cut_if([&](const float* c) { return c[3] - c[2]; });
         cut_if([&](const float* c) { return c[3] + c[2]; });
         cut_if([&](const float* c) { return c[3] - least; });
         for (unsigned n = 0; n < draw.planes; n++)
             cut_if([&](const float* c) { return c[draw.planes_at + n]; });
-        if (corners.size() > 3)
-            turn_fan();
+        if (corners.size() == 3 && places.size() == std::size_t{3} * stride) {  // nothing was cut off
+            corners.assign({0, stride, std::size_t{2} * stride});
+        } else if (corners.size() > 2) {
+            std::rotate(corners.begin(), corners.end() - 1, corners.end());
+            if (turned)
+                std::reverse(corners.begin() + 1, corners.end());
+        }
         for (unsigned axis = 0; axis < 2; axis++)
             for (const float edge : {kGuard, -kGuard})
                 cut_if([&](const float* c) { return std::copysign(1.0f, edge) * (c[axis] * vp[2 * axis + 1] + c[3] * vp[2 * axis]) + kGuard * c[3]; });

@@ -121,6 +121,8 @@ struct Scene : World {
     Words stream;
 
     explicit Scene(unsigned workers = 0) : renderer(bus, workers) {}
+    // The four values of a vertex are texture coordinates, which stay as they are: a colour is held as bytes
+    void plain_values() { outputs = 8u << 24 | 0x1000, coordinates = 7, colour = 0; }
 
     void draw(const Words& vertices, const Words& indices, std::uint32_t shape = 0) {
         // For the pixels: colour 0 as four 16-bit floats, made into bytes, laid over what is there
