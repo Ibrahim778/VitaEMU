@@ -30,6 +30,7 @@
 #include "firmware/syscon_update.h"
 #include "hw/board/sound_track.h"
 #include "hw/devkit/pc_controller.h"
+#include "hw/gpu/event_core.h"
 #include "hw/soc/mixer_core.h"
 #include "hw/syscon/nvs_journal.h"
 #include "machine/cmep_machine.h"
@@ -150,14 +151,15 @@ std::vector<Channel> parse_trace_channels(const std::string& list) {
 RunRequest::Interpreted parse_interpreted(const std::string& list) {
     RunRequest::Interpreted out;
     for (const std::string& name : names_in(list)) {
-        const bool all = name == "all", mep = name == "mep", syscon = name == "syscon", mixers = name == "mixers", motion = name == "motion", psp = name == "psp";
-        if (!(all || mep || syscon || mixers || motion || psp))
-            throw std::invalid_argument("unknown processor \"" + name + "\": use mep, syscon, mixers, motion, psp or all");
+        const bool all = name == "all", mep = name == "mep", syscon = name == "syscon", mixers = name == "mixers", motion = name == "motion", psp = name == "psp", gpu = name == "gpu";
+        if (!(all || mep || syscon || mixers || motion || psp || gpu))
+            throw std::invalid_argument("unknown processor \"" + name + "\": use mep, syscon, mixers, motion, psp, gpu or all");
         out.mep |= all || mep;
         out.syscon |= all || syscon;
         out.mixers |= all || mixers;
         out.motion |= all || motion;
         out.psp |= all || psp;
+        out.gpu |= all || gpu;
     }
     return out;
 }
@@ -225,6 +227,7 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
     MixerCore::translated_by_default = !request.interpreted.mixers;
     CortexM3::translated_by_default = !request.interpreted.motion;
     Allegrex::translated_by_default = !request.interpreted.psp;
+    EventCore::translated_by_default = !request.interpreted.gpu;
     if (request.arm_slice && *request.arm_slice == 0)
         throw std::invalid_argument("--arm-slice takes a number of instructions, at least 1");
     const auto say = [&](const std::string& line) {

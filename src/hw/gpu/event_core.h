@@ -6,6 +6,7 @@
 #include <array>
 #include <cstdint>
 #include <deque>
+#include <memory>
 #include <vector>
 
 #include "hw/gpu/gpu_memory.h"
@@ -13,6 +14,8 @@
 #include "hw/gpu/usse.h"
 
 namespace vitaemu {
+
+class EventTranslator;
 
 class EventCore {
 public:
@@ -28,10 +31,19 @@ public:
         virtual bool timed(std::uint32_t offset) const { return offset == ~0u; }
         // Two words, the first one below: an instruction
         virtual std::uint64_t instruction(std::uint32_t at) { return word(at) | std::uint64_t{word(at + 4)} << 32; }
+        // Where that is in this PC's memory, with the rest of its page of 4 KiB behind it. nullptr, or a
+        // GpuFault: nowhere, and so nothing there is translated.
+        virtual const std::uint8_t* code(std::uint32_t) { return nullptr; }
     };
 
-    explicit EventCore(World& world) : world_(world) {}
+    explicit EventCore(World& world);
+    ~EventCore();
     void reset();
+
+    // Whether the program is translated for the PC where that is possible, or interpreted.
+    static inline bool translated_by_default = true;
+    void translated(bool on);  // between two runs
+    EventTranslator* translator() const { return translator_.get(); }  // nullptr: nothing has been translated
 
     // Where the code is: the bases that shaders have too, and the instruction, counted from its task's
     // base, at which a task goes on that asks to change what only this routine may.
@@ -52,6 +64,9 @@ public:
     std::uint32_t& shared(unsigned n, unsigned pipe = 0) { return shared_[pipe & 1][n & 127]; }
 
 private:
+    friend class EventTranslator;
+    friend class EventWriter;
+    friend struct EventCoreLook;  // the tests, which compare all that it holds
     struct Task {
         std::array<std::uint32_t, 128> temporary{}, primary{};
         std::array<std::uint32_t, 2> index{};
@@ -85,6 +100,8 @@ private:
     bool any_ = false;
     std::uint64_t done_ = 0, all_ = 0;  // all_: since the last event
     bool stopped_ = false, early_ = false;  // early_: the instruction was not done, for its time has not come
+    bool translated_ = translated_by_default;
+    std::unique_ptr<EventTranslator> translator_;
 };
 
 // What a PDS program does that events start: it computes with the two words of events and branches.

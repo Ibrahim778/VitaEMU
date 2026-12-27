@@ -5,6 +5,8 @@
 #include <cstdio>
 #include <utility>
 
+#include "hw/gpu/event_translator.h"
+
 namespace vitaemu {
 
 namespace {
@@ -22,7 +24,17 @@ std::string hex(std::uint32_t v) {
 }
 }  // namespace
 
+EventCore::EventCore(World& world) : world_(world) {}
+EventCore::~EventCore() = default;
+
+void EventCore::translated(bool on) {
+    translated_ = on;
+    translator_.reset();
+}
+
 void EventCore::reset() {
+    if (translator_)
+        translator_->forget_all();
     shared_ = {};
     locks_ = {};
     tasks_.clear();
@@ -58,10 +70,23 @@ void EventCore::event(std::uint32_t program, unsigned rows, std::array<std::uint
 std::uint64_t EventCore::run(std::uint64_t most) {
     done_ = 0;
     stopped_ = false;
+    if (translated_ && !translator_ && EventTranslator::possible())
+        translator_ = std::make_unique<EventTranslator>(*this);
     for (;;) {
         // One that is started meanwhile comes after those that are there
         for (; turn_of_ < tasks_.size(); turn_of_++, turn_ = 0) {
             for (; turn_ < kTurn; turn_++) {
+                if (translator_ && done_ < most) {
+                    Task& task = tasks_[turn_of_];
+                    if (const std::uint64_t did = translator_->run(task, std::min({most - done_, std::uint64_t{kTurn - turn_}, kMost - all_}))) {
+                        task.waits = false;
+                        any_ = true;
+                        all_ += did;
+                        turn_ += static_cast<unsigned>(did);
+                        if (turn_ >= kTurn)
+                            break;
+                    }
+                }
                 if (done_ >= most) {
                     stopped_ = true;
                     return done_;

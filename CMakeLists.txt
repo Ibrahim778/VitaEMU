@@ -208,6 +208,7 @@ add_library(vitaemu_ernie STATIC
     src/hw/gpu/kept_tiles.cpp
     src/hw/gpu/pds.cpp
     src/hw/gpu/event_core.cpp
+    src/hw/gpu/event_translator.cpp
     src/hw/gpu/gpu_units.cpp
     src/hw/gpu/page_lists.cpp
     src/hw/gpu/programs.cpp
@@ -228,7 +229,7 @@ add_library(vitaemu_ernie STATIC
     src/hw/gpu/sgx.cpp
     src/hw/syscon/flash_library.cpp
     src/hw/syscon/ernie_board.cpp)
-target_link_libraries(vitaemu_ernie PUBLIC vitaemu_k0r PRIVATE vitaemu_h264)
+target_link_libraries(vitaemu_ernie PUBLIC vitaemu_k0r PRIVATE vitaemu_h264 vitaemu_jit)
 
 # The software H.264 decoder behind the VIP's units. It knows nothing of them.
 add_library(vitaemu_h264 STATIC
@@ -431,7 +432,7 @@ enable_testing()
 add_executable(vitaemu_tests tests/tests.cpp tests/tests_m2.cpp tests/tests_m3.cpp tests/tests_mep.cpp
     tests/tests_hw.cpp tests/tests_gic.cpp tests/tests_machine.cpp tests/tests_storage_hw.cpp tests/tests_syscon.cpp tests/tests_secure.cpp
     tests/tests_arm.cpp tests/tests_skbl.cpp tests/tests_syscon_update.cpp tests/tests_k0r.cpp tests/tests_k0r_runs.cpp tests/k0r_cases.cpp tests/tests_ernie.cpp
-    tests/tests_gpu.cpp tests/tests_gpu_events.cpp tests/tests_gpu_units.cpp tests/tests_gpu_time.cpp
+    tests/tests_gpu.cpp tests/tests_gpu_events.cpp tests/tests_gpu_event_runs.cpp tests/tests_gpu_units.cpp tests/tests_gpu_time.cpp
     tests/tests_gpu_transfer.cpp tests/tests_gpu_textures.cpp tests/tests_usse.cpp tests/tests_gpu_draw.cpp
     tests/tests_board.cpp
     tests/tests_sound.cpp
@@ -602,7 +603,7 @@ foreach(t
         arm_code_dropped_on_invalidate arm_code_dropped_across_pages arm_code_of_each_memory arm_code_dropped_through_alias arm_code_dropped_in_own_block arm_code_dropped_when_mixed arm_code_of_remapped_page arm_stores_to_code
         arm_shared_maintenance_reported arm_fresh_mode
         arm_core_number arm_sctlr_fixed_bits arm_mmu_on_unmapped arm_section_outlives_its_table arm_mmu_large_page arm_preload_engine_idle
-        gpu_events_numbers gpu_events_tests_and_calls gpu_events_memory gpu_events_registers gpu_events_programs gpu_events_tasks gpu_events_ends
+        gpu_events_numbers gpu_events_tests_and_calls gpu_events_memory gpu_events_registers gpu_events_programs gpu_events_tasks gpu_events_ends gpu_events_translated
         gpu_units_start gpu_units_answers gpu_units_unknown gpu_units_timer gpu_units_page_lists gpu_units_copy gpu_units_pages gpu_units_device_pages gpu_units_scene
         gpu_units_geometry_memory gpu_units_scenes_apart gpu_units_out_of_memory gpu_units_picture_in_parts gpu_units_samples_in_parts gpu_units_depth_of_parts
         gpu_units_geometry_size gpu_units_time_of_instructions gpu_units_held gpu_units_not_twice

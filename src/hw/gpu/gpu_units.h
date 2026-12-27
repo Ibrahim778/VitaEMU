@@ -44,6 +44,7 @@ private:
     std::uint32_t word(std::uint32_t at) override;
     void set_word(std::uint32_t at, std::uint32_t value) override;
     std::uint64_t instruction(std::uint32_t at) override;
+    const std::uint8_t* code(std::uint32_t at) override { return view().page(at) + at % GpuView::kPage; }
     bool timed(std::uint32_t offset) const override;
 
     void raise(std::uint32_t first, std::uint32_t second);  // events, by their bits in the two words of the PDS

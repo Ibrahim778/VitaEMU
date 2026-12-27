@@ -4,6 +4,7 @@
 #include "event_code.h"
 #include "gpu_world.h"
 #include "hw/gpu/event_core.h"
+#include "hw/gpu/event_translator.h"
 #include "test_util.h"
 
 using namespace vitaemu;
@@ -15,6 +16,8 @@ struct Events : World, EventCore::World {
     std::map<std::uint32_t, std::uint32_t> registers;
     std::vector<std::array<std::uint32_t, 2>> written;
     EventCore core{*this};
+    static inline bool translated = false;
+    Events() { core.translated(translated); }
 
     std::uint32_t read_register(std::uint32_t offset) override { return registers[offset]; }
     void write_register(std::uint32_t offset, std::uint32_t value) override {
@@ -23,6 +26,7 @@ struct Events : World, EventCore::World {
     }
     std::uint32_t word(std::uint32_t at) override { return memory().word(at); }
     void set_word(std::uint32_t at, std::uint32_t value) override { memory().set_word(at, value); }
+    const std::uint8_t* code(std::uint32_t at) override { return view().page(at) + at % GpuView::kPage; }
 
     // A program that gives a task both words and starts it, whatever they are
     Small always(std::uint32_t name) {
@@ -198,14 +202,27 @@ void gpu_events_ends() {
     w.core.reset();
     CHECK(throws<GpuUnknown>([&] { w.task({{0x2800'0000, 0}}); }));
 }
+
+// Interpreted, and translated from the first time on
+template <void (*Test)()>
+void both_ways() {
+    struct Back {
+        unsigned patience = EventTranslator::patience_by_default;
+        ~Back() { Events::translated = false, EventTranslator::patience_by_default = patience; }
+    } back;
+    Test();
+    Events::translated = true;
+    EventTranslator::patience_by_default = 0;
+    Test();
+}
 }  // namespace
 
 void register_gpu_event_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["gpu_events_numbers"] = gpu_events_numbers;
-    tests["gpu_events_tests_and_calls"] = gpu_events_tests_and_calls;
-    tests["gpu_events_memory"] = gpu_events_memory;
-    tests["gpu_events_registers"] = gpu_events_registers;
-    tests["gpu_events_programs"] = gpu_events_programs;
-    tests["gpu_events_tasks"] = gpu_events_tasks;
-    tests["gpu_events_ends"] = gpu_events_ends;
+    tests["gpu_events_numbers"] = both_ways<gpu_events_numbers>;
+    tests["gpu_events_tests_and_calls"] = both_ways<gpu_events_tests_and_calls>;
+    tests["gpu_events_memory"] = both_ways<gpu_events_memory>;
+    tests["gpu_events_registers"] = both_ways<gpu_events_registers>;
+    tests["gpu_events_programs"] = both_ways<gpu_events_programs>;
+    tests["gpu_events_tasks"] = both_ways<gpu_events_tasks>;
+    tests["gpu_events_ends"] = both_ways<gpu_events_ends>;
 }

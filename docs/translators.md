@@ -13,7 +13,8 @@ The interpreter is the reference: whatever is translated has to do the same, to 
 | the mixers' processor | the audio mixers | yes | `mixers` |
 | Cortex-M3 | the motion sensor chip | yes | `motion` |
 | Allegrex | the PSP's processor, with its FPU and vector unit | yes | `psp` |
-| USSE | the GPU's shader cores, and its microkernel | not yet | |
+| USSE, for the microkernel | the GPU's own control program | yes | `gpu` |
+| USSE, for shader programs | the GPU's shader cores | not yet | |
 
 `--interpreter all` is for every one that has the choice. Translated code needs a PC with 64-bit
 Windows; elsewhere everything but the ARM is interpreted.
@@ -156,3 +157,21 @@ sorting, random numbers and unaligned loads, and most conversions between packed
 
 A loop of whole-number instructions runs at 2,380 million a second, and 115 million interpreted; one of vector instructions and loads at 257 million, and 30 million interpreted.
 The PSP's clock is at most 333 MHz. The turning cube of the test bench, most of which is the drawing, takes 3.7 s for 20 s, and 5.5 s interpreted.
+
+## How the GPU's control program is translated
+
+`src/hw/gpu/event_translator.cpp`. The microkernel's tasks work with whole numbers for one instance, so they are translated like
+any processor's program, and not like a shader's. What is different:
+
+**Turns are short.** The program works ahead by at most 256 instructions, or up to a write that others see at once. Such a write, the end of a task
+and a lock that is taken are always the interpreter's, since the task may not go on after them.
+
+**What the program is** is what is in the GPU's memory, which the ARM, the program itself and a change of the page tables can all change without a word. A count
+goes up whenever that may have happened, and a block that finds another count than the last time compares the words that it was made from.
+
+**Memory and registers** are reached through the same functions as before, with the time that the instruction has. Whatever one of them throws goes through translated code.
+
+**Left to the interpreter** are also what repeats for several registers, the start of a task, an odd address, and whatever is not known, which it says.
+
+It is a small program: on the home screen it runs about 650,000 instructions a second. Ten seconds of that took the main thread 17.2 s, and 17.8 s with this program
+interpreted, on a PC that was busy with other things.
