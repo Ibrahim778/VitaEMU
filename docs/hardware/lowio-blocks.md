@@ -18,7 +18,8 @@ Port 0 at `0xE20A0000`, port 1 at `0xE0100000`; the ARM and the Cmep share both.
 | `0x38`-`0x48` | five status words | ones clear |
 
 Each status word with its mask is an interrupt of its own: 248-252 for port 0, 253, 254 and
-49-51 for port 1. The kernel uses the word whose interrupt belongs to the core it wants.
+49-51 for port 1. The kernel gives the five of a port falling priorities, `0x50` to `0xD0`, and lets every core take each:
+a driver chooses the word by how urgent its pin is.
 
 ## I2C
 
