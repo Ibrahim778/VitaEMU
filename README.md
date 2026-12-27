@@ -224,7 +224,7 @@ vitaemu run --console <dir> (--image <file> | --pup <PUP> --overlay <file>)
             [--syscon firmware|model] [--window] [--picture <file>] [--sound <file>]
             [--microphone <file>]
             [--seconds <n>] [--input <file>] [--keep-writes [--resume <file>]] [--measure] [--cp-time <seconds>]
-            [--gpu-model] [--mixer-model] [--interpreter <processors>]
+            [--gpu-model] [--mixer-model] [--arm-caches] [--interpreter <processors>]
             [--kit-port <n>] [--usb qcma|<folder>]
             [--network test|internet|<recording> [--network-lan] [--network-imported] [--network-record <file>]
              [--network-adapter smsc|realtek] [--usb-hub]]
@@ -265,6 +265,9 @@ does not come back can also be the PC's own: Windows notes hardware errors in it
   does; use it only if a run stops in the program.
 - `--mixer-model` lets a model answer in the place of the audio mixers' program. The program needs a thread of
   the PC for each mixer; the model needs next to nothing, but leaves out the limiter and has filters of its own.
+- `--arm-caches` has the ARM cores wait for their caches, their memory and wrongly guessed branches as a dev kit's were measured to,
+  instead of a flat share for each instruction. Programs then take the time they take there, to about a tenth
+  ([cortex-a9.md](docs/hardware/cortex-a9.md#the-caches)); the run takes the PC up to two and a half times as long.
 - `--interpreter mep` has the security processor and the processors for sound and films interpreted instead
   of translated into the PC's own code, `--interpreter syscon` the system controller, `--interpreter mixers` those that mix the sound, `--interpreter motion` the motion sensors' chip,
   `--interpreter psp` the PSP's processor, `--interpreter gpu` the GPU's microkernel and the shader programs. That is slower and otherwise the

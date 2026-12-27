@@ -129,10 +129,10 @@ A comparator matches when the counter has reached or passed it, so a status that
 | Offset | Name | What SKBL does | Model |
 |---|---|---|---|
 | `+0x000` | cache ID | reads it before each set-up | reads `0x410000C7`, a value of the model's (`docs/STANDINS.md`, 56); a write stops the run |
-| `+0x100` | control | every core writes 0 at reset; bit 0 set once the cache is set up | storage |
+| `+0x100` | control | every core writes 0 at reset; bit 0 set once the cache is set up | storage; with `--arm-caches` bit 0 is the cache's switch |
 | `+0x104` | auxiliary control | `0x60090001`; bit 20 added on a console with default DIP switches | storage |
 | `+0x108`, `+0x10C` | tag and data RAM latency | 0 and `0x131` | storage |
-| `+0x200` | event counter control | `ScePamgr`: bit 0 counts, 1 and 2 clear a counter | the two counters stand still (`docs/STANDINS.md`, 320) |
+| `+0x200` | event counter control | `ScePamgr`: bit 0 counts, 1 and 2 clear a counter | the two counters stand still (`docs/STANDINS.md`, 320); with `--arm-caches` they count |
 | `+0x204`, `+0x208` | what counters 1 and 0 count, bits 5:2 | `ScePamgr` | storage; asking for an interrupt stops |
 | `+0x20C`, `+0x210` | the counters | read by `ScePamgr` | what was written while they were off |
 | `+0xF60` | prefetch control | `0x21000000` | storage |
@@ -145,5 +145,6 @@ A comparator matches when the counter has reached or passed it, so a status that
 
 The names are the PL310 technical reference manual's. The model has no level 2 cache:
 every core and device sees memory directly, so there is nothing to clean or invalidate,
-and an operation is over when it is asked for. The other operations and the lockdown
+and an operation is over when it is asked for. With `--arm-caches` there is one that decides how long the cores wait
+([cortex-a9.md](cortex-a9.md#the-caches)): invalidating makes it forget what it has. The other operations and the lockdown
 registers have not been seen in use and stop the run.

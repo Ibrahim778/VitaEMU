@@ -36,9 +36,12 @@ struct ArmInstruction {
 };
 
 // What an instruction takes whenever the core comes to it, also when its condition fails, in parts of a
-// clock (ArmCore::kParts), 1 to 4095. Asked when the code is translated. It may go by the code around
+// clock (ArmCore::kParts), 1 to 4095, or ArmCore::hinted of that. Asked when the code is translated. It may go by the code around
 // the instruction and by nothing else; when only that changes, the answer may stay as it was.
 using ArmCost = unsigned (*)(const ArmInstruction& at);
+
+class ArmCaches;
+struct ArmHint;
 
 class ArmCore : public Cpu {
 public:
@@ -116,6 +119,13 @@ public:
     // Both may be called by a device the core is accessing.
     void set_cost(ArmCost each, unsigned device_read);
     std::uint64_t clocks() const;
+    // The caches that all cores with this one's code go through from the next run on, each with its own
+    // index; null for none. What an access, a fetch or a branch takes there comes on top of the cost, and
+    // an answer of the cost may have the hint of `hinted` with it. Data are never late, only the time is.
+    // They stay the caller's. A run may end with a wait and no instruction: with a result of 0 cycles.
+    void set_caches(ArmCaches* caches);
+    // A cost with what ArmCaches goes by.
+    static unsigned hinted(unsigned cost, const ArmHint& hint);
     unsigned index() const;
 
     // Drops it on this core. More than was asked for may go. Not from inside this core's

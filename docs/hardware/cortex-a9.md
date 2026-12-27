@@ -174,8 +174,9 @@ instruction and the six after it take together, along the way that the code is l
 goes back, on at one that goes forward), less what the six take without it. It is counted in eighths of a clock
 (`ArmCore::kParts`). Tested by `arm_steps`, `arm_costs`, `arm_costs_as_measured`, `arm_clocks` and `vita_machine_arm_clock`.
 
-**There are no caches to miss.** For what they would, each instruction has a share: an eighth of a clock in user code, and 1.25
-clocks in the kernel. The second one is set so that a start takes two clocks an instruction in the mean, as the table below says.
+**There are no caches to miss**, unless `--arm-caches` asks for them ([below](#the-caches)). For what they would, each instruction has a
+share: an eighth of a clock in user code, and 1.25 clocks in the kernel. The second one is set so that a start takes two clocks an
+instruction in the mean, as the table below says.
 
 The table of kinds is from a dev kit too. A program of our own ran 206 loops there, of one kind of instruction each, and 97 ordinary
 routines (sorting, searching, checksums, copying, matrices, sound, text), in ARM and in Thumb, and read the performance
@@ -211,6 +212,51 @@ has two in the mean; here it is 1.98, and 1.7 at rest on the home screen, 1.9 to
 
 A system call that reads a timer three times takes 887 clocks where one that reads nothing takes 627: 87 clocks a read,
 0.2 us. The user's own time functions, which read the same registers once or three times, differ by 80 clocks a read.
+
+## The caches
+
+With `--arm-caches` nobody has a share. A core waits when the console's would (`ArmCaches`, `src/cpu/arm/arm_caches.cpp`): for a line that
+its first cache does not have, for the tables of a page that it has not used lately, for room for a store, for a barrier, and after a
+branch that it guessed wrongly. Only time is decided there. What is read is what is in the one memory that all see, so a program that
+forgets to clean a cache still works here (`docs/STANDINS.md`, 51).
+
+All numbers are from a dev kit, whose cores ran at 333 MHz: about 200 loops of our own that read, write, copy and jump in memory of
+different sizes and kinds, read with the performance monitor. What the caches take goes with the cores' clock, what the memory takes does not.
+
+| Part | As measured, and as it is here |
+|---|---|
+| Level 1, data and code | 32 KiB each, 4 ways of 256 lines of 32 bytes; which of the four goes is random. A hit costs nothing more than `arm_work` says |
+| Level 2 | 2 MiB, 16 ways, random too. A line is there after 21 clocks more, and the next can come 7.75 clocks after it |
+| Memory | 315 ns more, lines 90 ns apart, 40 ns more far from the last one; the video memory 393 and 98 |
+| Memory that is not kept in a cache | 291 ns, 77 apart; the video memory 375 and 98. One instruction's come together |
+| At a time | four lines on their way to a core. A load does not stop the core until something needs what it loads, but a second one from a line that is still on its way does |
+| Stores | four lines wait beside the cache. One of which all 32 bytes were written is not read first |
+| Addresses | 32 pages at once, for data and for code; 128 behind them, 7 clocks; the tables, 8 more |
+| Branches | a table of 512 for where they go, two for each 16 bytes of code; the last 16 conditional branches choose one of 2048 counters for whether they go; the last 8 calls are remembered for the returns. A wrong guess costs 11 clocks, one whose place was not known 8 |
+| Code | is asked for ahead: three lines along a stretch without a jump, else one |
+| Four cores | a line that another core has comes from there, as fast as from level 2. Who writes to it takes it from the others |
+
+How a branch finds its counter was looked for by trying: the kit counted the wrong guesses of 123 routines, and of 12,000 ways to
+mix the branches before into a number one kind stood out (the last 16, folded by 7 bits, with the branch's address).
+Its counts are the kit's to a few in a hundred for most.
+
+How far off a program's time still is, in the same way as above:
+
+| Clocks, against the kit | Typically off by |
+|---|---|
+| The 314 loops and routines from above, whose code and data the caches hold | a factor of 1.09 |
+| 60 loops over 16 KiB to 16 MiB | 1.16 |
+| 107 with other strides, memory that is not kept, the video memory, many pages | 1.08 |
+| 36 with patterns of branches, long code and jumps | 1.19 |
+
+The largest differences left are not the caches': a load of what was stored just before, copying with 32 bytes an instruction within the
+first cache, and loops of a few instructions with a branch, which `arm_work` has too fast. Between 1.5 and 3 MiB the kit is slower, where
+other programs use the level 2 cache as well.
+
+The translated code tells of an access (patch 0031) unless the line is in a small table of those that the core finds at once,
+which is why most cost a look at one word. A console's home screen still takes the PC more than twice as long as without. A run
+repeats as any other does, and does not depend on how long the turns are. The performance monitor's counters for misses, wrong guesses and
+waits, and those of the level 2 cache's controller, then count. Tested by `arm_caches_*`.
 
 ## Performance monitor
 

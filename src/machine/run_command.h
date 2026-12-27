@@ -124,6 +124,8 @@ struct RunRequest {
     bool gpu_model = false;
     // The same for the program of the audio mixers.
     bool mixer_model = false;
+    // The ARM cores wait for their caches and their memory (VitaMachine::time_arm_caches).
+    bool arm_caches = false;
     // Which processors are interpreted an instruction at a time, instead of translated for the PC.
     // What a run does is the same (docs/translators.md).
     struct Interpreted {

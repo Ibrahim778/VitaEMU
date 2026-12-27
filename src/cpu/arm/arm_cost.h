@@ -14,5 +14,16 @@ unsigned arm_cost(const ArmInstruction& at);
 
 // The same without that share.
 unsigned arm_work(const ArmInstruction& at);
+// That with arm_hint, for a core that has caches.
+unsigned arm_work_hinted(const ArmInstruction& at);
+
+// What ArmCaches goes by besides.
+enum class ArmBranch : std::uint8_t { None, If, Direct, Call, CallIndirect, Return, Indirect };
+struct ArmHint {
+    unsigned slack = 0;  // for how many parts of a clock after a load's result could be there nobody waits for it
+    bool blocks = false;  // who waits for it then wants to know where to load from or store to
+    ArmBranch branch = ArmBranch::None;
+};
+ArmHint arm_hint(const ArmInstruction& at);
 
 }  // namespace vitaemu

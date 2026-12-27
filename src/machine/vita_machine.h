@@ -20,6 +20,7 @@
 #include "core/bus.h"
 #include "core/scheduler.h"
 #include "cpu/arm/arm_core.h"
+#include "cpu/arm/arm_caches.h"
 #include "cpu/arm/arm_cost.h"
 #include "hw/arm/gic.h"
 #include "hw/vip/vip.h"
@@ -162,6 +163,10 @@ public:
     void model_gpu_microkernel();
     // The same for the program of the three audio mixers.
     void model_mixers();
+    // The ARM cores wait for their caches, their memory and their wrong guesses as those of the console do
+    // (ArmCaches), instead of a flat share for each instruction. Before the first `run`.
+    void time_arm_caches();
+    const ArmCaches* arm_caches() const { return arm_caches_.get(); }  // null without that
 
     // The HDMI transmitter on I2C 1, with its line on GPIO 0's pin 13, and a monitor for its cable.
     // Before the first `run`; without it nobody answers there, and the firmware does without HDMI.
@@ -386,6 +391,7 @@ private:
     MachineOptions options_;
     std::shared_ptr<Scu> scu_;
     std::shared_ptr<Pl310> pl310_;
+    std::unique_ptr<ArmCaches> arm_caches_;  // the cores go before it
     std::unique_ptr<Gic> gic_;
     std::shared_ptr<Ram> dram2_, compat_ram_, video_ram_;
     Random random_;                       // DMA controller 5's

@@ -773,6 +773,7 @@ int main(int argc, char** argv) {
     register_syscon_tests(all);
     register_secure_tests(all);
     register_arm_tests(all);
+    register_arm_cache_tests(all);
     register_skbl_tests(all);
     register_syscon_update_tests(all);
     register_k0r_tests(all);

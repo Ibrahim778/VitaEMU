@@ -1,5 +1,6 @@
 #include "cpu/arm/arm_core.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <deque>
 #include <exception>
@@ -17,6 +18,8 @@
 #endif
 #include <unicorn/unicorn.h>
 
+#include "cpu/arm/arm_caches.h"
+#include "cpu/arm/arm_cost.h"
 #include "cpu/arm/arm_monitor.h"
 
 namespace vitaemu {
@@ -31,6 +34,8 @@ constexpr std::uint32_t kCpsrThumb = 0x20, kCpsrFiq = 0x40, kCpsrIrq = 0x80, kCp
 // fetched through its own page tables takes them for ever.
 constexpr unsigned kExceptionLoop = 16;
 constexpr std::uint64_t kLongestRun = 1ull << 56;  // clocks
+// ArmHint, in the 10 bits that Unicorn hands on from the cost of an instruction to its accesses
+constexpr unsigned kSlackMask = 0x1FF, kSlackUnit = 4, kBlocks = 0x200;
 constexpr std::uint32_t kLineMask = ~31u;  // an instruction cache line is 32 bytes
 
 std::string hex8(std::uint32_t value) {
@@ -78,6 +83,7 @@ struct ArmCore::Impl {
         unsigned to_count = 0;  // of the cores: for as many the translated code is to count what it does
         bool counting = false;  // and it does
         ArmCost cost = nullptr, cost_in_code = nullptr;  // set_cost, and what is translated has it
+        ArmCaches* caches = nullptr;
         ~Shared() {
             if (uc)
                 uc_close(uc);
@@ -131,6 +137,8 @@ struct ArmCore::Impl {
     std::uint64_t instructions = 0;
     std::uint64_t spent = 0;  // in parts of a clock
     unsigned read_cost = 0;   // in clocks
+    ArmCaches* caches = nullptr;  // that Unicorn has been told about
+    uc_vita_memory_t memory{};
 
     // The run in progress, or the last one. Unicorn counts the instructions, and what they take.
     std::uint64_t budget = 0;      // in parts of a clock
@@ -201,6 +209,8 @@ struct ArmCore::Impl {
     // A cold reset.
     void reset() {
         must(uc_vita_reset_core(get()), "reset");
+        if (shared->caches)
+            shared->caches->reset(index);
         cold = true;
         for (int n = 0; n < 2; n++)
             if (line[n])
@@ -230,6 +240,13 @@ struct ArmCore::Impl {
         c.isb = n[UC_VITA_COUNT_ISB];
         c.dsb = n[UC_VITA_COUNT_DSB];
         c.dmb = n[UC_VITA_COUNT_DMB];
+        if (caches) {
+            const ArmCaches::Counts& m = caches->counts(index);
+            c.code_misses = m.code_misses, c.data_misses = m.data_misses, c.evictions = m.evictions, c.mispredicted = m.mispredicted;
+            c.near_code_misses = m.near_code_misses, c.near_data_misses = m.near_data_misses, c.table_walks = m.table_walks;
+            c.asked_others = m.asked_others, c.others_had = m.others_had;
+            c.code_waits = m.code_waits / kParts, c.load_waits = m.load_waits / kParts, c.store_waits = m.store_waits / kParts;
+        }
         return c;
     }
 
@@ -314,6 +331,36 @@ struct ArmCore::Impl {
         uc_vita_progress_t now{};
         must(uc_vita_progress(get(), &now), "progress");
         return {begun + now.ran, budget - static_cast<std::uint64_t>(now.left) - now.cost, now.pc};
+    }
+
+    // The caches are told what the core touches, and say how long it waits for that.
+    static std::uint32_t on_touch(const uc_vita_touched_t* t, void* user) {
+        Impl& s = *static_cast<Impl*>(user);
+        const std::uint32_t at = t->physical;
+        if (t->what < UC_VITA_TOUCH_WAY && std::none_of(s.shared->ram.begin(), s.shared->ram.end(), [&](const RamRange& r) { return at >= r.base && at - r.base < r.size; }))
+            return 0;  // a device: bus_read
+        ArmCaches::Touch touch;
+        touch.address = t->address, touch.physical = at, touch.memory = t->memory, touch.space = t->space, touch.tag = t->tag;
+        touch.what = static_cast<ArmCaches::Access>(t->what);
+        touch.size = t->size;
+        const bool way = t->what == UC_VITA_TOUCH_WAY;
+        touch.slack = way ? t->hint : (t->hint & kSlackMask) * kSlackUnit;
+        touch.blocks = !way && t->hint & kBlocks;
+        touch.at = s.time(t->left);
+        return s.caches->touch(s.index, touch);
+    }
+    static std::uint32_t on_branch(uc_vita_branch what, std::uint32_t from, std::uint32_t next, std::uint32_t to, void* user) {
+        Impl& s = *static_cast<Impl*>(user);
+        return s.caches->branch(s.index, static_cast<ArmBranch>(what), from, next, to);
+    }
+    std::uint64_t time(std::int64_t left) const { return spent + waited_now + budget - static_cast<std::uint64_t>(left); }
+    void have_caches() {
+        static_assert(ArmCaches::kSeen == UC_VITA_SEEN && static_cast<int>(ArmCaches::Access::Barrier) == UC_VITA_TOUCH_BARRIER &&
+                      static_cast<int>(ArmBranch::Indirect) == UC_VITA_BRANCH_INDIRECT && ArmCaches::kWalked == UC_VITA_MEMORY_WALKED);
+        caches = shared->caches;
+        if (caches)
+            memory = {{caches->seen(index, ArmCaches::Access::Load), caches->seen(index, ArmCaches::Access::Store), caches->seen(index, ArmCaches::Access::Fetch)}, &on_touch, &on_branch, this};
+        must(uc_vita_set_memory(get(), caches ? &memory : nullptr), "caches");
     }
 
     static std::uint32_t on_cost(const uc_vita_instruction_t* it, void* user) {
@@ -439,6 +486,12 @@ struct ArmCore::Impl {
     }
 
     void drop(const ArmMaintenance& m) {
+        if (caches) {
+            if (m.what == ArmMaintenance::What::Translations)
+                caches->drop_translations(index);
+            else
+                caches->drop_code(index, m.line);
+        }
         if (m.what == ArmMaintenance::What::Translations) {
             must(uc_vita_drop(get(), UC_VITA_DROP_TRANSLATIONS, 0), "drop translations");
         } else if (!m.line) {
@@ -464,8 +517,12 @@ struct ArmCore::Impl {
         const std::vector<Operation> now = std::move(operations);
         operations.clear();
         for (const Operation& op : now)
-            if (op.here)
+            if (op.here) {
                 drop(op.what);
+                if (caches && op.shared && op.what.what == ArmMaintenance::What::Code)
+                    for (unsigned n = 0; n < ArmCaches::kCores; n++)
+                        caches->drop_code(n, op.what.line);
+            }
         for (const Operation& op : now)
             if (op.shared && owner->on_shared_maintenance && !thrown) {
                 try {
@@ -631,6 +688,9 @@ struct ArmCore::Impl {
             must(uc_vita_set_cost(get(), &on_cost, shared.get()), "costs");
         }
 
+        if (shared->caches != caches)
+            have_caches();
+
         budget = most;
         begun = 0;
         waited_now = 0;
@@ -758,6 +818,11 @@ std::uint64_t ArmCore::clocks() const {
 void ArmCore::set_cost(ArmCost each, unsigned device_read) {
     impl_->shared->cost = each;
     impl_->read_cost = device_read;
+}
+void ArmCore::set_caches(ArmCaches* caches) { impl_->shared->caches = caches; }
+unsigned ArmCore::hinted(unsigned cost, const ArmHint& hint) {
+    return cost | std::min<unsigned>(hint.slack / kSlackUnit, kSlackMask) << UC_VITA_COST_HINT_SHIFT |
+           (hint.blocks ? kBlocks : 0u) << UC_VITA_COST_HINT_SHIFT | static_cast<unsigned>(hint.branch) << UC_VITA_COST_BRANCH_SHIFT;
 }
 void ArmCore::apply(const ArmMaintenance& maintenance) {
     const Impl* const runs = impl_->shared->runs;

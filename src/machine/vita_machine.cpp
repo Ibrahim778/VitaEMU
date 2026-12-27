@@ -423,8 +423,12 @@ void VitaMachine::map_vip() {
         }
         arm_clock_ = kSecond / hz;
         arm_instruction_ = kArmClocks * arm_clock_;
-        for (const auto& core : cores_)
-            core->set_cost(&arm_cost, static_cast<unsigned>(kDeviceRead / arm_clock_));
+        if (arm_caches_)
+            arm_caches_->set_clock(arm_clock_);
+        for (const auto& core : cores_) {
+            core->set_cost(arm_caches_ ? &arm_work_hinted : &arm_cost, static_cast<unsigned>(kDeviceRead / arm_clock_));
+            core->set_caches(arm_caches_.get());
+        }
     };
     p.on_venezia_clock = [this](unsigned mhz) {
         const Picoseconds at = std::max(time_[kVenezia], now());
@@ -440,6 +444,15 @@ void VitaMachine::map_vip() {
 
 void VitaMachine::model_gpu_microkernel() { gpu_->run_microkernel(false); }
 void VitaMachine::model_mixers() { sound_->run_programs(false); }
+
+void VitaMachine::time_arm_caches() {
+    arm_caches_ = std::make_unique<ArmCaches>();
+    ArmCaches* const caches = arm_caches_.get();
+    pl310_->on_control = [caches](bool on) { caches->set_shared(on); };
+    pl310_->on_drop_ways = [caches](std::uint32_t ways) { caches->drop_shared(ways); };
+    pl310_->on_drop_line = [caches](std::uint32_t line) { caches->drop_shared_line(line); };
+    pl310_->count = [caches](unsigned event) { return caches->shared(event); };
+}
 
 void VitaMachine::map_gpu() {
     gpu_ = std::make_shared<Sgx>(arm_bus, cmep.diag, scheduler, [this] { return now(); });
@@ -1429,13 +1442,14 @@ VitaMachine::End VitaMachine::run_loop(std::uint64_t max_instructions) {
             const std::uint64_t each = is_arm(p) ? arm_instruction_ / arm_clock_ : 1, allowed = max_instructions - done;
             const std::uint64_t wanted = each * ((p == kVenezia || p == kVip) && !asleep_still ? turns_alone(p) : slice(p));
             const std::uint64_t left = std::min(until_event(p), each == 1 ? allowed : std::max<std::uint64_t>(allowed / 2, 1));
+            const Picoseconds before = time_[p];
             const RunResult result = run_slice(p, std::min(wanted, left), is_arm(p) && stays_close() ? std::min(wanted + each * kCloseOn, left) : left);
             if (result.reason == StopReason::Sleep && result.cycles == 0) {
                 asleep_[p] = true;  // still asleep: nothing woke it
                 asleep_still |= 1u << p;
                 continue;
             }
-            if (result.reason == StopReason::Budget && result.cycles == 0)
+            if (result.reason == StopReason::Budget && result.cycles == 0 && time_[p] == before)  // it may have waited for its memory
                 cmep.diag.stop("cpu error", "a processor was run and did nothing");  // or this loop would not end
             asleep_[p] = result.reason == StopReason::Sleep;
             done += result.cycles;

@@ -1,9 +1,10 @@
-// The PL310 level 2 cache controller as far as the boot loader sets it up. There is no
-// level 2 cache here: the settings are kept and the operations have nothing to do.
+// The PL310 level 2 cache controller as far as the boot loader sets it up. The settings are kept.
+// Whoever has a level 2 cache is told of the operations; without one they have nothing to do.
 // docs/hardware/arm-mpcore.md.
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <map>
 
 #include "core/device.h"
@@ -17,8 +18,22 @@ public:
     void write(Addr offset, unsigned size, std::uint32_t value) override;
     void reset() override;
 
+    // The cache behind it; all may be empty
+    std::function<void(bool on)> on_control;
+    std::function<void(std::uint32_t ways)> on_drop_ways;    // by a bit for each
+    std::function<void(std::uint32_t line)> on_drop_line;    // by its physical address
+    std::function<std::uint64_t(unsigned event)> count;      // how often it has happened: 1 to 15, as the registers have them
+
 private:
+    struct Counter {
+        Addr of, event;  // registers
+        std::uint64_t at = 0;
+    };
+    void settle(Counter& c);
+    std::uint64_t so_far(const Counter& c) const;
+
     std::map<Addr, std::uint32_t> settings_;
+    Counter counters_[2] = {{0x210, 0x208}, {0x20C, 0x204}};
 };
 
 }  // namespace vitaemu

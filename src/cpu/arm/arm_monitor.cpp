@@ -12,11 +12,24 @@ namespace {
 constexpr std::uint32_t kIdentity = 0x4109'3000, kEnable = 1, kResetEvents = 2, kResetCycles = 4, kDivide = 8, kKept = 0x39;
 
 // How often an event has happened, or nothing if it is not modelled. A cycle is one of
-// ArmCore::clocks. There are no caches, no lookaside buffers, no branch prediction and no waiting: what
-// counts their misses and stalls stays at zero (docs/STANDINS.md).
+// ArmCore::clocks. What counts misses, wrong predictions and stalls goes by ArmCaches and stays at zero
+// without it; so do the other stalls in any case (docs/STANDINS.md).
 std::optional<std::uint64_t> count_of(unsigned event, const ArmCounts& n) {
     switch (event) {
     case 0x00: return 0;  // only by software: see PMSWINC
+    case 0x01: return n.code_misses;
+    case 0x02: return n.near_code_misses;
+    case 0x03: return n.data_misses;
+    case 0x05: return n.near_data_misses;
+    case 0x10: return n.mispredicted;
+    case 0x50: return n.asked_others - n.others_had;
+    case 0x51: return n.others_had;
+    case 0x60: return n.code_waits;
+    case 0x61: return n.load_waits;
+    case 0x62: return n.table_walks * 5;
+    case 0x65: return n.evictions;
+    case 0x81: return n.store_waits;
+    case 0x85: return n.near_data_misses * 4 + n.table_walks * 3;
     case 0x04: return n.accesses;  // the data cache is looked at
     case 0x06: return n.loads;
     case 0x07: return n.stores;
@@ -33,11 +46,9 @@ std::optional<std::uint64_t> count_of(unsigned event, const ArmCounts& n) {
     case 0x91: return n.dsb;
     case 0x92: return n.dmb;
     case 0x93: return n.interrupts;
-    case 0x01: case 0x02: case 0x03: case 0x05: case 0x10:  // misses, wrong predictions
     case 0x40: case 0x41: case 0x42:                        // Java byte codes
-    case 0x50: case 0x51:                                   // misses that other cores answer
-    case 0x60: case 0x61: case 0x62: case 0x63: case 0x64: case 0x65: case 0x66: case 0x67:  // stalls, and strex below
-    case 0x80: case 0x81: case 0x82: case 0x83: case 0x84: case 0x85: case 0x86:             // stalls
+    case 0x63: case 0x64: case 0x66: case 0x67:             // strex below, and stalls
+    case 0x80: case 0x82: case 0x83: case 0x84: case 0x86:  // stalls
     case 0x8A: case 0x8B:                                   // clocks switched off
     case 0xA0: case 0xA1: case 0xA2: case 0xA3: case 0xA4: case 0xA5:                        // the preload engine
         if (event == 0x63 || event == 0x64)  // strex that stored, and that did not

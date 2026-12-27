@@ -419,6 +419,23 @@ as before the patch, in the same time but for 2 %.
   `qemu/accel/tcg/cpu-exec.c`, `translate-all.c`, `translator.c`; `qemu/softmmu/cpus.c`; `qemu/target/arm/translate.c`,
   `translate-vfp.inc.c`.
 
+### 0031-what-reaches-the-memory.patch
+
+For caches that the host keeps (`uc_vita_set_memory`, one of them for each core): the translated code tells of loads, stores, fetches, preloads,
+barriers and the operations on the data cache, with the physical address, the attributes that the page tables give and where in the run's time it
+is; and of every branch, with where it went. What the host answers is taken off the run's cost at once (0030). Nothing of this is in the code if
+no core has such a memory.
+
+To tell of every access would be far too slow. So the host has a small table for each core and kind of access, of lines that are certain to cost
+nothing: the code looks there first, and only tells if the line is not in it. It is cleared whenever address translations go. An access over the end of a
+line is told in two parts, and a fetch at the start of a block and at each new line. The answer to `uc_vita_set_cost` got two more fields: what kind of branch an instruction is, and ten bits
+that are handed on with its accesses. A run that ends in a wait longer than what was left says so as 0030 does for an instruction that costs
+more. The old barriers in coprocessor 15 and the invalidation of one core's own translations are not told. Tested by `arm_caches_on_a_core`.
+
+- `include/uc_priv.h`, `include/unicorn/unicorn.h`, `uc.c`; `qemu/include/exec/cpu-defs.h`, `exec-all.h`, `gen-icount.h`, `translator.h`;
+  `qemu/include/hw/core/cpu.h`; `qemu/accel/tcg/cpu-exec.c`, `cputlb.c`, `translator.c`; `qemu/target/arm/helper.c`, `helper.h`, `internals.h`,
+  `op_helper.c`, `translate.c`, `translate.h`.
+
 ### What 0025 to 0027 brought
 
 Measured on the first 7 seconds of a start, side by side on a loaded PC, CPU seconds of the emulator's thread, means of

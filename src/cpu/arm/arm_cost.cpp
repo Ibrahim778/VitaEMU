@@ -108,89 +108,168 @@ constexpr int kMovedOn = 8;        // the address of a load or store, when that 
 // console then takes two clocks an instruction, as measured.
 constexpr unsigned kMissesUser = 1, kMissesKernel = 10;
 
+constexpr int kHidden = 96;       // instructions that the core works on at most while a load waits
+constexpr int kAhead = 64;        // parts: where nobody can say what comes next
+constexpr int kMostSlack = 2047;
+constexpr unsigned kStoredFirst = 72;  // parts: a barrier waits until the store before it is in the cache
+
 constexpr int clocks_up(int parts) { return (parts + 7) & ~7; }
 
-// How long these take together.
-int together(const ArmStep* step, int count) {
+// The core at work on some instructions, one after the other. Times are in parts, from when it takes the first in.
+struct Work {
     std::array<int, 17> ready{};
     std::array<int, 64> ready_f{};
     std::array<int, static_cast<std::size_t>(Unit::Count)> free{};
     int in = 0, end = 0, float_from = 0;
-    for (const ArmStep* s = step; s != step + count; s++) {
-        Timing t = kByKind[static_cast<std::size_t>(s->kind)];
+
+    struct Began {
+        int at, result;  // when it begins, and when what it makes can be used
+    };
+    Began begin(const ArmStep& s) {
+        Timing t = kByKind[static_cast<std::size_t>(s.kind)];
         int busy = t.busy, late = t.late;
-        if (s->kind == ArmKind::LoadMany || s->kind == ArmKind::StoreMany || (s->kind == ArmKind::Jump && s->registers)) {
-            busy = std::max(8, 4 * s->registers);  // two registers a clock
+        if (s.kind == ArmKind::LoadMany || s.kind == ArmKind::StoreMany || (s.kind == ArmKind::Jump && s.registers)) {
+            busy = std::max(8, 4 * s.registers);  // two registers a clock
             late += busy - 8;
             t.unit = Unit::Memory;
-        } else if (s->kind == ArmKind::FloatLoadMany || s->kind == ArmKind::FloatStoreMany) {
-            busy = 8 + 4 * s->registers;
+        } else if (s.kind == ArmKind::FloatLoadMany || s.kind == ArmKind::FloatStoreMany) {
+            busy = 8 + 4 * s.registers;
             late += busy - 8;
         }
         int at = in, stored = 0;  // when it can begin; when a store has what it stores
         in += kTakenIn;
         const bool memory = t.unit == Unit::Memory;
-        for (std::uint32_t v = s->reads; v; v &= v - 1)
+        for (std::uint32_t v = s.reads; v; v &= v - 1)
             at = std::max(at, ready[std::countr_zero(v)]);
-        for (std::uint32_t v = s->late; v; v &= v - 1) {
+        for (std::uint32_t v = s.late; v; v &= v - 1) {
             const int then = ready[std::countr_zero(v)];
             if (memory)
                 stored = std::max(stored, then - kStoredLater);  // the next access need not wait for it
             else
                 at = std::max(at, then - kAddedLater);
         }
-        for (std::uint64_t v = s->reads_f; v; v &= v - 1)
+        for (std::uint64_t v = s.reads_f; v; v &= v - 1)
             at = std::max(at, ready_f[std::countr_zero(v)]);
-        for (std::uint64_t v = s->late_f; v; v &= v - 1)
+        for (std::uint64_t v = s.late_f; v; v &= v - 1)
             at = std::max(at, ready_f[std::countr_zero(v)] - (memory ? kStoredLater : kAddedLaterFloat));
         if (t.unit == Unit::Alu && free[static_cast<std::size_t>(Unit::OtherAlu)] < free[static_cast<std::size_t>(Unit::Alu)])
             t.unit = Unit::OtherAlu;
         int& unit = free[static_cast<std::size_t>(t.unit)];
         at = std::max(at, unit);
-        if (s->kind >= ArmKind::FloatMove)
+        if (s.kind >= ArmKind::FloatMove)
             float_from = at = std::max(at, float_from);
         unit = at + busy;
-        for (std::uint32_t v = s->writes; v; v &= v - 1)
+        for (std::uint32_t v = s.writes; v; v &= v - 1)
             ready[std::countr_zero(v)] = at + late;
-        for (std::uint32_t v = s->base; v; v &= v - 1)
+        for (std::uint32_t v = s.base; v; v &= v - 1)
             ready[std::countr_zero(v)] = at + kMovedOn;
-        for (std::uint64_t v = s->writes_f; v; v &= v - 1)
+        for (std::uint64_t v = s.writes_f; v; v &= v - 1)
             ready_f[std::countr_zero(v)] = at + late;
         end = std::max({end, at + std::max(busy, 4), stored + 4});
-        if (s->goes || s->ends)
+        if (s.goes || s.ends)
             in = clocks_up(in) + kTaken;
+        return {at, at + late};
     }
-    return std::max(end, in);
+    int over() const { return std::max(end, in); }
+};
+
+// How long these take together.
+int together(const ArmStep* step, int count) {
+    Work work;
+    for (const ArmStep* s = step; s != step + count; s++)
+        work.begin(*s);
+    return work.over();
 }
 
 std::uint32_t half(const std::uint8_t* at) { return at[0] | std::uint32_t{at[1]} << 8; }
 
+// The instructions from one on, the way that the code is likely to go, as far as it stays in the page.
+class Following {
+public:
+    explicit Following(const ArmInstruction& at) : at_(at), thumb_(at.written != ArmCode::Arm), step(arm_step(at.code, at.written, at.address)) {}
+    bool next() {
+        constexpr std::uint32_t kPage = 0x1000;
+        if (!at_.page || step.ends)
+            return false;
+        if (step.goes)
+            thumb_ = step.thumb;
+        const std::uint32_t next = step.next, place = next % kPage;
+        if ((next ^ at_.address) / kPage != 0 || place + 4 > kPage)
+            return false;
+        const std::uint32_t first = half(at_.page + place), second = half(at_.page + place + 2);
+        if (!thumb_)
+            step = arm_step(first | second << 16, ArmCode::Arm, next);
+        else if (first >> 11 >= 29)
+            step = arm_step(first << 16 | second, ArmCode::Thumb32, next);
+        else
+            step = arm_step(first, ArmCode::Thumb16, next);
+        return true;
+    }
+
+private:
+    const ArmInstruction& at_;
+    bool thumb_;
+
+public:
+    ArmStep step;
+};
+
 }  // namespace
 
 unsigned arm_work(const ArmInstruction& at) {
-    constexpr std::uint32_t kPage = 0x1000;
     std::array<ArmStep, kTogether> steps;
-    steps[0] = arm_step(at.code, at.written, at.address);
-    int count = 1;
-    // On the way that the code is likely to go, as far as it stays in the page.
-    bool thumb = at.written != ArmCode::Arm;
-    while (at.page && count < kTogether && !steps[count - 1].ends) {
-        const ArmStep& last = steps[count - 1];
-        if (last.goes)
-            thumb = last.thumb;
-        const std::uint32_t next = last.next, place = next % kPage;
-        if ((next ^ at.address) / kPage != 0 || place + 4 > kPage)
-            break;
-        const std::uint32_t first = half(at.page + place), second = half(at.page + place + 2);
-        if (!thumb)
-            steps[count] = arm_step(first | second << 16, ArmCode::Arm, next);
-        else if (first >> 11 >= 29)
-            steps[count] = arm_step(first << 16 | second, ArmCode::Thumb32, next);
-        else
-            steps[count] = arm_step(first, ArmCode::Thumb16, next);
-        count++;
-    }
+    int count = 0;
+    Following code(at);
+    do
+        steps[count++] = code.step;
+    while (count < kTogether && code.next());
     return static_cast<unsigned>(std::max(together(steps.data(), count) - together(steps.data() + 1, count - 1), 1));
+}
+
+ArmHint arm_hint(const ArmInstruction& at) {
+    Following code(at);
+    const ArmStep first = code.step;
+    ArmHint hint;
+    switch (first.kind) {
+    case ArmKind::Branch: hint.branch = ArmBranch::Direct; return hint;
+    case ArmKind::BranchIf: hint.branch = ArmBranch::If; return hint;
+    case ArmKind::Call: hint.branch = ArmBranch::Call; return hint;
+    case ArmKind::Jump:
+        hint.branch = first.writes & 1u << 14 ? ArmBranch::CallIndirect : first.reads & (1u << 13 | 1u << 14) ? ArmBranch::Return : ArmBranch::Indirect;
+        return hint;
+    default: break;
+    }
+    Work work;
+    const int there = work.begin(first).result;
+    std::uint32_t wanted = first.writes & ~ArmStep::kFlags;
+    std::uint64_t wanted_f = first.writes_f;
+    if (kByKind[static_cast<std::size_t>(first.kind)].unit != Unit::Memory || !(wanted | wanted_f))
+        return hint;
+    int waits = 0, count = 0;
+    for (; (wanted | wanted_f) && count < kHidden && code.next(); count++) {
+        const ArmStep& s = code.step;
+        const int at_ = work.begin(s).at;
+        waits = at_ - there;
+        if ((s.reads | s.late) & wanted || (s.reads_f | s.late_f) & wanted_f) {
+            // Others get ahead of one that waits, but not if it is for where to load from or store to.
+            hint.blocks = s.reads & wanted && kByKind[static_cast<std::size_t>(s.kind)].unit == Unit::Memory;
+            hint.slack = static_cast<unsigned>(std::clamp(waits, 0, kMostSlack));
+            return hint;
+        }
+        wanted &= ~s.writes;
+        wanted_f &= ~s.writes_f;
+    }
+    hint.slack = static_cast<unsigned>(wanted | wanted_f && count < kHidden ? std::clamp(waits + kAhead, 0, kMostSlack) : kMostSlack);
+    return hint;
+}
+
+unsigned arm_work_hinted(const ArmInstruction& at) {
+    unsigned cost = arm_work(at);
+    Following code(at);
+    const ArmKind kind = code.step.kind;
+    if ((kind == ArmKind::Store || kind == ArmKind::StoreTwo || kind == ArmKind::StoreMany) && code.next() && code.step.kind == ArmKind::Barrier)
+        cost += kStoredFirst;
+    return ArmCore::hinted(cost, arm_hint(at));
 }
 
 unsigned arm_cost(const ArmInstruction& at) { return arm_work(at) + (at.privileged ? kMissesKernel : kMissesUser); }
