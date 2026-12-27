@@ -132,6 +132,8 @@ struct RunRequest {
     bool media_times = false;
     // The PSP's core does (VitaMachine::time_psp).
     bool psp_times = false;
+    // The PSP's graphics are drawn to the bit (VitaMachine::draw_psp_exactly).
+    bool psp_exact = false;
     // Which processors are interpreted an instruction at a time, instead of translated for the PC.
     // What a run does is the same (docs/translators.md).
     struct Interpreted {

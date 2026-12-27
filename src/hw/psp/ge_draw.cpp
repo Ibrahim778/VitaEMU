@@ -6,11 +6,14 @@
 #include <cstring>
 
 #include "hw/gpu/workers.h"
-#include "hw/psp/ge.h"
+#include "hw/psp/ge_exact.h"
+#include "hw/psp/ge_pixel.h"
+#include "hw/register_list.h"
 
 namespace vitaemu {
 
 using namespace ge;
+using namespace ge_draw;
 
 namespace {
 
@@ -18,12 +21,6 @@ constexpr int kTileWide = 64, kTileHigh = 32;
 constexpr std::size_t kMostWaiting = 1 << 16;
 // Less than this many pixels is not worth waking the workers for.
 constexpr std::uint64_t kWorthSharing = 8192;
-
-unsigned bytes_of(unsigned format) { return format == 3 ? 4 : 2; }
-
-struct Rect {
-    int left, top, right, bottom;  // right and bottom are not in it
-};
 
 // The pixels a primitive can touch: those whose centres its corners enclose.
 Rect reach(const Primitive& p) {
@@ -43,44 +40,16 @@ Rect reach(const Primitive& p) {
     }
 }
 
-Rect both(const Rect& a, const Rect& b) {
-    return {std::max(a.left, b.left), std::max(a.top, b.top), std::min(a.right, b.right), std::min(a.bottom, b.bottom)};
+Rect reach(const State& s, const Primitive& p) {
+    return both(s.exact ? exact_reach(p) : reach(p), {s.left, s.top, s.right + 1, s.bottom + 1});
 }
-
-Rect scissor(const State& s) { return {s.left, s.top, s.right + 1, s.bottom + 1}; }
-
-bool empty(const Rect& r) { return r.left >= r.right || r.top >= r.bottom; }
 
 // ---- textures
 
-std::uint32_t texel(const Image& image, int x, int y, bool clamp_u, bool clamp_v) {
-    const int w = static_cast<int>(image.width), h = static_cast<int>(image.height);
-    x = clamp_u ? std::clamp(x, 0, w - 1) : x & (w - 1);
-    y = clamp_v ? std::clamp(y, 0, h - 1) : y & (h - 1);
-    return image.texels[static_cast<std::size_t>(y) * w + x];
-}
-
-// Mixes two colours, `part` of 16 of the second.
-std::uint32_t mix(std::uint32_t a, std::uint32_t b, unsigned part) {
-    const std::uint32_t rb = ((a & 0x00FF00FF) * (16 - part) + (b & 0x00FF00FF) * part) >> 4;
-    const std::uint32_t ga = ((a >> 8 & 0x00FF00FF) * (16 - part) + (b >> 8 & 0x00FF00FF) * part) >> 4;
-    return (rb & 0x00FF00FF) | (ga & 0x00FF00FF) << 8;
-}
-
-// Tells the clock of a texel, or of the four from there on.
-void tell(const State& s, unsigned level, int x, int y, bool four) {
-    const int w = static_cast<int>(s.levels[level]->width), h = static_cast<int>(s.levels[level]->height);
-    const int more = four ? 1 : 0;
-    for (int j = 0; j <= more; j++)
-        for (int i = 0; i <= more; i++)
-            s.clock->read(s.memory[level], level, static_cast<unsigned>(s.clamp_u ? std::clamp(x + i, 0, w - 1) : (x + i) & (w - 1)),
-                          static_cast<unsigned>(s.clamp_v ? std::clamp(y + j, 0, h - 1) : (y + j) & (h - 1)));
-}
-
 std::uint32_t from_level(const State& s, unsigned level, float u, float v, bool linear) {
     const Image& image = *s.levels[level];
-    u *= static_cast<float>(image.width) / static_cast<float>(s.levels[0]->width);
-    v *= static_cast<float>(image.height) / static_cast<float>(s.levels[0]->height);
+    u *= static_cast<float>(image.full_width) / static_cast<float>(s.levels[0]->full_width);
+    v *= static_cast<float>(image.full_height) / static_cast<float>(s.levels[0]->full_height);
     if (!(u > -1e6f && u < 1e6f))
         u = 0;
     if (!(v > -1e6f && v < 1e6f))
@@ -138,57 +107,6 @@ struct Fragment {
     int lod = 0;
 };
 
-bool compare(unsigned func, unsigned a, unsigned b) {
-    switch (func) {
-    case 0: return false;
-    case 1: return true;
-    case 2: return a == b;
-    case 3: return a != b;
-    case 4: return a < b;
-    case 5: return a <= b;
-    case 6: return a > b;
-    default: return a >= b;
-    }
-}
-
-std::uint32_t read_pixel(const std::uint8_t* at, unsigned format) {
-    if (format == 3) {
-        std::uint32_t v;
-        std::memcpy(&v, at, 4);
-        return v;
-    }
-    const std::uint32_t v = at[0] | at[1] << 8;
-    std::uint32_t r, g, b, a = 0;
-    if (format == 0) {
-        r = v & 31, g = v >> 5 & 63, b = v >> 11;
-        r = r << 3 | r >> 2, g = g << 2 | g >> 4, b = b << 3 | b >> 2;
-    } else if (format == 1) {
-        r = v & 31, g = v >> 5 & 31, b = v >> 10 & 31;
-        r = r << 3 | r >> 2, g = g << 3 | g >> 2, b = b << 3 | b >> 2;
-        a = v >> 15 ? 255 : 0;
-    } else {
-        r = (v & 15) * 17, g = (v >> 4 & 15) * 17, b = (v >> 8 & 15) * 17, a = (v >> 12) * 17;
-    }
-    return r | g << 8 | b << 16 | a << 24;
-}
-
-void write_pixel(std::uint8_t* at, unsigned format, std::uint32_t c) {
-    std::uint32_t v;
-    const std::uint32_t r = c & 0xFF, g = c >> 8 & 0xFF, b = c >> 16 & 0xFF, a = c >> 24;
-    if (format == 3) {
-        std::memcpy(at, &c, 4);
-        return;
-    }
-    if (format == 0)
-        v = r >> 3 | (g >> 2) << 5 | (b >> 3) << 11;
-    else if (format == 1)
-        v = r >> 3 | (g >> 3) << 5 | (b >> 3) << 10 | (a >> 7) << 15;
-    else
-        v = r >> 4 | (g >> 4) << 4 | (b >> 4) << 8 | (a >> 4) << 12;
-    at[0] = static_cast<std::uint8_t>(v);
-    at[1] = static_cast<std::uint8_t>(v >> 8);
-}
-
 // The stencil is what the frame buffer has as alpha.
 unsigned stencil_op(unsigned op, unsigned old, const State& s) {
     const unsigned step = s.format == 3 ? 1 : s.format == 2 ? 17 : s.format == 1 ? 255 : 0;
@@ -199,27 +117,6 @@ unsigned stencil_op(unsigned op, unsigned old, const State& s) {
     case 3: return ~old & 255;
     case 4: return std::min(old + step, 255u);
     default: return old > step ? old - step : 0;
-    }
-}
-
-std::uint32_t logic(unsigned op, std::uint32_t s, std::uint32_t d) {
-    switch (op) {
-    case 0: return 0;
-    case 1: return s & d;
-    case 2: return s & ~d;
-    case 3: return s;
-    case 4: return ~s & d;
-    case 5: return d;
-    case 6: return s ^ d;
-    case 7: return s | d;
-    case 8: return ~(s | d);
-    case 9: return ~(s ^ d);
-    case 10: return ~d;
-    case 11: return s | ~d;
-    case 12: return ~s;
-    case 13: return ~s | d;
-    case 14: return ~(s & d);
-    default: return 0xFFFFFF;
     }
 }
 
@@ -302,10 +199,10 @@ void pixel(const State& s, std::uint8_t* video, int x, int y, const Fragment& f)
         return;
 
     std::uint8_t* const at = video + s.fb + (static_cast<std::size_t>(y) * s.fb_width + x) * bytes_of(s.format);
-    const std::uint32_t old = read_pixel(at, s.format);
+    const std::uint32_t old = widen_pixel(read_raw(at, s.format), s.format);
     std::uint8_t* const depth = video + s.zb + (static_cast<std::size_t>(y) * s.zb_width + x) * 2;
     unsigned stencil = old >> 24;
-    const auto store = [&](std::uint32_t color) { write_pixel(at, s.format, (color & ~s.keep) | (old & s.keep)); };
+    const auto store = [&](std::uint32_t color) { write_raw(at, s.format, pack_pixel((color & ~s.keep) | (old & s.keep), s.format)); };
     // A test that fails may still change the stencil.
     const auto reject = [&](unsigned op) {
         if (op)
@@ -403,12 +300,9 @@ std::uint64_t draw_triangle(const State& s, std::uint8_t* video, const Primitive
                 covered++;
                 const float l0 = static_cast<float>(e[0]) * scale, l1 = static_cast<float>(e[1]) * scale;
                 const float l2 = 1 - l0 - l1;
-                // Depth goes straight across the screen; the rest in perspective.
-                f.z = v[0].z * l0 + v[1].z * l1 + v[2].z * l2;
-                float w0 = l0 * v[0].iw, w1 = l1 * v[1].iw, w2 = l2 * v[2].iw;
-                const float whole_w = w0 + w1 + w2, w = 1 / whole_w;
-                const float n0 = w0 * w, n1 = w1 * w, n2 = w2 * w;
-                const auto across = [&](float a, float b, float c) { return a * n0 + b * n1 + c * n2; };
+                // Only the texture is in perspective; the rest goes straight across the screen.
+                const auto across = [&](float a, float b, float c) { return a * l0 + b * l1 + c * l2; };
+                f.z = across(v[0].z, v[1].z, v[2].z);
                 f.color[0] = across(v[0].r, v[1].r, v[2].r);
                 f.color[1] = across(v[0].g, v[1].g, v[2].g);
                 f.color[2] = across(v[0].b, v[1].b, v[2].b);
@@ -421,6 +315,7 @@ std::uint64_t draw_triangle(const State& s, std::uint8_t* video, const Primitive
                 if (s.fogged)
                     f.fog = across(v[0].fog, v[1].fog, v[2].fog);
                 if (s.textured) {
+                    const float w0 = l0 * v[0].iw, w1 = l1 * v[1].iw, w2 = l2 * v[2].iw;
                     const float sq = w0 * v[0].q + w1 * v[1].q + w2 * v[2].q;
                     const float one = sq != 0 ? 1 / sq : 0;
                     f.u = (w0 * v[0].u + w1 * v[1].u + w2 * v[2].u) * one;
@@ -428,7 +323,7 @@ std::uint64_t draw_triangle(const State& s, std::uint8_t* video, const Primitive
                     if (levels) {
                         const float rho = std::max({std::fabs(s_x - f.u * q_x), std::fabs(t_x - f.v * q_x),
                                                     std::fabs(s_y - f.u * q_y), std::fabs(t_y - f.v * q_y)}) * std::fabs(one);
-                        f.lod = level_of(s, rho, w);
+                        f.lod = level_of(s, rho, 1 / (w0 + w1 + w2));
                     }
                 }
                 pixel(s, video, x, y, f);
@@ -505,6 +400,8 @@ std::uint64_t draw_line(const State& s, std::uint8_t* video, const Primitive& p,
 }
 
 std::uint64_t draw(const State& s, std::uint8_t* video, const Primitive& p, const Rect& area) {
+    if (s.exact)
+        return exact_draw(s, video, p, area);
     switch (p.kind) {
     case Primitive::Kind::triangle: return draw_triangle(s, video, p, area);
     case Primitive::Kind::sprite: return draw_sprite(s, video, p, area);
@@ -528,9 +425,37 @@ std::uint32_t Ge::target_offset(unsigned pointer, unsigned width) const {
     const std::uint32_t high = arg(width) >> 16 & 0xFF, low = arg(pointer) & 0xFFFFF0;
     if ((high & 0xBF) != 0 && (high & 0xBF) != 0x04)
         throw GeUnknown("a picture outside the video RAM");
+    if (exact_)
+        return low % kVideoRamSize;
     if (low >= kVideoRamSize)
         throw GeUnknown("a picture in a mirror of the video RAM: its order is not known");
     return low;
+}
+
+// What the driver has the video RAM's control say about the order of depth buffers.
+std::uint32_t Ge::depth_order() const {
+    const std::uint32_t order = edram_->peek(0x70) & 1 ? 0 : edram_->peek(0x80) << 1;
+    if (order && (order < 0x200 || order > 0x1000 || order & (order - 1)))
+        throw GeUnknown("the video RAM's order " + std::to_string(order));
+    return order;
+}
+
+std::uint32_t Ge::mirrored(std::uint32_t offset, bool wide) const { return ge_exact::depth_place(offset, depth_order(), wide); }
+
+std::pair<std::uint32_t, std::uint32_t> Ge::extent(const State& s, bool depth, std::uint64_t right, std::uint64_t bottom) const {
+    const std::uint64_t at = depth ? s.zb : s.fb, width = depth ? s.zb_width : s.fb_width, size = depth ? 2 : bytes_of(s.format);
+    std::uint64_t from = at, to = at + ((bottom - 1) * width + right) * size;
+    if (s.exact) {
+        const auto shifted = [](const State& one) { return one.shift_x != 0; };
+        if (shifted(s) || std::any_of(states_.begin(), states_.end(), shifted))  // a row may start before itself
+            from -= std::min(from, 4 * size);
+        if (depth) {
+            const std::uint64_t block = ge_exact::depth_block(s.depth_order);
+            from = from / block * block;
+            to = (to + block - 1) / block * block;
+        }
+    }
+    return {static_cast<std::uint32_t>(from), static_cast<std::uint32_t>(std::min<std::uint64_t>(to, kVideoRamSize))};
 }
 
 std::uint32_t Ge::make_state(bool through) {
@@ -556,10 +481,18 @@ std::uint32_t Ge::make_state(bool through) {
     s.top = std::max(y_of(cmd::scissor1), y_of(cmd::region1));
     s.right = std::min(x_of(cmd::scissor2), x_of(cmd::region2));
     s.bottom = std::min(y_of(cmd::scissor2), y_of(cmd::region2));
+    if (exact_) {
+        s.exact = true;
+        s.shift_x = (x_of(cmd::region1) + 3) & ~3;
+        s.shift_y = y_of(cmd::region1);
+        s.reversed = x_of(cmd::region1) & 1;
+        s.depth_order = depth_order();
+        s.antialiased = on(cmd::aae);
+    }
     s.minz = arg(cmd::minz) & 0xFFFF;
     s.maxz = arg(cmd::maxz) & 0xFFFF;
     s.keep = arg(cmd::pmsk1) | (arg(cmd::pmsk2) & 0xFF) << 24;
-    if (on(cmd::aae))
+    if (on(cmd::aae) && !exact_)
         throw GeUnknown("drawing with antialiasing");
 
     if (s.clear) {
@@ -568,6 +501,7 @@ std::uint32_t Ge::make_state(bool through) {
         s.clear_alpha = a >> 9 & 1;
         s.clear_depth = a >> 10 & 1;
         s.depth_write = s.clear_depth;
+        s.dithered = exact_ && on(cmd::dte);
     } else {
         s.textured = on(cmd::tme);
         s.fogged = on(cmd::fge) && !through;
@@ -603,7 +537,9 @@ std::uint32_t Ge::make_state(bool through) {
     s.source_factor = arg(cmd::blend) & 15;
     s.dest_factor = arg(cmd::blend) >> 4 & 15;
     s.equation = arg(cmd::blend) >> 8 & 7;
-    if (s.blended && (s.source_factor > 10 || s.dest_factor > 10 || s.equation > 5))
+    if (exact_)
+        s.blended = s.blended && s.equation < 6;
+    else if (s.blended && (s.source_factor > 10 || s.dest_factor > 10 || s.equation > 5))
         throw GeUnknown("blending " + std::to_string(arg(cmd::blend)));
     s.fix_a = arg(cmd::fixa);
     s.fix_b = arg(cmd::fixb);
@@ -624,7 +560,7 @@ std::uint32_t Ge::make_state(bool through) {
     bool own_texture = false;
     if (s.textured) {
         s.function = arg(cmd::tfunc) & 7;
-        if (s.function > 4)
+        if (s.function > 4 && !exact_)
             throw GeUnknown("texture function " + std::to_string(s.function));
         s.texture_alpha = arg(cmd::tfunc) >> 8 & 1;
         s.doubled = arg(cmd::tfunc) >> 16 & 1;
@@ -632,22 +568,24 @@ std::uint32_t Ge::make_state(bool through) {
         s.clamp_v = arg(cmd::twrap) >> 8 & 1;
         s.min_filter = arg(cmd::tfilter) & 7;
         s.mag_filter = arg(cmd::tfilter) >> 8 & 1;
-        if (s.min_filter == 2 || s.min_filter == 3)
+        if ((s.min_filter == 2 || s.min_filter == 3) && !exact_)
             throw GeUnknown("texture filter " + std::to_string(s.min_filter));
         s.level_mode = arg(cmd::tlevel) & 3;
-        if (s.level_mode == 3)
+        if (s.level_mode == 3 && !exact_)
             throw GeUnknown("texture level mode 3");
         s.bias = static_cast<std::int8_t>(arg(cmd::tlevel) >> 16 & 0xFF);
         s.slope = value(cmd::tslope);
         s.env = arg(cmd::tec);
         s.clock = texture_clock_.get();
-        const unsigned last = arg(cmd::tmode) >> 16 & 7;
-        const std::size_t lines = static_cast<std::size_t>(s.bottom + 1);
-        const auto meets = [&](const Kept& t, std::uint32_t at, std::size_t size) { return at < t.to && t.from < at + size; };
+        const unsigned last = exact_ && s.min_filter < 4 ? 0 : arg(cmd::tmode) >> 16 & 7;
+        const std::uint64_t lines = static_cast<std::uint64_t>(s.bottom) + 1;
+        const auto meets = [&](const Kept& t, bool depth) {
+            const auto [from, to] = extent(s, depth, depth ? s.zb_width : s.fb_width, lines);
+            return from < t.to && t.from < to;
+        };
         for (unsigned level = 0; level <= last; level++) {
             const Kept kept = texture_level(level);
-            own_texture = own_texture || meets(kept, s.fb, lines * s.fb_width * bytes_of(s.format)) ||
-                          (s.depth_write && meets(kept, s.zb, lines * s.zb_width * 2));
+            own_texture = own_texture || meets(kept, false) || (s.depth_write && meets(kept, true));
             s.levels.push_back(kept.image);
             if (texture_clock_)
                 s.memory.push_back(GeTextureClock::level(arg(cmd::tpf) & 0xF, arg(cmd::tmode) & 1, kept.to != 0));
@@ -661,13 +599,17 @@ std::uint32_t Ge::make_state(bool through) {
 
 void Ge::add(const Primitive& p) {
     const State& s = states_[p.state];
-    const Rect r = both(reach(p), scissor(s));
+    const Rect r = reach(s, p);
     if (empty(r))
         return;
-    const std::size_t pixel_size = bytes_of(s.format);
-    const std::size_t last = static_cast<std::size_t>(r.bottom - 1);
-    if (s.fb + (last * s.fb_width + r.right) * pixel_size > kVideoRamSize ||
-        ((s.depth_test || s.depth_write) && s.zb + (last * s.zb_width + r.right) * 2 > kVideoRamSize))
+    const auto inside = [&](std::uint32_t at, unsigned width, unsigned size) {
+        std::int64_t left = r.left - s.shift_x, right = r.right - s.shift_x;
+        if (s.reversed)
+            left &= ~std::int64_t{3}, right = ((right - 1) | 3) + 1;
+        const std::int64_t top = r.top - s.shift_y, last = r.bottom - 1 - s.shift_y;
+        return at + (top * width + left) * size >= 0 && at + (last * width + right) * size <= std::int64_t{kVideoRamSize};
+    };
+    if (!inside(s.fb, s.fb_width, bytes_of(s.format)) || ((s.depth_test || s.depth_write) && !inside(s.zb, s.zb_width, 2)))
         throw GeUnknown("drawing past the end of the video RAM");
     dirty_right_ = std::max(dirty_right_, static_cast<std::uint32_t>(r.right));
     dirty_bottom_ = std::max(dirty_bottom_, static_cast<std::uint32_t>(r.bottom));
@@ -677,16 +619,15 @@ void Ge::add(const Primitive& p) {
 bool Ge::pending_overlaps(std::uint32_t from, std::uint32_t to) const {
     if (batch_.empty())
         return false;
-    const State& s = states_.front();
-    const auto meets = [&](std::uint32_t at, unsigned width, unsigned size) {
-        const std::uint64_t end = at + (std::uint64_t{dirty_bottom_ - 1} * width + dirty_right_) * size;
-        return at < to && from < end;
+    const auto meets = [&](const State& s, bool depth) {
+        const auto [start, end] = extent(s, depth, dirty_right_, dirty_bottom_);
+        return start < to && from < end;
     };
-    if (meets(s.fb, s.fb_width, bytes_of(s.format)))
+    if (meets(states_.front(), false))
         return true;
     for (const State& one : states_)
         if (one.depth_test || one.depth_write)
-            return meets(one.zb, one.zb_width, 2);
+            return meets(one, true);
     return false;
 }
 
@@ -701,30 +642,31 @@ void Ge::flush() {
         throw GeUnknown("there is no video RAM");
 
     const State& first = states_[batch_.front().state];
-    const std::uint32_t fb = first.fb, zb = first.zb;
-    const std::uint32_t fb_end = static_cast<std::uint32_t>(
-        fb + (std::uint64_t{dirty_bottom_ - 1} * first.fb_width + dirty_right_) * bytes_of(first.format));
-    std::uint32_t zb_end = zb;
-    for (const State& s : states_)
+    const auto [fb, fb_end] = extent(first, false, dirty_right_, dirty_bottom_);
+    std::uint32_t zb = 0, zb_end = 0;
+    bool shifted = false;
+    for (const State& s : states_) {
         if (s.depth_test || s.depth_write)
-            zb_end = static_cast<std::uint32_t>(zb + (std::uint64_t{dirty_bottom_ - 1} * s.zb_width + dirty_right_) * 2);
+            std::tie(zb, zb_end) = extent(s, true, dirty_right_, dirty_bottom_);
+        shifted = shifted || s.shift_x || s.shift_y;
+    }
     // Where two pixels of the picture are the same memory, tiles cannot go side by side. Nor can they where the
     // order of what is read from the textures counts.
-    const bool shared = texture_clock_ || (zb_end != zb && zb < fb_end && fb < zb_end) || dirty_right_ > first.fb_width ||
-                        (zb_end != zb && dirty_right_ > first.zb_width);
+    const bool shared = texture_clock_ || shifted || (zb_end && zb < fb_end && fb < zb_end) || dirty_right_ > first.fb_width ||
+                        (zb_end && dirty_right_ > first.zb_width);
 
     std::uint64_t covered = 0;
     if (shared) {
         for (const Primitive& p : batch_) {
             const State& s = states_[p.state];
-            covered += draw(s, video, p, both(reach(p), scissor(s)));
+            covered += draw(s, video, p, reach(s, p));
         }
     } else {
         const unsigned across = (dirty_right_ + kTileWide - 1) / kTileWide, down = (dirty_bottom_ + kTileHigh - 1) / kTileHigh;
         std::vector<std::vector<std::uint32_t>> bins(std::size_t{across} * down);
         std::uint64_t work = 0;
         for (std::uint32_t n = 0; n < batch_.size(); n++) {
-            const Rect r = both(reach(batch_[n]), scissor(states_[batch_[n].state]));
+            const Rect r = reach(states_[batch_[n].state], batch_[n]);
             work += std::uint64_t(r.right - r.left) * (r.bottom - r.top);
             for (int y = r.top / kTileHigh; y <= (r.bottom - 1) / kTileHigh; y++)
                 for (int x = r.left / kTileWide; x <= (r.right - 1) / kTileWide; x++)
@@ -737,7 +679,7 @@ void Ge::flush() {
             for (const std::uint32_t n : bins[t]) {
                 const Primitive& p = batch_[n];
                 const State& s = states_[p.state];
-                const Rect r = both(both(reach(p), scissor(s)), there);
+                const Rect r = both(reach(s, p), there);
                 // A point or a line has its pixel or not; the others are cut to the tile.
                 if (!empty(r))
                     counts[t] += draw(s, video, p, r);
@@ -761,7 +703,7 @@ void Ge::flush() {
     dirty_right_ = dirty_bottom_ = 0;
     // What was drawn is no longer what was decoded from there.
     forget_textures(fb, fb_end);
-    if (zb_end != zb)
+    if (zb_end)
         forget_textures(zb, zb_end);
 }
 

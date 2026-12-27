@@ -176,6 +176,8 @@ public:
     // The PSP's side takes its time (Kermit::take_time), instead of a clock for each instruction. Before the
     // first `run`.
     void time_psp();
+    // Its graphics are a PSP's to the bit where that is known (Kermit::draw_exactly). Before the first `run`.
+    void draw_psp_exactly();
 
     // The HDMI transmitter on I2C 1, with its line on GPIO 0's pin 13, and a monitor for its cable.
     // Before the first `run`; without it nobody answers there, and the firmware does without HDMI.

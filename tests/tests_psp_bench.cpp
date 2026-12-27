@@ -235,6 +235,32 @@ void psp_bench_call_arm() {
     CHECK(bench->kermit().cpu().sleeping() && raised.size() == 2);
 }
 
+// The cube as a PSP rounds it: the same picture but for the lowest bits and the rims, and the same each time.
+void psp_bench_exact() {
+    const auto turned = [](bool exact) {
+        auto bench = std::make_unique<PspBench>();
+        if (exact)
+            bench->kermit().draw_exactly();
+        bench->load(cube(false));
+        to_picture(*bench, 12);
+        return bench;
+    };
+    const auto plain = turned(false), exact = turned(true);
+    keep(*plain, "exact-off");
+    keep(*exact, "exact-on");
+    int other = 0, far = 0;
+    for (std::size_t i = 0; i < plain->picture().pixels.size(); i++) {
+        const std::uint32_t a = plain->picture().pixels[i], b = exact->picture().pixels[i];
+        int most = 0;
+        for (const int shift : {0, 8, 16})
+            most = std::max(most, std::abs(static_cast<int>(a >> shift & 0xFF) - static_cast<int>(b >> shift & 0xFF)));
+        other += most != 0, far += most > 12;
+    }
+    std::printf("%d pixels differ, %d of them by more than 12\n", other, far);
+    CHECK(other > 0 && far < 1500);
+    CHECK(turned(true)->picture().pixels == exact->picture().pixels);
+}
+
 // The graphics engine on Kermit's bus and clock: its end comes after its work, as its interrupt,
 // and is seen by a core that has been running all the while.
 void psp_ge_joined() {
@@ -343,6 +369,7 @@ void register_psp_bench_tests(std::map<std::string, std::function<void()>>& test
     T(psp_bench_cube_vfpu);
     T(psp_bench_cube_both_ways);
     T(psp_bench_call_arm);
+    T(psp_bench_exact);
     T(psp_ge_joined);
     T(psp_ge_stops);
     T(psp_write_programs);

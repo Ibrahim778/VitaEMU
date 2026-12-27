@@ -225,7 +225,7 @@ vitaemu run --console <dir> (--image <file> | --pup <PUP> --overlay <file>)
             [--microphone <file>]
             [--seconds <n>] [--input <file>] [--keep-writes [--resume <file>]] [--measure] [--cp-time <seconds>]
             [--gpu-model] [--mixer-model] [--arm-caches] [--device-times] [--media-times]
-            [--psp-times] [--accurate]
+            [--psp-times] [--psp-exact] [--accurate]
             [--interpreter <processors>]
             [--kit-port <n>] [--usb qcma|<folder>]
             [--network test|internet|<recording> [--network-lan] [--network-imported] [--network-record <file>]
@@ -279,7 +279,9 @@ does not come back can also be the PC's own: Windows notes hardware errors in it
   A film takes the PC nearly twice as long.
 - `--psp-times` has the PSP's processor, graphics engine and copies, which run with a PSP title, take the time that others have measured on a PSP
   ([psp.md](docs/hardware/psp.md#with---psp-times)). `vitaemu-psp` has it too.
-- `--accurate` is `--arm-caches`, `--device-times`, `--media-times` and `--psp-times` together. A second at the home screen then takes a fast PC about two, a second of a film
+- `--psp-exact` has the PSP's graphics drawn with a PSP's own rounding and rules, to the bit where others have measured them
+  ([psp.md](docs/hardware/psp.md#with---psp-exact)). Without it a colour may be off in its lowest bits. `vitaemu-psp` has it too.
+- `--accurate` is `--arm-caches`, `--device-times`, `--media-times`, `--psp-times` and `--psp-exact` together. A second at the home screen then takes a fast PC about two, a second of a film
   nearly four.
 - `--interpreter mep` has the security processor and the processors for sound and films interpreted instead
   of translated into the PC's own code, `--interpreter syscon` the system controller, `--interpreter mixers` those that mix the sound, `--interpreter motion` the motion sensors' chip,
@@ -566,6 +568,11 @@ The PS Vita:
 - [mepulator](https://github.com/ProximaV/mepulator): an emulator of the security processor, and [rl78prox](https://github.com/ProximaV/rl78prox): the syscon's processor for IDA Pro.
 - [zeliboba](https://github.com/emu-russia/zeliboba) and [Vita3K](https://github.com/Vita3K/Vita3K): other PS Vita emulators.
 - [vita-headers](https://github.com/vitasdk/vita-headers) and the [VitaSDK documentation](https://docs.vitasdk.org/): the system's functions and types.
+
+The PSP inside it:
+
+- [PPSSPP's pages on the PSP's hardware](https://www.ppsspp.org/docs/psp-hardware/) and its [source](https://github.com/hrydgard/ppsspp): how its processor and graphics behave to the clock and to the bit.
+- [vfpu-docs](https://pspdev.github.io/vfpu-docs/): its vector unit. [uofw](https://github.com/uofw/uofw): its kernel.
 
 Processors and formats:
 

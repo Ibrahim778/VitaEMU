@@ -1,6 +1,7 @@
 #include "hw/psp/psp_bus.h"
 
 #include <cstdio>
+#include <cstring>
 #include <stdexcept>
 #include <utility>
 
@@ -12,6 +13,25 @@ void psp_refuse(Diagnostics& diag, const char* kind, const char* device, Addr of
     diag.stop(kind, device + std::string(at) + why);
     throw UnmappedOffset(device, offset);
 }
+
+class PspBus::Mirror : public Device {
+public:
+    Mirror(std::shared_ptr<Ram> edram, Order order, bool wide) : edram_(std::move(edram)), order_(std::move(order)), wide_(wide) {}
+    const char* name() const override { return "video RAM"; }
+
+    std::uint32_t read(Addr offset, unsigned size) override {
+        std::uint32_t value = 0;
+        std::memcpy(&value, at(offset), size);  // the host is little-endian, as the guest is
+        return value;
+    }
+    void write(Addr offset, unsigned size, std::uint32_t value) override { std::memcpy(at(offset), &value, size); }
+    std::uint8_t* at(Addr offset) { return edram_->bytes().data() + order_(offset, wide_); }
+
+private:
+    std::shared_ptr<Ram> edram_;
+    Order order_;
+    bool wide_;
+};
 
 PspBus::PspBus(std::shared_ptr<Ram> edram, std::vector<Memory> memory, Diagnostics& diag)
     : edram_(std::move(edram)),
@@ -25,6 +45,19 @@ PspBus::PspBus(std::shared_ptr<Ram> edram, std::vector<Memory> memory, Diagnosti
 void PspBus::add_device(Addr base, Addr size, std::shared_ptr<Device> device) {
     bus_.map_device(base, size, device);  // it throws for an overlap
     devices_.push_back({base, size, std::move(device)});
+}
+
+std::uint8_t* PspBus::ram(Addr phys, std::size_t size) {
+    const Addr offset = phys - pspmap::edram;
+    if (mirrors_[0] && offset < 4 * pspmap::edram_size && offset / pspmap::edram_size % 2)
+        return offset % 32 + size <= 32 ? mirrors_[offset / pspmap::edram_size / 2]->at(offset % pspmap::edram_size) : nullptr;
+    return bus_.ram(phys, size);
+}
+
+void PspBus::order_mirrors(Order order) {
+    for (unsigned n = 0; n < 2; n++)
+        mirrors_[n] = std::make_shared<Mirror>(edram_, order, n == 1);
+    build();
 }
 
 void PspBus::reset_devices() {
@@ -44,10 +77,15 @@ void PspBus::build() {
     bus_ = Bus{};
     bus_.set_observer(&diag_);
     bus_.map_ram(pspmap::scratchpad, scratchpad_, 0, pspmap::scratchpad_size, "scratchpad");
-    // The mirrors of the video RAM. On a PSP some of them give its words in another order,
-    // which is the graphics engine's business and not modelled here.
-    for (Addr n = 0; n < 4; n++)
-        bus_.map_ram(pspmap::edram + n * pspmap::edram_size, edram_, 0, pspmap::edram_size, "video RAM");
+    // The mirrors of the video RAM. On a PSP two of them give a depth buffer in the order of its rows, which it is not
+    // stored in: only with order_mirrors.
+    for (Addr n = 0; n < 4; n++) {
+        const Addr base = pspmap::edram + n * pspmap::edram_size;
+        if (n % 2 && mirrors_[0])
+            bus_.map_device(base, pspmap::edram_size, mirrors_[n / 2]);
+        else
+            bus_.map_ram(base, edram_, 0, pspmap::edram_size, "video RAM");
+    }
     static constexpr const char* kBank[] = {"bank 0", "bank 1", "bank 2", "bank 3"};
     for (unsigned n = 0; n < pspmap::banks; n++) {
         const std::uint32_t value = banks_[n];

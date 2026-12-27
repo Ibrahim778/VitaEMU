@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cstring>
 
+#include "hw/psp/ge_exact.h"
 #include "hw/psp/ge.h"
 
 namespace vitaemu {
@@ -30,15 +31,19 @@ std::uint32_t widen(unsigned format, std::uint32_t v) {
 
 // A block of 4 by 4 as the PSP keeps it: the indices first, then the two colours, and what there
 // is of alpha after them.
-void dxt_block(unsigned format, const std::uint8_t* p, std::uint32_t* out) {
+// `exact`: 5 bits of colour and 4 of alpha are only moved up, and the formats with alpha have the
+// three colours too, as PPSSPP has it (TextureDecoder.cpp).
+void dxt_block(unsigned format, const std::uint8_t* p, bool exact, std::uint32_t* out) {
     const std::uint32_t c0 = p[4] | p[5] << 8, c1 = p[6] | p[7] << 8;
     std::uint32_t r[4], g[4], b[4], alpha[4] = {255, 255, 255, 255};
     const std::uint32_t c[2] = {c0, c1};
     for (int i = 0; i < 2; i++) {
         r[i] = c[i] >> 11 & 31, g[i] = c[i] >> 5 & 63, b[i] = c[i] & 31;
-        r[i] = r[i] << 3 | r[i] >> 2, g[i] = g[i] << 2 | g[i] >> 4, b[i] = b[i] << 3 | b[i] >> 2;
+        r[i] <<= 3, g[i] <<= 2, b[i] <<= 3;
+        if (!exact)
+            r[i] |= r[i] >> 5, g[i] |= g[i] >> 6, b[i] |= b[i] >> 5;
     }
-    if (format != kDxt1 || c0 > c1) {
+    if ((format != kDxt1 && !exact) || c0 > c1) {
         r[2] = (2 * r[0] + r[1]) / 3, g[2] = (2 * g[0] + g[1]) / 3, b[2] = (2 * b[0] + b[1]) / 3;
         r[3] = (r[0] + 2 * r[1]) / 3, g[3] = (g[0] + 2 * g[1]) / 3, b[3] = (b[0] + 2 * b[1]) / 3;
     } else {
@@ -51,7 +56,7 @@ void dxt_block(unsigned format, const std::uint8_t* p, std::uint32_t* out) {
     }
     if (format == kDxt3) {
         for (int n = 0; n < 16; n++) {
-            const std::uint32_t a = (p[8 + n / 2] >> (4 * (n % 2)) & 15) * 17;
+            const std::uint32_t a = (p[8 + n / 2] >> (4 * (n % 2)) & 15) * (exact ? 16 : 17);
             out[n] = (out[n] & 0xFFFFFF) | a << 24;
         }
     } else if (format == kDxt5) {
@@ -59,12 +64,17 @@ void dxt_block(unsigned format, const std::uint8_t* p, std::uint32_t* out) {
         for (int i = 0; i < 6; i++)
             indices |= std::uint64_t{p[8 + i]} << (8 * i);
         std::uint32_t a[8] = {p[14], p[15]};
+        const auto between = [&](std::uint32_t i, std::uint32_t of) {
+            if (exact)
+                return ((a[0] * ((of - i) << 8)) / of + (a[1] * (i << 8)) / of + 31) >> 8;
+            return ((of - i) * a[0] + i * a[1]) / of;
+        };
         if (a[0] > a[1]) {
-            for (int i = 1; i < 7; i++)
-                a[i + 1] = ((7 - i) * a[0] + i * a[1]) / 7;
+            for (std::uint32_t i = 1; i < 7; i++)
+                a[i + 1] = between(i, 7);
         } else {
-            for (int i = 1; i < 5; i++)
-                a[i + 1] = ((5 - i) * a[0] + i * a[1]) / 5;
+            for (std::uint32_t i = 1; i < 5; i++)
+                a[i + 1] = between(i, 5);
             a[6] = 0, a[7] = 255;
         }
         for (int n = 0; n < 16; n++)
@@ -95,9 +105,7 @@ Ge::Kept Ge::texture_level(unsigned level) {
         throw GeUnknown("texture format " + std::to_string(format));
     const std::uint32_t size = arg(cmd::tsize0 + level);
     const unsigned wide = size & 15, high = size >> 8 & 15;
-    if (wide > 9 || high > 9)
-        throw GeUnknown("a texture of " + std::to_string(wide) + " by " + std::to_string(high) + " powers of two");
-    const unsigned width = 1u << wide, height = 1u << high;
+    const unsigned width = std::min(1u << wide, 512u), height = std::min(1u << high, 512u);
     const unsigned stride = arg(cmd::tbw0 + level) & 0x7FF;
     const Addr from = (arg(cmd::tbp0 + level) & ~15u) | (regs_[cmd::tbw0 + level] << 8 & 0xFF000000);
     const bool swizzled = arg(cmd::tmode) & 1;
@@ -110,8 +118,10 @@ Ge::Kept Ge::texture_level(unsigned level) {
 
     // With the palette goes how it is read.
     const std::uint32_t version = indexed ? clut_version_ : 0;
-    const std::uint32_t reading = indexed ? arg(cmd::clut) : 0;
-    const Key key{from, stride, width << 16 | height, format, reading, swizzled, version};
+    // Each level may have a part of the palette for itself.
+    const unsigned part = indexed && arg(cmd::tmode) >> 8 & 1 ? level * (format == kIndex4 ? 16 : 256) : 0;
+    const std::uint32_t reading = indexed ? arg(cmd::clut) | (part ? level << 24 : 0) : 0;
+    const Key key{from, stride, wide << 16 | high, format, reading, swizzled, version};
 
     // How much memory the level covers, and where that is in video RAM.
     unsigned row_bytes = stride * kBits[format] / 8;
@@ -125,13 +135,19 @@ Ge::Kept Ge::texture_level(unsigned level) {
     const Addr physical = from & 0x1FFFFFFF;
     std::uint32_t low = 0, up = 0;
     const bool video = physical >= kVideoRam && physical < kVideoRam + 4 * kVideoRamSize;
+    const std::uint32_t mirror = video ? (physical - kVideoRam) / kVideoRamSize : 0;
     if (video) {
-        if (physical >= kVideoRam + kVideoRamSize)
+        if (mirror && !exact_)
             throw GeUnknown("a texture in a mirror of the video RAM: its order is not known");
-        low = physical - kVideoRam;
+        low = (physical - kVideoRam) % kVideoRamSize;
         up = static_cast<std::uint32_t>(std::min<std::size_t>(low + total, kVideoRamSize));
         if (low + total > kVideoRamSize)
             low = 0, up = kVideoRamSize;  // it goes round to the start
+        if (mirror & 1) {  // from anywhere in the same blocks
+            const std::uint32_t block = ge_exact::depth_block(depth_order());
+            low = low / block * block;
+            up = (up + block - 1) / block * block;
+        }
         // What is still to be drawn there is drawn first.
         if (pending_overlaps(low, up))
             flush();
@@ -146,7 +162,7 @@ Ge::Kept Ge::texture_level(unsigned level) {
         while (done < total) {
             const std::uint32_t at = static_cast<std::uint32_t>((physical - kVideoRam + done) % kVideoRamSize);
             const std::size_t n = std::min<std::size_t>(total - done, kVideoRamSize - at);
-            read_memory(kVideoRam + at, bytes.data() + done, n);
+            read_memory(kVideoRam + mirror * kVideoRamSize + at, bytes.data() + done, n);
             done += n;
         }
     } else {
@@ -156,12 +172,14 @@ Ge::Kept Ge::texture_level(unsigned level) {
     auto image = std::make_shared<Image>();
     image->width = width;
     image->height = height;
+    image->full_width = 1u << wide;
+    image->full_height = 1u << high;
     image->texels.resize(std::size_t{width} * height);
 
     const unsigned shift = reading >> 2 & 31, mask = reading >> 8 & 0xFF, start = (reading >> 16 & 31) << 4;
     const unsigned entry = reading & 3;
     const auto look = [&](std::uint32_t index) {
-        index = (index >> shift & mask) | start;
+        index = ((index >> shift & mask) | start) + part;
         if (entry == k8888) {
             std::uint32_t v;
             std::memcpy(&v, &clut_[(index & 0xFF) * 4], 4);
@@ -177,7 +195,7 @@ Ge::Kept Ge::texture_level(unsigned level) {
         for (unsigned by = 0; by < (height + 3) / 4; by++)
             for (unsigned bx = 0; bx < (width + 3) / 4 && bx < across; bx++) {
                 std::uint32_t out[16];
-                dxt_block(format, &bytes[std::size_t{by * across + bx} * block], out);
+                dxt_block(format, &bytes[std::size_t{by * across + bx} * block], exact_, out);
                 for (unsigned y = 0; y < 4 && by * 4 + y < height; y++)
                     for (unsigned x = 0; x < 4 && bx * 4 + x < width; x++)
                         image->texels[std::size_t{by * 4 + y} * width + bx * 4 + x] = out[4 * y + x];

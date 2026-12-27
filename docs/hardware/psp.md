@@ -140,6 +140,37 @@ A swizzled line is one piece of memory, and takes 53 clocks from there: a guess,
 
 Not modelled: that the core, the graphics engine, copies and the ARM slow each other down (up to four times, as measured), the entry of an exception, and lines of a texture that outlive it, whose old picture a PSP would draw.
 
+## Exactly
+
+### With `--psp-exact`
+
+`vitaemu` and `vitaemu-psp` have it; `--accurate` includes it. Without it the graphics engine calculates in the PC's floats and a picture may be off by a little: the lowest bits of a colour, a pixel at the rim of a texel. With it numbers, rounding and order are a PSP's, as far as others measured and published them: [PPSSPP's pages on the PSP's graphics](https://www.ppsspp.org/docs/psp-hardware/gpu/) and its software renderer (`GPU/Software`, "Copyright (c) 2012- PPSSPP Project", GPL 2.0 or later), from which the tables of the reciprocals, roots and slopes and some test values are; [uofw](https://github.com/uofw/uofw) says how the driver sets the order of depth buffers. The code is ours. It has not been compared with a picture of a console, nor with a game, and that the PSP inside a Vita calculates like a PSP is an assumption.
+
+Code: `ge_exact` (numbers), `ge_exact_vertex`, `ge_exact_draw`; the rest is where the other way is. Tests: `ge_exact_*`, `psp_mirrors`, `psp_bench_exact`. A picture takes the PC up to two and a half times as long to draw.
+
+| | With `--psp-exact` | Without |
+|---|---|---|
+| Numbers | floats with 15 bits after the point, cut off, never rounded; sums without spare bits; reciprocals and roots from tables of straight pieces | floats of the PC |
+| What goes across a triangle | whole numbers and slopes in 1/2^14 for each sixteenth of a pixel, from the leftmost corner, or the rightmost if the longest side is on the right | exact for the middle of each pixel |
+| Texture coordinates | three numbers with a common exponent and 15 bits, divided at each pixel; not above 0, it is the last texel | floats |
+| Sprites | the first column is `(x + 6) >> 4`, the first row `(y + 7) >> 4`; the slope is a product with the reciprocal of the area, so that a sprite of 16 by 272 that shows its texture 1:1 is a little blurred, and one of 64 by 64 is not | as triangles, without the blur |
+| Lines | a pixel for each diamond round its middle that the line leaves; smooth edges from its distance | a pixel for each step; smooth edges stop the run |
+| Very tall triangles (over 2730 rows) | the first of four pixels at the longest side goes by the last | as others |
+| Light | 8 bits after each step, `((2a + 1)(2b + 1)) >> 10`; powers from an approximation; a normal of nothing is (1, 1, 1) or (-1, -1, -1), whichever the last command said | floats |
+| Near plane | cut with the engine's numbers, colours in 256 steps | cut in floats |
+| Pixels | alpha is tested before the fog and the colour after it; dither goes on before a colour is held to 255, and when clearing too; doubled factors go past 255 | as far as a program sees, the same; dither not when clearing |
+| Curves | in steps of 1/256, with 16 bits; normals from the same steps | exact weights |
+| Copies onto themselves | through four blocks of 16 bytes that wait to be written, which repeats a few bytes where the places are close | as if through a buffer |
+| Depth buffer | stored in its order: bits 9 and 10, or 6 and one from 12 to 15, are the other way round, and with a picture of 32 bits bits 5 and up go round by one first; two mirrors of the video RAM undo it, for the engine, the core and copies | stored row by row; all mirrors are alike to the core, and stop the engine |
+| Region 1 | taken off where a pixel goes, in steps of four across | only a border |
+| What a vertex leaves out | is what the last one said, in another list too | nothing, or a normal to the front |
+| Compressed textures | 5 bits are only moved up; the formats with alpha have the mode of three colours too | 5 bits fill 8 |
+| A third CALL inside two | passed over | stops the run |
+
+Both ways: textures larger than 512 (what is past it is not there), a palette for each level, and colours and fog that go straight across a triangle, not in perspective. Until 2026-12-27 they went in perspective.
+
+**Ours, as nobody has published it:** the reciprocal of 0 (2^127); the fog along a line, and lines cut at the near plane (floats); where a sprite with two kinds of fog changes (its middle); which way the corners go of a sprite with a texture matrix; whether a vertex that is only read for the bounding box changes what the next ones leave out; smooth edges on anything but lines (drawn as others); lights of a kind that has no name (a stop); the points and lines of a curve's third kind.
+
 ## What polling costs
 
 A loop of four instructions that reads a register, in host cycles an instruction (a loop over memory: 28 to 43): most registers 54 to 58, the time and the timers 63 to 67, the display's line and the line timer 65. Until 2026-12-24 a timer's control word with its interrupt on cost 369, because each look made a new event and ended the core's turn, and the line 126, because of a map. A turn that is not cut up is rounded less often: such a loop now runs 33,633,011 instructions in 101 ms instead of 33,633,041 (exact: 33,633,000). Nothing else counts differently.

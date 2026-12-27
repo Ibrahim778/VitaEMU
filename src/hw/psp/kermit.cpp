@@ -34,6 +34,17 @@ void Kermit::take_time() {
     dma_engine_.take_time(*this, [this] { return bus_hz(); });
 }
 
+void Kermit::draw_exactly() {
+    ge_->be_exact();
+    bus_.order_mirrors([this](std::uint32_t offset, bool wide) {
+        try {
+            return ge_->mirrored(offset, wide);
+        } catch (const GeUnknown& e) {
+            psp_refuse(diag_, "unknown value", "video RAM", offset, e.what());
+        }
+    });
+}
+
 std::uint64_t Kermit::bus_hz() const {
     const auto [num, den] = sysreg_->pll();
     return std::max<std::uint64_t>(1, compat_hz_ * num * dividers_->bus_num() / (std::uint64_t{den} * dividers_->bus_den() * 2));

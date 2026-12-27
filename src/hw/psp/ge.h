@@ -13,6 +13,7 @@
 #include <stdexcept>
 #include <string>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 #include "core/bus.h"
@@ -58,9 +59,10 @@ inline constexpr unsigned vadr = 0x01, iadr = 0x02, prim = 0x04, bezier = 0x05, 
 inline constexpr Addr kVideoRam = 0x04000000;
 inline constexpr std::uint32_t kVideoRamSize = 2 * 1024 * 1024;
 
-// One level of a texture, decoded: red in the lowest byte.
+// One level of a texture, decoded: red in the lowest byte. Of a larger one only the first 512
+// texels each way are there, which its coordinates never leave.
 struct Image {
-    unsigned width = 0, height = 0;
+    unsigned width = 0, height = 0, full_width = 0, full_height = 0;
     std::vector<std::uint32_t> texels;
 };
 
@@ -116,6 +118,11 @@ struct State {
     unsigned source_factor = 0, dest_factor = 0, equation = 0;
     std::uint32_t fix_a = 0, fix_b = 0, keep = 0;  // keep: bits of the pixel that are not written
     std::array<std::int8_t, 16> dither{};
+    // Only with --psp-exact, and set only with `exact`:
+    bool exact = false, antialiased = false;
+    std::uint32_t depth_order = 0;  // of the depth buffer in memory (ge_exact::depth_place)
+    int shift_x = 0, shift_y = 0;   // what region 1 takes off, and whether pixels go by fours the other way round
+    bool reversed = false;
 };
 
 struct Primitive {
@@ -153,6 +160,11 @@ public:
     std::uint64_t pixels() const { return pixels_; }
     // The engine runs at this clock, which may change, and waits for its textures (docs/hardware/psp.md, "Time").
     void take_time(std::function<std::uint64_t()> clock_hz);
+    // Vertices, pixels and memory as a PSP has them, bit for bit where that is known (docs/hardware/psp.md, "Exactly").
+    void be_exact() { exact_ = true; }
+    // Where what is at `offset` of a mirror of the video RAM is, with be_exact. The second mirror, and the last (`wide`)
+    // undo the order of a depth buffer.
+    std::uint32_t mirrored(std::uint32_t offset, bool wide) const;
     std::uint64_t vertices() const { return vertices_; }
     unsigned workers() const;
     // Whether they are there: they come with the first picture that is worth sharing.
@@ -173,6 +185,8 @@ private:
     void read_memory(Addr addr, void* out, std::size_t size);
     std::uint8_t* memory(Addr addr, std::size_t size);  // nullptr: not there in one piece
     void write_memory(Addr addr, const void* data, std::size_t size);
+    Addr in_video(Addr addr, std::size_t& size) const;
+    void copy_within(Addr from, Addr to, std::size_t size);
     std::uint32_t arg(unsigned command) const { return regs_[command] & 0xFFFFFF; }
     bool on(unsigned command) const { return regs_[command] & 1; }
     float value(unsigned command) const;  // a 24-bit float
@@ -197,6 +211,16 @@ private:
     void triangle(const Format& format, ge::Clip a, ge::Clip b, ge::Clip c, unsigned cull);
     void triangle(ge::Screen a, ge::Screen b, ge::Screen c, unsigned cull);  // cull: 0 none, 1 keep clockwise, 2 the other
 
+    // ge_exact_vertex.cpp: the same with the engine's own numbers
+    struct Exact;
+    ge::Source exact_fetch(const Format& format, const std::uint8_t* bytes);
+    ge::Clip exact_place(const Format& format, const ge::Source& source) const;
+    bool exact_project(const ge::Clip& clip, ge::Screen& out) const;
+    void exact_assemble(const Format& format, const std::vector<ge::Source>& source, const std::vector<std::uint32_t>& order,
+                        unsigned type, bool patched);
+    void exact_triangle(const ge::Clip (&v)[3], unsigned cull);
+    void exact_patch(std::uint32_t arg, bool spline);
+
     // ge_texture.cpp
     void load_clut(std::uint32_t arg);
     struct Kept {
@@ -211,6 +235,9 @@ private:
     void add(const ge::Primitive& primitive);
     void flush();
     bool pending_overlaps(std::uint32_t from, std::uint32_t to) const;  // offsets in video RAM
+    // The part of the video RAM that the frame or the depth buffer has there, up to that pixel.
+    std::pair<std::uint32_t, std::uint32_t> extent(const ge::State& state, bool depth, std::uint64_t right, std::uint64_t bottom) const;
+    std::uint32_t depth_order() const;
     std::uint32_t target_offset(unsigned pointer, unsigned width) const;
 
     Bus& bus_;
@@ -248,6 +275,11 @@ private:
     std::uint64_t pixels_ = 0, vertices_ = 0, commands_ = 0;
     std::function<std::uint64_t()> clock_hz_;  // with it, and only then:
     std::unique_ptr<GeTextureClock> texture_clock_;
+
+    bool exact_ = false;  // with it, and only then:
+    std::array<float, 2> carried_uv_{};      // of the last vertex that had them
+    std::array<float, 3> carried_normal_{};
+    int zero_normal_ = 1;                    // which way a normal of nothing looks
 };
 
 }  // namespace vitaemu

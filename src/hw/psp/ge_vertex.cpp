@@ -4,19 +4,11 @@
 #include <cmath>
 #include <cstring>
 
-#include "hw/psp/ge.h"
+#include "hw/psp/ge_vertex.h"
 
 namespace vitaemu {
 
 using namespace ge;
-
-// Where each part of a vertex is. A format of 0: the part is not there.
-struct Ge::Format {
-    unsigned texture = 0, color = 0, normal = 0, position = 0, weight = 0, index = 0;
-    unsigned weights = 0, morphs = 1;
-    bool through = false;
-    unsigned at_texture = 0, at_color = 0, at_normal = 0, at_position = 0, size = 0;
-};
 
 struct Ge::Lights {
     struct One {
@@ -34,7 +26,6 @@ struct Ge::Lights {
 
 namespace {
 
-constexpr unsigned kMostVertices = 0x10000;
 // Eight weights, texture, colour, normal and position of floats, in eight shapes.
 constexpr unsigned kMostVertexBytes = 68 * 8;
 
@@ -60,24 +51,6 @@ void color_of(std::uint32_t word, float* out) {
     for (int i = 0; i < 3; i++)
         out[i] = static_cast<float>(word >> (8 * i) & 0xFF);
 }
-
-// Integer parts of a vertex, as fractions of a whole.
-float component(const std::uint8_t* p, unsigned format, bool is_signed, bool raw) {
-    if (format == 3) {
-        float f;
-        std::memcpy(&f, p, 4);
-        return f;
-    }
-    if (format == 1) {
-        const float v = is_signed ? static_cast<float>(static_cast<std::int8_t>(p[0])) : static_cast<float>(p[0]);
-        return raw ? v : v / 128.0f;
-    }
-    const std::uint16_t u = static_cast<std::uint16_t>(p[0] | p[1] << 8);
-    const float v = is_signed ? static_cast<float>(static_cast<std::int16_t>(u)) : static_cast<float>(u);
-    return raw ? v : v / 32768.0f;
-}
-
-unsigned size_of(unsigned format) { return format == 3 ? 4 : format; }
 
 Source mix(const Source* sources, const float* factors, unsigned count) {
     Source out;
@@ -114,11 +87,11 @@ Ge::Format Ge::vertex_format() const {
     f.through = t >> 23 & 1;
     if (f.color && f.color < 4)
         throw GeUnknown("a vertex colour of format " + std::to_string(f.color));
-    if (!f.position)
+    if (!f.position && !exact_)
         throw GeUnknown("a vertex without a position");
     if (f.index == 3)
         throw GeUnknown("indices of format 3");
-    if (f.through && f.position == 1)
+    if (f.through && f.position == 1 && !exact_)
         throw GeUnknown("an 8-bit position in through mode");
     // Each part is aligned to the size of its elements, and the vertex to the largest of them.
     unsigned at = 0, widest = 1;
@@ -137,7 +110,8 @@ Ge::Format Ge::vertex_format() const {
         f.at_color = place(f.color == 7 ? 4 : 2, 1);
     if (f.normal)
         f.at_normal = place(size_of(f.normal), 3);
-    f.at_position = place(size_of(f.position), 3);
+    if (f.position)
+        f.at_position = place(size_of(f.position), 3);
     f.size = (at + widest - 1) / widest * widest;
     return f;
 }
@@ -145,6 +119,8 @@ Ge::Format Ge::vertex_format() const {
 Source Ge::fetch(const Format& f, unsigned index) {
     std::uint8_t bytes[kMostVertexBytes];
     read_memory(vadr_ + index * f.size * f.morphs, bytes, std::size_t{f.size} * f.morphs);
+    if (exact_)
+        return exact_fetch(f, bytes);
     Source parts[8];
     float factor[8];
     for (unsigned m = 0; m < f.morphs; m++) {
@@ -476,6 +452,10 @@ void Ge::triangle(const Format&, Clip a, Clip b, Clip c, unsigned cull) {
 
 void Ge::assemble(const Format& f, const std::vector<Source>& source, const std::vector<std::uint32_t>& order,
                   unsigned type, bool patched) {
+    if (exact_) {
+        exact_assemble(f, source, order, type, patched);
+        return;
+    }
     if (order.empty())
         return;
     make_state(f.through);
@@ -642,7 +622,7 @@ void Ge::bounding_box(std::uint32_t a) {
             out = (s.position[0] < left ? 1u : 0u) | (s.position[0] > right ? 2u : 0u) |
                   (s.position[1] < top ? 4u : 0u) | (s.position[1] > bottom ? 8u : 0u);
         } else {
-            const Clip c = transform(f, s, nullptr);
+            const Clip c = exact_ ? exact_place(f, s) : transform(f, s, nullptr);
             const float w = c.f[Clip::w];
             // The sides of the scissor, taken back through the viewport without dividing.
             const float x = value(cmd::sx) * c.f[Clip::x] + (value(cmd::tx) - static_cast<float>(arg(cmd::offsetx) & 0xFFFF) / 16) * w;
@@ -714,6 +694,10 @@ std::vector<Basis> bezier_basis(unsigned count, unsigned divisions) {
 // A curved surface: a grid of control points is cut into a finer grid, which is drawn like any
 // other vertices.
 void Ge::patch(std::uint32_t a, bool spline) {
+    if (exact_) {
+        exact_patch(a, spline);
+        return;
+    }
     const unsigned across = a & 0xFF, down = a >> 8 & 0xFF;
     const unsigned du = arg(cmd::divide) & 0xFF, dv = arg(cmd::divide) >> 8 & 0xFF;
     if (!du || !dv || du > 64 || dv > 64)

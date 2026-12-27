@@ -566,6 +566,59 @@ void psp_system_time() {
     CHECK(other.stops([&] { other.pr(t + 0x10); }, "read"));
 }
 
+// With draw_exactly the second and the last mirror of the video RAM have its depth buffers in the order of their rows,
+// for the core, whatever the size, and for copies.
+void psp_mirrors() {
+    Rig rig;
+    rig.banks();
+    constexpr Addr kOdd = pspmap::edram + pspmap::edram_size, kWide = pspmap::edram + 3 * pspmap::edram_size;
+    rig.pw(kOdd + 0x40, 5);
+    CHECK(rig.pr(pspmap::edram + 0x40) == 5);  // all alike to begin with
+    rig.kermit.draw_exactly();
+    rig.pw(pspmap::ge_edram + 0x70, 0);
+    rig.pw(pspmap::ge_edram + 0x80, 0x100);  // rows of 0x200 bytes: with the low bits, bits 6 and 12 the other way round
+    rig.pw(kOdd + 0x40, 6);
+    CHECK(rig.pr(pspmap::edram + 0x40) == 5 && rig.pr(pspmap::edram + 0x1000) == 6);
+    CHECK(rig.pr(pspmap::edram + 2 * pspmap::edram_size + 0x1000) == 6);
+    rig.pw(pspmap::edram + (0x40 ^ 0x1040), 0x11223344);  // the last one turns bits 5 to 8 round first: 0x20 is 0x40
+    CHECK(rig.pr(kWide + 0x20) == 0x11223344);
+
+    const std::uint32_t words = 2u << 18 | 2u << 21 | 1u << 26 | 1u << 27;
+    for (std::uint32_t i = 0; i < 256; i++)
+        rig.pw(kWide + 0x4000 + 4 * i, i * 7 + 3);
+    int moved = 0;
+    for (std::uint32_t i = 0; i < 256; i++)
+        moved += rig.pr(pspmap::edram + 0x4000 + 4 * i) != i * 7 + 3;
+    CHECK(moved > 200);
+    rig.pw(pspmap::dmacplus + 0x1C0, kWide + 0x4000);
+    rig.pw(pspmap::dmacplus + 0x1C4, pspmap::main + 0x9000);
+    rig.pw(pspmap::dmacplus + 0x1C8, 0);
+    rig.pw(pspmap::dmacplus + 0x1CC, words | 256);
+    rig.pw(pspmap::dmacplus + 0x1D0, 0xC001);
+    for (std::uint32_t i = 0; i < 256; i++)
+        CHECK(rig.pr(pspmap::main + 0x9000 + 4 * i) == i * 7 + 3);
+
+    Asm a(kBoot);
+    a.li(t0, 0xA0000000u | (kWide + 0x4004));
+    a.li(t2, kUncachedMain);
+    a.lw(t1, 0, t0);
+    a.sw(t1, 0, t2);
+    a.lbu(t1, 0, t0);
+    a.sw(t1, 4, t2);
+    a.li(t1, 0x55);
+    a.sb(t1, 5, t0);
+    a.halt();
+    rig.boot(a);
+    rig.kermit.run(kMillisecond);
+    rig.healthy();
+    CHECK(rig.pr(pspmap::main) == 10 && rig.pr(pspmap::main + 4) == 10 && rig.pr(kWide + 0x4008) == 0x5511);
+    // Another bank does not take the order away, and one that no driver sets stops.
+    rig.aw(kGrab + 0x120, 0);
+    CHECK(rig.pr(kWide + 0x20) == 0x11223344);
+    rig.pw(pspmap::ge_edram + 0x80, 0x180);
+    CHECK(rig.stops([&] { rig.pr(kWide); }, "order"));
+}
+
 void psp_dma() {
     Rig rig;
     rig.banks();
@@ -1000,6 +1053,7 @@ void register_psp_tests(std::map<std::string, std::function<void()>>& tests) {
     T(psp_regbus_reset);
     T(psp_serial);
     T(psp_dma);
+    T(psp_mirrors);
     T(psp_dma_takes_time);
     T(psp_display);
     T(psp_sleep_counts);

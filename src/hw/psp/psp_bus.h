@@ -65,11 +65,16 @@ public:
 
     // The memory at an address, if all of it is one memory; nullptr otherwise. For what does
     // its own transfers.
-    std::uint8_t* ram(Addr phys, std::size_t size) { return bus_.ram(phys, size); }
+    std::uint8_t* ram(Addr phys, std::size_t size);
+    // Without it all four mirrors of the video RAM are alike. With it `order` says where the bytes of the second and the
+    // last (`wide`) are, 32 in a row at a time: Ge::mirrored.
+    using Order = std::function<std::uint32_t(std::uint32_t offset, bool wide)>;
+    void order_mirrors(Order order);
     const std::shared_ptr<Ram>& sram() const { return sram_; }
     const std::shared_ptr<Ram>& scratchpad() const { return scratchpad_; }
 
 private:
+    class Mirror;
     void build();
 
     std::shared_ptr<Ram> edram_, scratchpad_, sram_;
@@ -81,6 +86,7 @@ private:
     };
     std::vector<Mapping> devices_;
     std::array<std::uint32_t, pspmap::banks> banks_ = {};
+    std::array<std::shared_ptr<Mirror>, 2> mirrors_;  // the second and the last, once they have an order
     Bus bus_;
 };
 

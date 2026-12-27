@@ -459,6 +459,8 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
             on->time_media();
         if (request.psp_times)
             on->time_psp();
+        if (request.psp_exact)
+            on->draw_psp_exactly();
         if (request.hdmi) {
             on->attach_hdmi();
             on->set_hdmi_cable(user.hdmi_cable);
