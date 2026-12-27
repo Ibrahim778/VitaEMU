@@ -825,81 +825,82 @@ void Renderer::measure(Target& target, std::size_t number, std::vector<Page>* pa
     const auto tiles = [](float from, float to) { return std::ceil(to / kTile) - std::floor(from / kTile); };
     draw.seen = 0;
     draw.pixels = draw.tiles = 0;
-    // The compiler makes branches of std::min and std::max here, which go another way from shape to shape.
-    const auto pair = [](const std::array<float, 2>& of) { return _mm_castsi128_ps(_mm_loadl_epi64(reinterpret_cast<const __m128i*>(of.data()))); };
-    const auto smaller = [](float x, float y) { return _mm_cvtss_f32(_mm_min_ss(_mm_set_ss(x), _mm_set_ss(y))); };
-    const auto larger = [](float x, float y) { return _mm_cvtss_f32(_mm_max_ss(_mm_set_ss(x), _mm_set_ss(y))); };
-    // The next whole number, for what is not below 0
-    const auto up = [](float v) {
-        const int whole = static_cast<int>(v);
-        return whole + (static_cast<float>(whole) < v);
-    };
-    // The tiler's tiles are of samples
+    // The tiler's tiles are of samples: 16 or 32 pixels
     const unsigned samples = samples_of(target.samples);
-    const int tile_wide = samples == 4 ? kTile / 2 : kTile, tile_high = samples > 1 ? kTile / 2 : kTile;
-    const auto keep = [&](std::size_t n, const std::array<std::array<float, 2>, 3>* at, float left, float top, float right, float bottom) {
-        const int least_x = static_cast<int>(left) / tile_wide, least_y = static_cast<int>(top) / tile_high;
-        const int most_x = std::max(least_x, (up(right) - 1) / tile_wide), most_y = std::max(least_y, (up(bottom) - 1) / tile_high);
-        std::array<std::array<float, 2>, 3> in_tiles;
-        const bool several = at && most_x > least_x && most_y > least_y;
-        for (std::size_t k = 0; k < 3 && several; k++)
-            in_tiles[k] = {(*at)[k][0] / static_cast<float>(tile_wide), (*at)[k][1] / static_cast<float>(tile_high)};
-        target.size.shape({least_x, least_y, most_x, most_y, {&draw.corners[n], draw.ends}, several ? &in_tiles : nullptr},
-                          [&](unsigned core, unsigned part) {
-                              pages->push_back({static_cast<std::uint32_t>(number), static_cast<std::uint32_t>(n / draw.ends), 0, static_cast<std::uint8_t>(core), static_cast<std::uint8_t>(part)});
-                          });
+    const int across_by = samples == 4 ? 4 : 5, down_by = samples > 1 ? 4 : 5;
+    const auto keep = [&](std::size_t n, int left, int top, int right, int bottom, const std::array<std::array<float, 2>, 3>* at) {
+        target.size.shape({left, top, right, bottom, {&draw.corners[n], draw.ends}, at}, [&](unsigned core, unsigned part) {
+            pages->push_back({static_cast<std::uint32_t>(number), static_cast<std::uint32_t>(n / draw.ends), 0, static_cast<std::uint8_t>(core), static_cast<std::uint8_t>(part)});
+        });
     };
     if (pages)
         target.size.draw(draw.bytes, places_.size());
+    // There are up to a million shapes a second, and which is the least of three numbers changes from one to the
+    // next: so both directions at once, and without branches.
+    const auto pair = [](const std::array<float, 2>& of) { return _mm_castsi128_ps(_mm_loadl_epi64(reinterpret_cast<const __m128i*>(of.data()))); };
+    const auto extent = [](__m128 from, __m128 to) { return _mm_sub_pd(_mm_cvtps_pd(to), _mm_cvtps_pd(from)); };
+    const auto area_of = [](__m128d box) { return _mm_cvtsd_f64(_mm_mul_sd(box, _mm_unpackhi_pd(box, box))); };
+    const __m128 behind = _mm_set1_ps(kBehind), none = _mm_setzero_ps(), size = pair({w, h});
+    const __m128 in_tiles = _mm_setr_ps(1.0f / (1 << across_by), 1.0f / (1 << down_by), 1.0f / (1 << across_by), 1.0f / (1 << down_by));
     for (std::size_t n = 0; n + draw.ends <= draw.corners.size(); n += draw.ends) {
-        std::array<std::array<float, 2>, 3> c;
-        unsigned behind = 0;
-        for (unsigned k = 0; k < 3; k++) {
-            c[k] = places_[draw.corners[n + std::min(k, draw.ends - 1)]];
-            behind += c[k][0] == kBehind;
-        }
-        if (behind) {
-            if (behind < 3) {
+        const auto place = [&](unsigned k) { return pair(places_[draw.corners[n + std::min(k, draw.ends - 1)]]); };
+        const __m128 a = place(0), b = place(1), c = place(2);
+        __m128 from = _mm_min_ps(_mm_min_ps(a, b), c), to = _mm_max_ps(_mm_max_ps(a, b), c);
+        if (_mm_comieq_ss(from, behind)) {  // nothing else is as small
+            if (!_mm_comieq_ss(to, behind)) {
                 draw.seen++;
                 draw.pixels += 0.5 * w * h;
                 draw.tiles += 0.5 * tiles(0, w) * tiles(0, h);
                 if (pages)
-                    keep(n, nullptr, 0, 0, w, h);
+                    keep(n, 0, 0, static_cast<int>(width - 1) >> across_by, static_cast<int>(height - 1) >> down_by, nullptr);
             }
             continue;
         }
-        const double area = (double{c[1][0]} - c[0][0]) * (double{c[2][1]} - c[0][1]) - (double{c[2][0]} - c[0][0]) * (double{c[1][1]} - c[0][1]);
+        const __m128d second = extent(a, b), third = extent(a, c), products = _mm_mul_pd(second, _mm_shuffle_pd(third, third, 1));
+        const double area = _mm_cvtsd_f64(_mm_sub_sd(products, _mm_unpackhi_pd(products, products)));
         const bool seen = draw.ends != 3 || (area != 0 && (culled != 1 || area <= 0) && (culled != 2 || area >= 0));
         if (!seen && !pages)
             continue;
-        const __m128 a = pair(c[0]), b = pair(c[1]), last = pair(c[2]);
-        alignas(16) std::array<float, 4> box_from, box_to;
-        _mm_store_ps(box_from.data(), _mm_min_ps(_mm_min_ps(a, b), last));
-        _mm_store_ps(box_to.data(), _mm_max_ps(_mm_max_ps(a, b), last));
-        float left = box_from[0], top = box_from[1], right = box_to[0], bottom = box_to[1];
         double pixels = std::abs(area) / 2;
-        if (draw.ends == 2) {
-            pixels = double{std::max(right - left, bottom - top)} * wide;
-        } else if (draw.ends == 1) {
-            const float given = draw.vertices[std::size_t{draw.corners[n]} * draw.stride + draw.size_at];
-            const float size = given > 1.0f ? std::min(given, kMostPoint) : 1.0f;
-            left -= size / 2, right += size / 2, top -= size / 2, bottom += size / 2;
-            pixels = double{size} * size;
-        } else if (front & kLines) {
-            pixels = double{(right - left) + (bottom - top)} * 1.5 * wide;
+        if (draw.ends != 3 || front & kLines) {
+            std::array<float, 4> sides;
+            _mm_storeu_ps(sides.data(), _mm_sub_ps(to, from));
+            if (draw.ends == 2) {
+                pixels = double{std::max(sides[0], sides[1])} * wide;
+            } else if (draw.ends == 1) {
+                const float given = draw.vertices[std::size_t{draw.corners[n]} * draw.stride + draw.size_at];
+                const float point = given > 1.0f ? std::min(given, kMostPoint) : 1.0f;
+                from = _mm_sub_ps(from, _mm_set1_ps(point / 2)), to = _mm_add_ps(to, _mm_set1_ps(point / 2));
+                pixels = double{point} * point;
+            } else {
+                pixels = double{sides[0] + sides[1]} * 1.5 * wide;
+            }
         }
-        if (right <= 0 || left >= w || bottom <= 0 || top >= h)
+        if (_mm_movemask_ps(_mm_or_ps(_mm_cmple_ps(to, none), _mm_cmpge_ps(from, size))) & 3)
             continue;
-        // The tiler takes memory for what is in the picture, whether or not any of it is seen.
-        const float in_left = larger(left, 0), in_right = smaller(right, w), in_top = larger(top, 0), in_bottom = smaller(bottom, h);
-        if (pages)
-            keep(n, draw.ends == 3 ? &c : nullptr, in_left, in_top, in_right, in_bottom);
+        // What is in the picture: the pixels from the first one to the one behind the last
+        const __m128 in_from = _mm_max_ps(from, none), in_to = _mm_min_ps(to, size);
+        const __m128i last = _mm_cvttps_epi32(in_to), end = _mm_sub_epi32(last, _mm_castps_si128(_mm_cmplt_ps(_mm_cvtepi32_ps(last), in_to)));
+        alignas(16) std::array<int, 4> at;
+        _mm_store_si128(reinterpret_cast<__m128i*>(at.data()), _mm_unpacklo_epi64(_mm_cvttps_epi32(in_from), end));
+        // The tiler takes memory for that, whether or not any of it is seen.
+        if (pages) {
+            const int left = at[0] >> across_by, top = at[1] >> down_by, right = std::max(left, (at[2] - 1) >> across_by), bottom = std::max(top, (at[3] - 1) >> down_by);
+            const bool several = draw.ends == 3 && right > left && bottom > top;
+            std::array<std::array<float, 2>, 3> corners;
+            if (several) {
+                _mm_storeu_ps(corners[0].data(), _mm_mul_ps(_mm_movelh_ps(a, b), in_tiles));
+                _mm_storel_epi64(reinterpret_cast<__m128i*>(corners[2].data()), _mm_castps_si128(_mm_mul_ps(c, in_tiles)));
+            }
+            keep(n, left, top, right, bottom, several ? &corners : nullptr);
+        }
         if (!seen)
             continue;
-        const double box = (double{right} - left) * (double{bottom} - top), inside = (double{in_right} - in_left) * (double{in_bottom} - in_top);
+        const double box = area_of(extent(from, to)), inside = area_of(extent(in_from, in_to));
         draw.seen++;
         draw.pixels += box > 0 ? pixels * inside / box : pixels;
-        const double across = std::max(up(in_right / kTile) - static_cast<int>(in_left / kTile), 1), down = std::max(up(in_bottom / kTile) - static_cast<int>(in_top / kTile), 1);
+        constexpr int kWide = kTile;
+        const double across = std::max((at[2] + kWide - 1) / kWide - at[0] / kWide, 1), down = std::max((at[3] + kWide - 1) / kWide - at[1] / kWide, 1);
         draw.tiles += across == 1 || down == 1 ? across * down : (across * down + across + down) / 2;
     }
 }
