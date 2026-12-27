@@ -60,6 +60,7 @@ public:
     // The program never gives it its clock: its writes are then lost, as on the chip.
     explicit Stm32Pwr(Stm32Wires& wires) : Stm32Block(wires, "PWR", false, true) {}
     bool standby() const { return cr_ & 2; }  // and not STOP, when the processor sleeps deeply
+    bool low_power() const { return cr_ & 1; }  // the regulator in STOP
     void reset() override { cr_ = 0; }
 
 private:

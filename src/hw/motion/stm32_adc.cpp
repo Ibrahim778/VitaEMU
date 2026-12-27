@@ -8,6 +8,7 @@ namespace {
 
 constexpr std::uint32_t kEoc = 2, kScan = 0x100, kEocInterrupt = 0x20;
 constexpr std::uint32_t kOn = 1, kCalibrate = 4, kResetCalibration = 8, kDma = 0x100, kExternal = 1u << 20, kTemperature = 1u << 23;
+constexpr std::uint64_t kCalibration = 83;  // clocks of the converter
 constexpr std::uint32_t kTim1Cc3 = 2u << 17;
 constexpr Addr kDataRegister = 0x4001244C;
 constexpr unsigned kTemperatureChannel = 16;
@@ -20,6 +21,7 @@ constexpr std::uint32_t kChannel3Out = 0x100, kMainOutput = 0x8000;
 }  // namespace
 
 void Stm32Adc::reset() {
+    calibrated_.cancel();
     sr_ = cr1_ = cr2_ = smpr_[0] = smpr_[1] = sqr_[0] = sqr_[1] = sqr_[2] = dr_ = 0;
     line();
 }
@@ -100,7 +102,10 @@ void Stm32Adc::store(Addr offset, std::uint32_t value) {
         // ADON written again with nothing else changed is a start by software.
         if (value == cr2_ && value & kOn)
             return stop("a conversion is started by software");
-        cr2_ = value & ~(kCalibrate | kResetCalibration);  // calibrated at once
+        const std::uint32_t calibrates = timed_ ? (value | cr2_) & kCalibrate : 0;
+        if (calibrates & ~cr2_)
+            calibrated_.arm(stm32_cycles(kCalibration, wires_.clocks.adcclk));
+        cr2_ = (value & ~(kCalibrate | kResetCalibration)) | calibrates;
         break;
     }
     case 0x0C:

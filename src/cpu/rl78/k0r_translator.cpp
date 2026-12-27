@@ -45,6 +45,7 @@ private:
         K0rMap map = K0rMap::First;
         std::uint8_t op = 0, operand[3] = {};
         bool prefix = false, may_be_skipped = false;
+        bool wait = false;  // for a register that it writes: a clock more
         // Found out as it is written the first time.
         std::uint32_t uses = 0, sets = 0;  // flags; whoever may leave needs all
         std::uint32_t clocks = 0;          // when its data is in RAM
@@ -144,6 +145,7 @@ bool K0rWriter::decode(std::uint32_t pc, Insn& i) const {
     i.next = pc + i.prefix + i.row->length;
     for (unsigned n = 0; p < i.next; n++)
         i.operand[n] = flash[p++];
+    i.wait = like_.waits_ && k0r_waits(flash, pc);
     return true;
 }
 
@@ -211,7 +213,7 @@ const std::uint8_t* K0rWriter::attempt() {
     Label too_short;
     std::uint32_t most = 2;  // a branch that is taken, which is the last; a skipped one never takes longer than one that is not
     for (const Insn& i : insns_)
-        most += std::max<std::uint32_t>(i.clocks, i.row->flash_clocks + i.prefix);
+        most += std::max<std::uint32_t>(i.clocks, i.row->flash_clocks + i.prefix + i.wait);
     e_.alu(Alu::Cmp, kLeft, most);
     e_.jump(If::Less, too_short);
     // Interrupts held back until the next instruction: that matters only where run() looks for some
@@ -226,7 +228,7 @@ const std::uint8_t* K0rWriter::attempt() {
         Insn& i = insns_[n];
         now_ = &i;
         done_ = static_cast<unsigned>(n);
-        clocks_ = i.row->clocks + i.prefix;
+        clocks_ = i.row->clocks + i.prefix + i.wait;
         went_ = false;
         i.uses = i.sets = 0;
         const bool last = n + 1 == insns_.size();
@@ -259,7 +261,7 @@ const std::uint8_t* K0rWriter::attempt() {
                 e_ = before;
                 stubs_.resize(stubs);
                 bank_ = bank;
-                clocks_ = i.row->clocks + i.prefix;
+                clocks_ = i.row->clocks + i.prefix + i.wait;
                 if (!i.may_be_skipped && !last) {  // here it ends, before this one
                     insns_.resize(n + 1);
                     return nullptr;

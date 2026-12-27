@@ -13,8 +13,9 @@ namespace vitaemu {
 
 class Stm32Adc : public Stm32Block {  // ADC1, 0x40012400
 public:
-    Stm32Adc(Stm32Wires& wires, Stm32Dma& dma) : Stm32Block(wires, "ADC1"), dma_(dma) {}
+    Stm32Adc(Stm32Wires& wires, Stm32Dma& dma) : Stm32Block(wires, "ADC1"), dma_(dma), calibrated_(wires, [this] { cr2_ &= ~4u; }) {}
 
+    void take_time() { timed_ = true; }  // a calibration is not over at once
     std::function<void()> begin_scan;
     std::function<std::uint16_t(unsigned channel)> convert;  // std::out_of_range: nothing is wired there
 
@@ -30,6 +31,8 @@ private:
     void line();
 
     Stm32Dma& dma_;
+    Stm32Event calibrated_;
+    bool timed_ = false;
     std::uint32_t sr_ = 0, cr1_ = 0, cr2_ = 0, smpr_[2] = {}, sqr_[3] = {}, dr_ = 0;
 };
 

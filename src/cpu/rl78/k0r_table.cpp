@@ -5,6 +5,7 @@
 #include <deque>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include "cpu/rl78/k0r.h"
@@ -244,6 +245,61 @@ struct K0rOps {
 
 namespace {
 
+constexpr std::uint16_t kSp = 0x100, kCs = 0x200, kAllRegisters = 0xFF;
+
+std::uint16_t registers(std::string_view name) {
+    for (unsigned n = 0; n < 8; ++n)
+        if (name == kR[n])
+            return static_cast<std::uint16_t>(1u << n);
+    for (unsigned n = 0; n < 4; ++n)
+        if (name == kRp[n])
+            return static_cast<std::uint16_t>(3u << 2 * n);
+    return name == "SP" ? kSp : 0;
+}
+
+// By the text, which has every operand in it but the values.
+std::uint16_t written(std::string_view text) {
+    const std::size_t space = text.find(' ');
+    const std::string_view name = text.substr(0, space);
+    if (space == text.npos || name.starts_with("CMP") || name.starts_with("B") || name == "PUSH" || name == "CALL")
+        return 0;
+    if (name == "SEL")
+        return kAllRegisters;
+    if (name == "MULU")
+        return registers("AX");
+    std::string_view first = text.substr(space + 1), second;
+    if (const std::size_t comma = first.find(", "); comma != first.npos)
+        second = first.substr(comma + 2), first = first.substr(0, comma);
+    if (first.starts_with("A."))  // a bit of it
+        first = "A";
+    return static_cast<std::uint16_t>(registers(first) | (name.starts_with("XCH") ? registers(second) : 0));
+}
+
+std::uint16_t addressed_with(std::string_view text) {
+    std::uint16_t with = 0;
+    const auto if_in = [&](std::string_view part, std::uint16_t what) {
+        if (text.find(part) != text.npos)
+            with |= what;
+    };
+    if_in("[DE", registers("DE"));
+    if_in("[HL", registers("HL"));
+    if_in("[SP", kSp);
+    if_in("[B]", registers("B"));
+    if_in("+ B]", registers("B"));
+    if_in("[C]", registers("C"));
+    if_in("+ C]", registers("C"));
+    if_in("[BC]", registers("BC"));
+    for (const std::string_view name : {"CALL", "BRK", "RET", "PUSH", "POP"})
+        if (text.starts_with(name))
+            with |= kSp;
+    if (text == "BR AX")
+        with |= kCs | registers("AX");
+    if (text.starts_with("CALL "))
+        if (const std::uint16_t to = registers(text.substr(5)))
+            with |= kCs | to;
+    return with;
+}
+
 struct Table {
     std::array<std::array<K0rInsn, 256>, 4> maps{};
     std::deque<std::string> texts;
@@ -258,6 +314,8 @@ struct Table {
                 if (insn.text)
                     throw std::logic_error("two 78K0R instructions with one opcode: " + text + ", " + insn.text);
                 insn = family.insn;
+                insn.writes = written(text);
+                insn.addresses = addressed_with(text);
                 insn.text = texts.emplace_back(std::move(text)).c_str();
             }
     }
@@ -270,6 +328,35 @@ const Table kTable;
 const K0rInsn* k0r_decode(K0rMap map, std::uint8_t opcode) {
     const K0rInsn& insn = kTable.maps[static_cast<unsigned>(map)][opcode];
     return insn.text ? &insn : nullptr;
+}
+
+bool k0r_waits(ByteSpan flash, std::uint32_t pc) {
+    std::uint8_t opcode = 0, operand = 0;
+    const auto next = [&]() -> const K0rInsn* {  // the one at pc, and pc is behind it
+        if (pc + 6 > flash.size())
+            return nullptr;
+        pc += flash[pc] == 0x11;
+        opcode = flash[pc];
+        const bool map = opcode == 0x61 || opcode == 0x71 || opcode == 0x31;
+        const K0rInsn* const insn = map ? k0r_decode(opcode == 0x61 ? K0rMap::After61 : opcode == 0x71 ? K0rMap::After71 : K0rMap::After31, flash[pc + 1])
+                                        : k0r_decode(K0rMap::First, opcode);
+        operand = flash[pc + 1];
+        if (insn)
+            pc += insn->length;
+        return insn;
+    };
+    const K0rInsn* const first = next();
+    if (!first)
+        return false;
+    std::uint16_t writes = first->writes;
+    if ((opcode == 0xCB || opcode == 0xBE) && operand == 0xF8)  // MOVW sfrp, which is SP
+        writes = kSp;
+    else if ((opcode == 0xCE || opcode == 0x9E) && operand == 0xFC)  // MOV sfr, which is CS
+        writes = kCs;
+    if (!writes)
+        return false;
+    const K0rInsn* const second = next();
+    return second && second->addresses & writes;
 }
 
 }  // namespace vitaemu

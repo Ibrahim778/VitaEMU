@@ -645,6 +645,86 @@ void k0r_same_in_slices() {
 
 // The first instructions of the real firmware, up to the first register it writes. What
 // the stop says is an address, and nothing the flash holds.
+// A register is written, and the next instruction finds an address with it.
+void k0r_register_waits() {
+    const struct {
+        const char *first, *second;
+        bool waits;
+    } pairs[] = {
+        {"3610FE", "8B", true},     // MOVW HL, #word; MOV A, [HL]
+        {"3410FE", "8B", false},    // MOVW DE, #word
+        {"3410FE", "89", true},     // MOV A, [DE]
+        {"5712", "8C00", true},     // MOV H, #byte; MOV A, [HL + byte]
+        {"A7", "9B", true},         // INCW HL; MOV [HL], A
+        {"C6", "8B", true},         // POP HL
+        {"C7", "8B", false},        // PUSH HL
+        {"37", "8B", true},         // XCHW AX, HL
+        {"86", "7184", true},       // INC L; MOV1 CY, [HL].0
+        {"9B", "8B", false},        // MOV [HL], A
+        {"8B", "8B", false},
+        {"3610FE", "118B", true},   // MOV A, ES:[HL]
+        {"4100", "118B", false},    // MOV ES, #byte
+        {"5301", "61C9", true},     // MOV B, #byte; MOV A, [HL + B]
+        {"5301", "61E9", false},    // MOV A, [HL + C]
+        {"5201", "61E9", true},     // MOV C, #byte
+        {"5201", "2910FE", true},   // MOV A, word[C]
+        {"5201", "0910FE", false},  // MOV A, word[B]
+        {"5201", "4910FE", true},   // MOV A, word[BC]
+        {"618B", "0910FE", true},   // XCH A, B
+        {"3118", "0910FE", true},   // SHL B, 1
+        {"61CF", "8B", true},       // SEL RB0
+        {"61CF", "9010", false},    // DEC X
+        {"CBF800FE", "C1", true},   // MOVW SP, #word; PUSH AX
+        {"BEF8", "C0", true},       // MOVW SP, AX; POP AX
+        {"BE70", "C0", false},      // MOVW sfrp, AX
+        {"1004", "8800", true},     // ADDW SP, #byte; MOV A, [SP + byte]
+        {"2004", "D7", true},       // SUBW SP, #byte; RET
+        {"1004", "FC000100", true},  // CALL !!addr20
+        {"1004", "8B", false},
+        {"CEFC00", "61CB", true},     // MOV CS, #byte; BR AX
+        {"9EFC", "61CA", true},       // MOV CS, A; CALL AX
+        {"9EFD", "61CA", false},      // MOV ES, A
+        {"CEFC00", "FC000100", false},
+        {"5101", "61CB", true},     // MOV A, #byte
+        {"8B", "61CA", true},       // and A from memory
+        {"718A", "61CB", true},     // SET1 A.0
+        {"D6", "61CB", true},       // MULU X
+        {"4C01", "61CB", false},    // CMP A, #byte
+        {"3210FE", "61DA", true},   // MOVW BC, #word; CALL BC
+        {"5101", "61DA", false},
+        {"61C8", "8B", false},      // SKC
+        {"DD02", "8B", false},      // BZ
+    };
+    K0rRig rig;
+    for (const auto& p : pairs) {
+        put(rig.flash, 0x2000, Bytes(16));
+        const Bytes first = hex(p.first);
+        rig.code(0x2000, first);
+        rig.code(static_cast<std::uint32_t>(0x2000 + first.size()), hex(p.second));
+        if (k0r_waits(rig.flash, 0x2000) != p.waits)
+            throw TestFailure(std::string(p.first) + ", " + p.second);
+    }
+    CHECK(!k0r_waits(rig.flash, K0rCpu::kFlashSize - 1));
+    wr16(rig.flash, K0rCpu::kFlashSize - 4, 0x0036);
+    CHECK(!k0r_waits(rig.flash, K0rCpu::kFlashSize - 4));  // nothing is behind it
+
+    // The clock counts with the instruction that writes; one that is skipped writes nothing.
+    const auto clocks = [&](bool waits, bool carry) {
+        rig.code(0x2000, hex("61C8" "3610FE" "8B8B"));  // SKC, MOVW HL, #0FE10H, MOV A, [HL] twice
+        rig.cpu.wait_for_registers(waits);
+        rig.cpu.set_psw(carry ? 1 : 0);
+        rig.rp(3, 0xFE20);
+        rig.cpu.set_pc(0x2000);
+        std::vector<std::uint64_t> each;
+        while (rig.cpu.pc() < 0x2007)
+            each.push_back(rig.cpu.run(1).cycles);
+        return each;
+    };
+    using Each = std::vector<std::uint64_t>;
+    CHECK((clocks(false, false) == Each{1, 1, 1, 1} && clocks(true, false) == Each{1, 2, 1, 1}));
+    CHECK((clocks(false, true) == Each{2, 1, 1} && clocks(true, true) == Each{2, 1, 1}));
+}
+
 void k0r_rom_call() {
     K0rRig rig;
     rig.cpu.set_sp(0xFE00);
@@ -713,6 +793,7 @@ void register_k0r_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["k0r_interrupt_levels"] = k0r_interrupt_levels;
     tests["k0r_interrupt_holds"] = k0r_interrupt_holds;
     tests["k0r_halt"] = k0r_halt;
+    tests["k0r_register_waits"] = k0r_register_waits;
     tests["k0r_brk_and_ff"] = k0r_brk_and_ff;
     tests["k0r_same_in_slices"] = k0r_same_in_slices;
     tests["k0r_real_start"] = k0r_real_start;

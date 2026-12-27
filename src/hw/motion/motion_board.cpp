@@ -26,6 +26,8 @@ constexpr std::uint32_t kLoaderInfo = 0x200;          // all of the loader that 
 constexpr Picoseconds kScanStep = 62'500'000;         // the console's movement goes on in these
 constexpr std::uint64_t kSettled = 32000, kShake = 4000;  // steps: two seconds, and a period of the shaking
 constexpr unsigned kA = 0, kB = 1, kC = 2;
+constexpr Picoseconds kSupplyToReset = 2'500'000'000;                   // its reset goes on so long after the supply is there
+constexpr Picoseconds kWakes = 3'600'000, kWakesLowPower = 5'400'000;  // from STOP, by its regulator's mode
 
 // Of the loader's 12 KiB only its version, the board and the type can be read.
 struct LoaderArea : Device {
@@ -141,6 +143,9 @@ struct MotionBoard::Chip {
     std::uint64_t lines = 0;  // of the processor's interrupts
     bool power = false, held = true, program_select = false;
     bool loader = false;  // the chip is in it, and waits for frames
+    bool timed = false;
+    std::uint64_t waking = 0;  // the event at the end of it
+    Picoseconds supplied = 0;
     bool in_run = false, started = false, stopped = false, compass_on = false, host_high = false;
     std::function<void(bool)> on_host_line;
 
@@ -299,6 +304,7 @@ struct MotionBoard::Chip {
     // Everything but the flash, as after a reset and the loader: docs/STANDINS.md, 207.
     void reset_blocks() {
         later.clear();
+        scheduler.cancel(std::exchange(waking, 0));
         stopped = started = false;
         rcc->reset();
         exti->reset();
@@ -325,8 +331,10 @@ struct MotionBoard::Chip {
 
     void set_lines(bool next_power, bool next_held) {
         const bool was = power && !held, was_powered = power;
-        if (next_power && !was_powered)
+        if (next_power && !was_powered) {
             rcc->set_reset_flags(Stm32Rcc::kPowerReset);
+            supplied = scheduler.now();
+        }
         power = next_power;
         held = next_held;
         const bool on = power && !held;
@@ -347,10 +355,21 @@ struct MotionBoard::Chip {
         tim->halt();  // every clock but the watchdog's stands
         stopped = true;
         if (exti->pending())
-            wake();
+            awake();
     }
 
     void wake() {
+        if (waking)
+            return;
+        if (!stopped || !timed)
+            return awake();
+        waking = scheduler.schedule(pwr->low_power() ? kWakesLowPower : kWakes, [this] {
+            waking = 0;
+            awake();
+        });
+    }
+
+    void awake() {
         if (stopped) {
             stopped = false;
             rcc->leave_stop();
@@ -373,6 +392,10 @@ struct MotionBoard::Chip {
                 continue;
             }
             if (!started) {
+                if (timed && scheduler.now() < supplied + kSupplyToReset) {
+                    scheduler.advance(std::min(next, supplied + kSupplyToReset - scheduler.now()));
+                    continue;
+                }
                 started = true;
                 cpu.start(kProgram);
             }
@@ -404,9 +427,14 @@ struct MotionBoard::Chip {
 MotionBoard::MotionBoard(Bytes flash, Diagnostics& diagnostics) : chip_(std::make_unique<Chip>(std::move(flash), diagnostics)) {}
 MotionBoard::~MotionBoard() = default;
 
+void MotionBoard::take_time() {
+    chip_->timed = true;
+    chip_->rcc->take_time();
+    chip_->adc->take_time();
+}
 bool MotionBoard::run_until(Picoseconds time) { return chip_->run_until(time); }
 Picoseconds MotionBoard::now() const { return chip_->scheduler.now(); }
-bool MotionBoard::idle() const { return !chip_->running() || (chip_->stopped && !chip_->iwdg->running()); }
+bool MotionBoard::idle() const { return !chip_->running() || (chip_->stopped && !chip_->waking && !chip_->iwdg->running()); }
 void MotionBoard::set_power(bool on) { chip_->set_lines(on, chip_->held); }
 void MotionBoard::set_reset(bool held) { chip_->set_lines(chip_->power, held); }
 void MotionBoard::set_program_select(bool high) { chip_->program_select = high; }

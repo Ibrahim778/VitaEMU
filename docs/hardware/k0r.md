@@ -66,7 +66,29 @@ As the manual says, with these worth a line:
 Table 5-5: the column "Note 1", or "Note 2" when the data came from flash or its mirror. A
 conditional branch that is taken adds 2, or 1 if its bit came from flash. Writing PSW by its
 address adds 2, except in `BTCLR`. A skipped instruction takes 1, with `ES:` 2. Entering an
-interrupt takes 9. What is left out is in [STANDINS](../STANDINS.md), 85.
+interrupt takes 9: the manual of the device (below) has 9 to 14 from the request on, and the rest is that of the
+instruction that is still running. What is left out is in [STANDINS](../STANDINS.md), 85.
+
+### With `--device-times`
+
+The chip's marking is not known, but its registers and interrupt vectors are those of Renesas' 78K0R/Kx3-L family, so what
+follows is from that family's hardware manual (R01UH0106JJ), and from the instructions' (7.2.5). It is off by default.
+
+- **A register that was just written** and that the next instruction finds an address with costs one clock: DE, HL, B, C, BC, SP
+  for everything that uses the stack, CS and the register of `BR AX` and `CALL rp`. `SEL RBn` counts as writing all eight. The
+  model gives the clock to the instruction that writes, by a look at the next one in the flash (`k0r_waits`), so nothing has to be
+  remembered between two instructions; an interrupt right after a write of SP misses it. The interpreter and the translator count the same
+  (`k0r_translated_programs_that_wait`).
+- **The clock**: after a reset the processor runs on half of its internal oscillator, 4 MHz, until CKC chooses the crystal undivided,
+  8 MHz. The timers are not started before that and have 8 MHz always. OSTC's bits come one after another, 2^8 to 2^18 clocks after CSC
+  switched the crystal on and no further than OSTS says; how long the crystal takes to begin at all is not in it. Setting FSEL in OSMC stops the
+  processor for 140.5 clocks. A divided clock below 250 kHz or the slow one for watches stops the run.
+- **The divider** takes 16 clocks: until then bit 0 of MDUC stays 1, then interrupt `0x5E` is requested. (The interrupt comes without the
+  option too, at once.) A product takes one clock, which no program can see.
+- **The converter** takes 342 clocks at the firmware's setting (ADM `0x83`), and what the manual's table says for the others.
+
+That the crystal has 8 MHz is not a guess any more: with it the firmware's settings for its I2C bus are those of 400 kHz, and its timers
+make 4, 6, 8, 14 and 112 ms.
 
 ## Interrupts and HALT
 
@@ -138,8 +160,7 @@ bank.
 
 ## Guesses
 
-- 9 clocks for entering an interrupt, and the new ISP: from rl78prox and the trial. The
-  device's own manual would say.
+- The new ISP at an interrupt: from rl78prox and the trial.
 - `XCH A, PSW`: that A of the old bank gets the old PSW. The manual does not say, and the
   run of the firmware above never does it.
 - SP is 0 after a reset. The manual says undefined.

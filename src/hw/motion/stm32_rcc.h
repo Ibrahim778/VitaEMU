@@ -1,5 +1,5 @@
 // Reset and clock control, with the value line's second configuration register. The
-// oscillators and the PLL are ready at once (docs/STANDINS.md, 210).
+// oscillators and the PLL are ready at once, or after times of their own (docs/STANDINS.md, 210).
 #pragma once
 
 #include <cstdint>
@@ -24,6 +24,8 @@ public:
     // `clocks` is what it keeps up to date.
     Stm32Rcc(Stm32Wires& wires, Stm32Clocks& clocks) : Stm32Block(wires, "RCC"), clocks_(clocks) { reset(); }
 
+    void take_time() { timed_ = true; }
+
     bool enabled(Stm32Gate gate) const;
     std::function<void()> before_change, after_change;  // around a change of a clock
     std::function<void(Stm32Gate)> on_reset;
@@ -39,8 +41,21 @@ private:
     void change(std::function<void()> apply);
     void update();
 
+    struct Source {  // a clock that is on some time before it is ready
+        Stm32Event event;
+        std::uint32_t &reg, on, ready;
+        Picoseconds takes;
+        void set(std::uint32_t next, bool timed);
+    };
+
     Stm32Clocks& clocks_;
+    bool timed_ = false;
     std::uint32_t cr_ = 0, cfgr_ = 0, cfgr2_ = 0, resets_[2] = {}, enables_[3] = {}, csr_ = 0, flags_ = 0;
+    Source hsi_ = source(cr_, 1, 2'000'000), hse_ = source(cr_, 1u << 16, 2'000'000'000), pll_ = source(cr_, 1u << 24, 200'000'000),
+           lsi_ = source(csr_, 1, 85'000'000);
+    Source source(std::uint32_t& reg, std::uint32_t on, Picoseconds takes) {
+        return {Stm32Event(wires_, [&reg, on] { reg |= on << 1; }), reg, on, on << 1, takes};
+    }
 };
 
 }  // namespace vitaemu

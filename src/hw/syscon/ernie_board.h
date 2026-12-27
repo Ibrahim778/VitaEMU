@@ -23,6 +23,9 @@ struct ErnieConfig {
     Battery battery{};         // as the power chips see it (ErnieBoard::set_battery)
     std::optional<unsigned> battery_percent{};  // in its place one that empties and charges (BatteryCell)
     std::optional<std::uint32_t> clock{};  // kept like the scratchpad: half seconds; none: the chip is new to its battery
+    // The chip's clocks, its divider and its converter take their time, and so does an address in a
+    // register that was just written (docs/hardware/k0r.md, "Times of its own").
+    bool device_times = false;
 };
 
 class ErnieBoard {

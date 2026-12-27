@@ -12,6 +12,8 @@ constexpr std::uint32_t kAdcr = 0xFFF1E, kAdm = 0xFFF30, kAds = 0xFFF31;
 constexpr std::uint16_t kConvert = 0x80, kPowered = 0x01;
 constexpr std::uint16_t kEndOfConversion = 0x34;
 constexpr std::uint64_t kConversion = 264;  // clocks, whatever ADM's speed bits say (docs/STANDINS.md, row 104)
+// By those, FR in bits 3 to 5; the second row for LV = 2 in bits 1 and 2.
+constexpr std::uint16_t kConversions[2][8] = {{342, 172, 138, 104, 70, 53, 36, 19}, {322, 162, 130, 98, 66, 50, 34, 18}};
 
 }  // namespace
 
@@ -53,7 +55,9 @@ void K0rAdc::start() {
     scheduler_.cancel(event_);
     if (channel >= levels_.size() || levels_[channel] == kNothing)
         return registers_.unsupported(kAds, "nothing is connected to channel " + std::to_string(channel) + " of the A/D converter");
-    event_ = scheduler_.schedule(kConversion * kK0rClock, [this] { finished(); });
+    const std::uint16_t mode = registers_.value(kAdm);
+    const std::uint64_t clocks = timed_ ? kConversions[(mode >> 1 & 3) == 2][mode >> 3 & 7] : kConversion;
+    event_ = scheduler_.schedule(clocks * kK0rClock, [this] { finished(); });
 }
 
 void K0rAdc::finished() {

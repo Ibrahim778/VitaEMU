@@ -446,6 +446,8 @@ void VitaMachine::model_mixers() { sound_->run_programs(false); }
 
 void VitaMachine::time_devices() {
     timed_devices_ = true;
+    if (motion_)
+        motion_->take_time();
     for (SpiMaster* const spi : {motion_spi_.get(), panel_spi_.get()})
         spi->take_time(scheduler, [this] { return now(); }, [this] { wake_ends_slice(); });
     for (unsigned port = 0; port < cmepmap::uart_ports; port++)
@@ -917,6 +919,8 @@ void VitaMachine::attach_motion(std::unique_ptr<MotionBoard> board) {
     if (!ernie_ || motion_)
         throw std::logic_error("VitaMachine: the motion sensor chip needs a syscon, and there is one of it");
     motion_ = std::move(board);
+    if (timed_devices_)
+        motion_->take_time();
     cmep.diag.name_processor(kMotion, "motion");
     cmep.diag.set_apart(kMotion);
     ernie_->on_motion([this](bool power, bool reset) {

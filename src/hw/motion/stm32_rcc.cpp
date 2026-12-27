@@ -22,7 +22,23 @@ bool Stm32Rcc::enabled(Stm32Gate gate) const {
     return enables_[n / 32] >> n % 32 & 1;
 }
 
+// `next`: the register as it is written, without the bits that only the chip sets.
+void Stm32Rcc::Source::set(std::uint32_t next, bool timed) {
+    if (!(next & on)) {
+        event.cancel();
+        reg &= ~(on | ready);
+    } else if (!(reg & on)) {
+        reg |= on;
+        if (timed)
+            event.arm(takes);
+        else
+            reg |= ready;
+    }
+}
+
 void Stm32Rcc::reset() {
+    for (Source* const s : {&hsi_, &hse_, &pll_, &lsi_})
+        s->event.cancel();
     cr_ = 0x83;  // the internal oscillator, its trim at the middle
     cfgr_ = cfgr2_ = csr_ = 0;
     resets_[0] = resets_[1] = 0;
@@ -33,7 +49,9 @@ void Stm32Rcc::reset() {
 
 void Stm32Rcc::leave_stop() {
     change([this] {
-        cr_ &= ~(kHseOn | kHseReady | kPllOn | kPllReady);
+        hse_.set(0, timed_);
+        pll_.set(0, timed_);
+        hsi_.event.cancel();
         cr_ |= kHsiOn | kHsiReady;
         cfgr_ &= ~0xFu;
     });
@@ -93,12 +111,12 @@ void Stm32Rcc::store(Addr offset, std::uint32_t value) {
         // HSI and its trim, HSE, PLL; bypass and the clock security system stay off.
         if (!only(offset, value & ~(kHsiReady | kHseReady | kPllReady | 0xFF00u), kHsiOn | 0xF8u | kHseOn | kPllOn))
             return;
-        std::uint32_t next = value & (kHsiOn | 0xF8u | kHseOn | kPllOn);
-        next |= (next & kHsiOn ? kHsiReady : 0) | (next & kHseOn ? kHseReady : 0) | (next & kPllOn ? kPllReady : 0);
         const std::uint32_t source = cfgr_ & 3, used = source == 0 ? kHsiOn : source == 1 ? kHseOn : kPllOn;
-        if (!(next & used))
+        if (!(value & used))
             return stop("the clock in use is switched off");
-        cr_ = next;
+        cr_ = (cr_ & ~0xF8u) | (value & 0xF8u);
+        for (Source* const s : {&hsi_, &hse_, &pll_})
+            s->set(value, timed_);
         return;
     }
     case 0x04: {
@@ -106,7 +124,7 @@ void Stm32Rcc::store(Addr offset, std::uint32_t value) {
         if (!only(offset, value & ~0xCu, 0x007FFFF3))
             return;
         const std::uint32_t source = value & 3;
-        if (source == 3 || !(cr_ & (source == 0 ? kHsiOn : source == 1 ? kHseOn : kPllOn)))
+        if (source == 3 || !(cr_ & (source == 0 ? kHsiReady : source == 1 ? kHseReady : kPllReady)))
             return stop("a system clock that is not running is chosen");
         if (cr_ & kPllOn && (value ^ cfgr_) & 0x003F0000)
             return stop("the PLL is set up while it runs");
@@ -155,7 +173,7 @@ void Stm32Rcc::store(Addr offset, std::uint32_t value) {
     case 0x24:
         if (!only(offset, value & ~0xFC000002u, 1u | 1u << 24))
             return;
-        csr_ = value & 1 ? 3 : 0;  // the slow oscillator is ready at once
+        lsi_.set(value, timed_);
         if (value >> 24 & 1)
             flags_ = 0;
         return;

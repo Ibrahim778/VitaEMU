@@ -31,7 +31,8 @@ constexpr unsigned kPsPin = 13;  // P11.5 is INTP13
 constexpr unsigned kModemPort = 12, kModemBit = 6;
 constexpr Picoseconds kHeldAfterLink = 20'000'000'000;               // 20 ms
 constexpr Picoseconds kPressedWhenKept = 1'200'000'000'000;           // 1.2 s: it listens from 0.9 s on
-constexpr std::uint32_t kCsc = 0xFFFA1, kOsts = 0xFFFA3, kCkc = 0xFFFA4;
+constexpr std::uint32_t kCsc = 0xFFFA1, kOsts = 0xFFFA3, kCkc = 0xFFFA4, kOsmc = 0xF00F3;
+constexpr unsigned kStable[] = {8, 9, 10, 11, 13, 15, 17, 18};  // OSTC's bits from 7 down: after 2 to so many clocks of X1
 constexpr std::uint32_t kRomSize = 0xEFFD0;  // 4 x the number of blocks, in the mask ROM
 
 constexpr struct {
@@ -86,8 +87,7 @@ struct Stored {
 constexpr Stored kStored[] = {
     {0xF0035, "PU5", 1, 0},      {0xF0038, "PU8", 1, 0},      {0xF0039, "PU9", 1, 0},      {0xF003B, "PU11", 1, 0},
     {0xF0017, "ADPC", 1, 0},     {0xF0060, "NFEN0", 1, 0},    {0xFFFA5, "CKS0", 1, 0},     {0xFFFA0, "CMC", 1, 0},
-    {kCsc, "CSC", 1, 0xC0},      {kOsts, "OSTS", 1, 7},       {0xF00F3, "OSMC", 1, 0},     {0xF00F0, "PER0", 1, 0},
-    {0xF00F1, "PER1", 1, 0},     {0xF0128, "SO0", 2, 0},      {0xF012A, "SOE0", 2, 0},
+    {kOsts, "OSTS", 1, 7},       {0xF00F0, "PER0", 1, 0},     {0xF00F1, "PER1", 1, 0},     {0xF0128, "SO0", 2, 0},      {0xF012A, "SOE0", 2, 0},
     {0xF016A, "SOE1", 2, 0},     {0xF0204, "SIR20", 2, 0},    {0xF0206, "SIR21", 2, 0},    {0xF0208, "SMR20", 2, 0},
     {0xF020A, "SMR21", 2, 0},    {0xF020C, "SCR20", 2, 0},    {0xF020E, "SCR21", 2, 0},    {0xF0216, "SPS2", 2, 0},
     {0xF0218, "SO2", 2, 0},      {0xF021A, "SOE2", 2, 0},     {0xF0220, "SOL2", 2, 0},
@@ -126,11 +126,14 @@ struct ErnieBoard::Parts {
     std::optional<BatteryCell> cell;  // none: the battery stays as it was set
     std::uint64_t next_second = 0;
     Picoseconds began = 0;  // the processor's run
+    Picoseconds clock = kK0rClock, turn_clock = clock;  // the processor's now, and that of the run
+    Picoseconds stands = 0;  // it stands still so long after this run
+    Picoseconds x1_on = 0;
     bool light = false;
     K0rHostLink host{ram, registers, interrupts, scheduler, diag};
     K0rSerial touch_link{registers, interrupts, scheduler, diag};
     K0rAdc adc{registers, interrupts, scheduler};
-    K0rMultiplier multiplier{registers};
+    K0rMultiplier multiplier{registers, interrupts, scheduler};
     TouchPanel touch[2]{{0, diag}, {1, diag}};
     FlashLibrary library{config.flash, ram, registers, cpu, diag};
     std::uint8_t pins[kPorts];  // what an input reads
@@ -162,9 +165,15 @@ struct ErnieBoard::Parts {
             adc.set_level(kSticks[axis].channel, stick_level(axis, controls.sticks[axis]));
         cpu.set_interrupts(&interrupts);
         cpu.set_clock([this](std::uint64_t clocks) {  // no event is due yet: the run would have ended
-            if (const Picoseconds more = began + clocks * kK0rClock - scheduler.now())
+            if (const Picoseconds more = began + clocks * turn_clock - scheduler.now())
                 scheduler.advance(more);
         });
+        if (config.device_times) {
+            cpu.wait_for_registers(true);
+            adc.take_time();
+            multiplier.take_time();
+            clock = 2 * kK0rClock;  // CKC as it is after a reset
+        }
         battery_chip.set_battery(config.battery);
         if (config.battery_percent)
             use_cell(*config.battery_percent);
@@ -230,6 +239,10 @@ struct ErnieBoard::Parts {
         host.state(s);
         touch_link.state(s);
         adc.state(s);
+        multiplier.state(s);
+        s.rest(!stands, "the syscon changes its clock");
+        if (config.device_times)
+            clock = cpu_clock(registers.value(kCkc));
         for (TouchPanel& panel : touch)
             panel.state(s);
         library.state(s);
@@ -400,16 +413,37 @@ struct ErnieBoard::Parts {
         interrupts.pin_edge(kRequestPin, level);
     }
 
+    static Picoseconds cpu_clock(unsigned ckc) { return kK0rClock << (ckc & 7); }
+
     void add_clock() {
+        registers.add(kCsc, {.name = "CSC", .reset = 0xC0, .write = [this](std::uint16_t value, std::uint16_t old) {
+                                 if (old & ~value & 0x80)
+                                     x1_on = scheduler.now();
+                             }});
         registers.add(0xFFFA2, {.name = "OSTC", .read = [this] {
-                                    const unsigned steps = (registers.value(kOsts) & 7) + 1;
+                                    unsigned steps = (registers.value(kOsts) & 7) + 1;
+                                    if (config.device_times) {
+                                        const std::uint64_t passed = (scheduler.now() - x1_on) / kK0rClock;
+                                        while (steps && passed >> kStable[steps - 1] == 0)
+                                            --steps;
+                                    }
                                     return static_cast<std::uint16_t>(registers.value(kCsc) & 0x80 ? 0 : 0xFF00 >> steps & 0xFF);
                                 }, .write = [this](std::uint16_t, std::uint16_t) { registers.unsupported(0xFFFA2, "it is a status and cannot be written"); }});
         // Bits 7 and 5 say which clock runs, 6 and 4 which one was asked for.
         registers.add(kCkc, {.name = "CKC", .reset = 9, .read = [this] {
                                  const unsigned v = registers.value(kCkc);
                                  return static_cast<std::uint16_t>((v & ~0xA0u) | (v & 0x50) << 1);
+                             }, .write = [this](std::uint16_t value, std::uint16_t) {
+                                 if (!config.device_times)
+                                     return;
+                                 if (value & 0x40 || (value & 7) > 5)
+                                     return registers.unsupported(kCkc, "a clock whose speed is not modelled");
+                                 clock = cpu_clock(value);
                              }});
+        registers.add(kOsmc, {.name = "OSMC", .write = [this](std::uint16_t value, std::uint16_t old) {
+                                  if (config.device_times && value & ~old & 1)
+                                      stands = 281 * clock / 2;  // 140.5 clocks
+                              }});
         registers.add(0xFFFA8, {.name = "RESF", .write = [this](std::uint16_t, std::uint16_t) {
                                     registers.unsupported(0xFFFA8, "it is a status and cannot be written");
                                 }});
@@ -434,9 +468,10 @@ struct ErnieBoard::Parts {
             return !diag.stopped();
         }
         began = scheduler.now();
+        turn_clock = clock;
         const Picoseconds time = limit == UINT64_MAX ? 0 : std::min(scheduler.until_next_event(), limit - began);
-        const RunResult result = cpu.run(time / kK0rClock + (time % kK0rClock != 0));
-        const Picoseconds more = began + result.cycles * kK0rClock - scheduler.now();
+        const RunResult result = cpu.run(time / turn_clock + (time % turn_clock != 0));
+        const Picoseconds more = began + result.cycles * turn_clock - scheduler.now() + std::exchange(stands, 0);
         if (result.reason == StopReason::Requested) {
             const std::uint32_t block = cpu.pc() / FlashLibrary::kBlockSize;
             const bool blank = all_erased(sub(config.flash, block * FlashLibrary::kBlockSize, FlashLibrary::kBlockSize));

@@ -58,6 +58,9 @@ public:
     // and for this one, before or between runs.
     void translated(bool on);
     K0rTranslator* translator() const { return translator_.get(); }
+    // A register that is written and that the next instruction finds an address with costs one clock
+    // more, which counts with the first of the two. Before or between runs.
+    void wait_for_registers(bool on);
     // For a machine whose clock stands still during a run: told before every access to a register how
     // many clocks of the run were over when its instruction began. The run ends after that instruction.
     void set_clock(std::function<void(std::uint64_t)> clock) { clock_ = std::move(clock); }
@@ -156,6 +159,7 @@ private:
     std::uint64_t began_ = 0, reported_ = 0;  // clocks before it; instructions that diag_ knows of
     bool accessed_ = false;                   // a register
 
+    bool waits_ = false;
     bool translate_ = translated_by_default;
     std::unique_ptr<K0rTranslator> translator_;
     struct {

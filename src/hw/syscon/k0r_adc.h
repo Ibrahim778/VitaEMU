@@ -21,6 +21,8 @@ public:
     // above 0x3FF. A channel nobody set has nothing connected, and converting it stops the run.
     void set_level(unsigned channel, std::uint16_t level);
 
+    // A conversion takes as long as the speed bits of ADM say, and not always the same.
+    void take_time() { timed_ = true; }
     void state(State& s);
 
 private:
@@ -33,6 +35,7 @@ private:
     Scheduler& scheduler_;
     std::array<std::uint16_t, 16> levels_;
     std::uint64_t event_ = 0;
+    bool timed_ = false;
 };
 
 }  // namespace vitaemu

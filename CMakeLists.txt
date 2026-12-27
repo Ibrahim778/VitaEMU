@@ -481,7 +481,7 @@ set(cortexm_tests
 
 # Its peripherals.
 set(motion_chip_tests
-    motion_chip_clocks motion_chip_gates motion_chip_loader motion_chip_unknown motion_chip_gpio motion_chip_exti motion_chip_sampling
+    motion_chip_clocks motion_chip_own_times motion_chip_own_wakes motion_chip_gates motion_chip_loader motion_chip_unknown motion_chip_gpio motion_chip_exti motion_chip_sampling
     motion_chip_spi_frame motion_chip_spi_lengths motion_chip_i2c_write motion_chip_i2c_read motion_chip_i2c_nobody
     motion_chip_flash motion_chip_watchdog motion_chip_stop motion_chip_reset motion_chip_serial)
 
@@ -592,11 +592,11 @@ foreach(t
         second_loader_fails_on_other_console second_loader_rejects_unsealed_console second_loader_sd_mode_is_one_bit syscon_keyset_matches_image stage3_traces_masked
         mep_moves_arith mep_load_store mep_branches mep_optional_groups mep_ctrl_regs mep_unknown_stops mep_fetch_fault mep_code_at_hand jit_arithmetic jit_memory jit_vectors jit_calls jit_room mep_runs_core mep_runs_bundles mep_runs_swapped_lanes mep_runs_from_zero mep_translated_core mep_translated_bundles mep_translated_swapped_lanes mep_translated_every_instruction mep_translated_vector_unit mep_decode_total mep_clock_lines mep_clock_waits mep_clock_memory mep_clock_turns mep_clock_uses
         mep_stuck_wait mep_trace_masked mep_exception_ri mep_exception_zdiv mep_swi mep_irq_basic mep_irq_priority mep_irq_active_number
-        k0r_table_counts k0r_table_rows k0r_reset k0r_transfers k0r_arithmetic k0r_bits k0r_flow k0r_skips k0r_every_opcode_has_a_case k0r_interrupt_entry k0r_interrupt_levels k0r_interrupt_holds k0r_halt k0r_brk_and_ff k0r_same_in_slices k0r_real_start k0r_register_devices k0r_addresses k0r_stops k0r_rom_call k0r_translated_programs k0r_translated_flags k0r_translated_programs_on_a_board k0r_translated_every_instruction k0r_translated_flash_changes
+        k0r_table_counts k0r_table_rows k0r_reset k0r_transfers k0r_arithmetic k0r_bits k0r_flow k0r_skips k0r_every_opcode_has_a_case k0r_interrupt_entry k0r_interrupt_levels k0r_interrupt_holds k0r_halt k0r_register_waits k0r_brk_and_ff k0r_same_in_slices k0r_real_start k0r_register_devices k0r_addresses k0r_stops k0r_rom_call k0r_translated_programs k0r_translated_flags k0r_translated_programs_on_a_board k0r_translated_programs_that_wait k0r_translated_every_instruction k0r_translated_flash_changes
         nvs_journal_layout nvs_journal_reads_back kept_ram_layout k0r_register_table k0r_interrupt_registers k0r_pin_edges
         k0r_timer_repeats k0r_timer_counts_once k0r_timer_stop_and_restart k0r_timer_refusals k0r_timer_channels_1_and_4 ernie_plain_registers k0r_rtc k0r_i2c_nobody k0r_i2c_transfer power_chips
         flash_library_commands flash_library_refusals flash_mode_sequence
-        k0r_link_byte k0r_link_dma k0r_link_refusals ernie_link_lines ernie_ports ernie_clock_start ernie_tick_wakes_halt ernie_event_at_the_edge_of_halt ernie_button ernie_stops ernie_bad_input ernie_kept_ram
+        k0r_link_byte k0r_link_dma k0r_link_refusals ernie_link_lines ernie_ports ernie_clock_start ernie_clock_takes_time ernie_tick_wakes_halt ernie_event_at_the_edge_of_halt ernie_button ernie_stops ernie_bad_input ernie_kept_ram
         ernie_real_button_up ernie_real_button_held ernie_real_same_twice ernie_real_long_runs ernie_real_journal ernie_real_commands ernie_real_no_lcd_board ernie_real_battery ernie_real_connector ernie_real_controls ernie_real_touch ernie_real_headphones ernie_real_sticks ernie_real_start_buttons ernie_real_sleep ernie_real_state state_both_ways ernie_machine_sleep ernie_real_restart ernie_real_kept_clock ernie_real_too_early ernie_real_sealed ernie_machine_power ernie_machine_restart ernie_machine_frame
         battery_cell ernie_real_charge
         mep_repeat_basic mep_repeat_tail_branch mep_repeat_context_switch mep_sleep_wake mep_timer mep_cfg_vector_base
@@ -661,7 +661,7 @@ foreach(t
         ivc2_elements ivc2_flags ivc2_shuffles ivc2_accumulators ivc2_products ivc2_slots ivc2_bundles ivc2_mode_changes
         ivc2_memory ivc2_rings ivc2_pitch_shifter ivc2_stops bit_reader_moves_bits bit_reader_watches_zeros bit_reader_instruction
         m4v_intra m4v_predicts m4v_dc_as_tcoef m4v_inter m4v_short_header m4v_stops m4v_reset
-        sdif_writes sdif_takes_time scratch_block_device soc_timer_modes soc_timer_clocks gpio_interrupts gpio_level_interrupts gic_edges gic_private_edge gic_clear_pending k0r_adc k0r_multiplier k0r_serial snvs_package_versions
+        sdif_writes sdif_takes_time scratch_block_device soc_timer_modes soc_timer_clocks gpio_interrupts gpio_level_interrupts gic_edges gic_private_edge gic_clear_pending k0r_adc k0r_adc_speeds k0r_multiplier k0r_division_takes_time k0r_serial snvs_package_versions
         gic_registers gic_unaligned gic_views gic_delivery gic_preemption gic_sgi gic_pending gic_special_ids gic_bad_end gic_end_after_reset
         scu_registers pl310_registers register_list_kinds pervasive_bus_operations pervasive_usb_ports pervasive_kept_words pervasive_told pervasive_skbl_registers
         ddrc_second_controller gpio_arm_side uart_idle_status uart_takes_time pervasive_arm_side pervasive_storage_controllers

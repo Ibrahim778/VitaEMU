@@ -127,10 +127,10 @@ accesses are not in the trace. What it writes to its NVS is lost at the end of t
 
 ## What is around it
 
-- **A/D converter**, `K0rAdc`: 10 bits, 264 clocks for each conversion, then interrupt vector
+- **A/D converter**, `K0rAdc`: 10 bits, 264 clocks for each conversion (342 with `--device-times`), then interrupt vector
   `0x34`, over and over. Channel 11 is the multi connector, and the sticks are four more
   (`docs/STANDINS.md`, 104). A channel with nothing on it stops the run.
-- **Multiplier and divider**, `K0rMultiplier`: at once (105).
+- **Multiplier and divider**, `K0rMultiplier`: at once, a division then requests vector `0x5E` (105).
 - **Serial channel 2**, `K0rSerial`: the touch panels ([touch.md](touch.md)).
 
 ## The link

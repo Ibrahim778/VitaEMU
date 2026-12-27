@@ -44,6 +44,11 @@ void K0rCpu::translated(bool on) {
     translator_.reset();
 }
 
+void K0rCpu::wait_for_registers(bool on) {
+    waits_ = on;
+    translator_.reset();
+}
+
 void K0rCpu::set_rom_call(std::uint32_t entry, std::function<void()> call) {
     rom_entry_ = entry;
     rom_call_ = std::move(call);
@@ -179,6 +184,7 @@ void K0rCpu::step() {
     from_flash_ = false;
     extra_clocks_ = 0;
     next_ = pc_;
+    const std::uint32_t at = pc_;  // a skip changes it
     const K0rInsn* insn = decode(prefix_);
     if (!insn)
         return;
@@ -193,6 +199,8 @@ void K0rCpu::step() {
             return fail("unsupported instruction", "it reads its data from flash, for which the manual gives no time");
         clocks = insn->flash_clocks;
     }
+    if (waits_ && k0r_waits(flash_, at))
+        clocks++;
     pc_ = next_;
     cycles_ += clocks + prefix_ + extra_clocks_;
     ++instructions_;

@@ -424,6 +424,7 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
             on->attach_ernie(std::move(syscon));
         else if (request.syscon) {
             ErnieConfig config = *request.syscon;
+            config.device_times = request.device_times;
             Console::give_cp_words(config.scratchpad, told_time, cp_clock.seconds);
             if (kit)
                 Console::set_switch(config.scratchpad, kKitPortSwitch, true);
@@ -569,7 +570,9 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         if (!same(it.memory.dram, options.dram_bytes) || !same(it.memory.dram2, options.dram2_bytes) || !same(it.memory.video_ram, armmap::video_ram_size))
             throw FormatError("it has another memory");
         const std::uint32_t slept = cp_clock.seconds - std::min(cp_clock.seconds, it.cp_clock.seconds);
-        auto syscon = std::make_unique<ErnieBoard>(*request.syscon, it.syscon, diag);
+        ErnieConfig config = *request.syscon;
+        config.device_times = request.device_times;
+        auto syscon = std::make_unique<ErnieBoard>(std::move(config), it.syscon, diag);
         const Picoseconds start = syscon->now();
         syscon->set_controls(user);
         syscon->run_until(start + kDeafAfterwards);

@@ -33,8 +33,9 @@ struct Runner {
     K0rRig rig;
     OneRequest requests;
     std::uint64_t told = 0;  // clocks, before accesses to registers
-    explicit Runner(bool translated) {
+    explicit Runner(bool translated, bool waits = false) {
         rig.cpu.translated(translated);
+        rig.cpu.wait_for_registers(waits);
         rig.cpu.set_interrupts(&requests);
     }
 };
@@ -158,10 +159,10 @@ std::string text_of(const Bytes& code) {
 
 // Programs at random, in turns of random length, compared after every turn. `ends`: a turn ends
 // behind an access to a register, as on the board. `dense`: only instructions on registers, so that
-// nearly every one leaves flags for another.
-void programs(bool ends, bool dense = false) {
+// nearly every one leaves flags for another. `waits`: with the clocks that a register just written costs.
+void programs(bool ends, bool dense = false, bool waits = false) {
     const AtOnce at_once;
-    Programs make(dense ? 3 : ends ? 2 : 1);
+    Programs make(waits ? 4 : dense ? 3 : ends ? 2 : 1);
     std::vector<Row> rows = all_rows();
     if (dense)
         std::erase_if(rows, [](const Row& r) {
@@ -175,7 +176,7 @@ void programs(bool ends, bool dense = false) {
     std::uint64_t instructions = 0, translated = 0, whole = 0, taken = 0;
     for (unsigned round = 0; round < 12000; round++) {
         if (!one || one->rig.diag.stopped()) {
-            one = std::make_unique<Runner>(true), other = std::make_unique<Runner>(false);
+            one = std::make_unique<Runner>(true, waits), other = std::make_unique<Runner>(false, waits);
             if (ends)
                 for (Runner* r : {one.get(), other.get()})
                     r->rig.cpu.set_clock([r](std::uint64_t clocks) { r->told = r->told * 31 + clocks + 1; });
@@ -220,6 +221,7 @@ void programs(bool ends, bool dense = false) {
 void k0r_translated_programs() { programs(false); }
 void k0r_translated_flags() { programs(false, true); }
 void k0r_translated_programs_on_a_board() { programs(true); }
+void k0r_translated_programs_that_wait() { programs(false, false, true); }
 
 // Every instruction, some hundred times with different operands. All of them have to run in
 // translated code at least once but BRK, HALT and STOP.
@@ -317,6 +319,7 @@ void register_k0r_run_tests(std::map<std::string, std::function<void()>>& tests)
     tests["k0r_translated_programs"] = k0r_translated_programs;
     tests["k0r_translated_flags"] = k0r_translated_flags;
     tests["k0r_translated_programs_on_a_board"] = k0r_translated_programs_on_a_board;
+    tests["k0r_translated_programs_that_wait"] = k0r_translated_programs_that_wait;
     tests["k0r_translated_every_instruction"] = k0r_translated_every_instruction;
     tests["k0r_translated_flash_changes"] = k0r_translated_flash_changes;
 }

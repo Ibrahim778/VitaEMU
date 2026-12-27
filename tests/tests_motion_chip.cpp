@@ -97,6 +97,107 @@ void motion_chip_clocks() {
     stops([](Chip& s) { s.w(kRcc + 0x00, 0x82); });
 }
 
+// With times of its own: what a program waits for comes later.
+void motion_chip_own_times() {
+    const auto after = [](Chip& c, Addr at, std::uint32_t bit, Picoseconds time) {  // the bit turns after just this time
+        const std::uint32_t before = c.r(at) & bit;
+        c.run(time - 1);
+        CHECK((c.r(at) & bit) == before);
+        c.run(1);
+        CHECK((c.r(at) & bit) != before);
+    };
+    Chip c;
+    c.board.take_time();
+    CHECK(c.r(kRcc) == 0x83);  // the internal oscillator runs since the reset
+    c.w(kRcc, 0x83 | 1u << 16);
+    after(c, kRcc, 1u << 17, 2 * kMs);
+    c.w(kRcc + 0x04, 1u << 16 | 1u << 17 | 2u << 18);
+    c.w(kRcc + 0x2C, 5);
+    c.w(kRcc, c.r(kRcc) | 1u << 24);
+    CHECK(c.r(kRcc) & 1u << 17);  // the crystal goes on meanwhile
+    after(c, kRcc, 1u << 25, 200 * kUs);
+    c.w(kRcc + 0x04, c.r(kRcc + 0x04) | 2);
+    c.w(kRcc, c.r(kRcc) & ~1u);
+    CHECK(!(c.r(kRcc) & 2));
+    c.w(kRcc, c.r(kRcc) | 1);
+    after(c, kRcc, 2, 2 * kUs);
+    c.w(kRcc + 0x24, 1);
+    after(c, kRcc + 0x24, 2, 85 * kUs);
+    c.w(kRcc + 0x24, 0);
+    CHECK(!(c.r(kRcc + 0x24) & 2));
+
+    c.w(kRcc + 0x18, 1u << 9);
+    c.w(kAdc + 8, 1);
+    c.w(kAdc + 8, 1 | 8);
+    CHECK(c.r(kAdc + 8) == 1);
+    c.w(kAdc + 8, 1 | 4);
+    CHECK(c.r(kAdc + 8) == 5);
+    after(c, kAdc + 8, 4, 83 * (kUs / 8));  // 83 clocks of 8 MHz
+    c.fine();
+
+    // An oscillator that is switched off before it runs never does.
+    Chip off;
+    off.board.take_time();
+    off.w(kRcc, 0x83 | 1u << 16);
+    off.w(kRcc, 0x83);
+    off.run(5 * kMs);
+    CHECK(off.r(kRcc) == 0x83);
+    stops([](Chip& s) {
+        s.board.take_time();
+        s.w(kRcc, 0x83 | 1u << 16);
+        s.w(kRcc + 0x04, 1);  // not ready
+    });
+}
+
+// The chip starts some time after its supply, and wakes some time after the edge.
+void motion_chip_own_wakes() {
+    Diagnostics diag;
+    Bytes flash = image();
+    for (std::size_t at = 0x3000; at < 0x3100; at += 4)
+        put(flash, at, hex(at == 0x3000 ? "00500020" : "09300008"));
+    put(flash, 0x3008, hex("FEE7"));  // B .
+    MotionBoard board{flash, diag};
+    board.take_time();
+    board.set_program_select(true);
+    board.set_power(true);
+    board.set_reset(false);
+    CHECK(board.run_until(2'499 * kUs) && board.instructions() == 0 && !board.idle());
+    CHECK(board.run_until(2'600 * kUs) && board.instructions() > 100);
+    board.set_reset(true);
+    board.set_reset(false);
+    const std::uint64_t before = board.instructions();
+    CHECK(board.run_until(2'700 * kUs) && board.instructions() > before);  // the supply was there
+
+    Chip c;
+    c.board.take_time();
+    c.w(kRcc + 0x18, 1);
+    c.w(kAfio + 0x14, 1);
+    c.w(kExti + 0x08, 1u << 12);
+    c.w(kExti, 1u << 12);
+    c.board.enter_stop();
+    CHECK(c.board.idle());
+    c.board.host().begin();
+    c.board.host().end();  // the edge wakes it
+    CHECK(!c.board.idle());
+    c.run(3'600'000 - 1);
+    CHECK(c.board.host().exchange(0) == 0xFF && !c.board.idle());
+    c.board.host().end();  // another one changes nothing
+    c.run(1);
+    CHECK(c.board.irq_line(40) && !c.board.idle());
+    c.board.enter_stop();  // with the interrupt still there it does not even begin
+    CHECK(!c.board.idle());
+    c.w(kExti + 0x14, 1u << 12);
+    c.board.enter_stop();
+    c.board.host().end();
+    c.board.host().begin();
+    c.board.host().end();
+    c.board.set_reset(true);  // in the middle of it
+    c.board.set_reset(false);
+    c.run(kMs);
+    CHECK(!c.board.idle());
+    c.fine();
+}
+
 // Without its select line it is in its loader, and waits there. After a crash the console switches
 // it on so, and gives it the line and a reset a moment later.
 void motion_chip_loader() {
@@ -670,6 +771,8 @@ void motion_chip_serial() {
 void register_motion_chip_tests(std::map<std::string, std::function<void()>>& tests) {
 #define T(name) tests[#name] = name
     T(motion_chip_clocks);
+    T(motion_chip_own_times);
+    T(motion_chip_own_wakes);
     T(motion_chip_gates);
     T(motion_chip_loader);
     T(motion_chip_unknown);

@@ -645,9 +645,27 @@ void k0r_adc() {
     CHECK(rig.stopped_at("ADS"));
 }
 
+// With its own times: by the speed bits of ADM, 2 to 5, and by its two bits for the voltage.
+void k0r_adc_speeds() {
+    const struct {
+        unsigned adm;
+        int clocks;
+    } speeds[] = {{0x81, 342}, {0x83, 342}, {0x87, 342}, {0x85, 322}, {0x89, 172}, {0x8D, 162}, {0x91, 138}, {0x99, 104},
+                  {0xA1, 70},  {0xA9, 53},  {0xB1, 36},  {0xB9, 19},  {0xBD, 18}};
+    for (const auto& s : speeds) {
+        DeviceRig rig;
+        K0rAdc adc(rig.registers, rig.unit, rig.scheduler);
+        adc.take_time();
+        adc.set_level(11, 0x155);
+        rig.w(0xFFF31, 11);
+        rig.w(0xFFF30, s.adm);
+        CHECK(rig.count(0x34, s.clocks - 1) == 0 && rig.count(0x34, 1) == 1 && rig.r(0xFFF1E, 2) == 0x155 << 6 && !rig.diag.stopped());
+    }
+}
+
 void k0r_multiplier() {
-    ChipRig rig;
-    K0rMultiplier multiplier(rig.registers);
+    DeviceRig rig;
+    K0rMultiplier multiplier(rig.registers, rig.unit, rig.scheduler);
     rig.w(0xFFFF0, 0x1234, 2);
     rig.w(0xFFFF2, 0xABCD, 2);
     CHECK((rig.r(0xFFFF4, 2) << 16 | rig.r(0xFFFF6, 2)) == 0x1234u * 0xABCDu);
@@ -660,10 +678,37 @@ void k0r_multiplier() {
     CHECK(rig.r(0xF00E8) == 0x80 && !rig.diag.stopped());
     CHECK((rig.r(0xFFFF2, 2) << 16 | rig.r(0xFFFF0, 2)) == 0x12345678u / 0x10003);
     CHECK((rig.r(0xF00E2, 2) << 16 | rig.r(0xF00E0, 2)) == 0x12345678u % 0x10003);
+    CHECK(rig.requested(0x5E));
     rig.w(0xFFFF4, 0, 2);
     rig.w(0xFFFF6, 0, 2);
     rig.w(0xF00E8, 0x81);
     CHECK(rig.diag.stopped());
+}
+
+// With its own time: 16 clocks, and an interrupt at the end.
+void k0r_division_takes_time() {
+    DeviceRig rig;
+    K0rMultiplier multiplier(rig.registers, rig.unit, rig.scheduler);
+    multiplier.take_time();
+    rig.w(0xFFFF0, 0x1234, 2);
+    rig.w(0xFFFF2, 0xABCD, 2);
+    CHECK((rig.r(0xFFFF4, 2) << 16 | rig.r(0xFFFF6, 2)) == 0x1234u * 0xABCDu);  // one clock: nobody can see it
+    rig.w(0xF00E8, 0x80);
+    rig.w(0xFFFF0, 100, 2);
+    rig.w(0xFFFF2, 0, 2);
+    rig.w(0xFFFF4, 0, 2);
+    rig.w(0xFFFF6, 7, 2);
+    rig.w(0xF00E8, 0x81);
+    CHECK(rig.count(0x5E, 15) == 0 && rig.r(0xF00E8) == 0x81);
+    State busy;
+    CHECK(throws<NotAtRest>([&] { multiplier.state(busy); }));
+    CHECK(rig.count(0x5E, 1) == 1 && rig.r(0xF00E8) == 0x80 && rig.r(0xFFFF0, 2) == 14 && rig.r(0xF00E0, 2) == 2);
+    State rest;
+    multiplier.state(rest);
+    CHECK(rig.count(0x5E, 100) == 0 && !rig.diag.stopped());
+    rig.w(0xF00E8, 0x81);
+    rig.w(0xF00E8, 0x80);
+    CHECK(rig.stopped_at("MDUC"));
 }
 
 void k0r_serial() {
@@ -998,6 +1043,44 @@ void ernie_clock_start() {
     BoardRig size(program("410E118FD0FF9F10FE118FD1FF9F11FE11AFD0FFBF12FEEFFE"));
     size.until(kMs);
     CHECK(size.ram(0xFFE10) == 0 && size.ram(0xFFE11) == 4 && size.ram(0xFFE12) == 0 && size.ram(0xFFE13) == 4);
+}
+
+// With its own times the chip starts on half of its internal oscillator.
+void ernie_clock_takes_time() {
+    const auto timed = [](const std::string& code) {
+        ErnieConfig config = program(code);
+        config.device_times = true;
+        return config;
+    };
+    constexpr Picoseconds kFast = 125'000;
+    const auto step = [](BoardRig& rig) {
+        const Picoseconds before = rig.board.now();
+        CHECK(rig.board.step());
+        return rig.board.now() - before;
+    };
+    BoardRig rig(timed("00" + movx("F3", "00", "01") + movx("F3", "00", "01") + mov("A4", "18") + "00" + "3620FE" "8B" "8B" "EFFE"));
+    CHECK(step(rig) == 2 * kFast);
+    CHECK(step(rig) == 2 * kFast + 281 * kFast);  // OSMC's FSEL: it waits for 140.5 clocks
+    CHECK(step(rig) == 2 * kFast);
+    CHECK(step(rig) == 2 * kFast && step(rig) == kFast);  // CKC: X1, not divided
+    CHECK(step(rig) == 2 * kFast && step(rig) == kFast);  // HL is written, and an address right after it
+    BoardRig at_once(program("00" + movx("F3", "00", "01") + mov("A4", "18") + "3620FE" "8B" "EFFE"));
+    for (int n = 0; n < 5; n++)
+        CHECK(step(at_once) == kFast);
+
+    // OSTC counts from the moment X1 is on, and no further than OSTS says.
+    for (const bool all : {false, true}) {
+        BoardRig osc(timed(mov("A3", all ? "07" : "01") + "00000000" + mov("A1", "40") + keep("A2", "10") + "EFF9"));
+        const auto status = [&](Picoseconds after) {
+            osc.until(1'500'000 + after * kFast);
+            return osc.ram(0xFFE10);
+        };
+        CHECK(status(250) == 0 && status(280) == 0x80 && status(500) == 0x80 && status(530) == 0xC0);
+        CHECK(status(1050) == (all ? 0xE0 : 0xC0) && status(8000) == (all ? 0xF0 : 0xC0) && status(8250) == (all ? 0xF8 : 0xC0));
+        CHECK(status(32'800) == (all ? 0xFC : 0xC0) && status(262'200) == (all ? 0xFF : 0xC0) && !osc.diag.stopped());
+    }
+    BoardRig slow(timed(mov("A4", "48") + "EFFE"));
+    CHECK(slow.stop().detail.rfind("CKC: ", 0) == 0);
 }
 
 // TM10 every TDR10 + 1 clocks, its interrupt open.
@@ -2274,7 +2357,9 @@ void register_ernie_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["k0r_timer_refusals"] = k0r_timer_refusals;
     tests["k0r_rtc"] = k0r_rtc;
     tests["k0r_adc"] = k0r_adc;
+    tests["k0r_adc_speeds"] = k0r_adc_speeds;
     tests["k0r_multiplier"] = k0r_multiplier;
+    tests["k0r_division_takes_time"] = k0r_division_takes_time;
     tests["k0r_serial"] = k0r_serial;
     tests["k0r_i2c_nobody"] = k0r_i2c_nobody;
     tests["k0r_i2c_transfer"] = k0r_i2c_transfer;
@@ -2284,6 +2369,7 @@ void register_ernie_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["flash_mode_sequence"] = flash_mode_sequence;
     tests["ernie_ports"] = ernie_ports;
     tests["ernie_clock_start"] = ernie_clock_start;
+    tests["ernie_clock_takes_time"] = ernie_clock_takes_time;
     tests["ernie_tick_wakes_halt"] = ernie_tick_wakes_halt;
     tests["ernie_event_at_the_edge_of_halt"] = ernie_event_at_the_edge_of_halt;
     tests["ernie_button"] = ernie_button;

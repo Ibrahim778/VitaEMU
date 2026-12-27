@@ -69,7 +69,7 @@ void usage(std::FILE* to) {
         "               --sd-adapter <file> [--sd-driver] [--sd-wiring <wires>]]\n"
         "              [--scene room] [--keep-writes] [--resume <file>]\n"
         "              [--cp-time <seconds>] [--kit-port <n>] [--battery <percent>]\n"
-        "              [--gpu-model] [--mixer-model] [--arm-caches] [--device-times] [--media-times]\n"
+        "              [--gpu-model] [--mixer-model] [--arm-caches] [--device-times] [--media-times] [--accurate]\n"
         "              [--interpreter <processors>] [--measure]\n"
         "\n"
         "run    starts the security processor where its boot ROM would hand over to\n"
@@ -187,10 +187,12 @@ void usage(std::FILE* to) {
         "       branches as the console's do, instead of a flat share for each instruction. Programs\n"
         "       then take the time they take there; the run takes the PC longer.\n"
         "--device-times has what the smaller buses send take the time that their clocks say,\n"
-        "       where it is done at once otherwise.\n"
+        "       and so do the oscillators, dividers and converters of the two small controllers. It\n"
+        "       is all done at once otherwise.\n"
         "--media-times has the processors for sound, pictures and films wait for memory and for\n"
         "       their results as the console's do. They then take the time they take there; a film\n"
         "       takes the PC nearly twice as long.\n"
+        "--accurate is --arm-caches, --device-times and --media-times together.\n"
         "--interpreter has these processors interpreted instead of translated into the PC's own code,\n"
         "       which is slower and otherwise the same: mep (the security processor and those for\n"
         "       sound and video), syscon (the system controller), mixers (those of the sound),\n"
@@ -222,7 +224,7 @@ using Options = std::map<std::string, std::string>;
 const std::map<std::string, bool> kOptions = {
     {"console", true}, {"image", true},     {"pup", true},        {"overlay", true},   {"keys", true}, {"trace", true},
     {"syscon", true}, {"picture", true}, {"sound", true}, {"microphone", true}, {"seconds", true}, {"keep-writes", false}, {"resume", true}, {"window", false}, {"input", true},
-    {"max-instructions", true}, {"until", true}, {"arm-slice", true}, {"arm-fresh", false}, {"measure", false}, {"mixer-model", false}, {"arm-caches", false}, {"device-times", false}, {"media-times", false}, {"interpreter", true}, {"usb", true}, {"cp-time", true}, {"kit-port", true}, {"network", true}, {"network-lan", false}, {"network-imported", false}, {"network-record", true}, {"usb-hub", false}, {"network-adapter", true}, {"battery", true}, {"hdmi", true}, {"memory-stick", true}, {"sd-card", true}, {"sd-adapter", true}, {"sd-wiring", true}, {"sd-driver", false}, {"memory-card", true}, {"scene", true}, {"gpu-model", false}
+    {"max-instructions", true}, {"until", true}, {"arm-slice", true}, {"arm-fresh", false}, {"measure", false}, {"mixer-model", false}, {"arm-caches", false}, {"device-times", false}, {"media-times", false}, {"accurate", false}, {"interpreter", true}, {"usb", true}, {"cp-time", true}, {"kit-port", true}, {"network", true}, {"network-lan", false}, {"network-imported", false}, {"network-record", true}, {"usb-hub", false}, {"network-adapter", true}, {"battery", true}, {"hdmi", true}, {"memory-stick", true}, {"sd-card", true}, {"sd-adapter", true}, {"sd-wiring", true}, {"sd-driver", false}, {"memory-card", true}, {"scene", true}, {"gpu-model", false}
 };
 
 const std::string& need(const Options& options, const char* name) {
@@ -483,9 +485,10 @@ int run(const Options& options) {
         throw UsageError("--resume needs --keep-writes: a sleeping system counts on what it wrote to its storage");
     request.sd_card = options.count("sd-card") != 0;
     request.gpu_model = options.count("gpu-model") != 0;
-    request.arm_caches = options.count("arm-caches") != 0;
-    request.device_times = options.count("device-times") != 0;
-    request.media_times = options.count("media-times") != 0;
+    const bool accurate = options.count("accurate") != 0;
+    request.arm_caches = accurate || options.count("arm-caches") != 0;
+    request.device_times = accurate || options.count("device-times") != 0;
+    request.media_times = accurate || options.count("media-times") != 0;
     request.mixer_model = options.count("mixer-model") != 0;
     if (options.count("sd-card") + options.count("sd-adapter") + options.count("memory-stick") > 1)
         throw UsageError("--sd-card, --sd-adapter and --memory-stick are for the same slot: it takes one of them");
