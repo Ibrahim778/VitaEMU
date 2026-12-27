@@ -1918,6 +1918,8 @@ void gpu_surface_packs() {
     CHECK(dithered(0x3001'0000, kPixel, 0, 0) == 0xDCAC && dithered(0x3011'0000, kPixel, 0, 0) == 0x64BB && dithered(0x3001'0000, kOther, 1, 1) == 0x3ED1);
     CHECK(dithered(0x4001'0000, kPixel, 0, 0) == 0x6E4C && dithered(0x4031'0000, 0x3BFC'54F4, 2, 0) == 0xFAFC);
     CHECK(dithered(0x5001'0000, kPixel, 0, 0) == 0x3D96 && dithered(0x5011'0000, 0x237B'F508, 3, 3) == 0x20E8 && dithered(0x5001'0000, 0xC53A'0A4C, 2, 2) == 0xB314);
+    // Fewer bits still, and then red comes first where blue does without it
+    CHECK(dithered(0x6001'0000, kPixel, 0, 0) == 0x3BE3 && dithered(0x6001'0000, 0x9411'00BD, 1, 0) == 0x9406 && dithered(0x6001'0000, 0x83E5'31CC, 2, 1) == 0x83CE && dithered(0x6001'0000, 0x237B'F508, 3, 3) == 0x23B8);
     // 16-bit floats become whole numbers of 10 bits, or lose their sign and their lower bits, or share an exponent
     constexpr std::uint32_t kLow = 0x2D09'CB76, kHigh = 0xBECA'4171, kLess = 0x1663'002D, kLeast = 0x1D92'0B7E;
     CHECK(packed(0x6281'0000, kLow, kHigh) == 0x3FF1'4000 && packed(0x6291'0000, kLow, kHigh) == 0x0001'43FF);
@@ -1927,6 +1929,11 @@ void gpu_surface_packs() {
     CHECK(packed(0x3301'0000, kLow, kHigh) == 0x995C'0400 && packed(0x3301'0000, kLess, kLeast) == 0x30EF'3008 && packed(0x3311'0000, kLess, kLeast) == 0x3023'303B);
     CHECK(packed(0x0201'0000, kLow, kHigh) == 0x00FF'1400 && packed(0x3201'0000, kLow, kHigh) == 0xF8A0 && packed(0x5201'0000, kLow, kHigh) == 0x0F10);
     CHECK(packed(0x6201'0000, kLow, kHigh) == 0x0003 && packed(0x6201'0000, 0x3800'3C00, 0x3800'3A00) == 0x80F3);
+    CHECK(packed(0x6201'0000, 0x3644'3644, 0x3644'3644, 200, 0, Gamma::None, true) == 0x645B && packed(0x6201'0000, 0x38B2'38B2, 0x38B2'38B2, 300, 0, Gamma::None, true) == 0x96A4);
+    // With a sign, which gets lost
+    CHECK(packed(0xA291'0000, 0xB8DC'B8DC, 0xB8DC) == 0x3180 && packed(0xA291'0000, 0xB2F0'B2F0, 0xB2F0) == 0x6300 && packed(0xA291'0000, 0x3190'3190, 0x3190) == 0x108B && packed(0xA291'0000, 0x3BA4'3BA4, 0x3BA4) == 0x7BFD);
+    CHECK(packed(0xA281'0000, 0x3190'3BA4, 0) == (15 | 2 << 5) && packed(0xA091'0000, kPixel) == 0x64B8);
+    CHECK(throws<GpuUnknown>([] { ColourPacking::of(0xA091'0000, Gamma::None, true); }) && throws<GpuUnknown>([] { ColourPacking::of(0xA281'0000, Gamma::None, true); }));
     // What is not a number is the largest pattern of a small float but 0 with a shared exponent, which infinity makes the largest
     CHECK(packed(0x2301'0000, 0x7E00'7C01, 0xFE00) == 0x003F'FFFF && packed(0x4301'0000, 0x7C00'FC00, 0x7E00'7FFF) == 0x3FFF'8000 && packed(0x6281'0000, 0x7C00'7E00) == 0x000F'FC00);
     CHECK(packed(0x3301'0000, 0x7E00) == 0x0402'0000 && packed(0x3301'0000, 0x7C00'7BFF) == 0xF803'FEFF && packed(0x3301'0000, 0) == 0x0402'0100);

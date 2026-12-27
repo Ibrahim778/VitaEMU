@@ -171,7 +171,7 @@ What libgxm lets a program ask for and VitaEMU cannot do, so that the run stops 
 | Sums of products of `fixed` numbers (`19`) | how they are rounded |
 | A surface half as large as the target, of one sample a pixel | with which weights the pixel back end's filter works |
 | The corners of a triangle with marked edges as points | whether the marks count for them |
-| Dither on `U8U3U3U2` and `U8U8U8`, `S5S5U6` from 16-bit floats, the mean of 32-bit floats | how they are rounded; the library refuses the last |
+| Dither on `S5S5U6`, the mean of 32-bit floats | the library refuses both |
 | A cube map that does not clamp; more copies than the size allows; Y, Cb and Cr in three planes with copies of less than 16 pixels a line | what is outside; the library lets these through unchecked or has them only for programs of older SDKs |
 | Transfers of swizzled Y, Cb and Cr | how the pairs lie |
 | Texture coordinates or colours that the pixel program wants and the vertex program does not give | what is there instead; the library only warns |
@@ -464,12 +464,14 @@ or from 16-bit floats for the formats that need more than eight bits.
   16-bit floats.
 - Gamma (sRGB) is put on red, green and blue; of one channel on that, of two on the first or on
   both. The registers then hold 16-bit floats.
-- Dither, for channels of 4 to 6 bits: a square of 4 x 4 steps, mirrored in its own way for each
-  channel, is added before the bits are cut off.
+- Dither, for channels of 2 to 6 bits: a square of 4 x 4 steps, mirrored in its own way for each
+  channel, is added before the bits are cut off. `U2U10U10U10` stays as it is, its alpha too.
+  `U8U3U3U2` has red in the lowest bits then, and blue without it.
+- The two signed channels of `S5S5U6` lose their sign when they are made from 16-bit floats: -1 to 0 and 0 to 1
+  both become 0 to 15. That what lies beyond -1 and 1 is held there is an assumption.
 
 A tiled surface is tiles of 32 x 32 along its stride; a swizzled one takes the bits of x and y in
-turns and must be written whole. The downscale stops, and so do dither on `U8U3U3U2` and on
-`U8U8U8`, and `S5S5U6` from 16-bit floats.
+turns and must be written whole. The downscale stops.
 
 The last word that the end of a tile gives says what memory gets of several samples: their mean,
 or every one of them, as if the picture had so many more pixels. The mean of whole numbers is their

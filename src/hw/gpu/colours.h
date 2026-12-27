@@ -34,7 +34,7 @@ public:
     std::uint32_t pack(std::uint32_t low, std::uint32_t high, unsigned x, unsigned y) const;
 
 private:
-    enum class Way : std::uint8_t { Fixed, Floats, Shared };  // what red, green and blue become
+    enum class Way : std::uint8_t { Fixed, Signed, Floats, Shared };  // what red, green and blue become
 
     std::uint32_t fixed(unsigned channel, std::uint32_t raw, unsigned x, unsigned y) const;
 
