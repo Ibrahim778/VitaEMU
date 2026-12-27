@@ -87,6 +87,8 @@ public:
     // is not an overlay or carries another fingerprint.
     OverlayBlockDevice(std::shared_ptr<BlockDevice> base, const std::filesystem::path& overlay_file,
                        ByteSpan fingerprint);
+    // The fingerprint an overlay file carries. Throws FormatError when the file is not one.
+    static Bytes fingerprint_of(const std::filesystem::path& overlay_file);
     std::uint64_t sector_count() const override { return base_->sector_count(); }
     void read(std::uint64_t lba, std::uint32_t count, std::span<std::uint8_t> out) override;
     void write(std::uint64_t lba, std::uint32_t count, ByteSpan in) override;

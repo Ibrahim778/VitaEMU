@@ -29,9 +29,10 @@ struct InstallResult {
 std::uint32_t required_sectors(const PupImages& pup);
 
 // The one-time part of an installation: records the firmware version in the console
-// (SMI leaf, syscon version sector) and gives it the update's syscon firmware and motion
-// sensor chip, if there are any for its boards. Call before write_firmware.
-void adopt_firmware(Console& console, const PupImages& pup, const SmiKeys& keys, const ConsoleSeeds& seeds);
+// (SMI leaf, the syscon's version sectors) and gives it the update's syscon firmware and
+// motion sensor chip, if there are any for its boards. Call before write_firmware.
+void adopt_firmware(Console& console, const PupImages& pup, const SmiKeys& keys, const ConsoleSeeds& seeds,
+                    const LoaderKeys& loader);
 
 // Puts the program of this decrypted package into the console's motion sensor chip. The
 // chip's calibration stays; where it has none, it gets ours. FormatError for a bad package.
@@ -44,17 +45,25 @@ ConsoleSeeds console_seeds_for(const PupImages& pup, const Console& console, con
 ConsoleSeeds console_seeds_for(const PupImages& pup, const Console& console, const LoaderKeys& keys,
                                const std::vector<KnownImage>& table);
 
+// The boot banks as Sony's updater leaves them, or as VitaEMU wrote them before 2026-12-27: the
+// personalised loader over the update's .enp file, and the banks' two words in the master
+// block the other way round. Both start. An overlay file goes with the one it was made over.
+enum class BootBanks { Updater, Former };
+
 // Writes the master block, the boot partition with both loaders personalised for this
 // console, the system partitions and the console's idstorage. Reads the console and
 // never changes it, so the same storage can be rebuilt from the PUP at any time.
-// Throws FormatError when the PUP lacks a boot partition or a loader, or a
-// personalised loader would not fit the place the boot partition has for it.
-InstallResult write_firmware(const PupImages& pup, const Console& console, const LoaderKeys& keys, BlockDevice& dev);
+// Throws FormatError when the PUP lacks a boot partition or a loader, or the loader is
+// longer than the first loader reads.
+InstallResult write_firmware(const PupImages& pup, const Console& console, const LoaderKeys& keys, BlockDevice& dev,
+                             BootBanks banks = BootBanks::Updater);
 
-// What the updater adds to vs0 (PupImages' archives and mode lists), put on every vs0
-// partition the master block names; write_firmware leaves vs0 as the packages have it.
-// Returns a line for each partition, none when the update adds nothing. Doing it again changes
-// nothing. FormatError for a bad archive or list, before anything is written.
+// What the updater adds to vs0 (PupImages' archives and lists), put on every vs0 partition the
+// master block names; write_firmware leaves vs0 as the packages have it. As the updater does
+// it: in the order of the list, dated as the list says, and a directory that is there stays as
+// it is. Returns a line for each partition, none when the update adds nothing. Doing it again
+// changes nothing. FormatError for a bad archive or list, and for a listed file that no archive
+// has, before anything is written.
 std::vector<std::string> apply_vs0_patches(const PupImages& pup, BlockDevice& dev);
 
 // Writes a complete eMMC image file. The image is built beside `path`; `before_commit`
@@ -73,6 +82,12 @@ InstallResult install_console_image(Console& console, const std::filesystem::pat
 // Identifies installed storage and the console it was made for: everything
 // write_firmware wrote, and the console's fingerprint. An overlay file is tied to it.
 Bytes base_fingerprint(const InstallResult& installed, const Console& console);
+
+// The overlay of an installed console over its storage, rebuilt from the PUP. Throws
+// std::runtime_error when the console has another firmware or there is no such file,
+// FormatError when the overlay was made for other storage.
+std::shared_ptr<BlockDevice> open_overlay(const PupImages& pup, const Console& console, const LoaderKeys& keys,
+                                          const std::filesystem::path& file);
 
 enum class LoaderName { SecondLoader, SecureKernel };
 

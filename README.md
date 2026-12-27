@@ -481,8 +481,9 @@ that loader.
 `install` personalises both loaders for that console and lays the update out as an eMMC:
 idstorage, two boot partitions, two os0, vs0, sa0, and the user partitions, formatted and
 empty (3.5 GiB, of which about 240 MiB take up space). It then does what the updater does after
-writing vs0: adds the files of the `vs0_tarpatch` archive for handhelds and sets the modes of the
-`vs0_chmod` lists. With `--overlay` no image is written: the storage is rebuilt
+writing vs0: adds the files of the `vs0_tarpatch` archive for handhelds as the `vs0_chmod` list for
+them says. What is left on the storage is what Sony's own updater leaves
+([docs/boot/snvs.md](docs/boot/snvs.md), [docs/STANDINS.md](docs/STANDINS.md) 12 and 14). With `--overlay` no image is written: the storage is rebuilt
 from the PUP each time and only later changes go to the overlay file, which is tied to
 that PUP and console; those additions are the first of them.
 

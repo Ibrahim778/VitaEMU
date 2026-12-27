@@ -33,6 +33,7 @@ namespace {
 
 constexpr std::int64_t kMtime = 1000000000;  // 2001-09-09 01:46:40 UTC
 constexpr std::uint16_t kDate = (21 << 9) | (9 << 5) | 9, kTime = (1 << 11) | (46 << 5) | 20;
+constexpr std::uint32_t kWhen = std::uint32_t{kDate} << 16 | kTime;  // the same as a volume has it: 0x2B290DD4
 
 struct Member {
     std::string name;
@@ -85,6 +86,7 @@ struct Node {
     std::string name, short_name;
     Bytes data;
     std::uint16_t time = 0, date = 0;
+    bool one_date = false;  // made and last read when it was last written
 };
 
 // Every file and directory by its path in lower case. Throws when the volume is not sound:
@@ -162,6 +164,7 @@ std::map<std::string, Node> fsck(BlockDevice& dev, std::uint32_t first, bool los
                 node.directory = (e[11] & 0x10) != 0;
                 node.time = rd16(dir, at + 22);
                 node.date = rd16(dir, at + 24);
+                node.one_date = rd16(dir, at + 14) == node.time && rd16(dir, at + 16) == node.date && rd16(dir, at + 18) == node.date;
                 const std::uint32_t cluster = rd16(dir, at + 26), size = rd32(dir, at + 28);
                 if (raw[0] == '.') {
                     CHECK(node.directory && cluster == (raw[1] == '.' ? parent : self));
@@ -229,8 +232,8 @@ void vs0_tar() {
     const Bytes tar = make_tar({{"app/", {}, '5', 0755}, {"app/a.bin", pattern(700, 1)}, {"app/empty", {}}});
     const std::vector<TarEntry> entries = read_tar(tar);
     CHECK(entries.size() == 3);
-    CHECK(entries[0].path == "app" && entries[0].directory && entries[0].mode == 0755);
-    CHECK(entries[1].path == "app/a.bin" && !entries[1].directory && entries[1].mode == 0750 && entries[1].mtime == kMtime);
+    CHECK(entries[0].path == "app" && entries[0].directory);
+    CHECK(entries[1].path == "app/a.bin" && !entries[1].directory);
     CHECK(Bytes(entries[1].data.begin(), entries[1].data.end()) == pattern(700, 1));
     CHECK(entries[2].data.empty());
 
@@ -261,38 +264,47 @@ void vs0_tar() {
         CHECK(bad(make_tar({{name, pattern(1, 1)}})));
 }
 
-void vs0_chmod_list() {
-    const std::vector<ChmodEntry> list =
-        read_chmod_list(text("### serialNumber:1\n/app/:755:K\n/app/x/:750:K\r\n/app/x/a.bin:750:F\n/b:755:F\n\n"));
-    CHECK(list.size() == 4);
-    CHECK(list[0].path == "app" && list[0].directory && list[0].mode == 0755);
-    CHECK(list[1].path == "app/x" && list[1].directory && list[1].mode == 0750);
-    CHECK(list[2].path == "app/x/a.bin" && !list[2].directory && list[2].mode == 0750);
-    CHECK(list[3].path == "b" && !list[3].directory && list[3].mode == 0755);
+void vs0_list() {
+    const Vs0List list =
+        read_vs0_list(text("### serialNumber: 0x4a713dc6\r\n/app/:755:K\n/app/x/:750:K\r\n/app/x/a.bin:750:F\n/b:755:F\n\n"));
+    CHECK(list.when == 0x4A713DC6);  // 2017-03-17 07:46:12
+    const std::vector<Vs0Entry>& e = list.entries;
+    CHECK(e.size() == 4);
+    CHECK(e[0].path == "app" && e[0].directory && e[0].mode == 0755);
+    CHECK(e[1].path == "app/x" && e[1].directory && e[1].mode == 0750);
+    CHECK(e[2].path == "app/x/a.bin" && !e[2].directory && e[2].mode == 0750);
+    CHECK(e[3].path == "b" && !e[3].directory && e[3].mode == 0755);
+    const std::string first = "### serialNumber: 0x4A713DC6\n";
+    CHECK(read_vs0_list(text(first)).entries.empty());
     for (const char* line : {"app/:755:K", "/app:755:K", "/app/:755:F", "/app/:700:K", "/app/:755:X", "/app/:755",
-                             "/../a:750:F", "//:755:K", "/:755:K"})
-        CHECK(throws<FormatError>([&] { read_chmod_list(text(line)); }));
+                             "/../a:750:F", "//:755:K", "/:755:K", "# a remark"})
+        CHECK(throws<FormatError>([&] { read_vs0_list(text(first + line)); }));
+    for (const char* bad : {"", "/app/:755:K\n", "### serialNumber: \n", "### serialNumber: 0x\n", "### serialNumber: 0x4a713dc6f\n",
+                            "### serialNumber: 0x4a71 3dc6\n", "### serialNumber: 4a713dc6\n"})
+        CHECK(throws<FormatError>([&] { read_vs0_list(text(bad)); }));
 }
 
-// Which archives come out of an update: those for every console and for handhelds.
+// Which archives and lists come out of an update: those for every console and for handhelds.
 void vs0_unpack() {
     const fs::path dir = scratch_dir("vs0_unpack");
-    const auto pkg = [](const std::string& payload, std::uint8_t kind, std::uint64_t consoles) {
+    const auto pkg = [](const std::string& payload, std::uint8_t kind, std::uint32_t platform) {
         Bytes file = tu_spkg(text(payload), kind, 1, 2);
-        wr64(file, static_cast<std::size_t>(rd64(file, 16)) + 0x28, consoles);  // the header is not encrypted
+        const auto at = static_cast<std::size_t>(rd64(file, 16));  // the header is not encrypted
+        wr32(file, at + 0x28, 0x03650000);  // the oldest version it can go over, which decides nothing here
+        wr32(file, at + 0x2C, platform);
         return file;
     };
     write_file(dir / "test.pup", tu_pup({
-                                     {0x301, pkg("every", 0x16, 0x1000000000000000ull)},
-                                     {0x302, pkg("handheld", 0x16, 0x1000000100000000ull)},
-                                     {0x303, pkg("tv", 0x16, 0x1000000200000000ull)},
-                                     {0x304, pkg("modes one", 0x04, 0)},
-                                     {0x305, pkg("modes two", 0x04, 0)},
+                                     {0x301, pkg("every", 0x16, 0x10000000)},
+                                     {0x302, pkg("handheld", 0x16, 0x10000001)},
+                                     {0x303, pkg("tv", 0x16, 0x10000002)},
+                                     {0x221, pkg("the handheld's list", 0x04, 0)},
+                                     {0x231, pkg("the tv's list", 0x04, 0)},
                                  }));
     const PupImages pup = unpack_pup_to_memory(dir / "test.pup", tu_keys());
-    CHECK(pup.report.failures.empty() && pup.images.empty() && pup.skipped.empty() && pup.package_versions.empty());
+    CHECK(pup.report.failures.empty() && pup.images.empty() && pup.package_versions.empty());
     CHECK(pup.vs0_tars == (std::vector<Bytes>{text("every"), text("handheld")}));
-    CHECK(pup.vs0_chmods == (std::vector<Bytes>{text("modes one"), text("modes two")}));
+    CHECK(pup.vs0_lists == std::vector<Bytes>{text("the handheld's list")});
     fs::remove_all(dir);
 }
 
@@ -302,9 +314,7 @@ void fat16_write() {
     const auto dev = volume();
     Watched watched(*dev, kFirst, kFirst + kSectors);
     Fat16Volume fat(watched, kFirst);
-    const std::uint32_t when = fat_time(kMtime);
-    CHECK(when == (std::uint32_t{kDate} << 16 | kTime));
-    CHECK(fat_time(0) == (std::uint32_t{(1 << 5) | 1} << 16));  // nothing before 1980
+    const std::uint32_t when = kWhen;
 
     std::map<std::string, Bytes> expect;
     const auto write = [&](const std::string& path, const Bytes& data, unsigned mode = 0750) {
@@ -321,6 +331,7 @@ void fat16_write() {
     write("app/bg0.png", pattern(3, 3));
     write("app/a name of more than thirteen letters, and two.dots.in.it", pattern(5, 4));
     write("app/.hidden", pattern(6, 4));
+    write("app/one.two.three.four", pattern(8, 4));
     write("app/thirteen_long", pattern(7, 4));
     for (int i = 0; i < 12; i++)  // one short name for all of them
         write("near/near_plugin_" + std::to_string(i) + ".rco", pattern(100 + i, 5));
@@ -337,7 +348,7 @@ void fat16_write() {
     for (const auto& [path, data] : expect) {
         CHECK(nodes.count(path) && !nodes[path].directory);
         CHECK(nodes[path].data == data);
-        CHECK(nodes[path].attributes == 0x26 && nodes[path].time == kTime && nodes[path].date == kDate);
+        CHECK(nodes[path].attributes == 0x26 && nodes[path].time == kTime && nodes[path].date == kDate && nodes[path].one_date);
     }
     std::size_t files = 0;
     for (const auto& [path, node] : nodes)
@@ -348,6 +359,10 @@ void fat16_write() {
     CHECK(!nodes["app/readme"].has_long && !nodes["app/readme.txt"].has_long);
     CHECK(nodes["app/bg0.png"].has_long && nodes["app/bg0.png"].short_name == "BG0.PNG");
     CHECK(nodes["app/thirteen_long"].short_name == "THIRTE~1");
+    // The driver's rule: up to the first dot, after the last one, and no spaces.
+    CHECK(nodes["app/a name of more than thirteen letters, and two.dots.in.it"].short_name == "ANAMEO~1.IT");
+    CHECK(nodes["app/.hidden"].short_name == "HIDDEN~1");
+    CHECK(nodes["app/one.two.three.four"].short_name == "ONE~1.FOU");
     CHECK(nodes["app/npxs10095/stitch_core_prx.suprx"].name == "stitch_core_prx.suprx");  // the name stays
     std::set<std::string> shorts;
     for (int i = 0; i < 12; i++)
@@ -368,7 +383,7 @@ void fat16_write() {
 
 void fat16_read() {
     const auto dev = volume();
-    const std::uint32_t when = fat_time(kMtime);
+    const std::uint32_t when = kWhen;
     {
         Fat16Volume fat(*dev, kFirst);
         fat.write_file("sm/rmauth_sm.self", pattern(9684, 11), 0755, when);
@@ -387,20 +402,21 @@ void fat16_read() {
 void fat16_modes() {
     const auto dev = volume();
     Fat16Volume fat(*dev, kFirst);
-    fat.write_file("app/x/a.bin", pattern(10, 1), 0750, fat_time(kMtime));
-    fat.make_directory("app/y", 0755, fat_time(kMtime));
-    CHECK(fsck(*dev, kFirst)["app/y"].attributes == 0x14);
-    CHECK(fat.set_mode("app", true, 0755));
-    CHECK(fat.set_mode("APP/x", true, 0750));
-    CHECK(fat.set_mode("app/x/a.bin", false, 0755));
-    CHECK(!fat.set_mode("app/none", true, 0755));
-    CHECK(!fat.set_mode("none/a.bin", false, 0755));
-    CHECK(!fat.set_mode("app/x/a.bin/b", false, 0755));
-    CHECK(!fat.set_mode("app/x/a.bin", true, 0750));  // not a directory
+    fat.make_directory("app", 0755, kWhen);
+    fat.make_directory("app/x", 0750, kWhen);
+    fat.write_file("app/x/a.bin", pattern(10, 1), 0755, kWhen);
     std::map<std::string, Node> nodes = fsck(*dev, kFirst);
     CHECK(nodes["app"].attributes == 0x14 && nodes["app/x"].attributes == 0x16 && nodes["app/x/a.bin"].attributes == 0x24);
-    CHECK(fat.set_mode("app/x/a.bin", false, 0750));
-    CHECK(fsck(*dev, kFirst)["app/x/a.bin"].attributes == 0x26);
+    CHECK(nodes["app"].time == kTime && nodes["app"].date == kDate && nodes["app"].one_date);
+
+    // A directory that is there keeps its mode and its date; a file takes the new ones.
+    const Bytes before = whole(*dev);
+    fat.make_directory("APP/x", 0755, 0x4A713DC6);
+    CHECK(whole(*dev) == before);
+    fat.write_file("app/x/a.bin", pattern(10, 1), 0750, 0x4A713DC6);
+    nodes = fsck(*dev, kFirst);
+    CHECK(nodes["app/x/a.bin"].attributes == 0x26 && nodes["app/x/a.bin"].one_date);
+    CHECK(nodes["app/x/a.bin"].date == 0x4A71 && nodes["app/x/a.bin"].time == 0x3DC6);
 }
 
 void fat16_refuses() {
@@ -411,7 +427,7 @@ void fat16_refuses() {
     CHECK(throws<FormatError>([&] { Fat16Volume v(*dev, 0); }));
 
     Fat16Volume fat(*dev, kFirst);
-    const std::uint32_t when = fat_time(kMtime);
+    const std::uint32_t when = kWhen;
     fat.write_file("dir/file", pattern(10, 1), 0750, when);
     Bytes before = whole(*dev);
     for (const char* name : {"", "a//b", "../a", "a/..", "a*b", "a\x01", "b.", "c "})
@@ -458,7 +474,7 @@ void fat16_refuses() {
 // Stopped after any number of writes: every directory still reads, nothing that was there is
 // harmed, and the file being written is as it was before or as it was to be.
 void fat16_interrupted() {
-    const std::uint32_t when = fat_time(kMtime);
+    const std::uint32_t when = kWhen;
     const auto set_up = [&](Fat16Volume& fat) {
         fat.write_file("app/keep", pattern(9000, 1), 0750, when);
         fat.write_file("app/change", pattern(6000, 2), 0750, when);
@@ -519,37 +535,48 @@ void vs0_apply() {
     format_fat16(dev, vs0.offset, vs0.size, 1);
     {
         Fat16Volume fat(dev, vs0.offset);
-        fat.write_file("app/old/eboot.bin", pattern(20000, 1), 0750, fat_time(kMtime));
-        fat.write_file("vsh/shell/replaced.suprx", pattern(100, 2), 0750, fat_time(kMtime));
+        fat.write_file("app/old/eboot.bin", pattern(20000, 1), 0750, kWhen);
+        fat.write_file("vsh/shell/replaced.suprx", pattern(100, 2), 0750, kWhen);
     }
     PupImages pup;
     Watched watched(dev, vs0.offset, vs0.offset + vs0.size);
     CHECK(apply_vs0_patches(pup, watched).empty() && watched.writes == 0);  // an update without any
-    pup.vs0_tars = {make_tar({{"app/old/stitch.suprx", pattern(30000, 3)}, {"vsh/shell/replaced.suprx", pattern(5000, 4)}}),
-                    make_tar({{"app/new/sce_sys/", {}, '5'}, {"app/new/sce_sys/bg0.png", pattern(10, 5)}})};
-    pup.vs0_chmods = {text("### serialNumber:1\n/app/:755:K\n/app/old/stitch.suprx:750:F\n/app/absent/:750:K\n"),
-                      text("/vsh/:755:K\n/vsh/shell/absent.suprx:750:F\n")};
+    pup.vs0_tars = {make_tar({{"app/old/stitch.suprx", pattern(30000, 3)}, {"vsh/shell/replaced.suprx", pattern(5000, 4)},
+                              {"app/not_listed.bin", pattern(10, 9)}, {"app/new/sce_sys/", {}, '5'},
+                              {"app/new/sce_sys/bg0.png", pattern(10, 5), '0', 0600}})};
+    pup.vs0_lists = {text("### serialNumber: 0x4a713dc6\n/app/:755:K\n/app/new/:755:K\n/app/new/sce_sys/:750:K\n"
+                          "/app/new/sce_sys/bg0.png:755:F\n/app/old/stitch.suprx:750:F\n/vsh/shell/replaced.suprx:750:F\n")};
     CHECK(!apply_vs0_patches(pup, watched).empty() && watched.writes > 0);
     std::map<std::string, Node> nodes = fsck(dev, vs0.offset);
     CHECK(nodes["app/old/eboot.bin"].data == pattern(20000, 1));
     CHECK(nodes["app/old/stitch.suprx"].data == pattern(30000, 3));
     CHECK(nodes["vsh/shell/replaced.suprx"].data == pattern(5000, 4));
     CHECK(nodes["app/new/sce_sys/bg0.png"].data == pattern(10, 5));
-    CHECK(nodes["app"].attributes == 0x14 && nodes["vsh"].attributes == 0x14 && nodes["app/new"].attributes == 0x16);
-    CHECK(!nodes.count("app/absent") && !nodes.count("vsh/shell/absent.suprx"));
+    CHECK(!nodes.count("app/not_listed.bin"));
+    // Modes and dates are the list's, not the archive's; a directory that was there stays as it was.
+    CHECK(nodes["app"].attributes == 0x16 && nodes["app"].date == kDate && nodes["app"].time == kTime);
+    CHECK(nodes["app/new"].attributes == 0x14 && nodes["app/new/sce_sys"].attributes == 0x16);
+    CHECK(nodes["app/new/sce_sys/bg0.png"].attributes == 0x24 && nodes["app/old/stitch.suprx"].attributes == 0x26);
+    for (const char* path : {"app/new", "app/new/sce_sys", "app/new/sce_sys/bg0.png", "app/old/stitch.suprx", "vsh/shell/replaced.suprx"})
+        CHECK(nodes[path].date == 0x4A71 && nodes[path].time == 0x3DC6 && nodes[path].one_date);
 
-    // Again: the same bytes. Only the modes a list changes back are written.
-    const Bytes once = whole(dev);
-    apply_vs0_patches(pup, watched);
-    CHECK(whole(dev) == once);
-
-    // A bad archive or list is found before anything is written.
+    // Again: nothing is written.
     watched.writes = 0;
+    apply_vs0_patches(pup, watched);
+    CHECK(watched.writes == 0);
+
+    // A bad archive or list is found before anything is written, and so is a file no archive has.
+    const std::vector<Bytes> tars = pup.vs0_tars, lists = pup.vs0_lists;
     pup.vs0_tars = {make_tar({{"first", pattern(10, 1)}}), Bytes(100, 1)};
     CHECK(throws<FormatError>([&] { apply_vs0_patches(pup, watched); }));
-    pup.vs0_tars = {make_tar({{"first", pattern(10, 1)}})};
-    pup.vs0_chmods = {text("nonsense")};
+    pup.vs0_tars = tars;
+    pup.vs0_lists = {lists[0], text("nonsense")};
     CHECK(throws<FormatError>([&] { apply_vs0_patches(pup, watched); }));
+    pup.vs0_lists = {text("### serialNumber: 0x4a713dc6\n/app/new2/:755:K\n/app/absent.bin:750:F\n")};
+    CHECK(throws<FormatError>([&] { apply_vs0_patches(pup, watched); }));
+    pup.vs0_lists.clear();
+    CHECK(throws<FormatError>([&] { apply_vs0_patches(pup, watched); }));
+    pup.vs0_lists = lists;
     CHECK(watched.writes == 0);
     // No vs0 partition to put them on.
     MemoryBlockDevice none(kSectors);
@@ -562,7 +589,9 @@ void vs0_real_365() {
     const fs::path keys = env_or_skip("VITAEMU_KEYS");
     const PupImages pup = unpack_pup_to_memory(fw / "PSP2UPDAT.PUP", KeyStore::load_sceutils_dir(keys));
     CHECK(pup.report.failures.empty());
-    CHECK(pup.vs0_tars.size() == 1 && pup.vs0_chmods.size() == 2);
+    CHECK(pup.vs0_tars.size() == 1 && pup.vs0_lists.size() == 1);
+    const Vs0List list = read_vs0_list(pup.vs0_lists[0]);
+    CHECK(list.when == 0x4A713DC6);
     const std::uint32_t sectors = 524288;
     MemoryBlockDevice dev(sectors + 0x2000);
     const Partition vs0 = *storage_with_vs0(dev, sectors).find(PartCode::Vs0, false);
@@ -573,33 +602,38 @@ void vs0_real_365() {
     for (const std::string& line : apply_vs0_patches(pup, watched))
         std::printf("  %s\n", line.c_str());
     std::map<std::string, Node> after = fsck(dev, vs0.offset);
-    std::set<std::string> from_tar;
-    for (const Bytes& tar : pup.vs0_tars)
-        for (const TarEntry& e : read_tar(tar)) {
-            std::string key = e.path;
-            std::transform(key.begin(), key.end(), key.begin(), [](char c) { return static_cast<char>(std::tolower(static_cast<unsigned char>(c))); });
-            from_tar.insert(key);
-            CHECK(after.count(key));
-            CHECK(after[key].data == Bytes(e.data.begin(), e.data.end()));
-            CHECK(after[key].attributes == 0x26);
-            std::printf("  %s: %zu bytes, short %s%s\n", key.c_str(), after[key].data.size(), after[key].short_name.c_str(),
-                        before.count(key) ? ", replaced" : "");
-        }
-    for (const auto& [path, node] : before) {
-        CHECK(after.count(path));
-        CHECK(from_tar.count(path) || after[path].data == node.data);
-        CHECK(after[path].name == node.name && after[path].short_name == node.short_name);
-        if (after[path].attributes != node.attributes)
-            std::printf("  attributes of %s: 0x%02x -> 0x%02x\n", path.c_str(), node.attributes, after[path].attributes);
-    }
-    for (const auto& [path, node] : after) {
-        if (before.count(path) || from_tar.count(path))
+    const auto lower = [](std::string s) {
+        std::transform(s.begin(), s.end(), s.begin(), [](char c) { return static_cast<char>(std::tolower(static_cast<unsigned char>(c))); });
+        return s;
+    };
+    const std::vector<TarEntry> tar = read_tar(pup.vs0_tars[0]);
+    std::set<std::string> written;
+    std::size_t files = 0;
+    for (const Vs0Entry& e : list.entries) {
+        const std::string key = lower(e.path);
+        CHECK(after.count(key) && after[key].directory == e.directory);
+        if (e.directory && before.count(key))
+            continue;  // as it was, which is looked at below
+        written.insert(key);
+        CHECK(after[key].attributes == ((e.directory ? 0x14 : 0x24) | (e.mode & 5 ? 0 : 2)));
+        CHECK(after[key].date == 0x4A71 && after[key].time == 0x3DC6 && after[key].one_date);
+        if (e.directory)
             continue;
-        // What else is new can only be a directory on the way to one of them.
-        const auto below = from_tar.lower_bound(path + "/");
-        CHECK(node.directory && below != from_tar.end() && below->rfind(path + "/", 0) == 0);
-        std::printf("  new directory %s, attributes 0x%02x\n", path.c_str(), node.attributes);
+        const auto from = std::find_if(tar.begin(), tar.end(), [&](const TarEntry& t) { return t.path == e.path; });
+        CHECK(from != tar.end() && after[key].data == Bytes(from->data.begin(), from->data.end()));
+        files++;
+        std::printf("  %s: %zu bytes, short %s%s\n", key.c_str(), after[key].data.size(), after[key].short_name.c_str(),
+                    before.count(key) ? ", replaced" : "");
     }
+    CHECK(files == static_cast<std::size_t>(std::count_if(tar.begin(), tar.end(), [](const TarEntry& t) { return !t.directory; })));
+    for (const auto& [path, node] : before) {
+        CHECK(after.count(path) && after[path].name == node.name && after[path].short_name == node.short_name);
+        if (!written.count(path))
+            CHECK(after[path].data == node.data && after[path].attributes == node.attributes && after[path].date == node.date &&
+                  after[path].time == node.time);
+    }
+    for (const auto& [path, node] : after)
+        CHECK(before.count(path) || written.count(path));
     watched.writes = 0;
     apply_vs0_patches(pup, watched);
     CHECK(watched.writes == 0);
@@ -609,7 +643,7 @@ void vs0_real_365() {
 
 void register_vs0patch_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["vs0_tar"] = vs0_tar;
-    tests["vs0_chmod_list"] = vs0_chmod_list;
+    tests["vs0_list"] = vs0_list;
     tests["vs0_unpack"] = vs0_unpack;
     tests["fat16_write"] = fat16_write;
     tests["fat16_read"] = fat16_read;

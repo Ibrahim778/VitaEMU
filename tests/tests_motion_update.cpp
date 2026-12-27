@@ -8,6 +8,7 @@
 #include "../tools/vitaemu/motion_keys.h"
 #include "boot/install.h"
 #include "common/io.h"
+#include "console/console_data.h"
 #include "firmware/motion_update.h"
 #include "firmware/sce.h"
 #include "hw/motion/motion_calibration.h"
@@ -102,7 +103,7 @@ void motion_console_folder() {
     PupImages pup = testfw::firmware().pup;
     pup.motion_updates[7] = made_package(made_code(2000));
     pup.motion_updates[6] = made_package(made_code(3000, 9));
-    adopt_firmware(console, pup, testfw::smi_keys(), testfw::console_seeds());
+    adopt_firmware(console, pup, testfw::smi_keys(), testfw::console_seeds(), testfw::loader_keys());
     console.save_state(dir);
     Console loaded = Console::load(dir);
     Bytes expected = motion_flash_image(parse_motion_program(pup.motion_updates[7]), 7);
@@ -110,6 +111,11 @@ void motion_console_folder() {
     put(expected, 0xFC00, inertial);
     put(expected, 0xF800, compass);
     CHECK(loaded.motion_flash() == expected && read_file(dir / "motion_flash.bin") == expected);
+
+    // And its version goes where the updater keeps it: sector 2, word 2.
+    const Bytes versions = open_snvs_sector(2, ByteSpan(loaded.nvs()).subspan(2 * 32, 32),
+                                            derive_console_keys(loaded, testfw::console_seeds()));
+    CHECK(rd32(versions, 8) == parse_motion_program(pup.motion_updates[7]).version);
 
     // The chip writes its flash; a later installation replaces the program and keeps that.
     loaded.motion_flash()[0x3000] ^= 1;

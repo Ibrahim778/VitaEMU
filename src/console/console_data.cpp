@@ -108,8 +108,10 @@ bool snvs_management_ok(ByteSpan stored32, const DerivedConsoleKeys& keys) {
 }
 
 void seal_console_data(Console& console, const ConsoleSeeds& seeds, std::uint32_t firmware_version,
-                       const std::map<std::uint32_t, std::uint32_t>& packages) {
+                       const std::map<std::uint32_t, std::uint32_t>& packages, ByteSpan boot_digest) {
     const DerivedConsoleKeys keys = derive_console_keys(console, seeds);
+    if (!boot_digest.empty() && boot_digest.size() != kSnvsSectorSize)
+        throw std::invalid_argument("the boot banks' digest is a SHA-256");
 
     const Bytes pscode = build_leaf_section(console.ps_code(), console, keys);
     Bytes leaf44(kLeafSize, 0);
@@ -126,14 +128,14 @@ void seal_console_data(Console& console, const ConsoleSeeds& seeds, std::uint32_
     Bytes& nvs = console.nvs();
     const Bytes management = seal_snvs_management(0, 0, keys);
     std::copy(management.begin(), management.end(), nvs.begin());
-    // Sector 1: the version of each os0 bank and of the factory image. Words 0 to 3
-    // cover every index second_loader can take; the rest are "unset".
-    // The sectors after it are what an updater starts with, all "unset", and then the
-    // versions of the other packages that went onto storage.
-    constexpr std::uint32_t kUnset = 0xDEADBEEF, kLastSector = 20;
+    // Sector 1: the version of each boot bank and each os0 bank, which an installation fills
+    // all four. The sectors after it are what an updater starts with, all "unset", and then the
+    // versions of the other packages, and the digest of each boot bank.
+    constexpr std::uint32_t kUnset = 0xDEADBEEF, kLastSector = 20, kBankDigests = 5;
     constexpr struct {
         std::uint32_t package, sector, offset;
-    } kPlaces[] = {{0x0A, 2, 0}, {0x17, 3, 8}, {0x18, 3, 12}};  // vs0, sa0, pd0
+    } kPlaces[] = {{0x0A, 2, 0}, {0x08, 2, 4}, {0x0C, 2, 8}, {0x17, 3, 8}, {0x18, 3, 12}};  // vs0, syscon, motion, sa0, pd0
+    constexpr std::uint32_t kPd0 = 0x18;
     for (std::uint32_t sector = 1; sector <= kLastSector; sector++) {
         Bytes plain(kSnvsSectorSize, 0);
         for (std::size_t i = 0; i < 8; i++)
@@ -141,6 +143,10 @@ void seal_console_data(Console& console, const ConsoleSeeds& seeds, std::uint32_
         for (const auto& place : kPlaces)
             if (place.sector == sector && packages.contains(place.package))
                 wr32(plain, place.offset, packages.at(place.package));
+        if (sector == 4 && packages.contains(kPd0))
+            wr32(plain, 8, 0);  // the version of what later packages change on pd0
+        if ((sector == kBankDigests || sector == kBankDigests + 1) && !boot_digest.empty())
+            plain.assign(boot_digest.begin(), boot_digest.end());
         const Bytes sealed = seal_snvs_sector(sector, plain, keys);
         std::copy(sealed.begin(), sealed.end(), nvs.begin() + sector * kSnvsSectorSize);
     }

@@ -51,7 +51,8 @@ struct RealFirmware {
         CHECK(pup.report.failures.empty() && pup.version == 0x03650000);
         for (unsigned n : dip_switches)
             console.set_dip_switch(n, true);
-        vitaemu::adopt_firmware(console, pup, vitaemu::smi_keys_from(page), vitaemu::console_seeds_for(pup, console, keys.loader));
+        vitaemu::adopt_firmware(console, pup, vitaemu::smi_keys_from(page), vitaemu::console_seeds_for(pup, console, keys.loader),
+                                keys.loader);
         vitaemu::write_firmware(pup, console, keys.loader, dev);
     }
 };

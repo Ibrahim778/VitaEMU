@@ -551,7 +551,7 @@ set(net_record_tests
 
 # What an update adds to vs0.
 set(vs0patch_tests
-    vs0_tar vs0_chmod_list vs0_unpack fat16_write fat16_read fat16_modes fat16_refuses fat16_interrupted vs0_apply vs0_real_365)
+    vs0_tar vs0_list vs0_unpack fat16_write fat16_read fat16_modes fat16_refuses fat16_interrupted vs0_apply vs0_real_365)
 
 foreach(t
         ${ehci_tests} ${ohci_tests} ${lan9500_tests} ${rtl8152_tests} ${router_tests} ${router_udp_tests} ${router_tcp_tests} ${net_record_tests} ${network_tests}

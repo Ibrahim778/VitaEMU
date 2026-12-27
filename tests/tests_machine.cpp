@@ -584,7 +584,7 @@ struct Installed {
     Console console = testfw::console_a();
     std::shared_ptr<MemoryBlockDevice> dev;
     explicit Installed(const Bytes* second_loader = nullptr) : fw(testfw::firmware(second_loader)) {
-        adopt_firmware(console, fw.pup, testfw::smi_keys(), testfw::console_seeds());
+        adopt_firmware(console, fw.pup, testfw::smi_keys(), testfw::console_seeds(), testfw::loader_keys());
         dev = std::make_shared<MemoryBlockDevice>(required_sectors(fw.pup));
         write_firmware(fw.pup, console, testfw::loader_keys(), *dev);
     }

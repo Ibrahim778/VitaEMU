@@ -194,6 +194,14 @@ void ScratchBlockDevice::write(std::uint64_t lba, std::uint32_t count, ByteSpan 
     }
 }
 
+Bytes OverlayBlockDevice::fingerprint_of(const std::filesystem::path& overlay_file) {
+    std::ifstream file(overlay_file, std::ios::binary);
+    char header[kOverlayHeader] = {};
+    if (!file.read(header, kOverlayHeader) || std::memcmp(header, kOverlayMagic, 8) != 0)
+        throw FormatError(overlay_file.string() + " is not a VitaEMU overlay file");
+    return Bytes(header + 8, header + kOverlayHeader);
+}
+
 OverlayBlockDevice::OverlayBlockDevice(std::shared_ptr<BlockDevice> base, const std::filesystem::path& overlay_file,
                                        ByteSpan fingerprint)
     : base_(std::move(base)) {

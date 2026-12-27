@@ -243,7 +243,7 @@ void second_loader_refuses_made_up_token() {
     const auto run = [&](bool qa) {
         Random random = Random::from_seed(hex("54"));
         real.console = Console::create_from(random, read_psp2etoi_backup(MadeUp(qa).write("backup_loader")));
-        adopt_firmware(real.console, real.pup, smi_keys_from(real.page), console_seeds_for(real.pup, real.console, real.keys.loader));
+        adopt_firmware(real.console, real.pup, smi_keys_from(real.page), console_seeds_for(real.pup, real.console, real.keys.loader), real.keys.loader);
         write_firmware(real.pup, real.console, real.keys.loader, real.dev);
         return run_loader(real.console, real);
     };
@@ -261,7 +261,7 @@ void second_loader_takes_own_token() {
     testfw::RealFirmware real(fw, key_dir);
     Random random = Random::from_seed(hex("55"));
     real.console = Console::create_from(random, backup);
-    adopt_firmware(real.console, real.pup, smi_keys_from(real.page), console_seeds_for(real.pup, real.console, real.keys.loader));
+    adopt_firmware(real.console, real.pup, smi_keys_from(real.page), console_seeds_for(real.pup, real.console, real.keys.loader), real.keys.loader);
     write_firmware(real.pup, real.console, real.keys.loader, real.dev);
     const bool granted = run_loader(real.console, real).flags != Bytes(32, 0);
     std::printf("  the backup has a QA token: %s; the loader grants its flags: %s\n", backup.qa ? "yes" : "no", granted ? "yes" : "no");

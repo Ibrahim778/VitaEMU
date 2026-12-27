@@ -13,15 +13,15 @@ this page, it is a bug.
 | 4 | idstorage is generated | Factory-written per-console data | `write_default_leaves`, `Console::create`, `seal_console_data`. The PsCode (leaf 0x44) and OpenPSID (leaves 0x46-0x47) sections are generated and carry the MAC second_loader checks; the rest of the certificate leaves (0x000-0x007, 0x020-0x027, 0x040-0x04F, 0x07E) is zero, and 0x116 and 0x118 are zero. Listed in each console's `console.json` | Importing a real console's idstorage |
 | 5 | The SMI leaf is signed with the console's own RSA key (`smi_key.der`) | SCE's signature, which needs SCE's private key | `build_smi_leaf`. second_loader verifies this signature against a modulus built into it and stops the boot on a mismatch (psp2 `second_loader/slb2.c`) | See 6 |
 | 6 | When stage 0 places `second_loader` in Cmep memory, SCE's SMI modulus in the image is replaced by the console's. The loader's own verification code then runs unchanged | SCE's signature on a real console's SMI leaf | `machine_stage0` (`swap_smi_modulus`), refused unless the modulus is found exactly once | Importing a real console (slot 0x213 and its SMI leaf). With 375, which is optional, this is the only place guest bytes are altered |
-| 7 | Syscon storage (NVS, SNVS, scratchpad) is generated | Ernie's data flash | `Console::create`, `seal_console_data`. SNVS sectors 0 to 20 are stored encrypted as second_loader expects, sector 0 also authenticated; its first 8 bytes (a magic and a version on a real console) are zero because the loader does not read them. Sector 1 has the version of the firmware, sectors 2 and 3 those of the vs0, sa0 and pd0 packages that were installed, and the rest an updater's value for "not set". The sectors after 20 are blank. NVS is 0xFF except the flags at 0x480 and 0x4C4; the scratchpad is zero | A syscon dump |
+| 7 | Syscon storage (NVS, SNVS, scratchpad) is generated | Ernie's data flash | `Console::create`, `seal_console_data`. SNVS sectors 0 to 20 are stored encrypted as second_loader expects, sector 0 also authenticated; its first 8 bytes (a magic and a version on a real console) are zero because the loader does not read them. Sector 1 has the version of the firmware, sectors 2 and 3 those of the vs0, sa0, pd0, syscon and motion sensor packages that were installed (not the touch panels' and the communication processor's, which are not installed here), sectors 5 and 6 the digest of the boot loaders, all as Sony's updater keeps them, and the rest its value for "not set". The sectors after 20 are blank. NVS is 0xFF except the flags at 0x480 and 0x4C4; the scratchpad is zero | A syscon dump |
 | 8 | Slot 0x603 (allowed loader signature keys) is treated as "all allowed" | A fuse value that is not published | `load_loader` indexes the RSA key by the header's signature revision with no mask | The real value |
 | 9 | eMMC contents are stored unencrypted | Possibly an encrypted-at-rest eMMC; not established. The loader does program a crypto engine in front of the eMMC with key slots 0x20E and 0x20F before its first read (see 31), which makes encryption at rest likely | `write_firmware` | A dump of a real console's eMMC. Stage 3 settled only this much: the unmodified 3.65 loader boots from unencrypted storage when the engine passes data through, so the two assumptions agree with each other |
 | 10 | Loader images are personalised with a seed and IV the Keys page labels "Proto" | The values in the retail boot ROM, if they differ | `derive_slot8`, `personalise`. Only self-consistency is proven: nothing but our own stage 0 reads this layer | A boot ROM dump |
 | 11 | The image's key policy block is applied by host code, not by the boot ROM | first_loader locking further keyring slots | `key_policy_commands`, applied by `machine_stage0` between the fixed locks (`protect_commands`) and the lock on slot 0xA (`protect_after_policy`) | A dump of the boot ROM (see 1) |
 | 15 | Stage 0 accepts the loader signature in either byte order and with a 32- or 16-byte HMAC key, and reports which it found | The boot ROM accepts one form (little-endian, 32 bytes, as Sony's images are) | `load_loader` | Dropping the other forms once no key file needs them |
-| 12 | Host code puts the `vs0_tarpatch` files and `vs0_chmod` modes on vs0. Assumed: the u64 at 0x28 of a package's system header says which consoles it is for (bit 32 handhelds, bit 33 the PS TV, neither every console; our reading, likely but not proven); a mode is kept as attribute bits (755 system, 750 system and hidden, as the image has them); a new file has the tar's time, read as UTC, and a `~n` short name; a directory the list does not name is 750 | Sony's updater, which may date, name and order these otherwise | `apply_vs0_patches`, `Fat16Volume`; after `write_firmware` in `install`, and by `patch` | The updater running in the emulator |
+| 12 | Host code puts the files of the `vs0_tarpatch` archive for handhelds on vs0, by the handheld's `vs0_chmod` list: in its order, with its modes (755 the system attribute, 750 hidden as well) and its date, a directory that is there left alone, short names by the rule of the firmware's FAT driver. That is what Sony's updater does, read in the reference source. Different: the clusters, which the driver may choose otherwise, and in a short name a character that cannot be there, for which the driver takes one from its clock and we `_` (no file of the 3.65 update has one) | Sony's updater | `apply_vs0_patches`, `Fat16Volume`; after `write_firmware` in `install`, and by `patch` | Installing with the updater itself. It runs in the emulator, finds an update on the memory card and offers it; then it asks for Sony's licence agreement to be accepted, which is for the user to do |
 | 13 | The partitions no package fills (vd0, tm0, ur0, ux0, ud0, pd0) are formatted, empty: FAT16 for vd0, tm0 and ud0, exFAT for the others. Types and sizes are a PCH-2000's; the order on the storage, the cluster sizes, the serial numbers and an upper-case table with only the first 128 letters are ours | Partitions the factory formats, and Welcome Park on pd0 | `layout_requests`, `format_fat16`, `format_exfat` | A dump of a new console |
-| 14 | The second boot bank and second os0 hold copies of the active ones; the master block word at 0x3C is set to the inactive boot bank without a known reader | Whatever an updater leaves there | `write_firmware` | Reading the updater |
+| 14 | The second boot bank and the second os0 hold copies of the active ones, as after installing the same update twice. The master block's bank words, the loaders' names (`.enp`, and `.enp_` for the one the update came with), their versions and their digest are what the updater leaves | A console's previous firmware, which the updater leaves in the bank it does not write | `write_firmware`, `adopt_firmware`. An overlay file made before 2026-12-27 stays with the layout of its time (`BootBanks::Former`) | Nothing: a new console has had no other firmware |
 | 16 | The key the PsCode and OpenPSID MACs are stored under is derived with AES-128 from the first half of slot 0x204 | Bigmac function `0x10000001`, whose key-size field is 0 and undocumented | `bigmac_derive_slot`, which `derive_console_keys` and the Bigmac model both call. A generated console agrees with itself either way; an imported one would show a wrong guess | Documentation of that function, or a real console's leaves |
 | 17 | Constants second_loader keeps in its own image are read from the user's decrypted image at offsets recorded per build | The loader computing with them itself (it still does, when it runs; this is for building console data beforehand) | `boot/image_constants.cpp`; an unknown build is refused | Nothing: it is how host code gets them without storing them |
 | 18 | The MeP core reports no cache (`$ccfg` reads 0) and treats cache, coprocessor and debug instructions as reserved | The Cmep's real cache and debug unit, whose configuration is not known | `src/cpu/mep/mep.cpp`, `mep_insn.inc` | A reading of `$ccfg`, `$rcfg`, `$id` and `$opt` from a real console |
@@ -322,6 +322,41 @@ this page, it is a bug.
 | 384 | With `--resume` the emulator presses the power button: once at the start of a run, and once when the window is closed | The user's finger | `src/machine/run_command.cpp`; `docs/hardware/board-power.md`; `console_sleeps_between_runs` | None: this is chosen |
 | 385 | A plug in the headphones' socket changes the syscon's pin from one moment to the next. Bit 7 of the codec's register `0x30` is set while the microphone's feed is on, bit 9 has it watched, and the plug has three contacts, which tie the feed to ground. The driver reads the bit only with a plug in, 4 ms after it switched the feed on, and takes 0 for a microphone; what it is with nothing in, or before, is taken from that. A headset has no buttons in its cable | The plug's bounce; the current that sets the bit; a headset's remote | `AudioCodec::value`; `src/hw/syscon/ernie_board.cpp`; `docs/hardware/audio.md` | A reading of a kit with headphones and with a headset |
 | 386 | A kit that does as a PS TV (DIP switch 152) gets what is held here from a PC with a controller on its CP, over the kit's own protocol for that. It is on port 0 alone: the kit sees no wireless controller, so a program that asks for controllers 1 to 4 finds none | A wireless controller and the Bluetooth chip | `src/hw/devkit/pc_controller.cpp`; `pc_controller_presses` | A model of the radio chip |
+
+## What the open ones wait for
+
+Every entry of the table above, once, by what keeps it from being replaced (2026-12-27). As far
+as we can see, none waits for work that could be done without the thing its group names.
+
+**A more accurate version exists, behind a switch** (39). The switch is named in the row;
+`--accurate` puts on all that belong to the Vita's timing. What a row leaves open after that is in
+the row.
+21, 34, 40, 44, 45, 51, 55, 56, 60, 77, 84, 85, 96-98, 102-105, 116, 135, 136, 165-168, 170, 171,
+183, 210, 214, 220, 222, 260, 262, 275, 314, 320, 359.
+
+**Needs a part to measure or to copy from** (194). A development kit, a console, a card, a chip or a
+dump of one: no source we have says what the real one does.
+1, 3-11, 13, 16, 18-20, 23-27, 30, 31, 35, 39, 41, 42, 50, 54, 58, 64, 68, 70, 71, 73, 76, 83,
+87-94, 99-101, 106, 108, 111-113, 117, 123-125, 128-130, 132, 137-139, 141, 142, 144, 151, 153, 154,
+158, 160-163, 169, 173-176, 178, 179, 181, 182, 187-190, 192, 195, 196, 199-204, 206-209, 211-213,
+216, 218, 219, 221, 227, 230, 233-236, 238, 246-256, 261, 263, 266, 268, 272, 274, 276, 277,
+280-286, 288, 292, 296-298, 304-307, 310, 315, 317-319, 323-325, 336-338, 342-345, 358, 363-374,
+377-381, 385, 387-397.
+
+**Not described anywhere, and no program we have uses it** (39). There is nothing to build from and
+nothing to try it with yet.
+22, 28, 29, 32, 33, 36, 38, 43, 46, 48, 53, 57, 59, 65, 69, 72, 75, 78, 80, 82, 95, 114, 119-122,
+127, 131, 133, 134, 140, 145, 164, 223, 269, 278, 279, 316, 321.
+
+**Needs a decision by the owner** (6). A licence agreement, an activation, a model of the radio
+chip, a game card or a card's certificate.
+12, 79, 115, 194, 257, 386.
+
+**Chosen, or of the PC's side, or nothing correct software can notice** (49). These stay unless a
+reason turns up.
+2, 14, 15, 17, 37, 52, 61-63, 66, 67, 86, 109, 143, 155, 156, 159, 172, 177, 180, 184-186, 191, 193,
+197, 198, 205, 215, 217, 224-226, 237, 239, 264, 267, 270, 271, 322, 332-334, 360, 375, 376,
+382-384.
 
 ## Proven against Sony's files
 

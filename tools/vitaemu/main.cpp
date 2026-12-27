@@ -584,15 +584,7 @@ int run(const Options& options) {
                 std::fprintf(stderr, "  - %s\n", f.c_str());
             throw std::runtime_error("the update could not be unpacked completely");
         }
-        if (console.installed_version() != pup.version)
-            throw std::runtime_error("this console does not have that firmware installed; run vitaemu-fw install first");
-        std::error_code ec;
-        if (!std::filesystem::exists(options.at("overlay"), ec))
-            throw std::runtime_error("no overlay file " + options.at("overlay") +
-                                     "; vitaemu-fw install with --overlay creates it");
-        auto base = std::make_shared<MemoryBlockDevice>(required_sectors(pup));
-        const InstallResult installed = write_firmware(pup, console, keys.loader, *base);
-        storage = std::make_shared<OverlayBlockDevice>(base, options.at("overlay"), base_fingerprint(installed, console));
+        storage = open_overlay(pup, console, keys.loader, options.at("overlay"));
     } else {
         throw std::runtime_error("give --image <file>, or --pup <PUP> with --overlay <file>");
     }

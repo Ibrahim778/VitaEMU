@@ -8,7 +8,7 @@ syscon's side and `Research/m3-second-loader-hardware.md` for the transport.
 
 SNVS is addressed in 32-byte sectors; sector `n` is at byte `n * 0x20` of the syscon's
 NVS. Sector 0 is the management sector; sectors 1 to 31 hold data. second_loader reads
-sectors 0, 1 and 21; the updater and the shell read 1 to 4.
+sectors 0, 1 and 21; the updater keeps 1 to 8, and the shell reads 1 to 4.
 
 Every sector is stored encrypted with XTS-AES-128: one 32-byte unit per sector, tweak =
 the sector number shifted left by one, as a 128-bit little-endian value. Data key: the
@@ -35,13 +35,17 @@ After decryption:
 
 A CMAC mismatch is error `0x800F0027` and stops the boot after one retry.
 
-## Sector 1, OS versions
+## Sector 1, versions of the banks
 
-Eight little-endian 32-bit words, no MAC. second_loader takes the word indexed by the
-active os0 bank (0 or 1) as the current version and the word indexed by the factory
-index (0 to 3) as the factory version. `0xDEADBEEF` means "unset" and is treated as the
-loader's own version. Any other current version that is not the loader's own stops the
-boot with `0x800F0037`.
+Eight little-endian 32-bit words, no MAC: 0 and 1 for the boot banks, 2 and 3 for the os0
+banks. second_loader compares the master block's active boot partition (`0x38`) with the word
+at `0x40`, which is bank 1's, and takes word 1 when they are the same and word 0 when not as
+the version of what is running. For os0 it takes word 2 or 3 by the active os0 partition.
+`0xDEADBEEF` means "unset" and is treated as the loader's own version. Any other version of
+the running bank that is not the loader's own stops the boot with `0x800F0037`.
+
+The master block's words, as the updater writes and reads them: `0x38` the active boot
+partition, `0x3C` bank 0's (the first), `0x40` bank 1's, `0x44` the active os0.
 
 ## Sectors 2 to 20, package versions
 
@@ -53,9 +57,22 @@ start if it finds no version there.
 | 1 | 0, 1; 2, 3 | the boot loaders, a word for each bank; os0, the same |
 | 2 | 0, 1, 2, 3 | vs0, the syscon, the motion sensor, the communication processor |
 | 3 | 0, 1; 2; 3 | the touch panels; sa0; pd0 |
+| 4 | 2 | what later packages change on pd0; installing pd0 itself sets it to 0 |
+
+Sectors 5 to 8 hold no versions but a SHA-256 each: 5 and 6 of boot bank 0 and 1, over the
+bank's bytes from its start to the last sector of the last file its directory lists, with the
+loaders already personalised. 7 and 8 are there for os0; the 3.65 updater leaves them alone.
 
 `vitaemu-fw install` writes those of the packages it installs, from their headers
-(`docs/STANDINS.md`, 7). A console from an earlier version of the tool must be installed again.
+(`docs/STANDINS.md`, 7).
+
+## The boot banks after an update
+
+The update brings each loader twice, `second_loader.enc` and `second_loader.enp`, and
+`secure_kernel` the same. The updater adds the console's own layer to the `.enc` file where it
+lies, calls the update's `.enp` file `.enp_`, and the personalised one `.enp`. It writes the
+bank that is not running, records its digest, makes the master block point there, and records
+the version. `vitaemu-fw install` leaves the same, with both banks alike.
 
 ## Transport
 

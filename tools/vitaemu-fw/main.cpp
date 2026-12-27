@@ -76,7 +76,7 @@ void usage(std::FILE* to) {
         "             --overlay writes only a file for later changes; the storage itself is\n"
         "             rebuilt from the PUP on each run, and the file starts with the few files the\n"
         "             updater adds to vs0 afterwards.\n"
-        "patch        adds those files, and the modes the update lists, to a console installed\n"
+        "patch        adds those files, as the update lists them, to a console installed\n"
         "             before install did. Nothing else is touched; the console must not be running.\n"
         "stage0       reads the loader from that storage and checks it as the console's boot\n"
         "             ROM would; --out saves the loader's code.\n"
@@ -187,12 +187,11 @@ struct Base {
     Bytes fingerprint;
 };
 
-Base build_base(const PupImages& pup, const Console& console, const LoaderKeys& keys, bool print) {
+Base build_base(const PupImages& pup, const Console& console, const LoaderKeys& keys) {
     auto device = std::make_shared<MemoryBlockDevice>(required_sectors(pup));
     const InstallResult result = write_firmware(pup, console, keys, *device);
-    if (print)
-        for (const auto& l : result.log)
-            std::printf("%s\n", l.c_str());
+    for (const auto& l : result.log)
+        std::printf("%s\n", l.c_str());
     return Base{device, base_fingerprint(result, console)};
 }
 
@@ -311,8 +310,8 @@ int install(const std::string& pup_path, const Options& options, const std::stri
     } else {
         const std::string& file = options.at("overlay");
         const ConsoleSeeds seeds = console_seeds_for(pup, console, keys);  // refuses an unknown loader build here
-        adopt_firmware(console, pup, smi_keys_from(page), seeds);
-        const Base base = build_base(pup, console, keys, true);
+        adopt_firmware(console, pup, smi_keys_from(page), seeds, keys);
+        const Base base = build_base(pup, console, keys);
         // A new file beside the old: changes made over an older installation do not carry over.
         const std::string fresh = file + ".tmp";
         std::error_code ec;
@@ -341,18 +340,6 @@ int install(const std::string& pup_path, const Options& options, const std::stri
     return 0;
 }
 
-// The overlay of an installed console over its storage, rebuilt from the PUP.
-std::shared_ptr<BlockDevice> open_overlay(const PupImages& pup, const Console& console, const std::string& file,
-                                          const std::string& keys_option) {
-    if (console.installed_version() != pup.version)
-        throw std::runtime_error("this console does not have that firmware installed; run install first");
-    std::error_code ec;
-    if (!std::filesystem::exists(file, ec))
-        throw std::runtime_error("no overlay file " + file + "; install with --overlay creates it");
-    const Base base = build_base(pup, console, loader_keys_from(load_keys_page(keys_option)), false);
-    return std::make_shared<OverlayBlockDevice>(base.device, file, base.fingerprint);
-}
-
 int patch(const std::string& pup_path, const Options& options, const std::string& keys_option) {
     if (options.count("image") == options.count("overlay"))
         throw std::runtime_error("give exactly one of --image <file> and --overlay <file>");
@@ -364,7 +351,7 @@ int patch(const std::string& pup_path, const Options& options, const std::string
     if (options.count("image"))
         dev = FileBlockDevice::open(options.at("image"), true);
     else
-        dev = open_overlay(pup, console, options.at("overlay"), keys_option);
+        dev = open_overlay(pup, console, loader_keys_from(load_keys_page(keys_option)), options.at("overlay"));
     const std::vector<std::string> lines = apply_vs0_patches(pup, *dev);
     if (lines.empty())
         std::printf("this update adds nothing to vs0\n");
@@ -379,7 +366,7 @@ std::shared_ptr<BlockDevice> open_storage(const Options& options, const std::str
     if (options.count("pup") && options.count("overlay") && !options.count("image")) {
         const Console console = Console::load(need(options, "console"));
         const PupImages pup = unpack_for_install(options.at("pup"), keys_option);
-        return open_overlay(pup, console, options.at("overlay"), keys_option);
+        return open_overlay(pup, console, loader_keys_from(load_keys_page(keys_option)), options.at("overlay"));
     }
     throw std::runtime_error("give --image <file>, or --pup <PUP> with --overlay <file>");
 }

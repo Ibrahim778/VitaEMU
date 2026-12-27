@@ -34,8 +34,8 @@ Bytes MasterBlock::serialise() const {
     wr32(out, 0x30, loader_start);
     wr32(out, 0x34, loader_count);
     wr32(out, 0x38, current_bl_lba);
-    wr32(out, 0x3C, other_bl_lba);
-    wr32(out, 0x40, first_bl_lba);
+    wr32(out, 0x3C, bank0_lba);
+    wr32(out, 0x40, bank1_lba);
     wr32(out, 0x44, current_os_lba);
     for (std::size_t i = 0; i < partitions.size(); i++) {
         const Partition& p = partitions[i];
@@ -67,8 +67,8 @@ MasterBlock MasterBlock::parse(ByteSpan sector0) {
     mb.loader_start = rd32(sector0, 0x30);
     mb.loader_count = rd32(sector0, 0x34);
     mb.current_bl_lba = rd32(sector0, 0x38);
-    mb.other_bl_lba = rd32(sector0, 0x3C);
-    mb.first_bl_lba = rd32(sector0, 0x40);
+    mb.bank0_lba = rd32(sector0, 0x3C);
+    mb.bank1_lba = rd32(sector0, 0x40);
     mb.current_os_lba = rd32(sector0, 0x44);
     for (std::size_t i = 0; i < kEntries; i++) {
         const std::size_t at = kEntriesAt + i * kEntrySize;

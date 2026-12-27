@@ -65,7 +65,7 @@ SpkgInfo spkg_info(ByteSpan file) {
         throw FormatError("not a system package");
     const std::uint64_t at = h.header_length;
     return {rd32(file, at + 4), rd64(file, at + 0x10), rd64(file, at + 0x60), rd64(file, at + 0x68), rd32(file, at + 0x0C),
-            rd64(file, at + 0x28)};
+            rd32(file, at + 0x2C)};
 }
 
 std::vector<SceSegment> sce_decrypt(ByteSpan file, const KeyStore& keys) {

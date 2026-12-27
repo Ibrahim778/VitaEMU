@@ -16,6 +16,7 @@
 #include "common/held_file.h"
 #include "common/io.h"
 #include "console/console.h"
+#include "console/console_data.h"
 #include "console/idstorage.h"
 #include "crypto/crypto.h"
 #include "firmware/installer.h"
@@ -549,8 +550,8 @@ MasterBlock sample_master_block() {
     mb.loader_start = 0x810;
     mb.loader_count = 0x6A;
     mb.current_bl_lba = 0x800;
-    mb.other_bl_lba = 0x2800;
-    mb.first_bl_lba = 0x800;
+    mb.bank0_lba = 0x800;
+    mb.bank1_lba = 0x2800;
     mb.current_os_lba = 0x4800;
     mb.partitions[3].flags = 0x12345678;
     return mb;
@@ -564,7 +565,7 @@ void mbr_roundtrip() {
     CHECK(raw[0x1FE] == 0x55 && raw[0x1FF] == 0xAA);
     CHECK(rd32(raw, 0x20) == 3 && rd32(raw, 0x24) == 0x40000);
     CHECK(rd32(raw, 0x30) == 0x810 && rd32(raw, 0x34) == 0x6A && rd32(raw, 0x38) == 0x800);
-    CHECK(rd32(raw, 0x3C) == 0x2800 && rd32(raw, 0x40) == 0x800 && rd32(raw, 0x44) == 0x4800);
+    CHECK(rd32(raw, 0x3C) == 0x800 && rd32(raw, 0x40) == 0x2800 && rd32(raw, 0x44) == 0x4800);
     // Entry 0 at 0x50, entry 1 at 0x61: offset, size, code, type, active, flags.
     CHECK(rd32(raw, 0x50) == 0x200 && rd32(raw, 0x54) == 1024 && raw[0x58] == 1 && raw[0x59] == 0xDA && raw[0x5A] == 0);
     CHECK(rd32(raw, 0x61) == 0x800 && raw[0x69] == 2 && raw[0x6B] == 1);
@@ -1264,6 +1265,24 @@ void slb2_replace_test() {
     CHECK(what.find("600") != std::string::npos && what.find("601") != std::string::npos);
     CHECK(throws<FormatError>([&] { slb2_replace(image, "c.bin", Bytes(1)); }));
     CHECK(throws<FormatError>([&] { slb2_read(image, "c.bin"); }));
+
+    // A new name goes into the directory and nowhere else, and nothing of a longer one stays.
+    slb2_rename(image, "a.enp", "a.enp_");
+    slb2_rename(image, "b.bin", "b");
+    CHECK(slb2_read(image, "a.enp_") == Bytes(600, 9) && slb2_read(image, "b") == Bytes(100, 2));
+    CHECK(image[0x60] == 'b' && std::all_of(image.begin() + 0x61, image.begin() + 0x80, [](std::uint8_t b) { return b == 0; }));
+    CHECK(image.size() == original.size());
+    CHECK(throws<FormatError>([&] { slb2_rename(image, "a.enp", "c"); }));
+    CHECK(throws<FormatError>([&] { slb2_rename(image, "b", ""); }));
+    CHECK(throws<FormatError>([&] { slb2_rename(image, "b", std::string(32, 'x')); }));
+    slb2_rename(image, "b", std::string(31, 'x'));
+    CHECK(slb2_read(image, std::string(31, 'x')) == Bytes(100, 2));
+
+    // What follows the last file, as in a partition, is not of the image.
+    Bytes partition = original;
+    partition.resize(original.size() + 4096, 0x77);
+    const ByteSpan contents = slb2_contents(partition);
+    CHECK(Bytes(contents.begin(), contents.end()) == original);
 }
 
 void unpack_memory_matches_disk() {
@@ -1287,7 +1306,7 @@ void unpack_memory_matches_disk() {
     CHECK(mem.images.at("os0") == read_file(dir / "out" / "PUP_dec" / "os0.bin"));
     CHECK(mem.images.at("boot_slb2") == read_file(dir / "out" / "PUP_dec" / "boot_slb2-00.bin"));
     CHECK(mem.skipped.size() == 1 && mem.syscon_updates.empty());
-    CHECK(mem.vs0_tars == std::vector<Bytes>{Bytes(400, 0xC0)} && mem.vs0_chmods.empty());
+    CHECK(mem.vs0_tars == std::vector<Bytes>{Bytes(400, 0xC0)} && mem.vs0_lists.empty());
     // A package with no key is reported and the rest still come through.
     KeyStore none;
     const PupImages failed = unpack_pup_to_memory(dir / "test.pup", none);
@@ -1543,7 +1562,7 @@ void install_synthetic() {
     const SmiKeys smi = fake_smi_keys();
     const SyntheticFirmware fw = synthetic_firmware();
     Console console = console_a();
-    adopt_firmware(console, fw.pup, smi, fake_console_seeds());
+    adopt_firmware(console, fw.pup, smi, fake_console_seeds(), fake_loader_keys());
     CHECK(console.installed_version() == 0x03650000);
     MemoryBlockDevice dev(required_sectors(fw.pup));
     const Bytes before_idstorage = console.idstorage().bytes(), before_nvs = console.nvs();
@@ -1557,7 +1576,7 @@ void install_synthetic() {
     const Partition boot = *mb.find(PartCode::Slb2, true), boot2 = *mb.find(PartCode::Slb2, false);
     const Partition os = *mb.find(PartCode::Os0, true), os2 = *mb.find(PartCode::Os0, false);
     CHECK(boot.offset < boot2.offset && os.offset < os2.offset);  // the active one comes first
-    CHECK(mb.current_bl_lba == boot.offset && mb.first_bl_lba == boot.offset && mb.other_bl_lba == boot2.offset);
+    CHECK(mb.current_bl_lba == boot.offset && mb.bank0_lba == boot.offset && mb.bank1_lba == boot2.offset);
     CHECK(mb.current_os_lba == os.offset);
     CHECK(boot.size == 0x2000);
     // Sized by what the volume declares, not by the image's length.
@@ -1582,14 +1601,25 @@ void install_synthetic() {
     CHECK(partition_bytes(dev, *mb.find(PartCode::Vs0, false), fw.vs0.size()) == fw.vs0);
     CHECK(partition_bytes(dev, *mb.find(PartCode::Sa0, false), 4096) == Bytes(4096, 0));  // not in this update
 
-    // The boot partition: same directory, same other files, new .enp files.
+    // The boot partition, as the updater leaves it: the .enc files personalised where they were
+    // and now called .enp, the update's own .enp files kept as .enp_, the other files the same.
     const Bytes stored = partition_bytes(dev, boot, fw.slb2.size());
     CHECK(stored == partition_bytes(dev, boot2, fw.slb2.size()));
-    CHECK(Bytes(stored.begin(), stored.begin() + 0x200) == Bytes(fw.slb2.begin(), fw.slb2.begin() + 0x200));
-    CHECK(slb2_read(stored, "second_loader.enc") == slb2_read(fw.slb2, "second_loader.enc"));
+    const std::vector<Slb2Entry> now = parse_slb2(stored), shipped = parse_slb2(fw.slb2);
+    const char* const names[] = {"second_loader.enp_", "second_loader.enp", "secure_kernel.enp_", "secure_kernel.enp",
+                                 "kernel_boot_loader.self"};
+    CHECK(now.size() == shipped.size() && now.size() == std::size(names));
+    for (std::size_t i = 0; i < now.size(); i++)
+        CHECK(now[i].name == names[i] && now[i].offset == shipped[i].offset && now[i].size == shipped[i].size);
+    CHECK(slb2_read(stored, "second_loader.enp_") == slb2_read(fw.slb2, "second_loader.enp"));
+    CHECK(slb2_read(stored, "secure_kernel.enp_") == slb2_read(fw.slb2, "secure_kernel.enp"));
     CHECK(slb2_read(stored, "kernel_boot_loader.self") == Bytes(700, 0x4B));
     const Bytes enp = slb2_read(stored, "second_loader.enp");
-    CHECK(enp != Bytes(enp.size(), 0xEE));
+    CHECK(enp == personalise(slb2_read(fw.slb2, "second_loader.enc"), derive_slot8(console.slot(0x206), k)));
+    // Its digest is in the sealed storage, for either bank.
+    const DerivedConsoleKeys sealed = derive_console_keys(console, fake_console_seeds());
+    for (const std::uint32_t sector : {5u, 6u})
+        CHECK(open_snvs_sector(sector, ByteSpan(console.nvs()).subspan(sector * 32, 32), sealed) == sha256(stored));
     // The master block points the first loader at that file.
     CHECK(mb.loader_count == (enp.size() + 511) / 512);
     CHECK(dev.read_bytes(std::uint64_t{mb.loader_start} * 512, enp.size()) == enp);
@@ -1598,7 +1628,7 @@ void install_synthetic() {
 
     // A second update over the same device and console: nothing stale is kept.
     const SyntheticFirmware next = synthetic_firmware(0x03700000, 5);
-    adopt_firmware(console, next.pup, smi, fake_console_seeds());
+    adopt_firmware(console, next.pup, smi, fake_console_seeds(), fake_loader_keys());
     write_firmware(next.pup, console, k, dev);
     CHECK(open_smi_leaf(*console.idstorage().leaf(0x80), console.slot(0x213), smi, console.smi_key().pub).min_fw == 0x03700000);
     const MasterBlock mb2 = MasterBlock::parse(dev.read_bytes(0, 512));
@@ -1629,7 +1659,7 @@ void install_is_safe() {
         CHECK(item.path().filename() == "emmc.img" || item.path().filename() == "c");  // no temporary file left
 
     bool committed = false;
-    adopt_firmware(console, fw.pup, fake_smi_keys(), fake_console_seeds());
+    adopt_firmware(console, fw.pup, fake_smi_keys(), fake_console_seeds(), fake_loader_keys());
     const InstallResult result = install_image(fw.pup, console, k, image, [&] { committed = true; });
     CHECK(committed && fs::file_size(image) == std::uint64_t{required_sectors(fw.pup)} * 512);
     auto dev = FileBlockDevice::open(image, false);
@@ -1676,17 +1706,7 @@ void install_errors() {
     CHECK(message(fw.pup, need).empty());
     CHECK(message(fw.pup, need - 1).find("too small") != std::string::npos);
 
-    // An .enp place of another size than the personalised loader: both sizes are named.
     const Bytes sl = slb2_read(fw.slb2, "second_loader.enc");
-    PupImages odd = fw.pup;
-    odd.images["boot_slb2"] = build_slb2({{"second_loader.enp", Bytes(sl.size() - 0x10, 0)},
-                                          {"second_loader.enc", sl},
-                                          {"secure_kernel.enp", slb2_read(fw.slb2, "secure_kernel.enp")},
-                                          {"secure_kernel.enc", slb2_read(fw.slb2, "secure_kernel.enc")}});
-    const std::string sizes = message(odd, need);
-    CHECK(sizes.find(std::to_string(sl.size())) != std::string::npos);
-    CHECK(sizes.find(std::to_string(sl.size() - 0x10)) != std::string::npos);
-
     PupImages no_boot = fw.pup;
     no_boot.images.erase("boot_slb2");
     CHECK(message(no_boot, need).find("boot_slb2") != std::string::npos);
@@ -1700,7 +1720,7 @@ void stage0_synthetic() {
     const LoaderKeys k = fake_loader_keys();
     const SyntheticFirmware fw = synthetic_firmware();
     Console console = console_a();
-    adopt_firmware(console, fw.pup, fake_smi_keys(), fake_console_seeds());
+    adopt_firmware(console, fw.pup, fake_smi_keys(), fake_console_seeds(), fake_loader_keys());
     auto base = std::make_shared<MemoryBlockDevice>(required_sectors(fw.pup));
     const InstallResult installed = write_firmware(fw.pup, console, k, *base);
 
@@ -1751,6 +1771,29 @@ void stage0_synthetic() {
     CHECK(throws<FormatError>(
         [&] { OverlayBlockDevice other(base, dir / "run.vemu-overlay", base_fingerprint(installed, console_b())); }));
 
+    // Opened again, the overlay is put over the storage it was made over: today's, or for one
+    // made before 2026-12-27 the layout of that time, which starts as well.
+    {
+        MemoryBlockDevice former(base->sector_count());
+        const InstallResult then = write_firmware(fw.pup, console, k, former, BootBanks::Former);
+        const MasterBlock words = MasterBlock::parse(former.read_bytes(0, 512));
+        CHECK(words.current_bl_lba == mb.current_bl_lba && words.bank0_lba == mb.bank1_lba && words.bank1_lba == mb.bank0_lba);
+        CHECK(run_stage0(former, console, k).body == fw.second_loader);
+        CHECK(base_fingerprint(then, console) != mark);
+        auto under = std::make_shared<MemoryBlockDevice>(base->sector_count());
+        write_firmware(fw.pup, console, k, *under, BootBanks::Former);
+        OverlayBlockDevice(under, dir / "former.vemu-overlay", base_fingerprint(then, console)).write(5, 1, Bytes(512, 0x5A));
+
+        CHECK(open_overlay(fw.pup, console, k, dir / "run.vemu-overlay")->read_bytes(0, 512) == base->read_bytes(0, 512));
+        const auto old = open_overlay(fw.pup, console, k, dir / "former.vemu-overlay");
+        CHECK(old->read_bytes(0, 512) == former.read_bytes(0, 512) && old->read_bytes(5 * 512, 512) == Bytes(512, 0x5A));
+        CHECK(run_stage0(*old, console, k).body == fw.second_loader);
+        CHECK(throws<FormatError>([&] { open_overlay(synthetic_firmware(0x03650000, 5).pup, console, k, dir / "run.vemu-overlay"); }));
+        CHECK(throws<std::runtime_error>([&] { open_overlay(synthetic_firmware(0x03700000).pup, console, k, dir / "run.vemu-overlay"); }));
+        CHECK(throws<std::runtime_error>([&] { open_overlay(fw.pup, console, k, dir / "none.vemu-overlay"); }));
+        CHECK(!fs::exists(dir / "none.vemu-overlay"));
+    }
+
     // Storage cut short: reported as such.
     const auto ends_early = [&](std::uint64_t sectors) {
         MemoryBlockDevice cut(sectors);
@@ -1799,7 +1842,7 @@ void stage0_365() {
     std::printf("\n");
 
     Console console = console_a();
-    adopt_firmware(console, pup, smi_keys_from(page), console_seeds_for(pup, console, loader_keys_from(page)));
+    adopt_firmware(console, pup, smi_keys_from(page), console_seeds_for(pup, console, k), k);
     const SmiContents smi =
         open_smi_leaf(*console.idstorage().leaf(0x80), console.slot(0x213), smi_keys_from(page), console.smi_key().pub);
     CHECK(smi.signature_ok && smi.min_fw == 0x03650000);
@@ -1840,14 +1883,21 @@ void stage0_365() {
         CHECK(std::equal(image.begin(), image.end(), stored.begin()));
         CHECK(std::all_of(stored.begin() + image.size(), stored.end(), [](std::uint8_t b) { return b == 0; }));
     }
-    // The boot partition differs from the update's only in the two .enp files.
+    // The boot partition has the update's files, but its two loaders are this console's.
     const Bytes shipped = read_file(fw / "PUP_dec" / "boot_slb2-00.bin");
     const Bytes stored = dev.read_bytes(std::uint64_t{mb.current_bl_lba} * 512, shipped.size());
-    for (const Slb2Entry& entry : parse_slb2(shipped)) {
-        const bool same = slb2_read(stored, entry.name) == slb2_read(shipped, entry.name);
-        const bool enp = entry.name.size() > 4 && entry.name.compare(entry.name.size() - 4, 4, ".enp") == 0;
-        CHECK(same == !enp);
+    const std::vector<Slb2Entry> before = parse_slb2(shipped), after = parse_slb2(stored);
+    CHECK(before.size() == after.size());
+    int loaders = 0;
+    for (std::size_t i = 0; i < before.size(); i++) {
+        const std::string& name = before[i].name;
+        const bool enc = name.ends_with(".enc"), enp = name.ends_with(".enp");
+        const bool ours = enc && (name == "second_loader.enc" || name == "secure_kernel.enc");
+        CHECK(after[i].name == (ours ? name.substr(0, name.size() - 4) + ".enp" : enp ? name + "_" : name));
+        CHECK((slb2_read(stored, after[i].name) == slb2_read(shipped, name)) == !ours);
+        loaders += ours;
     }
+    CHECK(loaders == 2);
 }
 
 }  // namespace

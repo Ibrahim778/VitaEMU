@@ -23,6 +23,7 @@ namespace {
 constexpr std::uint32_t kMiB = 0x800;  // sectors
 constexpr std::uint32_t kSlb2Sectors = 0x2000;
 constexpr std::uint32_t kMaxLoaderSectors = 0xDE;  // the first loader refuses 0xDF and up
+constexpr std::uint32_t kSysconPackage = 0x08, kMotionPackage = 0x0C;  // package types
 
 std::uint32_t sectors_for(std::uint64_t bytes) { return static_cast<std::uint32_t>((bytes + kSectorSize - 1) / kSectorSize); }
 
@@ -75,6 +76,23 @@ std::vector<LayoutRequest> layout_requests(const PupImages& pup) {
     };
 }
 
+// The update's boot partition with both loaders personalised for this console. The updater does
+// that to the .enc file where it lies and renames it to .enp, and the update's .enp to .enp_.
+Bytes boot_bank(const Bytes& stored, const Console& console, const LoaderKeys& keys, BootBanks banks) {
+    Bytes slb2 = stored;
+    const Bytes slot8 = derive_slot8(console.slot(0x206), keys);
+    for (const char* loader : {"second_loader", "secure_kernel"}) {
+        const std::string enc = std::string(loader) + ".enc", enp = std::string(loader) + ".enp";
+        const Bytes own = personalise(slb2_read(slb2, enc), slot8);
+        slb2_replace(slb2, banks == BootBanks::Updater ? enc : enp, own);
+        if (banks == BootBanks::Updater) {
+            slb2_rename(slb2, enp, enp + "_");
+            slb2_rename(slb2, enc, enp);
+        }
+    }
+    return slb2;
+}
+
 std::string describe(const Partition& p) {
     char line[128];
     std::snprintf(line, sizeof line, "  %-9s %s sector 0x%08X, %u sectors (%.1f MiB)", part_name(p.code),
@@ -91,14 +109,23 @@ std::uint32_t required_sectors(const PupImages& pup) {
     return static_cast<std::uint32_t>(sectors);
 }
 
-void adopt_firmware(Console& console, const PupImages& pup, const SmiKeys& keys, const ConsoleSeeds& seeds) {
+void adopt_firmware(Console& console, const PupImages& pup, const SmiKeys& keys, const ConsoleSeeds& seeds,
+                    const LoaderKeys& loader) {
     console.set_installed_version(pup.version, keys);
+    std::map<std::uint32_t, std::uint32_t> versions = pup.package_versions;
     for (const Bytes& package : pup.syscon_updates)
-        if (syscon_update_header(package).hardware_info == kSysconBoard)
+        if (const SysconUpdateHeader header = syscon_update_header(package); header.hardware_info == kSysconBoard) {
             console.syscon_update() = package;
-    if (const auto it = pup.motion_updates.find(kMotionBoardType); it != pup.motion_updates.end())
+            versions[kSysconPackage] = header.version;
+        }
+    if (const auto it = pup.motion_updates.find(kMotionBoardType); it != pup.motion_updates.end()) {
         give_motion_chip(console, it->second);
-    seal_console_data(console, seeds, pup.version, pup.package_versions);
+        versions[kMotionPackage] = parse_motion_program(it->second).version;
+    }
+    Bytes digest;
+    if (const Bytes* stored = image_of(pup, "boot_slb2"))
+        digest = sha256(slb2_contents(boot_bank(*stored, console, loader, BootBanks::Updater)));
+    seal_console_data(console, seeds, pup.version, versions, digest);
 }
 
 void give_motion_chip(Console& console, ByteSpan package) {
@@ -135,24 +162,19 @@ ConsoleSeeds console_seeds_for(const PupImages& pup, const Console& console, con
 InstallResult install_console_image(Console& console, const std::filesystem::path& console_dir, const PupImages& pup,
                                     const LoaderKeys& keys, const SmiKeys& smi, const std::filesystem::path& image) {
     const ConsoleSeeds seeds = console_seeds_for(pup, console, keys);  // refuses an unknown loader build here
-    adopt_firmware(console, pup, smi, seeds);
+    adopt_firmware(console, pup, smi, seeds, keys);
     return install_image(pup, console, keys, image, [&] { console.save_state(console_dir); });
 }
 
-InstallResult write_firmware(const PupImages& pup, const Console& console, const LoaderKeys& keys, BlockDevice& dev) {
+InstallResult write_firmware(const PupImages& pup, const Console& console, const LoaderKeys& keys, BlockDevice& dev,
+                             BootBanks banks) {
     const Bytes* stored = image_of(pup, "boot_slb2");
     if (!stored)
         throw FormatError("the update has no boot partition (boot_slb2), so there is nothing to boot from");
     InstallResult result;
 
-    // Both loaders, personalised for this console, go over the .enp files in place.
-    Bytes slb2 = *stored;
-    const Bytes slot8 = derive_slot8(console.slot(0x206), keys);
-    for (const char* loader : {"second_loader", "secure_kernel"}) {
-        const std::string enc = std::string(loader) + ".enc", enp = std::string(loader) + ".enp";
-        slb2_replace(slb2, enp, personalise(slb2_read(slb2, enc), slot8));
-        result.log.push_back(std::string("personalised ") + enp);
-    }
+    const Bytes slb2 = boot_bank(*stored, console, keys, banks);
+    result.log.push_back("personalised second_loader.enp and secure_kernel.enp");
 
     if (dev.sector_count() > 0xFFFFFFFFull)
         throw FormatError("the device is too large for a master block");
@@ -177,8 +199,10 @@ InstallResult write_firmware(const PupImages& pup, const Console& console, const
     mb.loader_start = boot_active.offset + static_cast<std::uint32_t>(loader.offset / kSectorSize);
     mb.loader_count = loader_sectors;
     mb.current_bl_lba = boot_active.offset;
-    mb.first_bl_lba = boot_active.offset;
-    mb.other_bl_lba = boot_other.offset;
+    mb.bank0_lba = boot_active.offset;
+    mb.bank1_lba = boot_other.offset;
+    if (banks == BootBanks::Former)
+        std::swap(mb.bank0_lba, mb.bank1_lba);
     mb.current_os_lba = os_active.offset;
 
     // Everything is checked by now; the master block goes on last, so storage that was
@@ -232,18 +256,23 @@ InstallResult write_firmware(const PupImages& pup, const Console& console, const
 }
 
 std::vector<std::string> apply_vs0_patches(const PupImages& pup, BlockDevice& dev) {
-    if (pup.vs0_tars.empty() && pup.vs0_chmods.empty())
+    if (pup.vs0_tars.empty() && pup.vs0_lists.empty())
         return {};
-    std::vector<TarEntry> files;  // everything is read before anything is written
-    for (const Bytes& tar : pup.vs0_tars) {
-        const std::vector<TarEntry> entries = read_tar(tar);
-        files.insert(files.end(), entries.begin(), entries.end());
+    // Everything is read before anything is written.
+    std::map<std::string, ByteSpan> contents;
+    for (const Bytes& tar : pup.vs0_tars)
+        for (const TarEntry& e : read_tar(tar))
+            if (!e.directory)
+                contents.emplace(e.path, e.data);
+    std::vector<Vs0List> lists;
+    for (const Bytes& text : pup.vs0_lists) {
+        lists.push_back(read_vs0_list(text));
+        for (const Vs0Entry& e : lists.back().entries)
+            if (!e.directory && !contents.contains(e.path))
+                throw FormatError("the update lists " + e.path + " for vs0, but no archive has it");
     }
-    std::vector<ChmodEntry> modes;
-    for (const Bytes& list : pup.vs0_chmods) {
-        const std::vector<ChmodEntry> entries = read_chmod_list(list);
-        modes.insert(modes.end(), entries.begin(), entries.end());
-    }
+    if (lists.empty())
+        throw FormatError("the update has archives for vs0, but no list of what goes where");
 
     const MasterBlock mb = MasterBlock::parse(dev.read_bytes(0, kSectorSize, "the master block"));
     std::vector<std::string> log;
@@ -251,21 +280,16 @@ std::vector<std::string> apply_vs0_patches(const PupImages& pup, BlockDevice& de
         if (p.code != PartCode::Vs0)
             continue;
         Fat16Volume volume(dev, p.offset, p.size);
-        // The volume keeps only two modes: whether others may read is what tells them apart.
-        const auto kept = [](unsigned mode) { return mode & 05 ? 0755u : 0750u; };
-        std::size_t added = 0, set = 0;
-        for (const TarEntry& e : files) {
-            if (e.directory) {
-                volume.make_directory(e.path, kept(e.mode), fat_time(e.mtime));
-            } else {
-                volume.write_file(e.path, e.data, kept(e.mode), fat_time(e.mtime));
-                added++;
+        std::size_t files = 0;
+        for (const Vs0List& list : lists) {
+            for (const Vs0Entry& e : list.entries) {
+                if (e.directory)
+                    volume.make_directory(e.path, e.mode, list.when);
+                else
+                    volume.write_file(e.path, contents.at(e.path), e.mode, list.when), files++;
             }
         }
-        for (const ChmodEntry& e : modes)
-            set += volume.set_mode(e.path, e.directory, e.mode);  // a list may name what is not there
-        log.push_back("vs0: " + std::to_string(added) + " files added from the update's archives, " + std::to_string(set) +
-                      " modes set");
+        log.push_back("vs0: " + std::to_string(files) + " files added from the update's archives");
     }
     if (log.empty())
         throw FormatError("this storage has no vs0 partition");
@@ -303,6 +327,23 @@ Bytes base_fingerprint(const InstallResult& installed, const Console& console) {
     const Bytes id = console.fingerprint();
     data.insert(data.end(), id.begin(), id.end());
     return sha256(data);
+}
+
+std::shared_ptr<BlockDevice> open_overlay(const PupImages& pup, const Console& console, const LoaderKeys& keys,
+                                          const std::filesystem::path& file) {
+    if (console.installed_version() != pup.version)
+        throw std::runtime_error("this console does not have that firmware installed; run vitaemu-fw install first");
+    std::error_code ec;
+    if (!std::filesystem::exists(file, ec))
+        throw std::runtime_error("no overlay file " + file.string() + "; vitaemu-fw install with --overlay creates it");
+    const Bytes mark = OverlayBlockDevice::fingerprint_of(file);
+    for (const BootBanks banks : {BootBanks::Updater, BootBanks::Former}) {
+        auto base = std::make_shared<MemoryBlockDevice>(required_sectors(pup));
+        const Bytes ours = base_fingerprint(write_firmware(pup, console, keys, *base, banks), console);
+        if (ours == mark || banks == BootBanks::Former)
+            return std::make_shared<OverlayBlockDevice>(base, file, ours);
+    }
+    throw std::logic_error("no layout was tried");
 }
 
 LoadedLoader run_stage0(BlockDevice& dev, const Console& console, const LoaderKeys& keys, LoaderName which) {

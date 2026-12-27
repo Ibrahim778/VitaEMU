@@ -1,6 +1,7 @@
 #include "firmware/vs0_patch.h"
 
 #include <algorithm>
+#include <charconv>
 #include <string_view>
 
 namespace vitaemu {
@@ -70,8 +71,6 @@ std::vector<TarEntry> read_tar(ByteSpan archive) {
         if (entry.directory && !name.empty() && name.back() == '/')
             name.pop_back();
         entry.path = checked_path(name);
-        entry.mode = static_cast<unsigned>(octal(header.subspan(100, 8)) & 07777);
-        entry.mtime = static_cast<std::int64_t>(octal(header.subspan(136, 12)));
         const std::uint64_t size = octal(header.subspan(124, 12));
         if (entry.directory && size != 0)
             throw FormatError("a tar directory entry has contents");
@@ -81,22 +80,33 @@ std::vector<TarEntry> read_tar(ByteSpan archive) {
     }
 }
 
-std::vector<ChmodEntry> read_chmod_list(ByteSpan text) {
-    std::vector<ChmodEntry> entries;
+Vs0List read_vs0_list(ByteSpan text) {
+    Vs0List list;
     std::string_view rest(reinterpret_cast<const char*>(text.data()), text.size());
+    constexpr std::string_view kFirst = "### serialNumber: 0x";
+    const std::size_t first_end = std::min(rest.find('\n'), rest.size());
+    std::string_view first = rest.substr(0, first_end);
+    if (first.ends_with('\r'))
+        first.remove_suffix(1);
+    const std::string_view digits = first.substr(std::min(kFirst.size(), first.size()));
+    const auto [end_of, error] = std::from_chars(digits.data(), digits.data() + digits.size(), list.when, 16);
+    if (!first.starts_with(kFirst) || digits.empty() || digits.size() > 8 || error != std::errc() ||
+        end_of != digits.data() + digits.size())
+        throw FormatError("a list for vs0 does not begin with its serial number");
+    rest.remove_prefix(std::min(first_end + 1, rest.size()));
     while (!rest.empty()) {
         const std::size_t end = std::min(rest.find('\n'), rest.size());
         std::string_view line = rest.substr(0, end);
         rest.remove_prefix(std::min(end + 1, rest.size()));
         if (!line.empty() && line.back() == '\r')
             line.remove_suffix(1);
-        if (line.empty() || line.front() == '#')
+        if (line.empty())
             continue;
-        const auto bad = [&] { return FormatError("\"" + std::string(line) + "\" is not a line of a mode list"); };
+        const auto bad = [&] { return FormatError("\"" + std::string(line) + "\" is not a line of a list for vs0"); };
         if (line.size() < 8 || line.front() != '/')
             throw bad();
         const std::string_view tail = line.substr(line.size() - 6);
-        ChmodEntry entry;
+        Vs0Entry entry;
         if (tail == ":755:K" || tail == ":755:F")
             entry.mode = 0755;
         else if (tail == ":750:K" || tail == ":750:F")
@@ -110,9 +120,9 @@ std::vector<ChmodEntry> read_chmod_list(ByteSpan text) {
         if (entry.directory)
             path.remove_suffix(1);
         entry.path = checked_path(path);
-        entries.push_back(std::move(entry));
+        list.entries.push_back(std::move(entry));
     }
-    return entries;
+    return list;
 }
 
 }  // namespace vitaemu

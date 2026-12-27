@@ -1,7 +1,6 @@
 #include "storage/fat16_volume.h"
 
 #include <algorithm>
-#include <chrono>
 #include <stdexcept>
 
 namespace vitaemu {
@@ -66,24 +65,26 @@ std::string as_short(std::string_view name) {
     return raw;
 }
 
-// A short name for a long one that none in the directory has yet.
+// A short name for a long one that none in the directory has yet, by the rule of the firmware's
+// own driver: what comes before the first dot and after the last one, without spaces. For a
+// character that cannot be in a short name the driver takes one from its clock; we take "_".
 std::string alias(std::string_view name, const std::set<std::string>& taken) {
     std::string up;
     for (const char c : name)
         up += upper(c);
     if (const std::string raw = as_short(up); !raw.empty() && !taken.count(raw))
         return raw;  // nothing but the case differs
-    const std::size_t dot = up.find_last_of('.');
+    up.erase(0, up.find_first_not_of(". "));
+    const std::size_t dot = up.find('.'), last_dot = up.find_last_of('.');
     const auto clean = [](std::string_view part, std::size_t most) {
         std::string out;
         for (const char c : part)
-            if (c != ' ' && c != '.' && out.size() < most)
+            if (c != ' ' && out.size() < most)
                 out += short_character(c) ? c : '_';
         return out;
     };
-    const bool has_ext = dot != std::string::npos && dot != 0;
-    const std::string base = clean(std::string_view(up).substr(0, has_ext ? dot : up.size()), 8);
-    const std::string ext = has_ext ? clean(std::string_view(up).substr(dot + 1), 3) : "";
+    const std::string base = clean(std::string_view(up).substr(0, dot), 8);
+    const std::string ext = dot == std::string::npos ? "" : clean(std::string_view(up).substr(last_dot + 1), 3);
     for (unsigned n = 1; n < 1000000; n++) {
         const std::string tail = "~" + std::to_string(n);
         std::string raw(11, ' ');
@@ -109,17 +110,20 @@ std::size_t slots_for(std::string_view name) {
     return long_name_needed(name) ? (name.size() + kCharacters - 1) / kCharacters + 1 : 1;
 }
 
+// Made, last read and last written at the same time, as the updater dates what it puts there.
 void set_stamp(Bytes& entries, std::size_t at, std::uint32_t when) {
-    wr16(entries, at + 22, static_cast<std::uint16_t>(when));
-    wr16(entries, at + 24, static_cast<std::uint16_t>(when >> 16));
+    const auto time = static_cast<std::uint16_t>(when), date = static_cast<std::uint16_t>(when >> 16);
+    wr16(entries, at + 14, time);
+    wr16(entries, at + 16, date);
+    wr16(entries, at + 18, date);
+    wr16(entries, at + 22, time);
+    wr16(entries, at + 24, date);
 }
 
 Bytes short_entry(std::string_view raw, std::uint8_t attributes, std::uint32_t cluster, std::uint32_t size, std::uint32_t when) {
     Bytes e(kEntry);
     std::copy(raw.begin(), raw.end(), e.begin());
     e[11] = attributes;
-    wr16(e, 14, static_cast<std::uint16_t>(when));  // made and last written at the same time
-    wr16(e, 16, static_cast<std::uint16_t>(when >> 16));
     set_stamp(e, 0, when);
     wr16(e, 26, static_cast<std::uint16_t>(cluster));
     wr32(e, 28, size);
@@ -158,19 +162,6 @@ std::set<std::string> short_names(const Bytes& entries) {
 }
 
 }  // namespace
-
-std::uint32_t fat_time(std::int64_t seconds) {
-    using namespace std::chrono;
-    // What FAT can say: 1980 to 2107.
-    constexpr std::int64_t kFirst = 315532800, kLast107 = 4354819198;
-    const sys_seconds at{std::chrono::seconds(std::clamp(seconds, kFirst, kLast107))};
-    const sys_days day = floor<days>(at);
-    const year_month_day date(day);
-    const hh_mm_ss time(at - day);
-    return static_cast<std::uint32_t>(static_cast<int>(date.year()) - 1980) << 25 | static_cast<unsigned>(date.month()) << 21 |
-           static_cast<unsigned>(date.day()) << 16 | static_cast<std::uint32_t>(time.hours().count()) << 11 |
-           static_cast<std::uint32_t>(time.minutes().count()) << 5 | static_cast<std::uint32_t>(time.seconds().count() / 2);
-}
 
 Fat16Volume::Fat16Volume(BlockDevice& dev, std::uint32_t first, std::uint32_t sectors) : dev_(dev), first_(first) {
     const Bytes boot = dev.read_bytes(std::uint64_t{first} * kSectorSize, kSectorSize, "the FAT16 volume");
@@ -395,11 +386,9 @@ void Fat16Volume::add(std::string_view path, bool directory, ByteSpan data, unsi
         if (directory != ((found.attributes & kIsDirectory) != 0))
             throw in_the_way();
         const std::size_t at = found.at;
-        parent.entries[at + 11] = static_cast<std::uint8_t>((found.attributes & ~(kHidden | kSystem)) | bits);
-        if (directory) {
-            put_entries(parent, at, kEntry);
+        if (directory)
             return;
-        }
+        parent.entries[at + 11] = static_cast<std::uint8_t>((found.attributes & ~(kHidden | kSystem)) | bits);
         const std::vector<std::uint32_t> old = chain(found.cluster);
         bool same = found.size == data.size() && old.size() == data_clusters;
         for (std::size_t i = 0; same && i < old.size(); i++) {
@@ -506,27 +495,6 @@ void Fat16Volume::add(std::string_view path, bool directory, ByteSpan data, unsi
                   std::uint8_t{0});
     std::copy(entry.begin(), entry.end(), parent.entries.begin() + from);
     put_entries(parent, from, entry.size());
-}
-
-bool Fat16Volume::set_mode(std::string_view path, bool directory, unsigned mode) {
-    const std::vector<std::string> parts = split(path);
-    const std::uint8_t bits = mode_bits(mode);
-    Directory parent = open(0);
-    Found found{};
-    for (std::size_t i = 0; i < parts.size(); i++) {
-        if (!find(parent, parts[i], found))
-            return false;
-        if (i + 1 == parts.size())
-            break;
-        if (!(found.attributes & kIsDirectory))
-            return false;
-        parent = open(found.cluster);
-    }
-    if (directory != ((found.attributes & kIsDirectory) != 0))
-        return false;
-    parent.entries[found.at + 11] = static_cast<std::uint8_t>((found.attributes & ~(kHidden | kSystem)) | bits);
-    put_entries(parent, found.at, kEntry);
-    return true;
 }
 
 }  // namespace vitaemu

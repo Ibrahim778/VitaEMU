@@ -219,8 +219,9 @@ PupImages unpack_pup_to_memory(const fs::path& pup_path, const KeyStore& keys) {
             const bool wanted = kind == "boot_slb2" || kind == "os0" || kind == "vs0" || kind == "sa0" || kind == "pd0";
             const bool addition = kind == "vs0_tarpatch" || kind == "vs0_chmod";
             if (addition) {
-                const std::uint64_t consoles = info.consoles >> 32;
-                if ((consoles & 3) != 0 && (consoles & 1) == 0) {  // not for a handheld
+                // An archive says itself which model it is for; of a list, the PUP's entry does.
+                constexpr std::uint64_t kListForPsTv = 0x231;
+                if ((info.platform & 0xFFFF) == 2 || (kind == "vs0_chmod" && entry.type == kListForPsTv)) {
                     out.report.log.push_back(entry.name + ": for the PS TV, not used");
                     continue;
                 }
@@ -239,7 +240,7 @@ PupImages unpack_pup_to_memory(const fs::path& pup_path, const KeyStore& keys) {
                 } else if (kind == "vs0_tarpatch") {
                     out.vs0_tars.push_back(std::move(segment.data));
                 } else if (kind == "vs0_chmod") {
-                    out.vs0_chmods.push_back(std::move(segment.data));
+                    out.vs0_lists.push_back(std::move(segment.data));
                 } else if (kind == "motionC") {
                     out.motion_updates[info.target] = std::move(segment.data);
                 } else {

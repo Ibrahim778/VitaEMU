@@ -44,10 +44,11 @@ Bytes seal_snvs_management(std::uint32_t flags, std::uint32_t status, const Deri
 bool snvs_management_ok(ByteSpan stored32, const DerivedConsoleKeys& keys);
 
 // Writes the authenticated leaves and SNVS sectors 0 to 20 into the console. packages holds
-// the version of each package that was installed, by type, as an updater records it.
+// the version of each package that was installed, by type, as an updater records it, and
+// boot_digest the SHA-256 it keeps of what it put into the boot banks (empty: not set).
 // Sector 21 too, for a console with a QA token (Console::qa_record).
 void seal_console_data(Console& console, const ConsoleSeeds& seeds, std::uint32_t firmware_version,
-                       const std::map<std::uint32_t, std::uint32_t>& packages = {});
+                       const std::map<std::uint32_t, std::uint32_t>& packages = {}, ByteSpan boot_digest = {});
 
 // second_loader's checks as this project understands them, in host code, for tests and
 // for diagnosing a console. It shares its formulas with the code that builds the data, so

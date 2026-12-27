@@ -41,8 +41,8 @@ struct PupImages {
     // Packages that are not written to storage: firmware for other devices on the board.
     std::vector<std::string> skipped;
     // What the updater adds to vs0 once it is written (firmware/vs0_patch.h), in the order the
-    // PUP has them: the tar archives that are for a handheld, and the lists of modes.
-    std::vector<Bytes> vs0_tars, vs0_chmods;
+    // PUP has them: the tar archives and the lists that are for a handheld.
+    std::vector<Bytes> vs0_tars, vs0_lists;
     // The syscon's packages with the SCE container removed, in the order the PUP has them,
     // one for each board. The blocks inside are still encrypted (firmware/syscon_update.h).
     std::vector<Bytes> syscon_updates;
