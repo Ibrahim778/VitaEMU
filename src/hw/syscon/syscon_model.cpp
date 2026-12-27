@@ -4,7 +4,7 @@
 #include <cstdio>
 #include <format>
 
-#include "common/hex.h"
+#include "common/numbers.h"
 
 namespace vitaemu {
 

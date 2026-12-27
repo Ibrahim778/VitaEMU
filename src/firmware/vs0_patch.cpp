@@ -38,7 +38,7 @@ std::uint64_t octal(ByteSpan field) {
 }
 
 std::string_view text_of(ByteSpan field) {
-    const std::string_view all(reinterpret_cast<const char*>(field.data()), field.size());
+    const std::string_view all = text_in(field);
     return all.substr(0, all.find('\0'));
 }
 
@@ -53,7 +53,7 @@ std::vector<TarEntry> read_tar(ByteSpan archive) {
         std::uint32_t sum = 0;
         for (std::size_t i = 0; i < kBlock; i++)
             sum += i >= 148 && i < 156 ? ' ' : header[i];
-        const std::string_view magic(reinterpret_cast<const char*>(header.data()) + 257, 8);
+        const std::string_view magic = text_in(header.subspan(257, 8));
         const bool posix = magic.substr(0, 6) == std::string_view("ustar\0", 6);
         if (!posix && magic != std::string_view("ustar  \0", 8))
             throw FormatError("not a tar archive");
@@ -83,7 +83,7 @@ std::vector<TarEntry> read_tar(ByteSpan archive) {
 
 Vs0List read_vs0_list(ByteSpan text) {
     Vs0List list;
-    std::string_view rest(reinterpret_cast<const char*>(text.data()), text.size());
+    std::string_view rest = text_in(text);
     constexpr std::string_view kFirst = "### serialNumber: 0x";
     const std::size_t first_end = std::min(rest.find('\n'), rest.size());
     std::string_view first = rest.substr(0, first_end);

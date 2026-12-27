@@ -43,10 +43,7 @@ PspBench::PspBench()
 void PspBench::load(ByteSpan elf) {
     if (loaded_)
         throw std::logic_error("PspBench::load twice");
-    if (elf.size() < 52 || std::memcmp(elf.data(),
-                                       "\x7F"
-                                       "ELF",
-                                       4) != 0)
+    if (elf.size() < 52 || !text_in(elf).starts_with("\177ELF"))
         refuse("no ELF header");
     if (elf[4] != 1 || elf[5] != 1)
         refuse("not 32-bit little-endian");

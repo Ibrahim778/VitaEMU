@@ -30,7 +30,7 @@ struct MediaInfo {
 };
 // `head` is the start of a file of `size` bytes (all of it for MP4); `ext` is lower case,
 // with its dot. Never throws for anything a file holds.
-MediaInfo media_info(const std::string& ext, ByteSpan head, std::uint64_t size);
+MediaInfo media_info(std::string_view ext, ByteSpan head, std::uint64_t size);
 
 // A name the console sent, made safe to create in a folder: no path, no drive, no name
 // Windows keeps for itself, at most 240 bytes. Empty if nothing usable is left.

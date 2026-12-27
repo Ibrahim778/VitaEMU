@@ -1,7 +1,6 @@
 #include "storage/volume_format.h"
 
 #include <algorithm>
-#include <cstring>
 #include <stdexcept>
 
 namespace vitaemu {
@@ -10,7 +9,7 @@ namespace {
 
 std::uint32_t divide_up(std::uint32_t value, std::uint32_t by) { return value / by + (value % by != 0); }
 
-void put_text(Bytes& out, std::size_t at, const char* text) { std::memcpy(out.data() + at, text, std::strlen(text)); }
+void put_text(Bytes& out, std::size_t at, std::string_view text) { std::ranges::copy(text, out.begin() + at); }
 
 void put_boot_signature(Bytes& out) {
     out[0x1FE] = 0x55;

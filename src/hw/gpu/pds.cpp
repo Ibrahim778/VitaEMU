@@ -1,6 +1,6 @@
 #include "hw/gpu/pds.h"
 
-#include "common/hex.h"
+#include "common/numbers.h"
 
 namespace vitaemu {
 

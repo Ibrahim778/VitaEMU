@@ -1,11 +1,12 @@
 #include "firmware/syscon_update.h"
 
 #include <algorithm>
+#include <format>
 #include <string>
 #include <utility>
 #include <vector>
 
-#include "common/hex.h"
+#include "common/numbers.h"
 #include "crypto/crypto.h"
 #include "firmware/sce.h"
 
@@ -31,8 +32,7 @@ std::uint16_t data_size(ByteSpan packet) { return static_cast<std::uint16_t>(rd8
 
 void need_layout(ByteSpan packet, std::uint8_t offset, std::size_t at) {
     if (rd8(packet, 1) != offset || data_size(packet) != 0)
-        bad("the packet at offset " + hex_number(static_cast<std::uint32_t>(at)) +
-            " has a layout this format does not use");
+        bad(std::format("the packet at offset 0x{:08x} has a layout this format does not use", at));
 }
 
 // A packet without data that has to be at `at`.
@@ -130,8 +130,8 @@ Bytes syscon_flash_image(const SysconUpdate& update) {
             hex_number(update.header.hardware_info));
     }
     if (rd32(flash, kInfo + 4) != update.header.version)
-        bad("the firmware has version " + hex_number(rd32(flash, kInfo + 4)) + ", the package " +
-            hex_number(update.header.version));
+        bad(std::format("the firmware has version 0x{:08x}, the package 0x{:08x}", rd32(flash, kInfo + 4),
+                        update.header.version));
     const std::uint16_t reset = rd16(flash, 0);
     if (!update.blocks.contains(reset / static_cast<std::uint32_t>(kSysconBlockSize)))
         bad("the reset vector " + hex_number(reset, 4) + " points at nothing the package holds");

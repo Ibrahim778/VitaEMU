@@ -59,16 +59,6 @@ constexpr std::size_t kCodesToA9 = 18 + 3 * 10;       // progress codes, core 0'
 constexpr std::uint64_t kLimit = 200'000'000;         // about three times what a run to 0xA9 takes
 constexpr std::uint64_t kWholeLimit = 2'000'000'000;  // far more than a run to kEndAt takes
 
-std::string hex_of(ByteSpan s) {
-    static const char digits[] = "0123456789abcdef";
-    std::string out;
-    for (std::uint8_t b : s) {
-        out.push_back(digits[b >> 4]);
-        out.push_back(digits[b & 15]);
-    }
-    return out;
-}
-
 // A VitaMachine set up as `vitaemu run` sets it up, which notes what every UART had
 // sent when second_loader released the ARM.
 struct Skbl {
@@ -345,8 +335,7 @@ TEST(skbl_reaches_83) {
     }
     std::printf("  banner: %zu bytes in %zu lines on UART 1\n", text.size(), lines.size());
     CHECK(lengths == (std::vector<std::size_t>{51, 50, 19, 37, 18, 45}));
-    CHECK(hex_of(sha256(ByteSpan(reinterpret_cast<const std::uint8_t*>(lines[0].data()), lines[0].size()))) ==
-          "9ac0f932b9bf37a9adc502ed8d63e4156a2c0e3bd86d01662e4e7c1228ced28e");
+    CHECK(hex_text(sha256(bytes_in(lines[0]))) == "9ac0f932b9bf37a9adc502ed8d63e4156a2c0e3bd86d01662e4e7c1228ced28e");
 
     for (unsigned code : {0x81u, 0x82u, 0x83u}) {
         const MachineEvent& e = s.arm_event(code);
@@ -589,8 +578,8 @@ TEST(kernel_shows_logo) {
         shown.insert(shown.end(), {static_cast<std::uint8_t>(pixel), static_cast<std::uint8_t>(pixel >> 8),
                                    static_cast<std::uint8_t>(pixel >> 16)});
     }
-    std::printf("  %u frames, %s\n", frames, hex_of(sha256(shown)).c_str());
-    CHECK(hex_of(sha256(shown)) == "7d7d89c978704045f6f6d6540809ad84c18e6f203bb1854bbbdc9f53ecf90285");
+    std::printf("  %u frames, %s\n", frames, hex_text(sha256(shown)).c_str());
+    CHECK(hex_text(sha256(shown)) == "7d7d89c978704045f6f6d6540809ad84c18e6f203bb1854bbbdc9f53ecf90285");
 }
 
 // The first start makes the registry, and the second finds it; which is the shorter depends on

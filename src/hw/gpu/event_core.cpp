@@ -4,7 +4,7 @@
 #include <bit>
 #include <utility>
 
-#include "common/hex.h"
+#include "common/numbers.h"
 #include "hw/gpu/event_translator.h"
 
 namespace vitaemu {
@@ -105,9 +105,10 @@ std::uint64_t EventCore::run(std::uint64_t most) {
                     break;
                 any_ = true;
                 done_++;
-                if (++all_ > kMost)
+                if (++all_ > kMost) {
                     throw GpuUnknown("a task of the microkernel that does not end, at " +
                                      hex_number(tasks_[turn_of_].at));
+                }
                 if (!goes_on)
                     break;
             }

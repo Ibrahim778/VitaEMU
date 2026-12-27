@@ -1,7 +1,6 @@
 #include "console/idstorage.h"
 
 #include <algorithm>
-#include <cstring>
 
 namespace vitaemu {
 
@@ -139,8 +138,7 @@ void write_default_leaves(IdStorage& storage) {
     const Bytes zero(kLeafSize, 0);
     for (std::uint16_t id = 0; id < 0x80; id++)
         storage.set_leaf(id, zero);
-    static const char product[] = "PDEL100000010000";
-    storage.set_leaf(0x115, ByteSpan(reinterpret_cast<const std::uint8_t*>(product), 16));
+    storage.set_leaf(0x115, bytes_in("PDEL100000010000"));
     storage.set_leaf(0x116, Bytes(4, 0));
     storage.set_leaf(0x117, Bytes(4, 0));
     storage.set_leaf(0x118, Bytes{0});

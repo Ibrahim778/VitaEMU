@@ -70,13 +70,6 @@ std::string lower(std::string s) {
     std::ranges::transform(s, s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     return s;
 }
-std::string hex_of(ByteSpan s) {
-    std::string out;
-    for (const std::uint8_t b : s)
-        out += std::format("{:02x}", b);
-    return out;
-}
-
 Bytes whole_blocks(Bytes code) {  // a loader body is encrypted in 16-byte blocks; zero is nop
     code.resize((code.size() + 15) & ~std::size_t{15}, 0);
     return code;
@@ -339,7 +332,7 @@ TEST(swap_smi_modulus_cases) {
         }
         CHECK(!what.empty() && image == before);
         for (const Bytes& secret : {from, to, reversed(from), reversed(to)})
-            CHECK(what.find(hex_of(ByteSpan(secret).first(4))) == std::string::npos);
+            CHECK(what.find(hex_text(ByteSpan(secret).first(4))) == std::string::npos);
         return what;
     };
     CHECK(refused(filler).find("not found") != std::string::npos);
@@ -1055,8 +1048,7 @@ using testfw::RealFirmware;
 std::vector<std::string> event_texts(CmepMachine& m) {
     std::vector<std::string> texts;
     for (const MachineEvent& e : m.events()) {
-        const ByteSpan text(reinterpret_cast<const std::uint8_t*>(e.text.data()), e.text.size());
-        texts.push_back(e.kind + " " + (e.kind == "uart" ? hex_of(sha256(text)) : e.text));
+        texts.push_back(e.kind + " " + (e.kind == "uart" ? hex_text(sha256(bytes_in(e.text))) : e.text));
     }
     return texts;
 }

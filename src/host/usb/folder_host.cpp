@@ -38,7 +38,7 @@ constexpr std::uint16_t kVitaInfo = 0x9511, kNumOfObject = 0x9513, kBrowseInfo =
                         kSendCapability = 0x953C;
 
 struct Type {
-    const char* ext;
+    std::string_view ext;
     int category, format, codec;
 };
 const Type kTypes[] = {
@@ -196,7 +196,7 @@ bool read_movie_box(const fs::path& path, Bytes& out) {
             size = 0;
             std::for_each(head.begin() + 8, head.end(), [&](std::uint8_t b) { size = size << 8 | b; });
         }
-        const bool movie = std::memcmp(head.data() + 4, "moov", 4) == 0;
+        const bool movie = text_in(sub(head, 4, 4)) == "moov";
         if (movie)
             return read_file(path, at, size ? std::min<std::uint64_t>(size, 32 << 20) : 32 << 20, out);
         if (size < 8 || size > ~at)
@@ -210,7 +210,7 @@ bool read_movie_box(const fs::path& path, Bytes& out) {
 
 std::uint32_t be16(ByteSpan d, std::uint64_t off) { return rd8(d, off) << 8 | rd8(d, off + 1); }
 std::uint32_t be32(ByteSpan d, std::uint64_t off) { return be16(d, off) << 16 | be16(d, off + 2); }
-bool tag(ByteSpan d, std::uint64_t off, const char* name) { return std::memcmp(sub(d, off, 4).data(), name, 4) == 0; }
+bool tag(ByteSpan d, std::uint64_t off, std::string_view name) { return text_in(sub(d, off, 4)) == name; }
 
 void jpeg_info(ByteSpan d, MediaInfo& info) {
     if (rd8(d, 0) != 0xFF || rd8(d, 1) != 0xD8)
@@ -276,7 +276,7 @@ void mp4_boxes(ByteSpan d, std::uint64_t at, std::uint64_t end, int depth, Media
 // The first frame header of layer III (ISO 11172-3, 13818-3), taken as a constant bit rate.
 void mp3_info(ByteSpan d, std::uint64_t size, MediaInfo& info) {
     std::uint64_t at = 0;
-    if (d.size() >= 10 && std::memcmp(d.data(), "ID3", 3) == 0) {
+    if (d.size() >= 10 && text_in(d).starts_with("ID3")) {
         at = 10 + (std::uint64_t(rd8(d, 6) & 127) << 21 | (rd8(d, 7) & 127) << 14 | (rd8(d, 8) & 127) << 7 |
                    (rd8(d, 9) & 127));
     }
@@ -297,7 +297,7 @@ void mp3_info(ByteSpan d, std::uint64_t size, MediaInfo& info) {
 
 }  // namespace
 
-MediaInfo media_info(const std::string& ext, ByteSpan head, std::uint64_t size) {
+MediaInfo media_info(std::string_view ext, ByteSpan head, std::uint64_t size) {
     MediaInfo info;
     for (const Type& t : kTypes) {
         if (ext == t.ext)
@@ -473,7 +473,7 @@ std::string FolderHost::element(const Item& item, std::size_t index) const {
 
     const Type& type = *type_of(item.path);
     Bytes head;
-    if (std::strcmp(type.ext, ".mp4") == 0 || std::strcmp(type.ext, ".m4a") == 0) {
+    if (type.ext == ".mp4" || type.ext == ".m4a") {
         read_movie_box(item.path, head);
     } else {
         read_file(item.path, 0, 256 << 10, head);
@@ -809,8 +809,7 @@ void FolderHost::search() {
         const std::uint32_t category = rd32(r.data, 0);
         const std::uint32_t length = rd32(r.data, 4);
         const ByteSpan text = sub(r.data, 8, length);
-        std::string name(text.begin(), text.end());
-        name.resize(std::strlen(name.c_str()));
+        const std::string name(text.begin(), std::ranges::find(text, 0));
         for (const Item& item : items_) {
             if (item.name == name && (category < 1 || category > 3 || item.category == static_cast<int>(category))) {
                 send_one(item.ohfi);
@@ -929,8 +928,7 @@ void FolderHost::send_part() {
 void FolderHost::send_url() {
     send(kGetUrl, {context_}, [this](const MtpLink::Result& r) {
         const ByteSpan text = sub(r.data, 12, rd32(r.data, 8));
-        std::string url(text.begin(), text.end());
-        url.resize(std::strlen(url.c_str()));
+        const std::string url(text.begin(), std::ranges::find(text, 0));
         const std::string file = "/psp2-updatelist.xml";
         if (!url.ends_with(file)) {
             refuse(kNoDownload, "nothing is downloaded for the console");

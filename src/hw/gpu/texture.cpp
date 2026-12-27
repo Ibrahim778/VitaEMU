@@ -1,5 +1,5 @@
 #include "hw/gpu/texture.h"
-#include "common/hex.h"
+#include "common/numbers.h"
 #include "core/ram_gate.h"
 
 #include <algorithm>

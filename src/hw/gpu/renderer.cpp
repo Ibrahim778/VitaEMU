@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <format>
 #include <iterator>
 #include <numeric>
 #include <optional>
@@ -12,7 +13,7 @@
 #include <tuple>
 #include <utility>
 
-#include "common/hex.h"
+#include "common/numbers.h"
 #include "core/ram_gate.h"
 #include "hw/gpu/lanes.h"
 #include "hw/gpu/planes.h"
@@ -681,8 +682,7 @@ void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, con
     // The same few indices again and again: a copy of the shape each time
     const unsigned each = words[3] ? words[3] : count;
     if (shape > Marked || (words[2] & 0x0EFF'FFFF) || (shape == Marked && (count % 4 || each % 4)))
-        throw GpuUnknown("a primitive " + hex_number(words[0]) + " " + hex_number(words[2]) + " " +
-                         hex_number(words[3]));
+        throw GpuUnknown(std::format("a primitive 0x{:08x} 0x{:08x} 0x{:08x}", words[0], words[2], words[3]));
     // Only points have a use for a size.
     const bool sized = state.outputs & kSize;
     const bool two_sided = state.front & kTwoSided;
@@ -1197,8 +1197,7 @@ Renderer::Shading Renderer::shading(GpuView& memory, const CodeBases& bases, con
                 i.cube = taken == 3;
                 i.divisor = taken == 2 ? 3 : 0;
                 if ((taken == 2 && given != 4) || (taken == 3 && given < 3))
-                    throw GpuUnknown("an interpolation " + hex_number(it) + " of " + std::to_string(given) +
-                                     " coordinates");
+                    throw GpuUnknown(std::format("an interpolation 0x{:08x} of {} coordinates", it, given));
             }
         }
         // The usual background: what the target held. Nothing else touches a tile's pixels before
@@ -2004,9 +2003,10 @@ void Renderer::draw_picture(Job& job, Hand& hand) {
             const std::uint32_t seen = job.counts[number * UsseMachine::kCores + core].load();
             if (!seen)
                 continue;
-            if (!counter.at[core])
+            if (!counter.at[core]) {
                 throw GpuFault("it needs " + hex_number(counter.address[core]) +
                                " for what is visible, which is no memory");
+            }
             std::uint32_t value = 1;
             if (!counter.set) {
                 std::memcpy(&value, counter.at[core], 4);

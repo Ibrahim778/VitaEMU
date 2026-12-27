@@ -35,16 +35,6 @@ Bytes ramp3(std::size_t n, std::uint8_t start) {
     return out;
 }
 
-std::string hex_of(ByteSpan data) {
-    static const char* digits = "0123456789abcdef";
-    std::string out;
-    for (std::uint8_t b : data) {
-        out += digits[b >> 4];
-        out += digits[b & 15];
-    }
-    return out;
-}
-
 Bytes slice(const Bytes& b, std::size_t off, std::size_t n) {
     const ByteSpan part = ByteSpan(b).subspan(off, n);
     return {part.begin(), part.end()};
@@ -54,7 +44,7 @@ Bytes slice(const Bytes& b, std::size_t off, std::size_t n) {
 
 TEST(image_constants_lookup) {
     const Bytes body = ramp3(0x400, 3);
-    const std::string hash = hex_of(sha256(body));
+    const std::string hash = hex_text(sha256(body));
     const std::vector<KnownImage> table = {
         {hash.c_str(), "test", {{"slot204_seed", 0x100, 16}, {"snvs_seeds", 0x120, 0x60}, {"snvs_iv", 0x180, 16}}}};
     const ConsoleSeeds seeds = console_seeds_from(body, table);
@@ -65,11 +55,11 @@ TEST(image_constants_lookup) {
 
 TEST(image_constants_unknown) {
     Bytes body = ramp3(0x400, 3);
-    const std::string hash = hex_of(sha256(body));
+    const std::string hash = hex_text(sha256(body));
     const std::vector<KnownImage> table = {
         {hash.c_str(), "test", {{"slot204_seed", 0x100, 16}, {"snvs_seeds", 0x120, 0x60}, {"snvs_iv", 0x180, 16}}}};
     body[5] ^= 1;
-    const std::string other = hex_of(sha256(body));
+    const std::string other = hex_text(sha256(body));
     try {
         console_seeds_from(body, table);
         CHECK(!"an unknown image must be refused");
@@ -160,8 +150,8 @@ ConsoleSeeds fake_seeds(std::uint8_t tag = 0) {
                         ramp3(16, static_cast<std::uint8_t>(0x59 + tag))};
 }
 
-Console seeded_console(const char* seed) {
-    Random random = Random::from_seed({reinterpret_cast<const std::uint8_t*>(seed), std::strlen(seed)});
+Console seeded_console(std::string_view seed) {
+    Random random = Random::from_seed(bytes_in(seed));
     return Console::create(random);
 }
 
@@ -332,7 +322,7 @@ TEST(console_format1_refused) {
     const std::size_t at = text.find("\"format\": 2");
     CHECK(at != std::string::npos);
     text[at + 10] = '1';
-    write_file(dir / "c" / "console.json", ByteSpan(reinterpret_cast<const std::uint8_t*>(text.data()), text.size()));
+    write_file(dir / "c" / "console.json", bytes_in(text));
     std::map<std::string, Bytes> before;
     for (const auto& item : fs::directory_iterator(dir / "c"))
         before[item.path().filename().string()] = read_file(item.path());

@@ -1,7 +1,6 @@
 #include "firmware/pup.h"
 
 #include <array>
-#include <cstring>
 #include <format>
 #include <map>
 
@@ -27,7 +26,7 @@ constexpr std::uint32_t kSceMagic = 0x00454353;
 }  // namespace
 
 Pup parse_pup(ByteSpan file) {
-    if (file.size() < 0x80 || std::memcmp(file.data(), "SCEUF", 5) != 0)
+    if (file.size() < 0x80 || !text_in(file).starts_with("SCEUF"))
         throw FormatError("not a PUP: the file does not start with SCEUF");
 
     Pup pup;

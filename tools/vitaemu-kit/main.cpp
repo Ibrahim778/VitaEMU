@@ -3,8 +3,6 @@
 #include <chrono>
 #include <csignal>
 #include <cstdio>
-#include <cstdlib>
-#include <cstring>
 #include <fstream>
 #include <map>
 #include <optional>
@@ -12,6 +10,7 @@
 #include <thread>
 #include <vector>
 
+#include "common/numbers.h"
 #include "host/kit/kit_run.h"
 #include "host/kit/kit_text.h"
 #include "host/net/net_socket.h"
@@ -194,11 +193,10 @@ int program(int argc, char** argv) {
             return 2;
         }
     }
-    char* end = nullptr;
-    const unsigned long port = options.contains("--port") ? std::strtoul(options["--port"].c_str(), &end, 10) : 0;
+    const std::uint16_t port = read_number<std::uint16_t>(options["--port"]).value_or(0);
     const bool runs = command == "run" && !words.empty() && options.contains("--dir") && !options.contains("--log");
     const bool shows = command == "console" && !options.contains("--dir") && !options.contains("--write");
-    if (!(runs || shows) || port < 1 || port > 65535 || *end) {
+    if (!(runs || shows) || port == 0) {
         usage(stderr);
         return 2;
     }
@@ -207,8 +205,7 @@ int program(int argc, char** argv) {
         return 2;
     }
     std::signal(SIGINT, on_interrupt);
-    return runs ? run(static_cast<std::uint16_t>(port), options["--dir"], options.contains("--write"), words)
-                : console(static_cast<std::uint16_t>(port), options["--log"]);
+    return runs ? run(port, options["--dir"], options.contains("--write"), words) : console(port, options["--log"]);
 }
 
 }  // namespace

@@ -9,12 +9,12 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
-#include <cstring>
 #include <memory>
 #include <string>
 #include <thread>
 
 #include "common/io.h"
+#include "common/numbers.h"
 #include "common/png.h"
 #include "hw/psp/psp_bench.h"
 #include "window.h"
@@ -120,7 +120,7 @@ int program(int argc, char** argv) {
     bool window = false;
     bool times = false;
     bool exact = false;
-    unsigned long seconds = 0;
+    std::uint32_t seconds = 0;
     for (int i = 1; i < argc; i++) {
         const std::string a = argv[i];
         if (a == "--help" || a == "-h") {
@@ -136,15 +136,13 @@ int program(int argc, char** argv) {
         } else if (a == "--psp-exact") {
             exact = true;
         } else if ((a == "--seconds" || a == "--picture") && i + 1 < argc) {
-            const char* value = argv[++i];
+            const std::string value = argv[++i];
             if (a == "--picture") {
                 picture = value;
                 continue;
             }
-            char* end = nullptr;
-            errno = 0;
-            seconds = std::strtoul(value, &end, 10);
-            if (value[0] < '0' || value[0] > '9' || *end || errno || !seconds || seconds > 86400) {
+            seconds = read_number(value).value_or(0);
+            if (seconds < 1 || seconds > 86400) {
                 std::fprintf(stderr, "error: --seconds takes a whole number from 1 to a day\n");
                 return 2;
             }
@@ -162,7 +160,7 @@ int program(int argc, char** argv) {
     if (!seconds && !window)
         seconds = kSecondsWithoutWindow;
     try {
-        return run(program, window, static_cast<unsigned>(seconds), picture, times, exact);
+        return run(program, window, seconds, picture, times, exact);
     } catch (const std::exception& e) {
         std::fprintf(stderr, "error: %s\n", e.what());
         return 1;
@@ -173,8 +171,6 @@ int program(int argc, char** argv) {
 }  // namespace vitaemu
 
 int main(int argc, char** argv) {
-    bool window = false;
-    for (int i = 1; i < argc; i++)
-        window = window || std::strcmp(argv[i], "--window") == 0;
+    const bool window = std::any_of(argv + 1, argv + argc, [](std::string_view a) { return a == "--window"; });
     return beside_the_window(window, [&] { return vitaemu::program(argc, argv); });
 }

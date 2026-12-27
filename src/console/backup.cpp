@@ -1,11 +1,12 @@
 #include "console/backup.h"
 
 #include <algorithm>
-#include <cstdlib>
 #include <map>
 #include <string>
+#include <utility>
 
 #include "common/io.h"
+#include "common/numbers.h"
 #include "console/console.h"
 #include "console/console_data.h"
 
@@ -51,32 +52,26 @@ std::map<std::string, std::string> settings(ByteSpan file) {
     return found;
 }
 
-int digit(char c) {
-    if (c >= '0' && c <= '9')
-        return c - '0';
-    c = static_cast<char>(c | 0x20);
-    return c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+const std::string& setting(const std::map<std::string, std::string>& from, const std::string& tag) {
+    const auto it = from.find(tag);
+    if (it == from.end())
+        refuse("output.cfg has no usable " + tag);
+    return it->second;
 }
 
 // 16 bytes, as 32 digits.
-Bytes identity(const std::map<std::string, std::string>& from, const char* tag) {
-    const auto it = from.find(tag);
-    if (it == from.end() || it->second.size() != 32 ||
-        std::any_of(it->second.begin(), it->second.end(), [](char c) { return digit(c) < 0; }))
-        refuse(std::string("output.cfg has no usable ") + tag);
-    Bytes out(16);
-    for (std::size_t i = 0; i < 16; i++)
-        out[i] = static_cast<std::uint8_t>(digit(it->second[2 * i]) << 4 | digit(it->second[2 * i + 1]));
-    return out;
+Bytes identity(const std::map<std::string, std::string>& from, const std::string& tag) {
+    auto bytes = read_hex_bytes(setting(from, tag));
+    if (!bytes || bytes->size() != 16)
+        refuse("output.cfg has no usable " + tag);
+    return std::move(*bytes);
 }
 
-std::uint32_t number(const std::map<std::string, std::string>& from, const char* tag) {
-    const auto it = from.find(tag);
-    char* end = nullptr;
-    const unsigned long value = it == from.end() ? 0 : std::strtoul(it->second.c_str(), &end, 16);
-    if (it == from.end() || it->second.empty() || *end || it->second.size() > 10)
-        refuse(std::string("output.cfg has no usable ") + tag);
-    return static_cast<std::uint32_t>(value);
+std::uint32_t number(const std::map<std::string, std::string>& from, const std::string& tag) {
+    const auto value = read_hex(setting(from, tag));
+    if (!value)
+        refuse("output.cfg has no usable " + tag);
+    return *value;
 }
 
 std::uint32_t crc32(ByteSpan data) {

@@ -24,6 +24,7 @@
 #include "common/crash_report.h"
 #include "common/held_file.h"
 #include "common/io.h"
+#include "common/numbers.h"
 #include "console/console.h"
 #include "firmware/installer.h"
 #include "firmware/keys.h"
@@ -324,7 +325,7 @@ SleepsOver sleeps_over(const Options& options, const Console& console) {
         number(options.count(name));
     const auto wiring = options.find("sd-wiring");
     const std::string pins = wiring == options.end() ? std::string() : wiring->second;
-    bytes(ByteSpan(reinterpret_cast<const std::uint8_t*>(pins.data()), pins.size()));
+    bytes(bytes_in(pins));
     const Bytes hash = sha256(all);
     SleepsOver over;
     std::copy_n(hash.begin(), over.size(), over.begin());
@@ -344,14 +345,10 @@ std::string key_dir(const Options& options) {
 
 // A count of instructions, at least 1; in hex with 0x in front if `hex`.
 std::uint64_t instruction_count(const std::string& option, const std::string& text, bool hex) {
-    char* end = nullptr;
-    errno = 0;
-    const unsigned long long n =
-        std::strtoull(text.c_str(), &end, hex && text.size() > 1 && (text[1] | 0x20) == 'x' ? 16 : 10);
-    // strtoull takes a sign and leading spaces, and makes a huge number of -1.
-    if (text.empty() || text[0] < '0' || text[0] > '9' || *end != 0 || n == 0 || errno != 0)
+    const auto count = hex && marked_as_hex(text) ? read_hex<std::uint64_t>(text) : read_number<std::uint64_t>(text);
+    if (!count || *count == 0)
         throw UsageError(option + " takes a whole number, at least 1");
-    return n;
+    return *count;
 }
 
 // What the options ask of the run. Opens nothing: a mistake in them is reported before
@@ -746,11 +743,12 @@ int program(int argc, char** argv) {
     std::vector<std::string> positional;
     Options options;
     for (int i = 1; i < argc; i++) {
-        if (std::strcmp(argv[i], "--help") == 0 || std::strcmp(argv[i], "-h") == 0) {
+        const std::string_view argument = argv[i];
+        if (argument == "--help" || argument == "-h") {
             usage(stdout);
             return 0;
         }
-        if (std::strncmp(argv[i], "--", 2) == 0 && argv[i][2] != 0) {
+        if (argument.starts_with("--") && argument != "--") {
             const auto known = kOptions.find(argv[i] + 2);
             if (known == kOptions.end()) {
                 std::fprintf(stderr, "error: unknown option %s\n", argv[i]);
@@ -769,8 +767,7 @@ int program(int argc, char** argv) {
                 std::fprintf(stderr, "error: %s needs a value\n", argv[i]);
                 return 2;
             }
-            options[argv[i] + 2] = argv[i + 1];
-            i++;
+            options[known->first] = argv[++i];
         } else {
             positional.emplace_back(argv[i]);
         }
@@ -794,8 +791,6 @@ int program(int argc, char** argv) {
 }  // namespace vitaemu
 
 int main(int argc, char** argv) {
-    bool window = false;
-    for (int i = 1; i < argc; i++)
-        window = window || std::strcmp(argv[i], "--window") == 0;
+    const bool window = std::any_of(argv + 1, argv + argc, [](std::string_view a) { return a == "--window"; });
     return beside_the_window(window, [&] { return vitaemu::program(argc, argv); });
 }

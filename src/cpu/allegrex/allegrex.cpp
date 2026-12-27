@@ -5,7 +5,7 @@
 #include <string>
 #include <utility>
 
-#include "common/hex.h"
+#include "common/numbers.h"
 #include "cpu/allegrex/allegrex_clock.h"
 #include "cpu/allegrex/allegrex_translator.h"
 

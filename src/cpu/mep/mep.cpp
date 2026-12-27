@@ -6,7 +6,7 @@
 #include <iterator>
 #include <string>
 
-#include "common/hex.h"
+#include "common/numbers.h"
 #include "cpu/mep/mep_translator.h"
 
 namespace vitaemu {

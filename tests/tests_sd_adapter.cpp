@@ -666,8 +666,8 @@ struct Console {
         const std::uint32_t exports[] = {kStart, kInfoOf, kRead, kWrite, kZero, kFormat, kMediaId, 0x491E25B5, kThere};
         const std::uint32_t imports[] = {0x70627F3A, 0xDB395782, 0x4B675D05, 0x180435EC,
                                          0x64ABE589, 0x551EEE82, 0xEFD3C963};
-        const auto text = [&](Addr at, const char* name) {
-            std::copy_n(name, std::strlen(name) + 1, ram->bytes().begin() + at);
+        const auto text = [&](Addr at, std::string_view name) {
+            *std::ranges::copy(name, ram->bytes().begin() + at).out = 0;
         };
         const Addr tables = kInfo + 0x5C;
         const Addr names = tables + 0x100;
@@ -728,8 +728,7 @@ TEST(adapter_driver_source) {
     if (text.empty())
         throw TestSkip("the source is not here");
     std::erase(text, '\r');
-    CHECK(sha256(ByteSpan(reinterpret_cast<const std::uint8_t*>(text.data()), text.size())) ==
-          hex(kAdapterDriverSource));
+    CHECK(sha256(bytes_in(text)) == hex(kAdapterDriverSource));
 }
 
 TEST(adapter_driver_put) {

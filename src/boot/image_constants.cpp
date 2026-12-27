@@ -1,34 +1,25 @@
 #include "boot/image_constants.h"
 
-#include <cstring>
+#include <format>
 #include <string>
 
+#include "common/numbers.h"
 #include "crypto/crypto.h"
 
 namespace vitaemu {
 namespace {
 
-std::string hex_string(ByteSpan data) {
-    static const char* digits = "0123456789abcdef";
-    std::string out;
-    for (std::uint8_t b : data) {
-        out += digits[b >> 4];
-        out += digits[b & 15];
-    }
-    return out;
-}
-
-Bytes take(ByteSpan body, const KnownImage& image, const char* name, std::uint32_t size) {
+Bytes take(ByteSpan body, const KnownImage& image, std::string_view name, std::uint32_t size) {
     for (const ImageConstantEntry& e : image.entries) {
-        if (std::strcmp(e.name, name) != 0)
+        if (e.name != name)
             continue;
         if (e.size != size || std::uint64_t{e.offset} + e.size > body.size()) {
-            throw FormatError(std::string("constants table for ") + image.label + ": entry " + name +
-                              " does not fit the image");
+            throw FormatError(
+                std::format("constants table for {}: entry {} does not fit the image", image.label, name));
         }
         return {body.begin() + e.offset, body.begin() + e.offset + e.size};
     }
-    throw FormatError(std::string("constants table for ") + image.label + ": no entry " + name);
+    throw FormatError(std::format("constants table for {}: no entry {}", image.label, name));
 }
 
 }  // namespace
@@ -53,7 +44,7 @@ const std::vector<KnownImage>& known_second_loaders() {
 ConsoleSeeds console_seeds_from(ByteSpan body) { return console_seeds_from(body, known_second_loaders()); }
 
 ConsoleSeeds console_seeds_from(ByteSpan body, const std::vector<KnownImage>& table) {
-    const std::string hash = hex_string(sha256(body));
+    const std::string hash = hex_text(sha256(body));
     for (const KnownImage& image : table) {
         if (hash != image.sha256_hex)
             continue;

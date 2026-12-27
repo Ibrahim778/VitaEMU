@@ -1,6 +1,7 @@
 #include "storage/block_device.h"
 
 #include <algorithm>
+#include <array>
 #include <cstring>
 #ifdef _MSC_VER
 #include <share.h>
@@ -29,7 +30,7 @@ void open_to_write(std::fstream& file, const std::filesystem::path& path) {
         throw std::runtime_error("cannot open " + path.string() + " to write; does another program use it?");
 }
 
-constexpr char kOverlayMagic[8] = {'V', 'E', 'M', 'U', 'O', 'V', 'L', '1'};
+constexpr std::string_view kOverlayMagic = "VEMUOVL1";
 constexpr std::uint64_t kOverlayHeader = 8 + 32;
 constexpr std::uint64_t kOverlayRecord = 8 + kSectorSize;
 
@@ -208,10 +209,11 @@ void ScratchBlockDevice::write(std::uint64_t lba, std::uint32_t count, ByteSpan 
 
 Bytes OverlayBlockDevice::fingerprint_of(const std::filesystem::path& overlay_file) {
     std::ifstream file(overlay_file, std::ios::binary);
-    char header[kOverlayHeader] = {};
-    if (!file.read(header, kOverlayHeader) || std::memcmp(header, kOverlayMagic, 8) != 0)
+    std::array<char, kOverlayHeader> header{};
+    if (!file.read(header.data(), header.size()) ||
+        !std::string_view(header.data(), header.size()).starts_with(kOverlayMagic))
         throw FormatError(overlay_file.string() + " is not a VitaEMU overlay file");
-    return {header + 8, header + kOverlayHeader};
+    return {header.begin() + kOverlayMagic.size(), header.end()};
 }
 
 OverlayBlockDevice::OverlayBlockDevice(std::shared_ptr<BlockDevice> base, const std::filesystem::path& overlay_file,
@@ -223,18 +225,18 @@ OverlayBlockDevice::OverlayBlockDevice(std::shared_ptr<BlockDevice> base, const 
     const bool exists = std::filesystem::exists(overlay_file, ec) && std::filesystem::file_size(overlay_file, ec) > 0;
     if (!exists) {
         std::ofstream make(overlay_file, std::ios::binary | std::ios::trunc);
-        make.write(kOverlayMagic, 8);
+        make << kOverlayMagic;
         make.write(reinterpret_cast<const char*>(fingerprint.data()), 32);
         if (!make)
             throw std::runtime_error("cannot create overlay " + overlay_file.string());
     }
     open_to_write(file_, overlay_file);
     const std::uint64_t size = std::filesystem::file_size(overlay_file);
-    char header[kOverlayHeader] = {};
-    file_.read(header, kOverlayHeader);
-    if (!file_ || std::memcmp(header, kOverlayMagic, 8) != 0)
+    std::array<char, kOverlayHeader> header{};
+    const std::string_view shown(header.data(), header.size());
+    if (!file_.read(header.data(), header.size()) || !shown.starts_with(kOverlayMagic))
         throw FormatError(overlay_file.string() + " is not a VitaEMU overlay file");
-    if (std::memcmp(header + 8, fingerprint.data(), 32) != 0) {
+    if (shown.substr(kOverlayMagic.size()) != text_in(fingerprint)) {
         throw FormatError("overlay " + overlay_file.string() +
                           " was made for a different firmware or console; run install again to start a new one");
     }

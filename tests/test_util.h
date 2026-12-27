@@ -10,6 +10,7 @@
 #include <string_view>
 
 #include "common/bytes.h"
+#include "common/numbers.h"
 #include "test_registry.h"
 
 namespace vitaemu {
@@ -37,12 +38,7 @@ bool throws(const F& f) {
     return false;
 }
 
-inline Bytes hex(std::string_view s) {
-    Bytes out;
-    for (std::size_t i = 0; i + 1 < s.size(); i += 2)
-        out.push_back(static_cast<std::uint8_t>(std::stoul(std::string(s.substr(i, 2)), nullptr, 16)));
-    return out;
-}
+inline Bytes hex(std::string_view s) { return read_hex_bytes(s).value(); }
 
 inline void put(Bytes& out, std::size_t off, ByteSpan data) {
     if (out.size() < off + data.size())

@@ -311,7 +311,7 @@ TEST(dmac_driver_ciphers) {
 // FIPS 180, RFC 2202, RFC 4231, RFC 4493 and SP 800-38B
 TEST(dmac_driver_hashes) {
     Driver d(driver_image());
-    const auto text = [&](const char* t) { d.put(kIn, Bytes(t, t + std::strlen(t))); };
+    const auto text = [&](std::string_view t) { d.put(kIn, Bytes(t.begin(), t.end())); };
     text("abc");
     CHECK(d.call(0xEB3AF9B5, {kIn, kOut, 3, 0, 1, 0}) == 0 &&
           d.get(kOut, 20) == hex("a9993e364706816aba3e25717850c26c9cd0d89d"));

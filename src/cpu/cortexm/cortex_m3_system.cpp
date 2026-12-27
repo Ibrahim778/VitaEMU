@@ -3,7 +3,7 @@
 #include <bit>
 #include <string>
 
-#include "common/hex.h"
+#include "common/numbers.h"
 #include "cpu/cortexm/cortex_m3_state.h"
 
 namespace vitaemu {

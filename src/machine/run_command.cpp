@@ -17,8 +17,8 @@
 #include <thread>
 
 #include "boot/install.h"
-#include "common/hex.h"
 #include "common/io.h"
+#include "common/numbers.h"
 #include "common/png.h"
 #include "cpu/allegrex/allegrex.h"
 #include "cpu/cortexm/cortex_m3.h"
@@ -205,25 +205,11 @@ void black_picture(Picture& out) { out = {1280, 720, std::vector<std::uint32_t>(
 }  // namespace
 
 unsigned parse_progress_code(const std::string& text) {
-    const bool hex = text.size() > 2 && text[0] == '0' && (text[1] == 'x' || text[1] == 'X');
-    const std::string digits = hex ? text.substr(2) : text;
-    bool ok = !digits.empty() && digits.size() <= 3;
-    unsigned value = 0;
-    for (char c : digits) {
-        int digit = -1;
-        if (c >= '0' && c <= '9') {
-            digit = c - '0';
-        } else if (hex && c >= 'a' && c <= 'f') {
-            digit = c - 'a' + 10;
-        } else if (hex && c >= 'A' && c <= 'F') {
-            digit = c - 'A' + 10;
-        }
-        ok = ok && digit >= 0;
-        value = value * (hex ? 16 : 10) + static_cast<unsigned>(digit < 0 ? 0 : digit);
-    }
-    if (!ok || value > 0xFF)
+    const bool hex = marked_as_hex(text);
+    const auto code = hex ? read_hex<std::uint8_t>(text) : read_number<std::uint8_t>(text);
+    if (!code || text.size() > (hex ? 5 : 3))
         throw std::invalid_argument("\"" + text + "\" is not a progress code: one byte, written as 0x83 or 131");
-    return value;
+    return *code;
 }
 
 SysconInputs syscon_inputs_for(const Console& console, const MachineKeys& keys) {
@@ -690,7 +676,7 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
     const auto booted = [&] {
         const auto& events = on->cmep.events();
         return std::ranges::any_of(events, [](const MachineEvent& e) {
-            return e.kind == "progress" && e.source == "arm0" && std::stoul(e.text, nullptr, 16) == kLastKnownProgress;
+            return e.kind == "progress" && e.source == "arm0" && read_hex(e.text) == kLastKnownProgress;
         });
     };
     // What is kept of a console that sleeps. It may be in the middle of something small.
@@ -774,8 +760,7 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
     for (const MachineEvent& e : machine.events()) {
         if (e.kind != "progress")
             continue;
-        const auto code = static_cast<unsigned>(std::stoul(e.text, nullptr, 16));
-        reached_until = reached_until || (request.until && code == *request.until);
+        reached_until = reached_until || (request.until && read_hex(e.text) == request.until);
         last_code = "the last progress code shown was " + e.text + ", by " + e.source;
     }
     // second_loader's last act (docs/boot/second-loader.md): it ORs 0x604 into the

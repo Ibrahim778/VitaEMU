@@ -6,6 +6,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace vitaemu {
@@ -17,6 +18,12 @@ using ByteSpan = std::span<const std::uint8_t>;
 struct FormatError : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
+
+// The bytes a text is made of, and the text that bytes are.
+inline ByteSpan bytes_in(std::string_view text) {
+    return {reinterpret_cast<const std::uint8_t*>(text.data()), text.size()};
+}
+inline std::string_view text_in(ByteSpan bytes) { return {reinterpret_cast<const char*>(bytes.data()), bytes.size()}; }
 
 inline ByteSpan sub(ByteSpan data, std::uint64_t off, std::uint64_t size) {
     if (off > data.size() || size > data.size() - off) {

@@ -31,8 +31,8 @@ const Bytes kZeroIv(16);
 std::uint32_t round16(std::uint32_t n) { return (n + 15) & ~15u; }
 
 Random random_of(const Bytes& seed) {
-    static const char label[] = "KIRK random numbers";
-    return Random::from_seed(hmac_sha256(seed, ByteSpan(reinterpret_cast<const std::uint8_t*>(label), sizeof label)));
+    constexpr std::string_view kLabel("KIRK random numbers\0", 20);
+    return Random::from_seed(hmac_sha256(seed, bytes_in(kLabel)));
 }
 
 }  // namespace
@@ -45,9 +45,7 @@ Bytes kirk_own_key(ByteSpan console_seed, KirkOwnKey use) {
     case KirkOwnKey::PrivateKey: label = "KIRK key of this console for private numbers"; break;
     case KirkOwnKey::Certificate: label = "KIRK key of this console for certificates"; break;
     }
-    const std::string text(label);  // with its closing zero
-    Bytes key =
-        hmac_sha256(console_seed, ByteSpan(reinterpret_cast<const std::uint8_t*>(text.c_str()), text.size() + 1));
+    Bytes key = hmac_sha256(console_seed, bytes_in(label + std::string(1, '\0')));
     key.resize(16);
     return key;
 }

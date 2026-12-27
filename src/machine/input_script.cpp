@@ -1,9 +1,13 @@
 #include "machine/input_script.h"
 
 #include <algorithm>
+#include <format>
 #include <functional>
 #include <sstream>
 #include <stdexcept>
+#include <string_view>
+
+#include "common/numbers.h"
 
 namespace vitaemu {
 namespace {
@@ -39,10 +43,10 @@ struct Change {
 unsigned number(std::istringstream& in, unsigned limit) {
     std::string word;
     in >> word;
-    if (word.empty() || word.size() > 9 || word.find_first_not_of("0123456789") != std::string::npos ||
-        std::stoul(word) > limit)
+    const auto value = read_number(word);
+    if (!value || *value > limit)
         throw std::invalid_argument("a number from 0 to " + std::to_string(limit) + " is missing");
-    return static_cast<unsigned>(std::stoul(word));
+    return *value;
 }
 
 // Whole degrees from -limit to limit, in the tenths the controls count in.
@@ -50,13 +54,10 @@ std::int16_t degrees(std::istringstream& in, int limit) {
     std::string word;
     in >> word;
     const bool minus = !word.empty() && word[0] == '-';
-    const std::string digits = word.substr(minus ? 1 : 0);
-    if (digits.empty() || digits.size() > 3 || digits.find_first_not_of("0123456789") != std::string::npos ||
-        std::stoi(digits) > limit) {
-        throw std::invalid_argument("degrees from -" + std::to_string(limit) + " to " + std::to_string(limit) +
-                                    " are missing");
-    }
-    return static_cast<std::int16_t>((minus ? -10 : 10) * std::stoi(digits));
+    const auto value = read_number<std::uint16_t>(std::string_view(word).substr(minus ? 1 : 0));
+    if (!value || *value > limit)
+        throw std::invalid_argument(std::format("degrees from -{0} to {0} are missing", limit));
+    return static_cast<std::int16_t>((minus ? -10 : 10) * *value);
 }
 
 // `in 3000`, for a movement that takes so many milliseconds; 0 without it: as fast as the console turns.

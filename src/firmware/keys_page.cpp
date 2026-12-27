@@ -223,10 +223,7 @@ Bytes block_after(const Sections& sections, const std::string& name, const std::
     return {};
 }
 
-std::string hex3(std::uint32_t v) {
-    static const char digits[] = "0123456789ABCDEF";
-    return {digits[(v >> 8) & 0xF], digits[(v >> 4) & 0xF], digits[v & 0xF]};
-}
+std::string slot_name(std::uint32_t slot) { return std::format("slot 0x{:03X}", slot); }
 
 }  // namespace
 
@@ -237,7 +234,7 @@ KeysPage KeysPage::load(const std::filesystem::path& file) {
     } catch (const std::exception&) {
         throw KeyError("keys page: cannot read " + file.string() + "; save the wikitext of " + kPageAddress + " there");
     }
-    return parse(std::string_view(reinterpret_cast<const char*>(data.data()), data.size()));
+    return parse(text_in(data));
 }
 
 KeysPage KeysPage::parse(std::string_view wikitext) {
@@ -255,8 +252,8 @@ KeysPage KeysPage::parse(std::string_view wikitext) {
 
     for (int set = 0; set < 2; set++) {
         for (std::uint32_t slot = 0x208; slot <= 0x20D; slot++) {
-            const std::string section = "Static Keyslot 0x" + hex3(slot) + (set == 0 ? " (Type 2)" : " (Type 3)");
-            add("slot 0x" + hex3(slot) + " set " + std::to_string(set), section, 32, first_block(sections, section));
+            const std::string section = std::format("Static Keyslot 0x{:03X} (Type {})", slot, set + 2);
+            add(slot_name(slot) + " set " + std::to_string(set), section, 32, first_block(sections, section));
         }
     }
 
@@ -265,7 +262,7 @@ KeysPage KeysPage::parse(std::string_view wikitext) {
         const Bytes rom = first_block(sections, section);
         page.rom_slots_ = rom.size() % 32 == 0 ? rom.size() / 32 : 0;
         for (std::size_t i = 0; i < 256; i++) {
-            add("slot 0x" + hex3(static_cast<std::uint32_t>(0x300 + i)), section, 32,
+            add(slot_name(static_cast<std::uint32_t>(0x300 + i)), section, 32,
                 i < page.rom_slots_ ? Bytes(rom.begin() + static_cast<std::ptrdiff_t>(i * 32),
                                             rom.begin() + static_cast<std::ptrdiff_t>((i + 1) * 32))
                                     : Bytes{});
@@ -347,12 +344,12 @@ const Bytes& KeysPage::get(const std::string& name) const {
 const Bytes& KeysPage::common_slot(int set, std::uint32_t slot) const {
     if (set < 0 || set > 1 || slot < 0x208 || slot > 0x20D)
         throw std::out_of_range("common slot out of range");
-    return get("slot 0x" + hex3(slot) + " set " + std::to_string(set));
+    return get(slot_name(slot) + " set " + std::to_string(set));
 }
 const Bytes& KeysPage::rom_slot(std::uint32_t slot) const {
     if (slot < 0x300 || slot > 0x3FF)
         throw std::out_of_range("ROM slot out of range");
-    return get("slot 0x" + hex3(slot));
+    return get(slot_name(slot));
 }
 std::size_t KeysPage::rom_slot_count() const { return rom_slots_; }
 const Bytes& KeysPage::slot_605() const { return get("slot 0x605"); }

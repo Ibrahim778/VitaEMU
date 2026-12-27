@@ -36,8 +36,7 @@ std::uint32_t exfat_time(unsigned year, unsigned month, unsigned day, unsigned h
 
 ExFatVolume::ExFatVolume(BlockDevice& dev, std::uint32_t first) : dev_(dev), first_(first) {
     const Bytes boot = dev.read_bytes(first_ * kSectorSize, kSectorSize, "the exFAT volume");
-    if (std::string_view(reinterpret_cast<const char*>(boot.data()) + 3, 8) != "EXFAT   " ||
-        rd16(boot, 0x1FE) != 0xAA55 || boot[0x6C] != 9 || boot[0x6D] > 16)
+    if (text_in(sub(boot, 3, 8)) != "EXFAT   " || rd16(boot, 0x1FE) != 0xAA55 || boot[0x6C] != 9 || boot[0x6D] > 16)
         throw FormatError("there is no exFAT volume here");
     fat_ = rd32(boot, 0x50);
     heap_ = rd32(boot, 0x58);

@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <bit>
 #include <cstring>
+#include <format>
 #include <thread>
 
 #include "hw/gpu/workers.h"
@@ -31,15 +32,7 @@ constexpr unsigned call_depth(std::uint32_t run) {
     return run & 0x100 ? 1 : 0;
 }
 
-std::string hex(std::uint32_t value) {
-    static const char digits[] = "0123456789ABCDEF";
-    std::string s = "0x";
-    for (int shift = 28; shift >= 0; shift -= 4) {
-        if (value >> shift || shift < 8)
-            s += digits[value >> shift & 15];
-    }
-    return s;
-}
+std::string hex(std::uint32_t value) { return std::format("0x{:02X}", value); }
 
 // Numbers that no command has.
 bool assigned(unsigned c) {

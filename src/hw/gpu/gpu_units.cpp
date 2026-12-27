@@ -7,7 +7,7 @@
 #include <tuple>
 #include <utility>
 
-#include "common/hex.h"
+#include "common/numbers.h"
 #include "hw/gpu/texture.h"  // GpuUnknown
 #include "hw/gpu/transfer.h"
 

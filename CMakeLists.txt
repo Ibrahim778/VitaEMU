@@ -95,6 +95,7 @@ add_library(vitaemu_common STATIC
     src/common/crash_report.cpp
     src/common/held_file.cpp
     src/common/io.cpp
+    src/common/numbers.cpp
     src/common/lane.cpp
     src/common/png.cpp)
 target_include_directories(vitaemu_common PUBLIC src)

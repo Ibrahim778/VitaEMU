@@ -11,7 +11,7 @@
 namespace vitaemu {
 namespace {
 
-constexpr char kMagic[16] = "VitaEMU sleeps\n";
+constexpr std::string_view kMagic("VitaEMU sleeps\n\0", 16);
 constexpr std::uint32_t kVersion = 1;
 constexpr std::size_t kPage = 0x1000;
 constexpr std::uint64_t kMostMemory = 0x40000000,
@@ -101,7 +101,7 @@ void write_sleeping_console(const std::filesystem::path& path, const SleepingCon
     unfinished += ".new";
     {
         Out out{std::ofstream(unfinished, std::ios::binary | std::ios::trunc)};
-        out.bytes(ByteSpan(reinterpret_cast<const std::uint8_t*>(kMagic), sizeof kMagic));
+        out.bytes(bytes_in(kMagic));
         out.number(kVersion);
         out.bytes(over);
         out.number(console.cp_clock.seconds);
@@ -127,9 +127,9 @@ SleepingConsole read_sleeping_console(const std::filesystem::path& path, const S
     In in{std::ifstream(path, std::ios::binary)};
     if (!in.file)
         throw FormatError("cannot read " + path.string());
-    std::array<std::uint8_t, sizeof kMagic> magic{};
+    std::array<std::uint8_t, kMagic.size()> magic{};
     in.bytes(magic);
-    if (std::memcmp(magic.data(), kMagic, sizeof kMagic) != 0)
+    if (text_in(magic) != kMagic)
         throw FormatError(path.string() + " is no sleeping console");
     if (in.number() != kVersion)
         throw FormatError("the sleeping console is from another version of the emulator");

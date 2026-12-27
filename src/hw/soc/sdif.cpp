@@ -6,7 +6,7 @@
 #include <utility>
 #include <vector>
 
-#include "common/hex.h"
+#include "common/numbers.h"
 
 namespace vitaemu {
 

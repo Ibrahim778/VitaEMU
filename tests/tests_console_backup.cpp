@@ -2,7 +2,6 @@
 // real console. Registered from tests.cpp.
 #include <algorithm>
 #include <cstdio>
-#include <cstdlib>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -30,11 +29,10 @@ Bytes slice(ByteSpan data, std::size_t at, std::size_t size) {
     return {part.begin(), part.end()};
 }
 
-std::string hex_text(ByteSpan data) {
+std::string upper_hex(ByteSpan data) {
     std::string out;
-    for (std::uint8_t b : data) {
+    for (std::uint8_t b : data)
         out += std::format("{:02X}", b);
-    }
     return out;
 }
 
@@ -71,13 +69,13 @@ struct MadeUp {
         write_file_atomic(dir / "nvs.bin", nvs);
         write_file_atomic(dir / "udi.bin", udi);
         const std::string text =
-            "# a comment\r\nINPUT=" + input + " # If set, the config is written\r\n\r\nConsoleID=" + hex_text(ps_code) +
-            "\r\n#DeviceType=0x01 # which it is\r\n\r\nOpenPSID=" + hex_text(open_psid) +
+            "# a comment\r\nINPUT=" + input +
+            " # If set, the config is written\r\n\r\nConsoleID=" + upper_hex(ps_code) +
+            "\r\n#DeviceType=0x01 # which it is\r\n\r\nOpenPSID=" + upper_hex(open_psid) +
             "\r\n#mgmtFlags=0xFFFFFFFF\r\nNVS_OP0_OFFSET=" + offset + " # aligned\r\nNVS_OP0_RWSIZE=" + size +
             " # aligned\r\nNVS_OP0_BUFCRC=" + std::format("0x{:08X}", crc.value_or(plain_crc32(nvs))) +
             " # uint32\r\nNVS_OP0_IOFILE=ux0:data/psp2etoi/nvs.bin\r\n" + more;
-        write_file_atomic(dir / "output.cfg",
-                          ByteSpan(reinterpret_cast<const std::uint8_t*>(text.data()), text.size()));
+        write_file_atomic(dir / "output.cfg", bytes_in(text));
         return dir;
     }
 };
@@ -114,7 +112,7 @@ TEST(console_backup_refuses) {
         const std::string why = refusal(made.write("backup_wrong"));
         CHECK(!why.empty());
         // It never says what the backup holds.
-        CHECK(!has(why, hex_text(made.ps_code).substr(16)) && !has(why, hex_text(made.open_psid).substr(0, 8)));
+        CHECK(!has(why, upper_hex(made.ps_code).substr(16)) && !has(why, upper_hex(made.open_psid).substr(0, 8)));
         return why;
     };
     CHECK(has(wrong([](MadeUp& m) { m.nvs.pop_back(); }), "nvs.bin"));

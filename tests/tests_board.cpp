@@ -874,7 +874,7 @@ TEST(dmac_ciphers_and_hashes) {
         CHECK(d.bus.read_block(at, out));
         return out;
     };
-    const auto text = [](const char* t) { return Bytes(t, t + std::strlen(t)); };
+    const auto text = [](std::string_view t) { return Bytes(t.begin(), t.end()); };
     const auto run = [&](Dma& d, std::uint32_t command, std::uint32_t length, std::uint32_t slot = 0) {
         for (const auto& [at, value] : {std::pair{0x00u, kIn},
                                         {0x04u, kOut},

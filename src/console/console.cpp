@@ -7,6 +7,7 @@
 #include <string>
 
 #include "common/io.h"
+#include "common/numbers.h"
 #include "firmware/motion_update.h"
 
 namespace vitaemu {
@@ -250,7 +251,7 @@ void Console::save_state(const std::filesystem::path& dir) const {
                              (motion_flash_.empty() ? "" : ", \"motion sensor calibration made by VitaEMU\"") +
                              "]\n"
                              "}\n";
-    write_file_atomic(dir / "console.json", ByteSpan(reinterpret_cast<const std::uint8_t*>(json.data()), json.size()));
+    write_file_atomic(dir / "console.json", bytes_in(json));
 }
 
 void Console::save_motion(const std::filesystem::path& dir) const {
@@ -294,12 +295,10 @@ Console Console::load(const std::filesystem::path& dir) {
     }
     if (format != std::to_string(kFormat))
         throw FormatError("console " + dir.string() + ": console.json is not format " + std::to_string(kFormat));
-    try {
-        c.installed_version_ =
-            static_cast<std::uint32_t>(std::stoul(json_value(json, "installed_version"), nullptr, 16));
-    } catch (const std::exception&) {
+    const auto version = read_hex(json_value(json, "installed_version"));
+    if (!version)
         throw FormatError("console " + dir.string() + ": console.json has no usable installed_version");
-    }
+    c.installed_version_ = *version;
     const Bytes keyring = read_part(dir, "keyring.bin", owned_slots().size() * kSlotSize);
     std::size_t at = 0;
     for (std::uint32_t id : owned_slots()) {

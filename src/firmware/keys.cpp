@@ -1,11 +1,13 @@
 #include "firmware/keys.h"
 
 #include <algorithm>
+#include <charconv>
 #include <map>
 #include <optional>
 #include <regex>
 
 #include "common/io.h"
+#include "common/numbers.h"
 
 namespace vitaemu {
 
@@ -19,58 +21,24 @@ std::string trim(std::string_view s) {
     return std::string(s.substr(first, last - first + 1));
 }
 
-std::optional<Bytes> parse_hex(std::string_view s) {
-    if (s.size() % 2 != 0)
-        return std::nullopt;
-    Bytes out;
-    out.reserve(s.size() / 2);
-    auto nibble = [](char c) -> int {
-        if (c >= '0' && c <= '9')
-            return c - '0';
-        if (c >= 'a' && c <= 'f')
-            return c - 'a' + 10;
-        if (c >= 'A' && c <= 'F')
-            return c - 'A' + 10;
-        return -1;
-    };
-    for (std::size_t i = 0; i < s.size(); i += 2) {
-        const int hi = nibble(s[i]);
-        const int lo = nibble(s[i + 1]);
-        if (hi < 0 || lo < 0)
-            return std::nullopt;
-        out.push_back(static_cast<std::uint8_t>((hi << 4) | lo));
-    }
-    return out;
-}
-
 // 'abcd' or "abcd" -> bytes
 std::optional<Bytes> parse_quoted_hex(const std::string& s) {
     if (s.size() < 2 || (s.front() != '\'' && s.front() != '"') || s.back() != s.front())
         return std::nullopt;
-    return parse_hex(std::string_view(s).substr(1, s.size() - 2));
+    return read_hex_bytes(std::string_view(s).substr(1, s.size() - 2));
 }
 
-std::optional<std::uint64_t> parse_int(const std::string& s) {
-    if (s.empty())
+// A number, decimal or with 0x in front. Python integers are unbounded and the key files use limits
+// wider than 64 bits to mean "no upper limit". Versions fit in 64 bits, so saturating is exact.
+std::optional<std::uint64_t> parse_int(std::string_view text) {
+    const bool hex = marked_as_hex(text);
+    text.remove_prefix(hex ? 2 : 0);
+    const char* const end = text.data() + text.size();
+    std::uint64_t value = 0;
+    const auto [rest, error] = std::from_chars(text.data(), end, value, hex ? 16 : 10);
+    if (error == std::errc::invalid_argument || rest != end)
         return std::nullopt;
-    try {
-        std::size_t used = 0;
-        const std::uint64_t v = std::stoull(s, &used, 0);
-        if (used != s.size())
-            return std::nullopt;
-        return v;
-    } catch (const std::out_of_range&) {
-        // Python integers are unbounded and the key files use limits wider than 64 bits
-        // to mean "no upper limit". Versions fit in 64 bits, so saturating is exact.
-        const bool is_hex = s.size() > 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X');
-        const std::string_view digits = std::string_view(s).substr(is_hex ? 2 : 0);
-        const char* allowed = is_hex ? "0123456789abcdefABCDEF" : "0123456789";
-        if (digits.find_first_not_of(allowed) != std::string_view::npos)
-            return std::nullopt;
-        return ~0ull;
-    } catch (const std::exception&) {
-        return std::nullopt;
-    }
+    return error == std::errc::result_out_of_range ? ~0ull : value;
 }
 
 template <typename E>
@@ -106,7 +74,7 @@ void KeyStore::load_sceutils_text(std::string_view text, std::vector<std::string
         const std::string owned(text);
         for (std::sregex_iterator it(owned.begin(), owned.end(), assign), end; it != end; ++it) {
             const std::string name = (*it)[1];
-            auto bytes = parse_hex((*it)[3].str());
+            auto bytes = read_hex_bytes((*it)[3].str());
             if (!bytes)
                 continue;
             if (!pairs.contains(name))
@@ -129,7 +97,7 @@ void KeyStore::load_sceutils_text(std::string_view text, std::vector<std::string
         static const std::regex assign(R"(\b(KIRK\w+)\s*=\s*binascii\.a2b_hex\(\s*['"]([0-9A-Fa-f]*)['"]\s*\))");
         const std::string owned(text);
         for (std::sregex_iterator it(owned.begin(), owned.end(), assign), end; it != end; ++it) {
-            if (auto bytes = parse_hex((*it)[2].str()))
+            if (auto bytes = read_hex_bytes((*it)[2].str()))
                 named_.emplace((*it)[1], std::move(*bytes));  // the first file that has a name wins
         }
     }
@@ -198,7 +166,7 @@ KeyStore KeyStore::load_sceutils_dir(const std::filesystem::path& dir, std::vect
             continue;
         const Bytes raw = read_file(path);
         std::vector<std::string> local;
-        store.load_sceutils_text(std::string_view(reinterpret_cast<const char*>(raw.data()), raw.size()), &local);
+        store.load_sceutils_text(text_in(raw), &local);
         for (auto& w : local)
             warn(warnings, std::string(name) + ": " + w);
         found++;

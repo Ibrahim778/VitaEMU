@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
-
 #include <string>
 
 #define MBEDTLS_ALLOW_PRIVATE_ACCESS  // the state of a hash between its blocks
@@ -23,6 +22,8 @@
 #include <mbedtls/sha1.h>
 #include <mbedtls/sha256.h>
 #include <miniz.h>
+
+#include "common/numbers.h"
 
 namespace vitaemu {
 
@@ -612,14 +613,9 @@ bool load_point(const Group& group, ByteSpan xy, mbedtls_ecp_point& out) {
 bool load_generator(Group& group, ByteSpan xy) {
     if (xy.empty() || xy.size() % 2 != 0)
         return false;
-    static const char digits[] = "0123456789abcdef";
-    std::string half[2];
-    for (std::size_t i = 0; i < xy.size(); i++) {
-        std::string& to = half[i < xy.size() / 2 ? 0 : 1];
-        to += digits[xy[i] >> 4];
-        to += digits[xy[i] & 15];
-    }
-    return mbedtls_ecp_point_read_string(&group.v.G, 16, half[0].c_str(), half[1].c_str()) == 0 &&
+    const std::string x = hex_text(xy.first(xy.size() / 2));
+    const std::string y = hex_text(xy.last(xy.size() / 2));
+    return mbedtls_ecp_point_read_string(&group.v.G, 16, x.c_str(), y.c_str()) == 0 &&
            mbedtls_ecp_check_pubkey(&group.v, &group.v.G) == 0;
 }
 

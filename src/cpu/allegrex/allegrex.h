@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <memory>
 #include <span>
+#include <string_view>
 #include <unordered_map>
 
 #include "core/bus.h"
@@ -27,7 +28,7 @@ class AllegrexTranslator;
 struct AllegrexInsn {
     std::uint32_t mask;
     std::uint32_t match;
-    const char* name;
+    std::string_view name;
     void (*exec)(Allegrex& cpu, std::uint32_t op);
 };
 std::span<const AllegrexInsn> allegrex_table();

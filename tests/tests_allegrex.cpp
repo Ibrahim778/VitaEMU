@@ -1,5 +1,6 @@
 // Allegrex tests: small programs of ours, assembled by allegrex_asm.h, run on the interpreter.
 #include <bit>
+#include <format>
 #include <memory>
 #include <random>
 #include <string>
@@ -110,7 +111,7 @@ TEST(allegrex_decode_table) {
         CHECK((row.match & ~row.mask) == 0);
         for (const AllegrexInsn& other : table) {
             if (&other != &row && ((row.match ^ other.match) & row.mask & other.mask) == 0)
-                throw TestFailure(std::string("overlap: ") + row.name + " and " + other.name);
+                throw TestFailure(std::format("overlap: {} and {}", row.name, other.name));
         }
         // The bits that the table leaves free: none of them, all of them, then any
         const auto free_bits = [&](int k) -> std::uint32_t {
@@ -121,7 +122,7 @@ TEST(allegrex_decode_table) {
         for (int k = 0; k < 200; k++) {
             const std::uint32_t word = row.match | free_bits(k);
             if (allegrex_decode(word) != &row)
-                throw TestFailure(std::string("decodes wrong: ") + row.name);
+                throw TestFailure(std::format("decodes wrong: {}", row.name));
         }
     }
     unsigned refused = 0;

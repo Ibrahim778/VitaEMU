@@ -7,7 +7,7 @@ namespace vitaemu {
 
 namespace {
 
-constexpr char kMagic[] = "Sony Computer Entertainment Inc.";  // 32 characters
+constexpr std::string_view kMagic = "Sony Computer Entertainment Inc.";  // 32 characters
 constexpr std::size_t kEntries = 16, kEntrySize = 0x11, kEntriesAt = 0x50;
 
 bool known_code(std::uint8_t c) { return c <= 0xE; }
@@ -28,7 +28,7 @@ Bytes MasterBlock::serialise() const {
     if (partitions.size() > kEntries)
         throw std::invalid_argument("a master block holds at most 16 partitions");
     Bytes out(0x200, 0);
-    std::memcpy(out.data(), kMagic, 32);
+    std::ranges::copy(kMagic, out.begin());
     wr32(out, 0x20, version);
     wr32(out, 0x24, size);
     wr32(out, 0x30, loader_start);
@@ -55,7 +55,7 @@ Bytes MasterBlock::serialise() const {
 MasterBlock MasterBlock::parse(ByteSpan sector0) {
     if (sector0.size() < 0x200)
         throw FormatError("master block is shorter than one sector");
-    if (std::memcmp(sector0.data(), kMagic, 32) != 0)
+    if (!text_in(sector0).starts_with(kMagic))
         throw FormatError("not an SCE master block: wrong magic");
     MasterBlock mb;
     mb.version = rd32(sector0, 0x20);

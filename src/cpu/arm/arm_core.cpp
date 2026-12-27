@@ -17,7 +17,7 @@
 #endif
 #include <unicorn/unicorn.h>
 
-#include "common/hex.h"
+#include "common/numbers.h"
 #include "cpu/arm/arm_caches.h"
 #include "cpu/arm/arm_cost.h"
 #include "cpu/arm/arm_monitor.h"

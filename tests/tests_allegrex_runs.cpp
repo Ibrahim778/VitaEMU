@@ -270,12 +270,12 @@ public:
         for (;;) {
             const AllegrexInsn& r = table[any(static_cast<std::uint32_t>(table.size()))];
             // What would end or bend most programs.
-            const bool rare =
-                r.match == 0x70000000 || r.match >> 24 == 0xDC || r.match >> 24 == 0xDD || r.match >> 24 == 0xDE ||
-                r.match == 0x40800000 || r.match == 0x44C00000 || r.match == 0x0000000C || r.match == 0x0000000D ||
-                r.match == 0x42000018 || !std::strcmp(r.name, "vsbn") || !std::strcmp(r.name, "vsbz") ||
-                !std::strcmp(r.name, "vlgb") || !std::strcmp(r.name, "vwbn") || !std::strcmp(r.name, "vcst") ||
-                (r.match >> 26 == 0 && (r.match & 63) >= 0x30) || r.match >> 19 == 0x04080000u >> 19;
+            const bool rare = r.match == 0x70000000 || r.match >> 24 == 0xDC || r.match >> 24 == 0xDD ||
+                              r.match >> 24 == 0xDE || r.match == 0x40800000 || r.match == 0x44C00000 ||
+                              r.match == 0x0000000C || r.match == 0x0000000D || r.match == 0x42000018 ||
+                              r.name == "vsbn" || r.name == "vsbz" || r.name == "vlgb" || r.name == "vwbn" ||
+                              r.name == "vcst" || (r.match >> 26 == 0 && (r.match & 63) >= 0x30) ||
+                              r.match >> 19 == 0x04080000u >> 19;
             if (!rare || !any(8))
                 return r;
         }
@@ -595,7 +595,7 @@ TEST(allegrex_translated_left_over) {
         throw TestSkip("translated code cannot run here");
     const AtOnce at_once;
     Programs make(3);
-    std::set<std::string> left;
+    std::set<std::string_view> left;
     auto m = std::make_unique<Machine>();
     for (const AllegrexInsn& row : allegrex_table()) {
         bool native = false;
@@ -605,7 +605,7 @@ TEST(allegrex_translated_left_over) {
             Allegrex& cpu = m->cpu;
             cpu.translated(true);
             std::uint32_t code[] = {make.instruction(row), 0, 0, kSpin, 0};
-            if (!std::strcmp(row.name, "tnei"))
+            if (row.name == "tnei")
                 code[0] &= 0xFC1F0000;  // zero is zero: no trap
             std::memcpy(m->ram->bytes().data() + 0x1000, code, sizeof code);
             cpu.reset();
@@ -630,10 +630,10 @@ TEST(allegrex_translated_left_over) {
             left.insert(row.name);
     }
     std::string text;
-    for (const std::string& name : left)
-        text += " " + name;
+    for (const std::string_view name : left)
+        text += std::format(" {}", name);
     std::printf("left to the interpreter's functions:%s\n", text.c_str());
-    const std::set<std::string> expected = {
+    const std::set<std::string_view> expected = {
         "break",  "ceil.w.s", "cfc0",    "ctc0",  "ctc1",   "eret",   "floor.w.s", "halt",  "bitrev", "mfc0",  "mtc0",
         "mtic",   "sc",       "syscall", "lvl.q", "lvr.q",  "svl.q",  "svr.q",     "vasin", "vc2i",   "vcos",  "vexp2",
         "vf2h",   "vf2id",    "vf2iu",   "vh2f",  "vi2c",   "vi2s",   "vi2uc",     "vi2us", "vlgb",   "vlog2", "vnsin",

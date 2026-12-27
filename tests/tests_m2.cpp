@@ -38,12 +38,10 @@ namespace fs = std::filesystem;
 
 namespace {
 
-ByteSpan text(const char* s) { return {reinterpret_cast<const std::uint8_t*>(s), std::strlen(s)}; }
-
 // One RSA key for all tests in a run: generation is the slow part.
 const RsaPrivateKey& test_rsa() {
     static const RsaPrivateKey key = [] {
-        Random random = Random::from_seed(text("vitaemu test rsa"));
+        Random random = Random::from_seed(bytes_in("vitaemu test rsa"));
         return rsa_generate_2048(random);
     }();
     return key;
@@ -69,20 +67,20 @@ TEST(aes_ecb) {
 // RFC 4231 test case 2.
 // FIPS 180's examples.
 TEST(sha1_vectors) {
-    CHECK(sha1(text("abc")) == hex("a9993e364706816aba3e25717850c26c9cd0d89d"));
+    CHECK(sha1(bytes_in("abc")) == hex("a9993e364706816aba3e25717850c26c9cd0d89d"));
     CHECK(sha1({}) == hex("da39a3ee5e6b4b0d3255bfef95601890afd80709"));
     CHECK(sha1(Bytes(1000000, 'a')) == hex("34aa973cd4c4daa4f61eeb2bdbad27316534016f"));
 }
 
 TEST(hmac_sha256) {
-    CHECK(hmac_sha256(text("Jefe"), text("what do ya want for nothing?")) ==
+    CHECK(hmac_sha256(bytes_in("Jefe"), bytes_in("what do ya want for nothing?")) ==
           hex("5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"));
 }
 
 TEST(random_seeded) {
-    Random a = Random::from_seed(text("seed one"));
-    Random b = Random::from_seed(text("seed one"));
-    Random c = Random::from_seed(text("seed two"));
+    Random a = Random::from_seed(bytes_in("seed one"));
+    Random b = Random::from_seed(bytes_in("seed one"));
+    Random c = Random::from_seed(bytes_in("seed two"));
     const Bytes x = a.bytes(64);
     CHECK(x == b.bytes(64));
     CHECK(x != c.bytes(64));
@@ -96,7 +94,7 @@ TEST(random_seeded) {
 TEST(rsa_roundtrip) {
     const RsaPrivateKey& key = test_rsa();
     CHECK(key.pub.modulus.size() == 256 && key.pub.exponent == 65537);
-    const Bytes digest = sha256(text("message"));
+    const Bytes digest = sha256(bytes_in("message"));
     const Bytes signature = rsa_sign_sha256(key, digest);
     CHECK(rsa_verify_sha256(key.pub, digest, signature));
     Bytes bad = signature;
@@ -126,12 +124,10 @@ Bytes ramp(std::size_t count, std::uint8_t first) {
     return out;
 }
 
-std::string hex_text(ByteSpan data, bool spaced, std::size_t per_line = 16) {
-    static const char digits[] = "0123456789ABCDEF";
+std::string dump(ByteSpan data, bool spaced, std::size_t per_line = 16) {
     std::string out;
     for (std::size_t i = 0; i < data.size(); i++) {
-        out += digits[data[i] >> 4];
-        out += digits[data[i] & 15];
+        out += std::format("{:02X}", data[i]);
         if ((i + 1) % per_line == 0 && i + 1 != data.size()) {
             out += "\n";
         } else if (spaced && i + 1 != data.size()) {
@@ -155,65 +151,63 @@ std::string synthetic_keys_page(const std::string& omit = "") {
     for (int set = 0; set < 2; set++) {
         for (int slot = 0x208; slot <= 0x20D; slot++) {
             section(std::format("Static Keyslot 0x{:03X} (Type {})", slot, set + 2),
-                    pre(hex_text(ramp(32, static_cast<std::uint8_t>(slot + set * 0x40)), true)) + "* credits\n\n");
+                    pre(dump(ramp(32, static_cast<std::uint8_t>(slot + set * 0x40)), true)) + "* credits\n\n");
         }
     }
     {
         std::string rom;
         for (int slot = 0; slot < 256; slot++) {
             const Bytes value = ramp(32, static_cast<std::uint8_t>(slot));
-            rom += hex_text(ByteSpan(value).first(16), true) + (slot % 4 == 0 ? " <- 0x3" : "") + "\n";
-            rom += hex_text(ByteSpan(value).subspan(16), true) + " \n";
+            rom += dump(ByteSpan(value).first(16), true) + (slot % 4 == 0 ? " <- 0x3" : "") + "\n";
+            rom += dump(ByteSpan(value).subspan(16), true) + " \n";
         }
         section("Static Keyslots 0x3XX (ROM)", pre(rom));
     }
-    section("Static Keyslot 0x605 (OTP, ALL Types)", pre(hex_text(ramp(32, 0x65), true)) + "* Universal\n\n");
+    section("Static Keyslot 0x605 (OTP, ALL Types)", pre(dump(ramp(32, 0x65), true)) + "* Universal\n\n");
     section("SLSK Verification RSA Keys (Static Keyslots 0x7XX)",
-            pre(hex_text(ramp(256, 0x70), false) + "\n\n" + hex_text(ramp(256, 0x71), false)));
-    section("Keyseed 0 (Proto)", pre(hex_text(ramp(32, 0x80), false)), 3);
-    section("Keyseed 1 (Proto)", pre(hex_text(ramp(32, 0x81), false)), 3);
-    section("Keyseed 2 (Proto)", pre(hex_text(ramp(32, 0x82), false)), 3);
-    section("Personalization removal IV for SLSK (Proto) (Perconsole) (Slot 8)", pre(hex_text(ramp(16, 0x88), false)),
-            3);
+            pre(dump(ramp(256, 0x70), false) + "\n\n" + dump(ramp(256, 0x71), false)));
+    section("Keyseed 0 (Proto)", pre(dump(ramp(32, 0x80), false)), 3);
+    section("Keyseed 1 (Proto)", pre(dump(ramp(32, 0x81), false)), 3);
+    section("Keyseed 2 (Proto)", pre(dump(ramp(32, 0x82), false)), 3);
+    section("Personalization removal IV for SLSK (Proto) (Perconsole) (Slot 8)", pre(dump(ramp(16, 0x88), false)), 3);
     section("Personalization removal IV for SLSK (Proto) (Perconsole) (Slot 9) (JigKick)",
-            pre(hex_text(ramp(16, 0x89), false)), 3);
+            pre(dump(ramp(16, 0x89), false)), 3);
     section("SLSK Header HMAC/CBC KEY/IV",
-            "* key\n\n" + pre(hex_text(ramp(32, 0x90), false, 32)) + "* iv\n\n" + pre(hex_text(ramp(16, 0x91), false)) +
+            "* key\n\n" + pre(dump(ramp(32, 0x90), false, 32)) + "* iv\n\n" + pre(dump(ramp(16, 0x91), false)) +
                 "* decrypts something\n\n",
             3);
-    section("SLSK IV (Confirmed)", pre(hex_text(ramp(16, 0x92), false)), 3);
+    section("SLSK IV (Confirmed)", pre(dump(ramp(16, 0x92), false)), 3);
     {
         std::string ivs;
         std::string aux;
         for (int i = 0; i < 6; i++) {
-            ivs +=
-                hex_text(ramp(16, static_cast<std::uint8_t>(0xA0 + i)), false) + " Index " + std::to_string(i) + "\n";
+            ivs += dump(ramp(16, static_cast<std::uint8_t>(0xA0 + i)), false) + " Index " + std::to_string(i) + "\n";
         }
         for (int i = 0; i < 5; i++)
-            aux += hex_text(ramp(16, static_cast<std::uint8_t>(0xB0 + i)), false) + " \n";
+            aux += dump(ramp(16, static_cast<std::uint8_t>(0xB0 + i)), false) + " \n";
         section("SLSK KEY IVs", pre(ivs), 3);
         section("Auxiliary IVs", pre(aux) + "* Never seen used\n\n", 3);
     }
-    section("SMI Modulus", pre(hex_text(ramp(256, 0xC0), false)), 3);
+    section("SMI Modulus", pre(dump(ramp(256, 0xC0), false)), 3);
     if (omit != "SMI (Slot 0x213)") {
-        page += std::string("=== SMI (Slot 0x213) ===\n<pre>\n") + hex_text(ramp(32, 0xD0), false, 32) +
-                " Seed First Derivation SMI\n\n" + hex_text(ramp(16, 0xD1), false) + " IV First Derivation SMI \n\n" +
-                hex_text(ramp(16, 0xD2), false) + " IV First Decryption SMI\n\n" + hex_text(ramp(32, 0xD3), false, 32) +
-                " Seed Second Derivation SMI\n\n" + hex_text(ramp(16, 0xD4), false) + " IV Second Derivation SMI\n\n" +
-                hex_text(ramp(16, 0xD5), false) + " IV Second Decryption SMI\n</pre>\n\n";
+        page += std::string("=== SMI (Slot 0x213) ===\n<pre>\n") + dump(ramp(32, 0xD0), false, 32) +
+                " Seed First Derivation SMI\n\n" + dump(ramp(16, 0xD1), false) + " IV First Derivation SMI \n\n" +
+                dump(ramp(16, 0xD2), false) + " IV First Decryption SMI\n\n" + dump(ramp(32, 0xD3), false, 32) +
+                " Seed Second Derivation SMI\n\n" + dump(ramp(16, 0xD4), false) + " IV Second Derivation SMI\n\n" +
+                dump(ramp(16, 0xD5), false) + " IV Second Decryption SMI\n</pre>\n\n";
     }
     section("Keyset 0xB (command 0xA0)", "", 4);
-    section("SharedKey_B_A", pre(hex_text(ramp(16, 0xE0), false) + " (2F1C)") + "Initial key.\n\n", 5);
-    section("SharedKey_B_B", pre(hex_text(ramp(16, 0xE1), false) + " (2F2C)"), 5);
-    section("SharedData_B", pre(hex_text(ramp(16, 0xE2), false) + " (2F0C)"), 5);
+    section("SharedKey_B_A", pre(dump(ramp(16, 0xE0), false) + " (2F1C)") + "Initial key.\n\n", 5);
+    section("SharedKey_B_B", pre(dump(ramp(16, 0xE1), false) + " (2F2C)"), 5);
+    section("SharedData_B", pre(dump(ramp(16, 0xE2), false) + " (2F0C)"), 5);
     section("Keyset 0xF (command 0xD0)", "", 4);
-    section("SharedKey_F_A", pre(hex_text(ramp(16, 0xF0), false) + " (2F5C)"), 5);
-    section("SharedKey_F_B", pre(hex_text(ramp(16, 0xF1), false) + " (2F6C)"), 5);
-    section("SharedKey_F_Master", pre(hex_text(ramp(16, 0xF2), false) + " (2F7C)"), 5);
-    section("SharedData_F", pre(hex_text(ramp(16, 0xF3), false) + " (2F3C)"), 5);
+    section("SharedKey_F_A", pre(dump(ramp(16, 0xF0), false) + " (2F5C)"), 5);
+    section("SharedKey_F_B", pre(dump(ramp(16, 0xF1), false) + " (2F6C)"), 5);
+    section("SharedKey_F_Master", pre(dump(ramp(16, 0xF2), false) + " (2F7C)"), 5);
+    section("SharedData_F", pre(dump(ramp(16, 0xF3), false) + " (2F3C)"), 5);
     // "Updater" is something else than "Update".
     const auto update_key = [&](const std::string& heading, std::uint8_t key, std::uint8_t iv) {
-        section(heading, pre("key: " + hex_text(ramp(16, key), false) + "\niv : " + hex_text(ramp(16, iv), false)), 3);
+        section(heading, pre("key: " + dump(ramp(16, key), false) + "\niv : " + dump(ramp(16, iv), false)), 3);
     };
     update_key("Ernie Updater AES128CBC Key 0x10/0x30/0x31/0x40/0x41 (PHAT)", 0x11, 0x12);
     update_key("Ernie Update AES128CBC Key 0x10/0x30/0x31/0x40/0x41 (PHAT)", 0x13, 0x14);
@@ -723,14 +717,14 @@ TEST(idstorage_defaults) {
 // Consoles are slow to make (an RSA key each); tests share these two.
 const Console& console_a() {
     static const Console c = [] {
-        Random r = Random::from_seed(text("console a"));
+        Random r = Random::from_seed(bytes_in("console a"));
         return Console::create(r);
     }();
     return c;
 }
 const Console& console_b() {
     static const Console c = [] {
-        Random r = Random::from_seed(text("console b"));
+        Random r = Random::from_seed(bytes_in("console b"));
         return Console::create(r);
     }();
     return c;
@@ -744,7 +738,7 @@ TEST(console_create) {
     CHECK(Bytes(a.slot(0x206).begin(), a.slot(0x206).end()) != Bytes(a.slot(0x207).begin(), a.slot(0x207).end()));
     CHECK(a.fingerprint() != b.fingerprint() && a.fingerprint().size() == 32);
     CHECK(a.smi_key().pub.modulus != b.smi_key().pub.modulus);
-    Random again = Random::from_seed(text("console a"));
+    Random again = Random::from_seed(bytes_in("console a"));
     const Console a2 = Console::create(again);
     CHECK(a2.fingerprint() == a.fingerprint() && a2.smi_key().der == a.smi_key().der);
     CHECK(throws<std::out_of_range>([&] { a.slot(0x208); }));
@@ -997,7 +991,7 @@ Bytes build_signed_loader(const Bytes& body, const LoaderKeys& k, const LoaderSh
     wr16(image, 0x14, shape.key_rev);
     wr16(image, 0x16, shape.sig_rev);
     put(image, 0x20, sha256(body));
-    put(image, 0x40, text("test loader 1.0"));
+    put(image, 0x40, bytes_in("test loader 1.0"));
     put(image, 0x50, ramp(0x90 + shape.records, 0xC0));  // key policy block and records
 
     const Bytes slot_a = ramp(32, 0x90);

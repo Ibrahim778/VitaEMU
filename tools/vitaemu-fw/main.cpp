@@ -18,6 +18,7 @@
 
 #include "boot/install.h"
 #include "common/io.h"
+#include "common/numbers.h"
 #include "console/backup.h"
 #include "console/console.h"
 #include "firmware/installer.h"
@@ -207,21 +208,20 @@ int console_new(const std::string& dir, const Options& options, bool release, co
     // The switches first: a console is not made, nor its keys generated, for a bad one.
     std::vector<unsigned> switches;
     for (const std::string& text : dips) {
-        char* end = nullptr;
-        const unsigned long n = std::strtoul(text.c_str(), &end, 10);
-        if (text.empty() || text.size() > 3 || text[0] < '0' || text[0] > '9' || *end != 0 || n > 255)
+        const auto n = read_number<std::uint8_t>(text);
+        if (!n || text.size() > 3)
             throw UsageError("--dip takes a switch number, 128 to 255; \"" + text + "\" is not one");
-        if (n < 96) {
+        if (*n < 96) {
             throw UsageError(
                 "--dip takes 128 to 255: the kit's communication processor writes switches 0-95 itself, the time "
                 "and what it is; for a console in release mode there is --release");
         }
         try {
-            Console::check_dip_switch_can_be_set(static_cast<unsigned>(n));
+            Console::check_dip_switch_can_be_set(*n);
         } catch (const std::invalid_argument& e) {
             throw UsageError(std::string("--dip: ") + e.what());
         }
-        switches.push_back(static_cast<unsigned>(n));
+        switches.push_back(*n);
     }
     std::error_code ec;
     if (std::filesystem::exists(dir, ec) && !std::filesystem::is_empty(dir, ec))
@@ -230,10 +230,7 @@ int console_new(const std::string& dir, const Options& options, bool release, co
     if (!backup_dir.empty())
         backup = read_psp2etoi_backup(backup_dir);
     const auto seed = options.find("seed");
-    Random random =
-        seed == options.end()
-            ? Random::from_host()
-            : Random::from_seed({reinterpret_cast<const std::uint8_t*>(seed->second.data()), seed->second.size()});
+    Random random = seed == options.end() ? Random::from_host() : Random::from_seed(bytes_in(seed->second));
     if (seed != options.end())
         std::printf("note: a seeded console is reproducible by anyone who knows the seed\n");
     std::printf("generating keys...\n");
@@ -447,21 +444,22 @@ int program(int argc, char** argv) {
     std::vector<std::string> dips;  // --dip may be given several times
     bool release = false;
     for (int i = 1; i < argc; i++) {
-        if (std::strcmp(argv[i], "--help") == 0 || std::strcmp(argv[i], "-h") == 0) {
+        const std::string_view argument = argv[i];
+        if (argument == "--help" || argument == "-h") {
             usage(stdout);
             return 0;
         }
-        if (std::strcmp(argv[i], "--release") == 0) {
+        if (argument == "--release") {
             release = true;
-        } else if (std::strncmp(argv[i], "--", 2) == 0 && argv[i][2] != 0) {
+        } else if (argument.starts_with("--") && argument != "--") {
             if (i + 1 >= argc) {
                 std::fprintf(stderr, "error: %s needs a value\n", argv[i]);
                 return 2;
             }
-            if (std::strcmp(argv[i], "--dip") == 0) {
+            if (argument == "--dip") {
                 dips.emplace_back(argv[i + 1]);
             } else {
-                options[argv[i] + 2] = argv[i + 1];
+                options[std::string(argument.substr(2))] = argv[i + 1];
             }
             i++;
         } else {

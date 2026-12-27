@@ -1220,10 +1220,10 @@ TEST(ernie_tick_wakes_halt) {
 TEST(ernie_event_at_the_edge_of_halt) {
     // One interrupt of TM03, due at each clock around the HALT.
     for (unsigned count = 0; count < 24; ++count) {
-        const std::string tdr = std::format("{:02X}00", count);
-        ErnieConfig config = program(kStack + movx("96", "01", "08") + "CB66" + tdr + mov("E6", "7F") +
-                                         movx("B2", "01", "08") + "717AFA0000000061EDEFFC",
-                                     {{0x32, 0x2000}});
+        ErnieConfig config =
+            program(std::format("{}{}CB66{:02X}00{}{}717AFA0000000061EDEFFC", kStack, movx("96", "01", "08"), count,
+                                mov("E6", "7F"), movx("B2", "01", "08")),
+                    {{0x32, 0x2000}});
         put(config.flash, 0x2000, hex("A42061FC"));
         BoardRig rig(std::move(config));
         for (int i = 0; i < 200 && rig.board.step(); ++i) {

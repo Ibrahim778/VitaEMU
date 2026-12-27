@@ -344,7 +344,7 @@ bool Fat16Volume::find(const Directory& dir, std::string_view name, Found& found
             long_name.insert(0, piece);
             sum = e[13];
         } else {
-            const std::string_view raw(reinterpret_cast<const char*>(e.data()), 11);
+            const std::string_view raw = text_in(sub(e, 0, 11));
             std::u16string short_name;
             for (std::size_t i = 0; i < 11; i++) {
                 if (i == 8 && raw[8] != ' ')

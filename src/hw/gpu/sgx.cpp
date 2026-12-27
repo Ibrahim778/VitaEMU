@@ -2,7 +2,7 @@
 
 #include <string>
 
-#include "common/hex.h"
+#include "common/numbers.h"
 #include "hw/gpu/transfer.h"
 
 namespace vitaemu {
