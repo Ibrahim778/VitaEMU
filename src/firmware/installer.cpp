@@ -228,6 +228,8 @@ PupImages unpack_pup_to_memory(const fs::path& pup_path, const KeyStore& keys) {
             } else if (!wanted) {
                 if (std::find(out.skipped.begin(), out.skipped.end(), kind) == out.skipped.end())
                     out.skipped.push_back(kind);
+                if (kind == "devkit_cp")
+                    out.cp_version = static_cast<std::uint32_t>(info.update_version);
                 if (kind != "pervasive8" && kind != "motionC")
                     continue;
             }

@@ -132,6 +132,10 @@ public:
     // The same of a board that is in no machine yet.
     static bool wait_for_soc(ErnieBoard& board, Diagnostics& diagnostics, Picoseconds time);
     KeptMemory kept_memory() const;
+    // The communication processor takes the kit's power away, as its updater asks it to: the run ends with
+    // PoweredOff, nothing keeps its memory, and the syscon begins anew. With `restart` the CP switches it on again;
+    // without, it waits for the button. Without attach_ernie the run stops. From an event, or between two runs.
+    void power_from_cp(bool restart);
     std::unique_ptr<ErnieBoard> take_ernie();
     void attach_ernie(std::unique_ptr<ErnieBoard> board);
 
@@ -259,6 +263,7 @@ public:
     // The PSP side. Its core is off until pervasive lets its reset go.
     Kermit& psp() { return *kermit_; }
     ErnieBoard* ernie() { return ernie_.get(); }
+    std::uint32_t cp_firmware() const { return cp_->firmware(); }
     const CpClock& cp_clock() const { return cp_->clock(); }  // as it is set now, for the start of this machine
 
     enum class End {

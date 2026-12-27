@@ -49,6 +49,8 @@ struct RunRequest {
     // changed it.
     Bytes motion_flash;
     std::function<void(ByteSpan flash)> keep_motion;
+    // The communication processor has another program when the run is over, of this version.
+    std::function<void(std::uint32_t version)> keep_cp;
     // The key files' keys, for the PSP side's crypto engine. Without them a command of it
     // that needs a key stops the run with the key's name.
     std::optional<KeyStore> psp_keys;

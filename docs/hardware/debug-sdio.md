@@ -78,11 +78,20 @@ It speaks 0.1 ms after what it answers.
 | CPUP (`0x3000`) version | protocol 1.0.7.0, firmware 1.3.0.1 (also as recovery version), board ID 4 |
 | CPUP clock, with or without the difference | the CP's time: the PC's as the run begins, or that of `--cp-time`, plus the machine's; plus the difference, if one was set |
 | CPUP set clock | the difference, or the clock itself, for as long as the run lasts. With an activation key it stops the run |
+| CPUP order (`0x0E`) 0 and 1 | 0: the kit holds the power, 1: it lets it go. Kept, and nobody asks |
+| CPUP order 2 and 4 | 0, and then the kit goes off (2), or off and on again (4). See below |
+| CPUP order 5 and 6 | 0. 5 comes before an update of the CP that the kit is to start again after; 6 comes before every off and restart, and what a CP does with it is not known |
+| CPUP `0x02` to `0x0C`, an update of the CP's own program | begin (version and size; the answer has a number for the rest), its pieces of up to 64 KB in their order, give up, "that is all", how far it is (over, 100 %), and install: the version is the new one from then on, and the kit goes off, or off and on again if order 5 came before. The program itself is dropped |
 | TSMP (`0x2000`) notices (type 6): the kit's settings | none; nothing is kept |
 | The kernel's text (`0x90030080`-`0x90030083`, one for each core) | none; nobody reads it |
 
 Every other packet stops the run, naming protocol, code and size, as long as no PC has been there. `--trace cp` shows each packet by link, channel,
 protocol, code and size.
+
+**The CP switches the kit off and on.** Most restarts go through the syscon. Sony's updater, once it has brought the CP a program,
+leaves the last one to the CP (order 5, order 6, install). The CP answers, and 0.1 ms later the whole kit loses its power, the syscon too. The
+syscon's program then starts from its beginning, with its flash, scratchpad and clock as they were, which a battery keeps; after a
+restart it finds the power button pressed, so that it lets the SoC go: 2.8 s later. This takes `--syscon firmware`; without it the run stops.
 
 The kit has no timeout: it waits for ever for a CP that does not take its mail or does not answer a CPUP request.
 

@@ -300,11 +300,13 @@ void vs0_unpack() {
                                      {0x303, pkg("tv", 0x16, 0x10000002)},
                                      {0x221, pkg("the handheld's list", 0x04, 0)},
                                      {0x231, pkg("the tv's list", 0x04, 0)},
+                                     {0x304, pkg("the CP's", 0x0B, 0)},
                                  }));
     const PupImages pup = unpack_pup_to_memory(dir / "test.pup", tu_keys());
     CHECK(pup.report.failures.empty() && pup.images.empty() && pup.package_versions.empty());
     CHECK(pup.vs0_tars == (std::vector<Bytes>{text("every"), text("handheld")}));
     CHECK(pup.vs0_lists == std::vector<Bytes>{text("the handheld's list")});
+    CHECK(pup.cp_version == 0x03650000 && pup.skipped == std::vector<std::string>{"devkit_cp"});  // only which it is
     fs::remove_all(dir);
 }
 
@@ -557,6 +559,8 @@ void vs0_apply() {
     CHECK(nodes["app"].attributes == 0x16 && nodes["app"].date == kDate && nodes["app"].time == kTime);
     CHECK(nodes["app/new"].attributes == 0x14 && nodes["app/new/sce_sys"].attributes == 0x16);
     CHECK(nodes["app/new/sce_sys/bg0.png"].attributes == 0x24 && nodes["app/old/stitch.suprx"].attributes == 0x26);
+    // The firmware puts this one on a volume that it mounts to write to, before anything else.
+    CHECK(nodes["sceiotrash"].name == "SceIoTrash" && nodes["sceiotrash"].short_name == "SCEIOT~1" && nodes["sceiotrash"].attributes == 0x16);
     for (const char* path : {"app/new", "app/new/sce_sys", "app/new/sce_sys/bg0.png", "app/old/stitch.suprx", "vsh/shell/replaced.suprx"})
         CHECK(nodes[path].date == 0x4A71 && nodes[path].time == 0x3DC6 && nodes[path].one_date);
 
@@ -591,7 +595,7 @@ void vs0_real_365() {
     CHECK(pup.report.failures.empty());
     CHECK(pup.vs0_tars.size() == 1 && pup.vs0_lists.size() == 1);
     const Vs0List list = read_vs0_list(pup.vs0_lists[0]);
-    CHECK(list.when == 0x4A713DC6);
+    CHECK(list.when == 0x4A713DC6 && pup.cp_version == 0x01030001);
     const std::uint32_t sectors = 524288;
     MemoryBlockDevice dev(sectors + 0x2000);
     const Partition vs0 = *storage_with_vs0(dev, sectors).find(PartCode::Vs0, false);
@@ -633,7 +637,13 @@ void vs0_real_365() {
                   after[path].time == node.time);
     }
     for (const auto& [path, node] : after)
-        CHECK(before.count(path) || written.count(path));
+        CHECK(before.count(path) || written.count(path) || path == "sceiotrash");
+    // Sony's updater ran in the emulator with this update: it left the same table, so every file lies where it put it.
+    const Bytes boot = dev.read_bytes(std::uint64_t{vs0.offset} * 512, 512);
+    const Bytes table = dev.read_bytes(std::uint64_t{vs0.offset + rd16(boot, 0x0E)} * 512, std::uint64_t{rd16(boot, 0x16)} * 512);
+    Bytes digest = sha256(table);
+    digest.resize(8);
+    CHECK(digest == hex("0823549b654e8bbb"));
     watched.writes = 0;
     apply_vs0_patches(pup, watched);
     CHECK(watched.writes == 0);

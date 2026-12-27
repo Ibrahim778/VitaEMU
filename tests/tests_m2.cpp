@@ -884,6 +884,14 @@ void console_save_load() {
     CHECK(back.clock()->half_seconds == 1000 && back.clock()->stopped == 0x1'0000'0005);
     CHECK(back.clock()->at(0x1'0000'000F) == 1020 && back.clock()->at(0x1'0000'0001) == 1000);
     CHECK(read_file(dir / "one" / "idstorage.bin") == read_file(dir / "two" / "idstorage.bin"));
+    // Which program its communication processor has. There is none but the emulator's before an update brings one.
+    CHECK(!back.cp_firmware() && !fs::exists(dir / "two" / "cp.bin"));
+    used.cp_firmware() = 0x01040002;
+    used.save_cp(dir / "two");
+    CHECK(Console::load(dir / "two").cp_firmware() == 0x01040002u);
+    used.cp_firmware() = 0x01040003;
+    used.save_state(dir / "two");
+    CHECK(Console::load(dir / "two").cp_firmware() == 0x01040003u);
     const std::string json = [&] {
         const Bytes b = read_file(dir / "one" / "console.json");
         return std::string(b.begin(), b.end());

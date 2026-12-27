@@ -23,7 +23,7 @@ namespace {
 constexpr std::uint32_t kMiB = 0x800;  // sectors
 constexpr std::uint32_t kSlb2Sectors = 0x2000;
 constexpr std::uint32_t kMaxLoaderSectors = 0xDE;  // the first loader refuses 0xDF and up
-constexpr std::uint32_t kSysconPackage = 0x08, kMotionPackage = 0x0C;  // package types
+constexpr std::uint32_t kSysconPackage = 0x08, kCpPackage = 0x0B, kMotionPackage = 0x0C;  // package types
 
 std::uint32_t sectors_for(std::uint64_t bytes) { return static_cast<std::uint32_t>((bytes + kSectorSize - 1) / kSectorSize); }
 
@@ -122,6 +122,8 @@ void adopt_firmware(Console& console, const PupImages& pup, const SmiKeys& keys,
         give_motion_chip(console, it->second);
         versions[kMotionPackage] = parse_motion_program(it->second).version;
     }
+    if (pup.cp_version)
+        console.cp_firmware() = versions[kCpPackage] = pup.cp_version;
     Bytes digest;
     if (const Bytes* stored = image_of(pup, "boot_slb2"))
         digest = sha256(slb2_contents(boot_bank(*stored, console, loader, BootBanks::Updater)));
@@ -280,6 +282,7 @@ std::vector<std::string> apply_vs0_patches(const PupImages& pup, BlockDevice& de
         if (p.code != PartCode::Vs0)
             continue;
         Fat16Volume volume(dev, p.offset, p.size);
+        volume.make_directory("SceIoTrash", 0750, lists.front().when);  // the firmware's, as it mounts vs0 to write to
         std::size_t files = 0;
         for (const Vs0List& list : lists) {
             for (const Vs0Entry& e : list.entries) {

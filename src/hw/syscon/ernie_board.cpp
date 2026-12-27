@@ -97,6 +97,12 @@ constexpr Stored kSerialData[] = {{0xFFF4C, "SDR20", 2, 0}, {0xFFF4E, "SDR21", 2
 constexpr const char* kPortNames[kPorts] = {"P0", "P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8", "P9", "", "P11", "P12", "P13", "P14", "P15"};
 constexpr const char* kModeNames[kPorts] = {"PM0", "PM1", "PM2", "PM3", "PM4", "PM5", "PM6", "PM7", "PM8", "PM9", "", "PM11", "PM12", "PM13", "PM14", "PM15"};
 
+Scheduler begun_at(Picoseconds time) {
+    Scheduler s;
+    s.advance(time);
+    return s;
+}
+
 ErnieConfig checked(ErnieConfig config) {
     if (config.flash.size() != K0rCpu::kFlashSize)
         throw FormatError("the syscon's flash has " + std::to_string(config.flash.size()) + " bytes, not 262144");
@@ -113,7 +119,7 @@ struct ErnieBoard::Parts {
     Diagnostics& diag;
     ErnieConfig config;
     Bytes ram = Bytes(K0rCpu::kRamSize);
-    Scheduler scheduler;
+    Scheduler scheduler = begun_at(config.from);
     K0rRegisters registers{diag};
     Bus bus;
     K0rCpu cpu{config.flash, ram, bus, diag};
@@ -501,6 +507,23 @@ ErnieBoard::ErnieBoard(ErnieConfig config, ByteSpan state, Diagnostics& diagnost
         parts_->use_cell(*percent);
 }
 ErnieBoard::~ErnieBoard() = default;
+
+std::unique_ptr<ErnieBoard> ErnieBoard::anew(bool button) const {
+    const Memory kept = memory();
+    ErnieConfig config = parts_->config;
+    config.scratchpad = kept.scratchpad;
+    config.clock = kept.clock;
+    config.power_button = button;
+    config.battery_percent.reset();
+    if (parts_->cell)
+        config.battery_percent = battery().percent;
+    else
+        config.battery = battery();
+    config.from = now();
+    auto board = std::make_unique<ErnieBoard>(std::move(config), parts_->diag);
+    board->set_controls(parts_->controls);
+    return board;
+}
 
 Bytes ErnieBoard::state() {
     State s;

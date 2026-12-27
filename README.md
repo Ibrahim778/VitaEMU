@@ -427,6 +427,12 @@ while the console is not running (pictures to `picture/`, music to `music/`). Vi
 a file that arrived this way, not even after Safe Mode has rebuilt the database: it shows what Content
 Manager brought from a PC.
 
+**Updating the console.** Sony's own updater runs in the console as it does in a real one. With a card inside the console
+and the console not running, put the update on it: `vitaemu-fw put PSP2UPDAT.PUP PSP2/UPDATE/PSP2UPDAT.PUP --image D:\vita\emmc.img`.
+Start the console with `--window --keep-writes`, and choose Settings, System Update, "Update Using Storage Media". It asks you to
+accept Sony's licence agreement, restarts, installs for a minute or two, and restarts again. It takes an update of
+the version that is installed as well. Tried with the 3.65 update for kits.
+
 **From a PC.** Make a folder with `Music`, `Photos` and `Videos` in it, start the console with
 `--window --usb D:\vita\media`, press `U` on the home screen, and open Content Manager (second page) and its
 "Copy Content". Choose the PC and the USB cable, then the direction: copying works both ways, and what the console sends
@@ -453,6 +459,7 @@ More in [network.md](docs/hardware/network.md).
 | `nvs.bin` | the syscon's storage |
 | `scratchpad.bin` | the syscon's scratchpad |
 | `clock.bin` | the time of the syscon's clock, and of the PC when it was kept |
+| `cp.bin` | the version of the program that the last update had for the kit's communication processor |
 | `syscon_update.bin` | the syscon's firmware as the update has it, encrypted; written by `install` |
 | `motion_flash.bin` | the motion sensor chip's flash: its program from the update, not encrypted, and calibration made by VitaEMU; written by `install` |
 | `smi_key.der` | the key the console signs its own SMI leaf with |
@@ -487,7 +494,7 @@ that loader.
 idstorage, two boot partitions, two os0, vs0, sa0, and the user partitions, formatted and
 empty (3.5 GiB, of which about 240 MiB take up space). It then does what the updater does after
 writing vs0: adds the files of the `vs0_tarpatch` archive for handhelds as the `vs0_chmod` list for
-them says. What is left on the storage is what Sony's own updater leaves
+them says. What is left on the storage is what Sony's own updater leaves: the two were compared
 ([docs/boot/snvs.md](docs/boot/snvs.md), [docs/STANDINS.md](docs/STANDINS.md) 12 and 14). With `--overlay` no image is written: the storage is rebuilt
 from the PUP each time and only later changes go to the overlay file, which is tied to
 that PUP and console; those additions are the first of them.

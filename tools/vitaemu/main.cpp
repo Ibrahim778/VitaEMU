@@ -564,6 +564,13 @@ int run(const Options& options) {
         request.motion_flash = console.motion_flash();
     if (request.machine.scene && request.motion_flash.empty())
         throw UsageError("--scene needs --syscon firmware and a console with a motion sensor chip, which knows how it is held");
+    if (console.cp_firmware())
+        request.machine.cp_firmware = *console.cp_firmware();
+    if (options.count("keep-writes"))
+        request.keep_cp = [&console, &options](std::uint32_t version) {
+            console.cp_firmware() = version;
+            console.save_cp(options.at("console"));
+        };
     if (options.count("keep-writes"))
         request.keep_motion = [&console, &options](ByteSpan flash) {
             console.motion_flash().assign(flash.begin(), flash.end());

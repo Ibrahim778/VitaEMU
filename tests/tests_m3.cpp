@@ -226,11 +226,11 @@ void snvs_package_versions() {
     CHECK(word(3, 0) == kUnset && word(3, 2) == 0x01000010 && word(3, 3) == kUnset);
     CHECK(word(4, 0) == kUnset && word(4, 2) == kUnset && word(5, 0) == kUnset && word(20, 7) == kUnset);
 
-    // The syscon's and the motion chip's are kept too, pd0's takes back the version of what
+    // The syscon's, the motion chip's and the communication processor's are kept too, pd0's takes back the version of what
     // changes it later, and the digest of the boot banks is there once for each.
     const Bytes digest = ramp3(32, 0x40);
-    seal_console_data(console, fake_seeds(), 0x03650000, {{0x08, 0x0100060D}, {0x0C, 0x1010}, {0x18, 0x03650002}}, digest);
-    CHECK(word(2, 0) == kUnset && word(2, 1) == 0x0100060D && word(2, 2) == 0x1010 && word(2, 3) == kUnset);
+    seal_console_data(console, fake_seeds(), 0x03650000, {{0x08, 0x0100060D}, {0x0B, 0x01030001}, {0x0C, 0x1010}, {0x18, 0x03650002}}, digest);
+    CHECK(word(2, 0) == kUnset && word(2, 1) == 0x0100060D && word(2, 2) == 0x1010 && word(2, 3) == 0x01030001);
     CHECK(word(3, 3) == 0x03650002 && word(4, 1) == kUnset && word(4, 2) == 0 && word(4, 3) == kUnset);
     for (std::uint32_t n = 0; n < 8; n++)
         CHECK(word(5, n) == rd32(digest, 4 * n) && word(6, n) == rd32(digest, 4 * n) && word(7, n) == kUnset);
@@ -278,7 +278,10 @@ void console_format2() {
     const SmiKeys smi{ramp3(32, 1), ramp3(16, 2), ramp3(16, 3), ramp3(32, 4), ramp3(16, 5), ramp3(16, 6)};
     PupImages pup;
     pup.version = 0x03650000;
+    pup.cp_version = 0x01040002;
     adopt_firmware(c, pup, smi, fake_seeds(), LoaderKeys{});
+    CHECK(c.cp_firmware() == 0x01040002u);
+    CHECK(rd32(open_snvs_sector(2, ByteSpan(c.nvs()).subspan(0x40, 0x20), derive_console_keys(c, fake_seeds())), 12) == 0x01040002);
     const ConsoleDataReport report = verify_console_data(c, fake_seeds());
     CHECK(report.pscode_ok && report.openpsid_ok && report.snvs_management_ok);
     CHECK(report.os_version == 0x03650000);

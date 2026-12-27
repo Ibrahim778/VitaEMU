@@ -401,6 +401,7 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         if (on) {
             cp_clock = on->cp_clock();
             cp_clock.seconds -= cp_ahead;
+            options.cp_firmware = on->cp_firmware();
         }
         if (kit)
             kit->detached();
@@ -780,6 +781,8 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
     }
     if (const MotionBoard* motion = on->motion(); motion && motion->flash_written() && request.keep_motion)
         request.keep_motion(motion->flash());
+    if (const std::uint32_t version = on->cp_firmware(); version != request.machine.cp_firmware && request.keep_cp)
+        request.keep_cp(version);
     if (request.keep_syscon)
         if (const auto syscon = on->take_ernie()) {
             try {

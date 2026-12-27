@@ -67,6 +67,11 @@ public:
     Bytes& motion_flash() { return motion_flash_; }
     const Bytes& motion_flash() const { return motion_flash_; }
     void save_motion(const std::filesystem::path& dir) const;
+    // The version of the program that an update gave the development kit's communication
+    // processor. None: the one the emulator's says it has.
+    std::optional<std::uint32_t>& cp_firmware() { return cp_firmware_; }
+    const std::optional<std::uint32_t>& cp_firmware() const { return cp_firmware_; }
+    void save_cp(const std::filesystem::path& dir) const;
     // The syscon's scratchpad, a store of its own beside NVS.
     Bytes& scratchpad() { return scratchpad_; }
     const Bytes& scratchpad() const { return scratchpad_; }
@@ -124,6 +129,7 @@ private:
     std::optional<Clock> clock_;
     Bytes syscon_update_;
     Bytes motion_flash_;
+    std::optional<std::uint32_t> cp_firmware_;
     RsaPrivateKey smi_key_;
     std::uint32_t installed_version_ = 0;
     bool imported_ = false;

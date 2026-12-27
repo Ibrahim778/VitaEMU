@@ -8,7 +8,7 @@ syscon's side and `Research/m3-second-loader-hardware.md` for the transport.
 
 SNVS is addressed in 32-byte sectors; sector `n` is at byte `n * 0x20` of the syscon's
 NVS. Sector 0 is the management sector; sectors 1 to 31 hold data. second_loader reads
-sectors 0, 1 and 21; the updater keeps 1 to 8, and the shell reads 1 to 4.
+sectors 0, 1 and 21; the updater keeps 1 to 8 and 10, and the shell reads 1 to 4.
 
 Every sector is stored encrypted with XTS-AES-128: one 32-byte unit per sector, tweak =
 the sector number shifted left by one, as a 128-bit little-endian value. Data key: the
@@ -58,6 +58,12 @@ start if it finds no version there.
 | 2 | 0, 1, 2, 3 | vs0, the syscon, the motion sensor, the communication processor |
 | 3 | 0, 1; 2; 3 | the touch panels; sa0; pd0 |
 | 4 | 2 | what later packages change on pd0; installing pd0 itself sets it to 0 |
+
+Sector 10 has what the updater last heard from the parts it knows by a number of their own, in half words: at `0x02` and
+`0x04` which panel the front and the rear touch controller have, at `0x0E` and `0x10` their versions; at `0x06` and `0x0A` the
+battery's. It writes them as it looks for a package for them.
+
+At each start the firmware sets the version of the boot bank that is not running, in sector 1, to `0xFFFFFFFF`.
 
 Sectors 5 to 8 hold no versions but a SHA-256 each: 5 and 6 of boot bank 0 and 1, over the
 bank's bytes from its start to the last sector of the last file its directory lists, with the

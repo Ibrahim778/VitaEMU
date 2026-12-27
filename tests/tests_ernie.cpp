@@ -1293,6 +1293,33 @@ void ernie_machine_restart() {
     CHECK(second->ernie()->soc_on() && second->ernie()->instructions() >= ran);
 }
 
+// The communication processor takes the power away. The syscon begins anew, at the same time and with
+// what it keeps, and nothing is left in the SoC's memory.
+void ernie_machine_cp_power() {
+    const std::string hold = mov("29", "FD") + mov("09", "02");  // P9.1, an output: the memory keeps its power
+    MachineOptions options;
+    options.diagnostics = std::make_shared<Diagnostics>();
+    ErnieConfig config = program(kStack + kOpenLink + hold + "61EDEFFC");
+    config.scratchpad = ramp(0x100, 9);
+    config.battery_percent = 60;
+    const auto first = machine_with(std::move(config), true, options);
+    CHECK(first->run(1000) == VitaMachine::End::Asleep);
+    first->set_controls({.buttons = button::up});
+    first->power_from_cp(true);
+    const ErnieBoard& syscon = *first->ernie();
+    const Picoseconds then = syscon.now();
+    CHECK(then > 0 && !syscon.soc_on() && syscon.instructions() == 0 && syscon.battery().percent == 60);
+    CHECK(syscon.memory().scratchpad == ramp(0x100, 9));
+    CHECK(first->run(1000) == VitaMachine::End::PoweredOff && !first->kept_memory().dram);
+    CHECK(first->stay_off(100 * kMs) && syscon.now() > then && !first->cmep.diag.stopped());
+    const auto second = machine_with(first->take_ernie(), true, options);
+    CHECK(second->run(100) == VitaMachine::End::Asleep && second->cmep.cpu.instructions() == 1);
+    // Without the syscon's own program nobody could switch it on again.
+    VitaMachine other;
+    other.power_from_cp(true);
+    CHECK(other.cmep.diag.stopped() && other.cmep.diag.report().detail.find("--syscon firmware") != std::string::npos);
+}
+
 // Asleep: the syscon says with P9.1 that the memory keeps its power, and the machine that is
 // switched on next finds what the first one left there. Everything on the SoC is gone.
 void ernie_machine_sleep() {
@@ -1808,6 +1835,35 @@ void ernie_real_restart() {
         soc.long_frames();
         soc.handshake(real_keys().keyset(0xB), 0xB);
         CHECK(soc.good(0x0100).size() == 4);
+    }
+}
+
+// The same firmware after the communication processor took its power away: it comes on again, or waits for the button.
+void ernie_real_anew() {
+    for (const bool restart : {true, false}) {
+        Soc soc(real(make_nvs_journal(ramp(0xB60, 7)), true));
+        soc.long_frames();
+        soc.handshake(real_keys().keyset(0xB), 0xB);
+        must_run(soc.rig, soc.rig.board.now() + 100 * kMs);
+        const ErnieBoard::Memory was = soc.rig.board.memory();
+        const auto board = soc.rig.board.anew(restart);
+        const Picoseconds from = board->now();
+        CHECK(from == soc.rig.board.now() && !board->soc_on() && std::ranges::equal(board->flash(), soc.rig.board.flash()));
+        const auto comes_on = [&](Picoseconds patience) {
+            const Picoseconds end = board->now() + patience;
+            while (!board->soc_on() && board->now() < end && board->step()) {
+            }
+            CHECK(!soc.rig.diag.stopped());
+            return board->soc_on();
+        };
+        CHECK(comes_on(5'000 * kMs) == restart);
+        if (!restart) {
+            board->set_controls({.buttons = button::power});
+            CHECK(comes_on(5'000 * kMs));
+        }
+        std::printf("on after %.2f s\n", (board->now() - from) / 1e12);
+        const ErnieBoard::Memory is = board->memory();
+        CHECK(std::ranges::equal(sub(is.nvs, 0, 0xB60), sub(was.nvs, 0, 0xB60)) && is.clock >= was.clock);  // behind it the firmware notes that it was off
     }
 }
 
@@ -2428,6 +2484,7 @@ void register_ernie_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["k0r_link_refusals"] = k0r_link_refusals;
     tests["ernie_link_lines"] = ernie_link_lines;
     tests["ernie_machine_power"] = ernie_machine_power;
+    tests["ernie_machine_cp_power"] = ernie_machine_cp_power;
     tests["ernie_machine_restart"] = ernie_machine_restart;
     tests["ernie_machine_frame"] = ernie_machine_frame;
     tests["battery_cell"] = battery_cell;
@@ -2441,6 +2498,7 @@ void register_ernie_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["ernie_real_headphones"] = ernie_real_headphones;
     tests["ernie_real_sticks"] = ernie_real_sticks;
     tests["ernie_machine_sleep"] = ernie_machine_sleep;
+    tests["ernie_real_anew"] = ernie_real_anew;
     tests["ernie_real_restart"] = ernie_real_restart;
     tests["ernie_real_sleep"] = ernie_real_sleep;
     tests["ernie_real_state"] = ernie_real_state;

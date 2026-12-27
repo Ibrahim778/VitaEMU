@@ -26,6 +26,7 @@ struct ErnieConfig {
     // The chip's clocks, its divider and its converter take their time, and so does an address in a
     // register that was just written (docs/hardware/k0r.md, "With --device-times").
     bool device_times = false;
+    Picoseconds from = 0;  // where its time begins
 };
 
 class ErnieBoard {
@@ -48,6 +49,9 @@ public:
     // Its clock goes on by so many half seconds at once: those between two runs. An alarm that was
     // due in them comes now, and one that comes while the SoC is off switches it on.
     void time_passes(std::uint32_t half_seconds);
+    // The same chip after a reset of its own, at the same time: it has its flash, the scratchpad, the clock and what
+    // is plugged in and held. `button`: and it is switched on. Throws what the constructor does.
+    std::unique_ptr<ErnieBoard> anew(bool button) const;
     // Somebody holds the power button until 20 ms after the link is open.
     void press_power();
 

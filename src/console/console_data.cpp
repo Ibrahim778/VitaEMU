@@ -134,7 +134,7 @@ void seal_console_data(Console& console, const ConsoleSeeds& seeds, std::uint32_
     constexpr std::uint32_t kUnset = 0xDEADBEEF, kLastSector = 20, kBankDigests = 5;
     constexpr struct {
         std::uint32_t package, sector, offset;
-    } kPlaces[] = {{0x0A, 2, 0}, {0x08, 2, 4}, {0x0C, 2, 8}, {0x17, 3, 8}, {0x18, 3, 12}};  // vs0, syscon, motion, sa0, pd0
+    } kPlaces[] = {{0x0A, 2, 0}, {0x08, 2, 4}, {0x0C, 2, 8}, {0x0B, 2, 12}, {0x17, 3, 8}, {0x18, 3, 12}};  // vs0, syscon, motion, CP, sa0, pd0
     constexpr std::uint32_t kPd0 = 0x18;
     for (std::uint32_t sector = 1; sector <= kLastSector; sector++) {
         Bytes plain(kSnvsSectorSize, 0);

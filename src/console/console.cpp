@@ -217,6 +217,7 @@ void Console::save_state(const std::filesystem::path& dir) const {
     if (!syscon_update_.empty())
         write_file_atomic(dir / "syscon_update.bin", syscon_update_);
     save_motion(dir);
+    save_cp(dir);
     if (!qa_record_.empty())
         write_file_atomic(dir / "qa_record.bin", qa_record_);
     char version[16];
@@ -244,6 +245,14 @@ void Console::save_state(const std::filesystem::path& dir) const {
 void Console::save_motion(const std::filesystem::path& dir) const {
     if (!motion_flash_.empty())
         write_file_atomic(dir / "motion_flash.bin", motion_flash_);
+}
+
+void Console::save_cp(const std::filesystem::path& dir) const {
+    if (!cp_firmware_)
+        return;
+    Bytes bytes(4);
+    wr32(bytes, 0, *cp_firmware_);
+    write_file_atomic(dir / "cp.bin", bytes);
 }
 
 void Console::save_syscon(const std::filesystem::path& dir) const {
@@ -301,6 +310,8 @@ Console Console::load(const std::filesystem::path& dir) {
         c.qa_record_ = read_part(dir, "qa_record.bin", 32);
     if (std::filesystem::exists(dir / "motion_flash.bin", ec))
         c.motion_flash_ = read_part(dir, "motion_flash.bin", kMotionFlashSize);
+    if (std::filesystem::exists(dir / "cp.bin", ec))
+        c.cp_firmware_ = rd32(read_part(dir, "cp.bin", 4), 0);
     if (std::filesystem::exists(dir / "clock.bin", ec)) {
         const Bytes bytes = read_part(dir, "clock.bin", kClockSize);
         c.clock_ = Clock{rd32(bytes, 0), rd64(bytes, 4)};

@@ -49,6 +49,9 @@ struct PupImages {
     // The motion sensor chip's packages with the SCE container removed, by the board type
     // they are for (firmware/motion_update.h).
     std::map<std::uint32_t, Bytes> motion_updates;
+    // The version of the program for a development kit's communication processor, which this
+    // emulator does not run; 0 when there is none.
+    std::uint32_t cp_version = 0;
     // The version of each package that goes onto storage, by the package's type.
     std::map<std::uint32_t, std::uint32_t> package_versions;
     UnpackReport report;

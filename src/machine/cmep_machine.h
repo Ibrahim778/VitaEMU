@@ -83,6 +83,7 @@ struct MachineOptions {
     bool arm_fresh = false;                       // ArmCore::set_fresh, on every core: slow, for checking
     std::shared_ptr<const Scene> scene;           // what the cameras see; without it, a test card
     CpClock cp_clock;                             // the communication processor's, as the machine begins
+    std::uint32_t cp_firmware = Cp::kFirmware;    // the version of its program
     // Where the machine reports; one of its own without this. Machines that follow each other
     // (VitaMachine::stay_off) share one, which begins anew with each.
     std::shared_ptr<Diagnostics> diagnostics;

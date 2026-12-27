@@ -392,10 +392,123 @@ void cp_clock_set() {
     CHECK(k.diag.report().detail.find("abcdef01") == std::string::npos);
 }
 
+// What the updater orders of the kit's power: hold it, let it go, off, off and on again.
+void cp_switches_power() {
+    Kit k;
+    std::vector<bool> went;
+    k.cp.on_power = [&](bool restart) {
+        CHECK(!k.sent.empty() && rd32(k.sent.back().packet, 16) == 0x0F);  // the kit has its answer first
+        went.push_back(restart);
+    };
+    const auto order = [&](std::uint32_t what) {
+        k.give(1, 0, words(0x3000, {0x0E, 0, 60 + what, what}));
+        k.wait();
+        const Bytes& p = k.sent.back().packet;
+        CHECK(p.size() == 32 && rd32(p, 16) == 0x0F && rd32(p, 24) == 60 + what && rd32(p, 28) == 0);
+        k.wait();
+    };
+    CHECK(!k.cp.holds_power());
+    order(0);
+    CHECK(k.cp.holds_power());
+    order(1);
+    CHECK(!k.cp.holds_power());
+    order(0), order(6), order(5);
+    CHECK(went.empty() && k.sent.size() == 5);
+    order(4);  // it goes although the power is held: the updater does not let go of it first
+    CHECK(went == std::vector<bool>{true} && !k.cp.holds_power());
+    order(2);
+    CHECK((went == std::vector<bool>{true, false}) && !k.diag.stopped());
+    k.give(1, 0, words(0x3000, {0x0E, 0, 1, 3}));
+    k.wait();
+    CHECK(k.diag.stopped() && k.diag.report().detail.find("order 3") != std::string::npos);
+}
+
+// The kit brings the CP a program of its own. It is taken in pieces, and with the last order the CP installs it:
+// the kit goes off for that, and comes on again if it said so before.
+void cp_takes_its_update() {
+    const Bytes program = [] {
+        Bytes b(0x10000 + 0x123);
+        for (std::size_t i = 0; i < b.size(); i++)
+            b[i] = static_cast<std::uint8_t>(i * 7);
+        return b;
+    }();
+    const auto size = static_cast<std::uint32_t>(program.size());
+    struct Updated : Kit {
+        std::vector<bool> went;
+        std::uint32_t context = 0;
+        Updated() {
+            cp.on_power = [this](bool restart) { went.push_back(restart); };
+        }
+        std::vector<std::uint32_t> ask(const Bytes& p) {  // the words behind the sequence number
+            const std::size_t before = sent.size();
+            give(1, 0, p);
+            wait();
+            if (diag.stopped())
+                return {};
+            CHECK(sent.size() == before + 1 && rd32(sent.back().packet, 16) == rd32(p, 16) + 1);
+            std::vector<std::uint32_t> out;
+            for (std::size_t at = 28; at < sent.back().packet.size(); at += 4)
+                out.push_back(rd32(sent.back().packet, at));
+            wait();
+            return out;
+        }
+        std::vector<std::uint32_t> ask(std::initializer_list<std::uint32_t> list) { return ask(words(0x3000, list)); }
+        std::vector<std::uint32_t> piece(ByteSpan data, std::uint32_t offset) {
+            Bytes p = words(0x3000, {0x04, 0, 3, context, offset, static_cast<std::uint32_t>(data.size())});
+            p.insert(p.end(), data.begin(), data.end());
+            wr32(p, 0, static_cast<std::uint32_t>(p.size()) | (rd32(p, 0) & 0xFF000000));
+            return ask(p);
+        }
+        void begin(std::uint32_t version, std::uint32_t bytes) {
+            const auto a = ask({0x02, 0, 1, version, bytes, 0});
+            CHECK(a.size() == 2 && a[0] == 0 && a[1] != 0);
+            context = a[1];
+        }
+    };
+    for (const bool restart : {true, false}) {
+        Updated k;
+        k.begin(0x01040002, size);
+        CHECK(k.piece(sub(program, 0, 0x10000), 0) == std::vector<std::uint32_t>{0});
+        CHECK(k.piece(sub(program, 0x10000, 0x123), 0x10000) == std::vector<std::uint32_t>{0});
+        CHECK(k.ask({0x08, 0, 1, k.context}) == std::vector<std::uint32_t>{0});
+        CHECK((k.ask({0x0A, 0, 1, k.context}) == std::vector<std::uint32_t>{0, 0, 100, 0}));
+        CHECK(k.ask({0x00, 0, 1})[2] == 0x01030001);  // it still is what it was
+        if (restart)
+            k.ask({0x0E, 0, 1, 5});
+        k.ask({0x0E, 0, 1, 6});
+        CHECK(k.went.empty());
+        CHECK(k.ask({0x0C, 0, 1, k.context}) == std::vector<std::uint32_t>{0});
+        CHECK(k.went == std::vector<bool>{restart} && !k.diag.stopped() && k.cp.firmware() == 0x01040002);
+    }
+    // Which one it has goes on to the next machine.
+    Scheduler scheduler;
+    Diagnostics diag;
+    CHECK(Cp(CpClock{}, scheduler, diag, [] { return Picoseconds{0}; }, 0x01040002).firmware() == 0x01040002);
+    // Given up: the next one may begin.
+    Updated k;
+    k.begin(0x01040002, size);
+    k.piece(sub(program, 0, 0x10000), 0);
+    CHECK(k.ask({0x06, 0, 1, k.context}) == std::vector<std::uint32_t>{0});
+    k.begin(0x01040003, 4);
+    CHECK(k.cp.firmware() == 0x01030001 && !k.diag.stopped());
+    // What the updater never does has no answer here.
+    const auto stops = [&](auto&& what) {
+        Updated other;
+        other.begin(0x01040002, size);
+        what(other);
+        return other.diag.stopped() && other.diag.report().kind == "unknown cp message";
+    };
+    CHECK(stops([&](Updated& u) { u.piece(sub(program, 0, 16), 16); }));                      // a hole
+    CHECK(stops([&](Updated& u) { u.ask({0x08, 0, 1, u.context}); }));                        // not all of it
+    CHECK(stops([&](Updated& u) { u.ask({0x0C, 0, 1, u.context}); }));                        // nor asked to look at it
+    CHECK(stops([&](Updated& u) { u.context++, u.piece(sub(program, 0, 16), 0); }));          // another one's
+    CHECK(stops([&](Updated& u) { u.ask({0x04, 0, 1, u.context, 0, 16}); }));                 // no data in it
+}
+
 void cp_unknown_cpup_stops() {
     for (std::uint32_t code : {0x02u, 0x0Eu, 0x14u, 0x16u, 0x100u}) {
         Kit k;
-        k.give(1, 0, words(0x3000, {code, 0, 1, 0}));
+        k.give(1, 0, words(0x3000, {code, 0, 1, code == 0x0E ? 7u : 0u}));
         k.wait();
         CHECK(k.diag.stopped() && k.diag.report().kind == "unknown cp message" && k.sent.empty());
     }
@@ -1425,6 +1538,8 @@ void register_devkit_tests(std::map<std::string, std::function<void()>>& tests) 
     tests["cp_echoes"] = cp_echoes;
     tests["cp_answers_cpup"] = cp_answers_cpup;
     tests["cp_clock_set"] = cp_clock_set;
+    tests["cp_switches_power"] = cp_switches_power;
+    tests["cp_takes_its_update"] = cp_takes_its_update;
     tests["cp_unknown_cpup_stops"] = cp_unknown_cpup_stops;
     tests["cp_takes_notices"] = cp_takes_notices;
     tests["cp_says_up"] = cp_says_up;

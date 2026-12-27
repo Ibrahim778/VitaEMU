@@ -18,15 +18,19 @@ constexpr std::size_t kEchoLeast = deci4p::kHeader + kMessage + 4 + 32;  // an I
 constexpr std::uint8_t kTsmpNotice = 6;
 // CPUP: a code, two words that identify the request, then its own.
 constexpr std::size_t kCpupWords = 12;
-constexpr std::uint32_t kInquireVersion = 0x00, kGetClock = 0x10, kSetClock = 0x12, kAnswer = 1;
+constexpr std::uint32_t kBeginUpdate = 0x02, kUpdatePiece = 0x04, kGiveUpUpdate = 0x06, kUpdateIsWhole = 0x08, kUpdateProgress = 0x0A, kInstallUpdate = 0x0C;
+constexpr std::uint32_t kInquireVersion = 0x00, kOrder = 0x0E, kGetClock = 0x10, kSetClock = 0x12, kAnswer = 1;
+// The orders. The fifth comes only before an update that a restart is to follow, the sixth before every off and
+// restart: what that one does is not known.
+constexpr std::uint32_t kHoldPower = 0, kReleasePower = 1, kPowerOff = 2, kRestart = 4, kOnAfterUpdate = 5, kBeforePower = 6;
 constexpr std::uint32_t kClockItself = 1, kWithKey = 2;
 // What the CP says of itself (docs/STANDINS.md): the protocol's version, its firmware
 // 1.3.0.1, which its recovery bank holds too, and the board, a PDEL-1000.
-constexpr std::uint32_t kProtocolVersion = 0x01000700, kFirmware = 0x01030001, kBoard = 4;
+constexpr std::uint32_t kProtocolVersion = 0x01000700, kBoard = 4;
 }  // namespace
 
-Cp::Cp(const CpClock& clock, Scheduler& scheduler, Diagnostics& diag, std::function<Picoseconds()> now)
-    : clock_(clock), scheduler_(scheduler), diag_(diag), now_(std::move(now)) {}
+Cp::Cp(const CpClock& clock, Scheduler& scheduler, Diagnostics& diag, std::function<Picoseconds()> now, std::uint32_t firmware)
+    : firmware_(firmware), clock_(clock), scheduler_(scheduler), diag_(diag), now_(std::move(now)) {}
 
 void Cp::answer(unsigned link, unsigned channel, Bytes packet) {
     const Picoseconds at = now_() + kAnswerAfter;
@@ -229,7 +233,7 @@ void Cp::cpup(unsigned link, unsigned channel, ByteSpan packet) {
         answer(link, channel, std::move(out));
     };
     if (code == kInquireVersion && packet.size() >= body)
-        return reply({0, kProtocolVersion, kFirmware, kBoard, kFirmware, 0});
+        return reply({0, kProtocolVersion, firmware_, kBoard, firmware_, 0});
     const auto passed = static_cast<std::uint32_t>(now_() / kSecond);
     if (code == kGetClock && packet.size() >= body + 4)
         return reply({0, clock_.seconds + passed + (rd32(packet, body) ? 0 : clock_.difference), 0});
@@ -243,7 +247,81 @@ void Cp::cpup(unsigned link, unsigned channel, ByteSpan packet) {
             clock_.difference = time - passed - clock_.seconds;
         return reply({0});
     }
+    if (code < kOrder && packet.size() > body && update(code, packet.subspan(body), reply))
+        return;
+    if (code == kOrder && packet.size() >= body + 4) {
+        const std::uint32_t order = rd32(packet, body);
+        if (order > kBeforePower || order == 3)
+            return diag_.stop("unknown cp message", "cp: a CPUP request that is not answered: order " + std::to_string(order));
+        reply({0});
+        return power_order(order);
+    }
     diag_.stop("unknown cp message", "cp: a CPUP request that is not answered: code " + std::to_string(code));
+}
+
+void Cp::power_order(std::uint32_t order) {
+    if (order == kHoldPower || order == kReleasePower)
+        holds_power_ = order == kHoldPower;
+    if (order == kOnAfterUpdate)
+        on_after_update_ = true;
+    if (order == kPowerOff || order == kRestart)
+        power_goes(order == kRestart);
+}
+
+// False for what the kit's updater does not do.
+bool Cp::update(std::uint32_t code, ByteSpan own, const std::function<void(std::initializer_list<std::uint32_t>)>& reply) {
+    if (code == kBeginUpdate && own.size() >= 12 && !update_) {
+        update_ = Update{.version = rd32(own, 0), .size = rd32(own, 4), .context = ++updates_};
+        reply({0, update_->context});
+        return true;
+    }
+    if (!update_ || own.size() < 4 || rd32(own, 0) != update_->context)
+        return false;
+    const bool all = update_->arrived == update_->size;
+    switch (code) {
+    case kUpdatePiece: {
+        if (own.size() < 12 || rd32(own, 4) != update_->arrived || rd32(own, 8) != own.size() - 12 || own.size() - 12 > update_->size - update_->arrived)
+            return false;
+        update_->arrived += rd32(own, 8);
+        break;
+    }
+    case kGiveUpUpdate:
+        update_.reset();
+        break;
+    case kUpdateIsWhole:
+        if (!all)
+            return false;
+        update_->whole = true;
+        break;
+    case kUpdateProgress:
+        if (!update_->whole)
+            return false;
+        reply({0, 0, 100, 0});  // it is over, and well; percent; nothing more to say
+        return true;
+    case kInstallUpdate:
+        if (!update_->whole)
+            return false;
+        firmware_ = update_->version;
+        update_.reset();
+        reply({0});
+        power_goes(std::exchange(on_after_update_, false));
+        return true;
+    default:
+        return false;
+    }
+    reply({0});
+    return true;
+}
+
+void Cp::power_goes(bool restart) {
+    const Picoseconds at = now_() + 2 * kAnswerAfter;
+    scheduled_++;
+    scheduler_.schedule(at > scheduler_.now() ? at - scheduler_.now() : 0, [this, restart] {
+        scheduled_--;
+        holds_power_ = false;
+        if (on_power)
+            on_power(restart);
+    });
 }
 
 }  // namespace vitaemu

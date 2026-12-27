@@ -556,9 +556,10 @@ void VitaMachine::map_gpu() {
 // debug SDIO functions: a channel for each core, and two.
 void VitaMachine::map_devkit() {
     static constexpr Addr kAt[2] = {armmap::debug_sdio0, armmap::debug_sdio1};
-    cp_ = std::make_unique<Cp>(options_.cp_clock, scheduler, cmep.diag, [this] { return now(); });
+    cp_ = std::make_unique<Cp>(options_.cp_clock, scheduler, cmep.diag, [this] { return now(); }, options_.cp_firmware);
     cp_->send = [this](unsigned link, unsigned channel, Bytes packet) { debug_sdio_[link]->send(channel, std::move(packet)); };
     cp_->on_alarm_set = [this] { wake_ends_slice(); };
+    cp_->on_power = [this](bool restart) { power_from_cp(restart); };
     cp_->waiting = [this] { return debug_sdio_[0]->waiting() + debug_sdio_[1]->waiting(); };
     for (unsigned function = 0; function < 2; function++) {
         const auto block = std::make_shared<DebugSdio>(function, function ? 2 : 4, cmep.diag);
@@ -1073,6 +1074,16 @@ KeptMemory VitaMachine::kept_memory() const {
     if (!powered_off_ || !ernie_ || !ernie_->memory_kept())
         return {};
     return {cmep.dram(), dram2_, video_ram_};
+}
+
+void VitaMachine::power_from_cp(bool restart) {
+    if (!ernie_)
+        return cmep.diag.stop("cp", std::string("the kit has its communication processor ") + (restart ? "restart it" : "switch it off") + ": that takes --syscon firmware");
+    if (ernie_ready_)
+        run_syscon(now());
+    cmep.event("cp", restart ? "it restarts the kit" : "it switches the kit off");
+    ernie_ = take_ernie()->anew(restart);
+    powered_off_ = true;
 }
 
 bool VitaMachine::stay_off(Picoseconds time) {
