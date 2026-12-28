@@ -638,6 +638,17 @@ std::uint64_t Renderer::geometry(Addr directory, const Command& command, const C
         if (waiting.empty())
             return;
         constexpr std::size_t kFew = 4;  // groups that are done before another thread is awake
+        // Whoever does the last vertices of a draw also measures it.
+        struct Rest {
+            std::atomic<std::size_t> groups;
+            std::vector<InPicture> shapes;
+        };
+        std::vector<Rest> rests(waiting.size());
+        for (std::size_t n = 0; n < waiting.size(); n++)
+            rests[n].groups = waiting[n].groups();
+        const auto measure_one = [&](std::size_t n) {
+            measure(target, target.draws[waiting[n].draw], pages ? &rests[n].shapes : nullptr);
+        };
         const std::size_t groups = waiting.back().before + waiting.back().groups();
         std::atomic<std::size_t> failed = waiting.size();
         const auto group = [&](unsigned worker, std::size_t number) {
@@ -645,6 +656,9 @@ std::uint64_t Renderer::geometry(Addr directory, const Command& command, const C
                                                        [](std::size_t n, const Vertices& v) { return n < v.before; }));
             try {
                 work_out(target, *of, worker, number - of->before, directory);
+                if (const auto mine = static_cast<std::size_t>(of - waiting.begin());
+                    rests[mine].groups.fetch_sub(1) == 1)
+                    measure_one(mine);
             } catch (...) {
                 const auto mine = static_cast<std::size_t>(of - waiting.begin());
                 for (std::size_t first = failed; mine < first && !failed.compare_exchange_weak(first, mine);) {
@@ -665,7 +679,10 @@ std::uint64_t Renderer::geometry(Addr directory, const Command& command, const C
         for (std::size_t n = 0; n < failed; n++) {
             Vertices& of = waiting[n];
             const std::size_t so_far = pages ? pages->size() : 0;
-            measure(target, of.draw, pages);
+            if (!of.groups())
+                measure_one(n);
+            if (pages)
+                take_memory(target, of.draw, rests[n].shapes, *pages);
             Draw& draw = target.draws[of.draw];
             of.work.tiles = draw.tiles;
             draw.began = clocks();
@@ -994,8 +1011,20 @@ void Renderer::place(Draw& draw, std::size_t first, std::size_t count) const {
 
 // Without cutting anything: a triangle has as much of its area in the picture as the box round it,
 // and one that is partly behind the eye covers half of the picture.
-void Renderer::measure(Target& target, std::size_t number, std::vector<Page>* pages) {
-    Draw& draw = target.draws[number];
+void Renderer::take_memory(Target& target, std::size_t number, const std::vector<InPicture>& shapes,
+                           std::vector<Page>& pages) {
+    const Draw& draw = target.draws[number];
+    target.size.draw(draw.bytes, draw.places.size());
+    for (const InPicture& s : shapes)
+        target.size.shape(
+            {s.left, s.top, s.right, s.bottom, {&draw.corners[s.corner], draw.ends}, s.several ? &s.at : nullptr},
+            [&](unsigned core, unsigned part) {
+                pages.push_back({static_cast<std::uint32_t>(number), s.corner / draw.ends, 0,
+                                 static_cast<std::uint8_t>(core), static_cast<std::uint8_t>(part)});
+            });
+}
+
+void Renderer::measure(const Target& target, Draw& draw, std::vector<InPicture>* shapes) {
     const State& state = draw.state;
     const unsigned width = (target.screen & 0xFFF) + 1;
     const unsigned height = (target.screen >> 12 & 0xFFF) + 1;
@@ -1012,16 +1041,17 @@ void Renderer::measure(Target& target, std::size_t number, std::vector<Page>* pa
     const unsigned samples = samples_of(target.samples);
     const int across_by = samples == 4 ? 4 : 5;
     const int down_by = samples > 1 ? 4 : 5;
-    const auto keep = [&](std::size_t n, int left, int top, int right, int bottom,
-                          const std::array<std::array<float, 2>, 3>* at) {
-        target.size.shape(
-            {left, top, right, bottom, {&draw.corners[n], draw.ends}, at}, [&](unsigned core, unsigned part) {
-                pages->push_back({static_cast<std::uint32_t>(number), static_cast<std::uint32_t>(n / draw.ends), 0,
-                                  static_cast<std::uint8_t>(core), static_cast<std::uint8_t>(part)});
-            });
+    const auto keep = [&](std::size_t n, int left, int top, int right, int bottom) -> InPicture& {
+        return shapes->emplace_back(InPicture{static_cast<std::uint32_t>(n),
+                                              static_cast<std::int16_t>(left),
+                                              static_cast<std::int16_t>(top),
+                                              static_cast<std::int16_t>(right),
+                                              static_cast<std::int16_t>(bottom),
+                                              false,
+                                              {}});
     };
-    if (pages)
-        target.size.draw(draw.bytes, draw.places.size());
+    if (shapes)
+        shapes->reserve(draw.corners.size() / draw.ends);
     // There are up to a million shapes a second, and which is the least of three numbers changes from one to the
     // next: so both directions at once, and without branches.
     const auto pair = [](const std::array<float, 2>& of) {
@@ -1047,10 +1077,8 @@ void Renderer::measure(Target& target, std::size_t number, std::vector<Page>* pa
                 draw.seen++;
                 draw.pixels += 0.5 * w * h;
                 draw.tiles += 0.5 * tiles(0, w) * tiles(0, h);
-                if (pages) {
-                    keep(n, 0, 0, static_cast<int>(width - 1) >> across_by, static_cast<int>(height - 1) >> down_by,
-                         nullptr);
-                }
+                if (shapes)
+                    keep(n, 0, 0, static_cast<int>(width - 1) >> across_by, static_cast<int>(height - 1) >> down_by);
             }
             continue;
         }
@@ -1059,7 +1087,7 @@ void Renderer::measure(Target& target, std::size_t number, std::vector<Page>* pa
         const __m128d products = _mm_mul_pd(second, _mm_shuffle_pd(third, third, 1));
         const double area = _mm_cvtsd_f64(_mm_sub_sd(products, _mm_unpackhi_pd(products, products)));
         const bool seen = draw.ends != 3 || (area != 0 && (culled != 1 || area <= 0) && (culled != 2 || area >= 0));
-        if (!seen && !pages)
+        if (!seen && !shapes)
             continue;
         double pixels = std::abs(area) / 2;
         if (draw.ends != 3 || front & kLines) {
@@ -1087,19 +1115,18 @@ void Renderer::measure(Target& target, std::size_t number, std::vector<Page>* pa
         alignas(16) std::array<int, 4> at{};
         _mm_store_si128(reinterpret_cast<__m128i*>(at.data()), _mm_unpacklo_epi64(_mm_cvttps_epi32(in_from), end));
         // The tiler takes memory for that, whether or not any of it is seen.
-        if (pages) {
+        if (shapes) {
             const int left = at[0] >> across_by;
             const int top = at[1] >> down_by;
             const int right = std::max(left, (at[2] - 1) >> across_by);
             const int bottom = std::max(top, (at[3] - 1) >> down_by);
-            const bool several = draw.ends == 3 && right > left && bottom > top;
-            std::array<std::array<float, 2>, 3> corners{};
-            if (several) {
-                _mm_storeu_ps(corners[0].data(), _mm_mul_ps(_mm_movelh_ps(a, b), in_tiles));
-                _mm_storel_epi64(reinterpret_cast<__m128i*>(corners[2].data()),
+            InPicture& shape = keep(n, left, top, right, bottom);
+            if (draw.ends == 3 && right > left && bottom > top) {
+                shape.several = true;
+                _mm_storeu_ps(shape.at[0].data(), _mm_mul_ps(_mm_movelh_ps(a, b), in_tiles));
+                _mm_storel_epi64(reinterpret_cast<__m128i*>(shape.at[2].data()),
                                  _mm_castps_si128(_mm_mul_ps(c, in_tiles)));
             }
-            keep(n, left, top, right, bottom, several ? &corners : nullptr);
         }
         if (!seen)
             continue;
@@ -1121,8 +1148,12 @@ std::vector<Renderer::Page> Renderer::pages(Addr directory, std::uint32_t of) {
         return pages;
     Target& target = found->second;
     target.size.forget();
-    for (std::size_t n = 0; n < target.draws.size(); n++)
-        measure(target, n, &pages);
+    std::vector<InPicture> shapes;
+    for (std::size_t n = 0; n < target.draws.size(); n++) {
+        shapes.clear();
+        measure(target, target.draws[n], &shapes);
+        take_memory(target, n, shapes, pages);
+    }
     for (Page& page : pages)
         page.clocks = target.draws[page.draw].at(page.shape);
     return pages;
@@ -1931,9 +1962,9 @@ std::vector<Renderer::Draw> Renderer::first_draws(Target& target, const Part& pa
         begun.sides.erase(begun.sides.begin() + marks, begun.sides.end());
         rest.sides.erase(rest.sides.begin(), rest.sides.begin() + marks);
     }
-    measure(target, 0, nullptr);
+    measure(target, target.draws[0], nullptr);
     std::swap(all.front(), begun);
-    measure(target, 0, nullptr);
+    measure(target, target.draws[0], nullptr);
     std::swap(all.front(), begun);
     first.push_back(std::move(begun));
     return first;

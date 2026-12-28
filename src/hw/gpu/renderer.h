@@ -157,8 +157,17 @@ private:
     // A few of them, on one of the machines
     void work_out(Target& target, const Vertices& of, unsigned worker, std::size_t group, Addr directory);
     void place(Draw& draw, std::size_t first, std::size_t count) const;
-    // Of the last draw or of any; pages: gets those that it needs
-    void measure(Target& target, std::size_t number, std::vector<Page>* pages);
+    // Of what a draw covers in the picture; shapes: gets those that the tiler takes memory for
+    struct InPicture {
+        std::uint32_t corner;                   // the first of its corners
+        std::int16_t left, top, right, bottom;  // in the tiler's tiles
+        bool several;  // whether it is a triangle in more than one tile each way: `at` says where
+        std::array<std::array<float, 2>, 3> at;
+    };
+    static void measure(const Target& target, Draw& draw, std::vector<InPicture>* shapes);
+    // The memory for them, which depends on those before: gives the pages that they need.
+    static void take_memory(Target& target, std::size_t draw, const std::vector<InPicture>& shapes,
+                            std::vector<Page>& pages);
     // Takes those that come before a part's end from a target
     std::vector<Draw> first_draws(Target& target, const Part& part);
     // each_tile: gets the program if it asks for the tile, so that it has to run again for each
