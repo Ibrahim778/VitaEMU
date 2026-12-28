@@ -308,7 +308,7 @@ does not come back can also be the PC's own: Windows notes hardware errors in it
   bank ([ddrc.md](docs/hardware/ddrc.md#a-shop-consoles-memory)). The consumer firmware needs a console made with `--release` for it.
 - `--interpreter mep` has the security processor and the processors for sound and films interpreted instead
   of translated into the PC's own code, `--interpreter syscon` the system controller, `--interpreter mixers` those that mix the sound, `--interpreter motion` the motion sensors' chip,
-  `--interpreter psp` the PSP's processor, `--interpreter gpu` the GPU's microkernel and the shader programs. That is slower and otherwise the
+  `--interpreter psp` the PSP's processor, `--interpreter gpu` the GPU's microkernel, the shader programs and what fetches for them. That is slower and otherwise the
   same, to the last bit ([translators.md](docs/translators.md)). `all` is for every processor that has the choice.
 - `--window` shows the panel's picture as it changes. Closing the window ends the run. The console
   keeps to the PC's clock; where the PC is too slow for that, it does not hurry afterwards. The title says how many pictures the

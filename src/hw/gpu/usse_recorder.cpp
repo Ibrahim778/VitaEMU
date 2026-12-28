@@ -209,9 +209,10 @@ __m256i _mm256_broadcastsi128_si256(__m128i a) {
     std::copy_n(out.w.begin(), 4, out.w.begin() + 4);
     return {code->constant(out)};
 }
-__m256i _mm256_sll_epi32(__m256i a, __m128i by) {
-    return _mm256_slli_epi32(a, static_cast<int>(code->constant_of(by.v)->w[0]));
-}
+int number_in(__m128i by) { return static_cast<int>(code->constant_of(by.v)->w[0]); }
+__m256i _mm256_sll_epi32(__m256i a, __m128i by) { return _mm256_slli_epi32(a, number_in(by)); }
+__m256i _mm256_srl_epi32(__m256i a, __m128i by) { return _mm256_srli_epi32(a, number_in(by)); }
+__m256i _mm256_sra_epi32(__m256i a, __m128i by) { return _mm256_srai_epi32(a, number_in(by)); }
 
 template <class Slow>
 __m256i rarely(__m256i mask, __m256i usual, const Slow& slow) {
@@ -325,6 +326,7 @@ void UsseRecorder::add(const UsseEights& op, EightCode::Value active) const {
         recorded::blend_eight(machine, op, recorded::meets_of(op), some, 0);
         return;
     }
+    default: recorded::rarer_eight(op.kind, machine, op, some, 0);
     }
 }
 

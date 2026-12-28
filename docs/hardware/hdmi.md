@@ -66,7 +66,7 @@ sound, and says it is HDMI. A picture in fields is written as the last two of th
 lets the picture through. A retail PlayStation TV always asks, by the wiki, and its transmitter
 shows nothing without it; such a console would stay dark here.
 
-`--pretend-hdcp` has the transmitter say that the monitor has HDCP and took it (`STANDINS.md`, 403). Only the answer is made up: there
+`--pretend-hdcp` has the transmitter say that the monitor has HDCP and took it (`STANDINS.md`, 412). Only the answer is made up: there
 is no key, nothing is encrypted, and the receiver's number is nobody's. Seen with a PS TV's 3.74:
 without this it asks every 0.52 s; with it, it waits for two interrupts, `0x97` bit 6, after which it reads the number and `0xBE`, and
 `0x96` bit 1, after which it writes `0x80` to `0x4B` and the picture comes. If the second does not come it begins again after 5.1 s.

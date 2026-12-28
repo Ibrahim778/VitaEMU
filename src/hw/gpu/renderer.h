@@ -144,7 +144,7 @@ private:
     struct Job;
     struct Hand;  // what a thread that draws pictures has for itself
 
-    static void state_block(GpuView& memory, State& state, std::uint32_t at, unsigned count);
+    static void state_block(GpuView& memory, State& state, const PdsProgram& from);
     void draw(GpuView& memory, const CodeBases& bases, Target& target, const std::array<std::uint32_t, 6>& words,
               GeometryTime::Draw& work);
     // Of the last draw or of any; pages: gets those that it needs

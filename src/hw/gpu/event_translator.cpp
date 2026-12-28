@@ -381,8 +381,9 @@ bool EventWriter::test(Label& skip) {
     const std::uint32_t sign = h(11, 10);
     const bool whole = unit == 3 && what <= 4;
     const bool halves = unit == 1 && (what == 7 || what == 10);
+    const bool difference = unit == 1 && what == 14 && !sign;
     const bool keeps = low_ >> 20 & 1;
-    if (!only(0x4F4B'0F8F) || !a || !b || !(whole || halves) || !bit(7) || zero == 3 || sign == 3 ||
+    if (!only(0x4F4B'0F8F) || !a || !b || !(whole || halves || difference) || !bit(7) || zero == 3 || sign == 3 ||
         (keeps && !can_put()) || !unless(h(26, 24), skip))
         return false;
     get(rax, *a);
@@ -395,6 +396,8 @@ bool EventWriter::test(Label& skip) {
         case 2: e_.alu(Alu::Xor, rax, rcx); break;
         default: shift(what == 3 ? Shift::Shl : Shift::Shr, false); break;
         }
+    } else if (difference) {
+        e_.alu(Alu::Sub, rax, rcx);
     } else {  // each half by itself, and the lower one is looked at: that difference is exact
         seen = r8;
         what == 7 ? e_.sign16(r8, rax) : e_.zero16(r8, rax);
