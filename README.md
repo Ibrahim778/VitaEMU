@@ -1,6 +1,6 @@
 # VitaEMU
 
-[A retail handheld (3.74) and the build for Apple Silicon](docs/retail-handheld.md)
+[Consoles from a shop: a handheld and a PS TV with 3.74](docs/retail-handheld.md)
 
 A hardware-level PS Vita emulator: it runs Sony's firmware on emulated chips instead of
 reimplementing the operating system. Target firmware is 3.65.
@@ -105,7 +105,7 @@ A device or a register the emulator does not know stops the run and is named; no
 passed over in silence.
 
 This repository holds no Sony code, firmware or keys. You supply an update package (PUP): one of the
-two for development kits that `install` knows so far ("Which firmware" below). You also supply
+two for development kits, or that for consoles from a shop ("Which firmware" below). You also supply
 a directory of key files (below). An emulated console is generated, not a copy of a
 real one; [docs/STANDINS.md](docs/STANDINS.md) lists every place that matters.
 
@@ -129,15 +129,16 @@ console saves. Restarting, and switching off and on again, work as on a console.
 Every start takes a while. To do it only once, add `--keep-writes --resume D:\vita\sleeping`: closing the window then puts
 the console to sleep, which takes a few seconds more, and the next start wakes it where it was.
 
-**Which firmware.** Two updates to 3.65 work, both for development kits; `vitaemu-fw info` shows a file's build number.
+**Which firmware.** Three updates work; `vitaemu-fw info` shows a file's build number.
 
 | Update | Build | What you get |
 |---|---|---|
-| for kits ("TOOL") | 570280 | the home screen at once, with the kit's own tools |
-| the consumer firmware for kits ("CEX for TOOL") | 570052 | what a console in a shop has: the first setup, where you peel the foil off the screen, then the lock screen, PS Store's bubble and the rest. Without an account, answer "No, I don't", or set it later. `--keep-writes` keeps the setup, so that it is needed only once |
+| 3.65 for kits ("TOOL") | 570280 | the home screen at once, with the kit's own tools |
+| 3.65, the consumer firmware for kits ("CEX for TOOL") | 570052 | what a console in a shop has: the first setup, where you peel the foil off the screen, then the lock screen, PS Store's bubble and the rest. Without an account, answer "No, I don't", or set it later. `--keep-writes` keeps the setup, so that it is needed only once |
+| 3.74 for consoles from a shop | 571880 | a handheld or a PS TV: the first setup, then the home screen. It needs a console made for it and two more of Sony's packages ([how](docs/retail-handheld.md)) |
 
-The update for ordinary consoles is not known to `install`. The free place on the first page of the consumer firmware is
-Welcome Park's: a factory puts that application on the console, and no update has it.
+The free place on the first page of the consumer firmware for kits is Welcome Park's: a factory puts that application on the
+console, and no update has it. One of the two further packages for 3.74 does.
 
 A console installed with an earlier version of this tool must be installed again: the
 package versions in its sealed storage and the formatted user partitions are new.
