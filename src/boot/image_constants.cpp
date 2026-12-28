@@ -38,6 +38,11 @@ const std::vector<KnownImage>& known_second_loaders() {
          "3.65 TOOL",
          // The 0x60-byte seed table also appears, byte for byte, at 0xC990; either copy serves.
          {{"slot204_seed", 0xC194, 16}, {"snvs_seeds", 0xC900, 0x60}, {"snvs_iv", 0xC980, 16}}},
+        // At the same places. The loader takes the data of a console made from them, and refuses it when
+        // either seed was read 4 bytes further on.
+        {"d88a8abcd3b5c150ecb32a02035770e93b299422fab0803a92823c9f87dd32eb",
+         "3.60",
+         {{"slot204_seed", 0xC194, 16}, {"snvs_seeds", 0xC900, 0x60}, {"snvs_iv", 0xC980, 16}}},
         // The consumer firmware for the same kits (build 570052). It differs in its version text and some
         // data; these are the same, at the same places.
         {"0fc24e0b9ce0dfd6d0436e9eeff32c09aa85fc7b3e792bd96ed8d42145c95bb6",

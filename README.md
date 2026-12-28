@@ -518,7 +518,7 @@ A console installed before VitaEMU had the motion sensor chip has no `motion_fla
 
 Consoles are format 2. One made by an earlier build (format 1) is refused: create a new
 one and install again. `install` works only with a `second_loader` build it knows
-(those of the two 3.65 updates for kits so far), because part of the console's data is derived from constants in
+(those of 3.60, build 567072, the two 3.65 updates for kits and 3.74 so far), because part of the console's data is derived from constants in
 that loader.
 
 `install` personalises both loaders for that console and lays the update out as an eMMC:

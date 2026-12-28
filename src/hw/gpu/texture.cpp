@@ -1353,7 +1353,8 @@ unsigned Texture::registers(As as, const Share& share, const float (*from)[64], 
         for (unsigned n = 0; n < count; n++) {
             std::uint32_t word = 0;
             for (unsigned c = 0; c < 4; c++) {
-                const float byte = std::clamp(from[c][n] * whole, 0.0f, 255.0f);
+                const float scaled = from[c][n] * whole;
+                const float byte = scaled > 0.0f ? std::min(scaled, 255.0f) : 0.0f;  // not a number is 0
                 // NOLINTNEXTLINE(bugprone-incorrect-roundings): lround gives another number just below a half
                 word |= static_cast<std::uint32_t>(static_cast<std::int32_t>(byte + 0.5f)) << (8 * c);
             }
