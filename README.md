@@ -585,7 +585,8 @@ clang-tidy -p build src/path/file.cpp
 ```
 
 clang-tidy wants a `compile_commands.json`, which CMake writes for the Ninja generator with
-`-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`. A `NOLINT` names its check and says why.
+`-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`. A `NOLINT` names its check and says why. `git config blame.ignoreRevsFile
+.git-blame-ignore-revs` keeps the commits that only changed the layout out of `git blame`.
 
 ## Documents
 
