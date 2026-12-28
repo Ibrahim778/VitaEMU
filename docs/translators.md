@@ -15,6 +15,7 @@ The interpreter is the reference: whatever is translated has to do the same, to 
 | Allegrex | the PSP's processor, with its FPU and vector unit | yes | `psp` |
 | USSE, for the microkernel | the GPU's own control program | yes | `gpu` |
 | USSE, for shader programs | the GPU's shader cores | yes, with AVX2 | `gpu` |
+| PDS | what fetches for the GPU's shaders | no, but [one run does for all vertices](hardware/gpu.md#programs) of a draw | `gpu`: a run for each |
 
 `--interpreter all` is for every one that has the choice. Translated code needs a PC with 64-bit
 Windows; elsewhere everything but the ARM is interpreted.
@@ -194,9 +195,11 @@ occur, such as an infinity, are written behind the program and jumped to.
 A program whose uniforms are worked into it (`UsseMachine::settle`) counts as one of its own.
 
 **Pieces.** Where a program branches, and at instructions that there is no such description for, one stretch of code ends and another one begins; what
-is in between is done as before. Every stretch exists twice: for all lanes, and for those that take part.
+is in between is done as before. In a program that branches, every stretch exists twice: for all lanes, and for those that take part. Where some lanes only leave
+out an instruction, or a pixel is not drawn, there is no branch: the program stays in one piece.
 
-**Left to the interpreter's functions** are textures, memory, slopes, tests, whole-number products and blends of 10-bit fixed point.
+**Left to the interpreter's functions** are textures, memory, slopes (they need the lanes beside these eight), registers that an index register names, and tests of 10-bit
+fixed point.
 
 Random programs run both ways, with branches, loops and predicates, and give the same in every register. So do all the shader and picture tests if every
 program is translated at once. A start of 31 seconds took all threads together 90 to 103 s of processor time, and 118 to 121 s with the shaders and the microkernel interpreted, on

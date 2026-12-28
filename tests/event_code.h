@@ -78,7 +78,7 @@ inline Code product(Arg to, Arg a, Arg b, Arg c) {
 inline Code with_sign(Code product) { return join({product, {1u << 11, 0}}); }
 inline constexpr unsigned kIsZero = 1u << 8, kIsNot = 2u << 8, kBelow = 1u << 10, kNotBelow = 2u << 10;
 inline constexpr std::uint32_t kTestAnd = 3u << 18, kTestXor = 3u << 18 | 2u << 14, kTestLeft = 3u << 18 | 3u << 14,
-                               kTestLess = 1u << 18 | 7u << 14;
+                               kTestLess = 1u << 18 | 7u << 14, kTestSame = 1u << 18 | 14u << 14;
 inline Code test(unsigned predicate, std::uint32_t what, Arg a, Arg b, unsigned is, unsigned when = 0) {
     return join({group(9, when), {1u << 7 | is | predicate << 2, what}, second(a), third(b)});
 }

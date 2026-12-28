@@ -157,6 +157,11 @@ TEST(gpu_units_hang) {
     w.start();
     w.kick({put_in(0x12C, 0x4000)});
     CHECK(!w.works() && w.gpu.read(0x12C, 4) == 0x4000 && !w.diag.stopped());
+    // The registers still tell of it, until the units are reset: who asked, that the directory has nothing, and where
+    CHECK(w.gpu.read(0xC04, 4) == 0x5'0400 && w.gpu.read(0xC08, 4) == kNowhere && w.gpu.read(0x8C04, 4) == 0x5'0400 &&
+          w.gpu.read(0xCC04, 4) == 0 && w.gpu.read(0x4C04, 4) == 0);
+    w.gpu.write(0x4080, 4, 1);
+    CHECK(w.gpu.read(0xC04, 4) == 0 && w.gpu.read(0x8C08, 4) == 0);
 }
 
 // Passes the time of a few answers
@@ -480,6 +485,94 @@ TEST(gpu_units_scene) {
     CHECK(plain.at(40, 24) != plain.at(0, 0));
     // Nobody is at work
     CHECK(w.read(0x8AA4) == 0xAAAA'AAAB && w.read(0xCAA4) == 0xAAAA'AAAA && w.read(0x8AA8) == 0xAAAA'AAAA);
+}
+
+// Which part asked for memory that is not there, and what the registers have of it
+struct Missing {
+    GpuPart part;
+    std::uint32_t who, at;
+    Addr bank;
+};
+void waits_for_good(Units& w, const std::vector<Do>& begins, const Missing& missing) {
+    constexpr Addr kLives[] = {0x904, 0x910, 0x417C};
+    const Addr lives = kLives[static_cast<unsigned>(missing.part)];
+    w.kick(begins);
+    w.scheduler.advance(kMillisecond);
+    const std::uint32_t before = w.read(lives);
+    const std::size_t so_far = w.seen().size();
+    w.scheduler.advance(100 * kMillisecond);
+    CHECK(!w.diag.stopped() && w.seen().size() == so_far && w.read(lives) == before);
+    CHECK(w.gpu.read(missing.bank + 0xC04, 4) == missing.who && w.gpu.read(missing.bank + 0xC08, 4) == missing.at &&
+          w.read(0xC04) == missing.who && w.gpu.read(0xCC04, 4) == 0);
+    // It is at work, as far as the driver can see, and that one may save all of the registers, known or not
+    CHECK(w.gpu.read(0x4008, 4) != 0 && w.gpu.read(0x018, 4) == 0 && w.gpu.read(0x8C84, 4) == kDirectory);
+    w.gpu.write(0x8090, 4, 0);
+    const unsigned begun = missing.part == GpuPart::Geometry ? 1 : missing.part == GpuPart::Pixels ? 2 : 0;
+    CHECK(w.gpu.read(0x8070, 4) == begun);
+    // The microkernel goes on. A start of it alone does not help the part, but a reset does
+    w.start();
+    w.kick({put_in(0x12C, 0x4000)});
+    CHECK((w.gpu.read(0x12C, 4) & 0x4000) && w.gpu.read(0x4008, 4) != 0);
+    w.gpu.write(0x4080, 4, 1);
+    w.gpu.write(0x4080, 4, 0);
+    CHECK(w.gpu.read(0x4008, 4) == 0 && w.gpu.read(missing.bank + 0xC04, 4) == 0 &&
+          throws<UnmappedOffset>([&] { (void)w.gpu.read(0x018, 4); }));
+}
+
+// A copy, geometry or a picture that asks for a page that is not there stands still, and nothing else does: the
+// microkernel finds counters that do not change, and tells the driver.
+TEST(gpu_units_faults) {
+    constexpr std::uint32_t kNowhere = 0x7000'0000;
+    {
+        Units w;
+        w.start();
+        std::vector<Do> what;
+        for (const std::uint32_t word : {0x4000'0000u | 6 << 16 | 16, kNowhere, 0x5000'0000u | 6 << 16 | 16, kNowhere,
+                                         0x6000'0010u, 0u, 0u, 4u << 13 | 4, 0x8000'0000u})
+            what.push_back(put_in(0x4180, word));
+        waits_for_good(w, what, {GpuPart::Transfers, 0x5'0010, kNowhere, 0x4000});
+    }
+    const auto scene = [](Units& w) {
+        w.start();
+        w.draw(sheet(-0.5f, -0.5f, 0.5f, 0.75f, 0.25f, 1, 0.5f, 0.25f, 1), {0, 1, 2, 2, 1, 3});
+        return drawing(w);
+    };
+    {
+        Units w;
+        const Drawing d = scene(w);
+        std::vector<Do> begins = PageTable(w, 64).load(64) + d.geometry;
+        for (Do& each : begins) {
+            if (each.offset == 0x238)  // where its commands are
+                each.with = kNowhere;
+        }
+        waits_for_good(w, begins, {GpuPart::Geometry, 0x5'0008, kNowhere, 0x4000});
+    }
+    const auto made = [](Units& w, const Drawing& d) {
+        w.kick(PageTable(w, 64).load(64) + d.geometry);
+        w.scheduler.advance(100 * kMillisecond);
+    };
+    {
+        Units w;
+        const Drawing d = scene(w);
+        made(w, d);
+        w.bus.write(kTable + 4 * ((w.picture - kGpu) / 0x1000), 4, 0);  // the directory still has the table
+        waits_for_good(w, d.picture, {GpuPart::Pixels, 0x1'0020, w.picture, 0x8000});
+    }
+    {  // One that is drawn on another thread may have ended before it is known: then the next one stands still
+        Units w;
+        w.gpu.draw_apart(true);
+        w.front |= 0x4000;  // counts what is visible, where there is no memory
+        w.detail_words[0] = kNowhere;
+        const Drawing d = scene(w);
+        made(w, d);
+        const std::size_t so_far = w.seen().size();
+        w.kick(d.picture);
+        w.scheduler.advance(100 * kMillisecond);
+        CHECK(w.seen().size() == so_far + 4 && w.gpu.read(0xC04, 4) == 0);
+        w.gpu.finish();
+        made(w, d);
+        waits_for_good(w, d.picture, {GpuPart::Pixels, 0x5'0200, kNowhere, 0x8000});
+    }
 }
 
 // The microkernel stops what goes on for the shader cores: then nothing changes, no task runs, and it takes longer

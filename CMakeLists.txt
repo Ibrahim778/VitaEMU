@@ -219,6 +219,7 @@ add_library(vitaemu_ernie STATIC
     src/hw/gpu/eight_code.cpp
     src/hw/gpu/event_core.cpp
     src/hw/gpu/event_translator.cpp
+    src/hw/gpu/fence.cpp
     src/hw/gpu/gpu_memory.cpp
     src/hw/gpu/gpu_parts.cpp
     src/hw/gpu/gpu_queues.cpp

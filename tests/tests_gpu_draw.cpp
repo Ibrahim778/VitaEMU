@@ -9,9 +9,11 @@
 #include <tuple>
 
 #include "core/ram_gate.h"
+#include "event_code.h"
 #include "gpu_world.h"
 #include "hw/gpu/colours.h"
 #include "hw/gpu/lanes.h"
+#include "hw/gpu/pds.h"
 #include "hw/gpu/planes.h"
 #include "hw/gpu/renderer.h"
 #include "hw/gpu/texture.h"
@@ -1428,6 +1430,22 @@ TEST(gpu_picture_behind_the_eye) {
     }
 }
 
+// A word of the state that is moved to its register by itself, as the end of a scene has the tiles that it covers
+TEST(gpu_picture_state_by_moves) {
+    const auto drawn = [](std::uint32_t what, std::uint32_t value) {
+        Scene s;
+        s.draw(sheet(-1, -1, 1, 1, 0, 1, 0, 0, 1), {0, 1, 2, 3}, 3);
+        const auto state = s.small({what, value, 0, 1 << 8}, {0x0700'0206, 0x0700'0706});
+        constexpr int kDraw = 6;  // words, at the end
+        s.stream.insert(s.stream.end() - kDraw, {0x4000'0000 | state.at >> 4, state.size << 27 | 0x2000});
+        s.render();
+        return s.at(40, 24);
+    };
+    CHECK(drawn(0x2000, 0x0102'0304) == 0xFF00'00FF);
+    CHECK(drawn(1, 0x00D0'0000) == 0xFF00'00FF);
+    CHECK(drawn(1, 0x00F0'0000) == 0xFF00'0000);  // no colour
+}
+
 // Whatever is read and not known stops, each by itself.
 TEST(gpu_picture_unknown_words) {
     using Words1 = std::map<unsigned, std::uint32_t>;
@@ -2173,6 +2191,80 @@ TEST(gpu_picture_vertices_write) {
             stops = true;
         }
         CHECK(stops);
+    }
+}
+
+// Every pipe of all cores counts itself; the last one has what was written go to memory, and then the stream goes on.
+// What the vertices before it have written is a texture and a position for those behind it.
+TEST(gpu_picture_fence) {
+    using namespace event_code;
+    constexpr unsigned kArrived = 0x8B7C;
+    constexpr unsigned kStream = 0x4390;
+    const auto fence = [](Scene& s, std::uint32_t counts, const std::vector<Code>& at_the_end) {
+        std::vector<Code> program{gpu_test::kStart,
+                                  lock(3),
+                                  get(r(0), kArrived),
+                                  product(r(0), r(0), num(1), num(1)),
+                                  set(kArrived, r(0)),
+                                  number(r(1), counts),
+                                  load(r(2), r(1), 0, 1, kOne),
+                                  product(r(2), r(2), num(1), num(1)),
+                                  event_code::store(r(1), 0, r(2), 1, kOne),
+                                  test(0, kTestSame, r(0), num(16), kIsNot),
+                                  hop(14, 1),  // to where the lock is given back
+                                  set(0x808, num(2)),
+                                  number(r(3), 1u << 26),
+                                  get(r(4), 0x12C),
+                                  test(1, kTestAnd, r(4), r(3), kIsZero),
+                                  hop(-2, 2),
+                                  set(0x134, r(3)),
+                                  set(0x810, num(2)),
+                                  number(r(5), 1u << 7),
+                                  get(r(4), 0x118),
+                                  test(1, kTestAnd, r(4), r(5), kIsZero),
+                                  hop(-2, 2),
+                                  set(0x114, r(5)),
+                                  set(kArrived, num(0)),
+                                  release(3)};
+        program.insert(program.end(), at_the_end.begin(), at_the_end.end());
+        program.push_back(kEnd);
+        const auto starts = s.small({s.shader(program), 0, 0, 0}, {0x0700'0185});
+        s.stream.insert(s.stream.end(), {0x4000'0000 | starts.at >> 4, starts.size << 27 | 0x0204'E001});
+    };
+    const std::vector<Code> goes_on{set(kStream, num(1))};
+
+    for (const bool fenced : {true, false}) {
+        Scene s;
+        const std::uint32_t counts = s.put({0});
+        const std::uint32_t texel = s.put({0xFF00'00FF}, 4096);
+        const std::uint32_t words = s.put({2u << 6 | 2u << 3, 3u << 29 | 0x0Cu << 24, texel, 0x8000'0000u});
+        const auto usual = s.corners_program;
+        auto reads = usual;  // pa4 to pa7: the texture at sa0
+        reads.insert(
+            reads.begin() + 1,
+            op(0x1C, {{46, 3}, {42, 1}, {39, 1}, {34, 1}, {30, kSecondary}, {28, kPrimary}, {21, 4}, {14, 2}}));
+        const auto constants = s.small({words, 3, 0, 0}, {0x0700'0103});
+        s.stream = {0x4000'0000 | constants.at >> 4, constants.size << 27 | 0xE000};
+        s.corners_program = reads;
+        s.draw(sheet(-1, -1, 0, 1, 0, 0, 0, 0, 1), {0, 1, 2, 3}, 3);
+        // One that is nowhere to be seen writes another colour there
+        s.corners_program = usual;
+        s.corners_program.insert(s.corners_program.end() - 1, store(0, 7, 0, 4));
+        s.draw({0, 0, 0, bits(1.0f), 0xFF00'FF00, 0, 0, texel}, {0, 0, 0});
+        if (fenced)
+            fence(s, counts, goes_on);
+        s.corners_program = reads;
+        s.draw(sheet(0, -1, 1, 1, 0, 0, 0, 0, 1), {0, 1, 2, 3}, 3);
+        s.render();
+        CHECK(s.at(9, 9) == 0xFF00'00FF && s.at(60, 9) == (fenced ? 0xFF00'FF00 : 0xFF00'00FF));
+        CHECK(s.memory().word(counts) == (fenced ? 16u : 0u));
+    }
+
+    // One that does not let the stream go on, and one that wants more than is known
+    for (const auto& bad : std::vector<std::vector<Code>>{{}, {set(0x4394, num(1))}, {get(r(0), kStream)}}) {
+        Scene s;
+        fence(s, s.put({0}), bad);
+        CHECK(throws<GpuUnknown>([&] { s.render(); }));
     }
 }
 
@@ -3121,8 +3213,9 @@ TEST(gpu_picture_points) {
 
 // What a vertex program can ask for beside its attributes: which vertex it is, and of which copy.
 TEST(gpu_picture_vertex_numbers) {
-    // Red and green are the two numbers, over 255, and there is nothing under them
-    const auto drawn = [](std::uint32_t copies, bool swapped) {
+    // Red and green are the two numbers, over 255, and there is nothing under them. With something else in data's third
+    // row red is told by a program that goes by the vertex's number.
+    const auto drawn = [](std::uint32_t copies, bool swapped, const Words& more = {}, Words by_number = {}) {
         Scene s;
         const auto to_colour = [](unsigned to, unsigned from) {
             return op(
@@ -3136,9 +3229,14 @@ TEST(gpu_picture_vertex_numbers) {
             s.shader({kStart, {0x3800'0521, 0x8F00'0000}, to_colour(4, 8), to_colour(5, 9), kEmitVertex});
         const std::uint32_t vertex = swapped ? 0x0784'0000 : 0x0780'0000;
         const std::uint32_t copy = vertex ^ 0x4'0000;
-        const auto fetch = s.small(
-            {s.put(all), 3, 32, 8 << 8, numbered, 0, 9 << 8, 0},
-            {0x6780'0070, 0x2F01'81A3, vertex | 0x336, copy | 0x1226, copy | 0x1226, copy | 0x1226, 0x0304'0185});
+        Words data{s.put(all), 3, 32, 8 << 8, numbered, 0, 9 << 8, 0};
+        data.insert(data.end(), more.begin(), more.end());
+        Words program{0x6780'0070, 0x2F01'81A3};
+        if (by_number.empty())
+            by_number = {vertex | 0x336};
+        program.insert(program.end(), by_number.begin(), by_number.end());
+        program.insert(program.end(), {copy | 0x1226, copy | 0x1226, copy | 0x1226, 0x0304'0185});
+        const auto fetch = s.small(data, program);
         std::uint32_t* const words = &s.stream[s.stream.size() - 6];
         words[0] += 4 * (copies - 1);
         words[3] = copies > 1 ? 4 : 0;
@@ -3147,9 +3245,18 @@ TEST(gpu_picture_vertex_numbers) {
         s.render();
         return std::array{s.at(1, 46), s.at(78, 46), s.at(1, 1), s.at(78, 1)};
     };
-    CHECK((drawn(1, false) == std::array{0u, 1u, 2u, 3u}));
-    CHECK((drawn(3, false) == std::array{0x200u, 0x201u, 0x202u, 0x203u}));  // the last copy lies on top
-    CHECK((drawn(3, true) == std::array{0x002u, 0x102u, 0x202u, 0x302u}));
+    constexpr std::uint32_t kIsFirst = 0x8780'0000;
+    constexpr std::uint32_t kOwn = 0x0780'0336;
+    constexpr std::uint32_t kInstead = 0x0008'0336;  // if that is so: the first word of the third row
+    for (const bool together : {true, false}) {
+        PdsProgram::together_by_default = together;
+        CHECK((drawn(1, false) == std::array{0u, 1u, 2u, 3u}));
+        CHECK((drawn(3, false) == std::array{0x200u, 0x201u, 0x202u, 0x203u}));  // the last copy lies on top
+        CHECK((drawn(3, true) == std::array{0x002u, 0x102u, 0x202u, 0x302u}));
+        CHECK((drawn(3, false, {5}, {kOwn, kIsFirst, kInstead}) == std::array{0x205u, 0x201u, 0x202u, 0x203u}));
+        CHECK(throws<GpuUnknown>([&] { drawn(3, false, {5}, {kIsFirst, kInstead}); }));  // not all have a red
+    }
+    PdsProgram::together_by_default = true;
 }
 
 // The tiles that a draw is kept to, or kept out of.

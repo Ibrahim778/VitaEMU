@@ -15,7 +15,7 @@ namespace vitaemu {
 
 namespace {
 // Banks of 0x4000 bytes: every core at once, what the cores share, then each core's own.
-constexpr Addr kBankSize = 0x4000, kFirstCore = 2, kSize = 0x20000;
+constexpr Addr kBankSize = 0x4000, kShared = 1, kFirstCore = 2, kSize = 0x20000;
 constexpr unsigned kCores = 4;
 constexpr Addr kClocks = 0x008, kClockStatus = 0x010, kSharedClocks = 0x4008, kSharedClocks2 = 0x4024;
 constexpr std::uint32_t kHiddenClock = 1;  // of kClocks: the unit that finds what is hidden
@@ -31,6 +31,16 @@ constexpr Addr kTimer = 0x144, kTasks = 0xB10, kStart = 0x8AC0, kKick = 0x8AC8, 
 constexpr Addr kEventProgram = 0x8A68, kEventRows = 0x8A6C, kSupervisor = 0x8BA0, kLoopback = 0xB04;
 constexpr Addr kBanks = 0xC78, kDirectory0 = 0xC84, kDirectory1 = 0xC38, kInvalidate = 0xC34, kCodeBase = 0xA0C;
 constexpr std::uint32_t kCounts = 1u << 24;  // of the countdown
+
+// What the memory unit says of a page that is not there: of a core, and beside it of what the cores share. Who asked
+// for it, by a bit, what was missing, the entry of the page or that of the directory, in which address space and where.
+constexpr Addr kFaultOf = 0xC04, kFaultAt = 0xC08;
+constexpr std::uint32_t kNoPage = 1u << 16, kNoTable = 1u << 18;
+constexpr unsigned kSpaces = 8;
+// The units are reset by what the cores share. And a window to a hundred words within a core that the driver looks at
+// when the GPU hangs: which one, and what it has. Of these only the first is known, that says what is being done.
+constexpr Addr kResets = 0x4080, kLooksAt = 0x090, kSees = 0x070;
+constexpr std::uint32_t kLooks = 0x7F, kDrawsGeometry = 1, kDrawsPixels = 2;
 
 // Events, in the first word of the PDS, and in the second
 constexpr std::uint32_t kTimerEvent = 0x2, kHostEvent = 0x40;
@@ -139,16 +149,16 @@ constexpr Addr kKept[][2] = {
     {0x600, 0x604},       {0x614, 0x63C},     {0x648, 0x64C},       {0x658, 0x664},   {0x700, 0x750},
     {0x800, 0x804},       {0x814, 0x848},     {0xA00, 0xA04},       {0xA0C, 0xA48},   {0xA58, 0xA74},
     {0xA7C, 0xA80},       {0xA84, 0xAA0},     {0xAB8, 0xABC},       {0xAC4, 0xAC4},   {0xB20, 0xB30},
-    {0xBB4, 0xBB4},       {0xC00, 0xC04},     {kDirectory1, 0xC50}, {0xC74, 0xC78},   {kDirectory0, kDirectory0},
+    {0xBB4, 0xBB4},       {0xC00, kFaultAt},  {kDirectory1, 0xC50}, {0xC74, 0xC78},   {kDirectory0, kDirectory0},
     {0xC90, 0xC90},       {0xCAC, 0xCB0},     {0x4000, 0x4004},     {0x4020, 0x4020}, {0x4080, 0x4080},
     {0x4144, 0x4144},     {0x414C, 0x414C},   {0x4258, 0x425C},     {0x4324, 0x4324}, {0x4360, 0x4360},
     {0x4408, 0x4408},     {0x4510, 0x451C},   {0x4670, 0x4670},     {0x4754, 0x4754}, {0x4800, 0x4830},
-    {0x4A58, 0x4A58},     {0x4C00, 0x4C00},   {0x4D00, 0x4D04},
+    {0x4A58, 0x4A58},     {0x4C00, 0x4C08},   {0x4D00, 0x4D04},
 };
 constexpr Addr kKeptByCores[][2] = {
     {0x090, 0x09C}, {kStatus, kStatus}, {0x21C, 0x23C}, {0x258, 0x260},     {0x274, 0x274}, {0x310, 0x310},
     {0x4C0, 0x4C0}, {0x50C, 0x50C},     {0x634, 0x634}, {kRanOut, kRanOut}, {0xA44, 0xA44}, {0xA58, 0xA58},
-    {0xA68, 0xA70}, {0xAE8, 0xAE8},     {0xB44, 0xB44}, {0xB7C, 0xB7C},     {0xBA0, 0xBA0}};
+    {0xA68, 0xA70}, {0xAE8, 0xAE8},     {0xB44, 0xB44}, {0xB7C, 0xB7C},     {0xBA0, 0xBA0}, {kFaultOf, kFaultAt}};
 
 // How long a part works was measured from the driver's request to the answer, with what the microkernel does before
 // and after it. What comes after, up to the answer, in its instructions; what comes before is counted.
@@ -218,18 +228,58 @@ void GpuUnits::drop_work() {
     making_ = {};
 }
 
-void GpuUnits::hang() {
+void GpuUnits::note(const GpuFault& fault) {
+    std::uint32_t space = 0;
+    while (space < kSpaces - 1 && directory(space) != fault.directory())
+        space++;
+    const GpuAsker& asker = fault.asker();
+    const auto say = [&](Addr bank) {
+        reg(bank * kBankSize + kFaultOf) = 1u << asker.unit | kNoPage | (fault.in_directory() ? kNoTable : 0);
+        reg(bank * kBankSize + kFaultAt) =
+            (fault.at() & ~(GpuView::kPage - 1)) | std::uint32_t{asker.what} << 4 | space;
+    };
+    say(0);  // where the microkernel looks for those of the copies too, which are not a core's
+    say(asker.shared ? kShared : kFirstCore);
+    faulted_ = true;
+}
+
+void GpuUnits::fault(const GpuFault& fault, GpuPart part) {
+    static constexpr const char* kNames[] = {"the geometry", "the picture", "the copy"};
+    on_event(std::string("a page fault, ") + kNames[static_cast<unsigned>(part)] + " waits for good: " + fault.what());
+    note(fault);
+    parts_.stop(part);
+}
+
+void GpuUnits::fault(const GpuFault& fault) {
+    on_event(std::string("a page fault, the microkernel hangs: ") + fault.what());
+    note(fault);
+    parts_.reset();
     drop_work();
     hung_ = true;
 }
 
+template <typename Work>
+void GpuUnits::attempt(GpuPart part, const Work& work) {
+    try {
+        work();
+    } catch (const GpuFault& missing) {
+        fault(missing, part);
+        parts_.begin(part, 0, [] {});  // which it never comes to
+    }
+}
+
+void GpuUnits::reset_units() {
+    drop_work();
+    parts_.reset();
+    lists_.reset();
+    running_ = inside_ = hung_ = fresh_ = faulted_ = false;
+    for (Addr bank = 0; bank < kFirstCore + kCores; bank++)
+        reg(bank * kBankSize + kFaultOf) = reg(bank * kBankSize + kFaultAt) = 0;
+}
+
 void GpuUnits::reset() {
     std::ranges::fill(regs_, 0);
-    drop_work();
-    parts_.hold(GpuPart::Geometry, false);
-    parts_.hold(GpuPart::Pixels, false);
-    lists_.reset();
-    running_ = inside_ = hung_ = fresh_ = false;
+    reset_units();
     reg(0x4754) = 7;  // the unit for geometry memory has nothing to do
     reg(kRevision) = 0x20106;
     events_ = instructions_ = 0;
@@ -255,8 +305,12 @@ std::uint32_t GpuUnits::read(Addr offset) const {
         return 0;
     if (offset == kTimer)
         return static_cast<std::uint32_t>(time() / 100'000);  // STANDINS row 103
-    if (offset >= kSize || !known_[offset / 4])
+    if (offset >= kSize || (!known_[offset / 4] && !faulted_))
         throw UnmappedOffset("gpu", offset);
+    if (bank >= kFirstCore && in_bank == kSees)
+        return looked_into(bank);
+    if (!known_[offset / 4] && !reg(offset) && bank < kFirstCore + kCores)
+        return reg(in_bank);  // what is written to the first bank all are told
     std::uint32_t value = reg(offset);
     for (const Coming& answer : answers_) {
         if (answer.status == offset && time() >= answer.at)
@@ -284,10 +338,18 @@ void GpuUnits::write(Addr offset, std::uint32_t value) {
         }
         return;
     default:
-        if (offset >= kSize || !known_[offset / 4])
+        if (offset >= kSize || (!known_[offset / 4] && !faulted_))
             throw UnmappedOffset("gpu", offset);
+        if (offset == kResets && value)
+            reset_units();
         reg(offset) = value;
     }
+}
+
+std::uint32_t GpuUnits::looked_into(Addr bank) const {
+    if (reg(bank * kBankSize + kLooksAt) & kLooks)
+        return 0;
+    return (parts_.busy(GpuPart::Geometry) ? kDrawsGeometry : 0) | (parts_.busy(GpuPart::Pixels) ? kDrawsPixels : 0);
 }
 
 bool GpuUnits::interrupt() const { return (reg(kStatus) & reg(kEnable)) || (reg(kStatus2) & reg(kEnable2)); }
@@ -314,7 +376,7 @@ std::uint32_t GpuUnits::word(std::uint32_t at) { return view().word(at); }
 std::uint64_t GpuUnits::instruction(std::uint32_t at) {
     GpuView& memory = view();
     if (!code_ || at / GpuView::kPage != code_page_) {
-        code_ = memory.page(at);
+        code_ = asking(kAsksCode, [&] { return memory.page(at); });
         code_page_ = at / GpuView::kPage;
     }
     std::uint64_t both;
@@ -372,7 +434,7 @@ void GpuUnits::run() {
         const Inside inside(inside_);
         if (!core_.stopped()) {
             if (!copy_.empty())
-                copy();
+                attempt(GpuPart::Transfers, [this] { copy(); });
             if (!std::exchange(waiting_, false))
                 return;
             began_ = now;
@@ -396,11 +458,11 @@ void GpuUnits::run() {
             done = core_.run(kAhead);
         }
         instructions_ += done;
-        free_ = now + done * kInstruction * clock();
+        free_ = now + done * EventCore::kClocks * clock();
     }
 }
 
-Picoseconds GpuUnits::time() const { return now_() + (runs_ ? core_.done() * kInstruction * clock() : 0); }
+Picoseconds GpuUnits::time() const { return now_() + (runs_ ? core_.done() * EventCore::kClocks * clock() : 0); }
 std::uint64_t GpuUnits::spent() const { return (time() - began_) / clock(); }
 
 void GpuUnits::answer(Addr status, std::uint32_t bit) { answers_.push_back({time() + kAnswer * clock(), status, bit}); }
@@ -420,14 +482,14 @@ bool GpuUnits::timed(std::uint32_t offset) const {
 }
 
 std::uint32_t GpuUnits::progress(GpuPart part) const {
-    return parts_.busy(part) && !parts_.held(part) ? static_cast<std::uint32_t>(time() / 1'000'000) : 0;
+    return parts_.goes_on(part) ? static_cast<std::uint32_t>(time() / 1'000'000) : 0;
 }
 
 std::uint32_t GpuUnits::tasks() const {
     std::uint32_t all = kAtRest;
     unsigned task = 1;
     for (const GpuPart part : {GpuPart::Geometry, GpuPart::Pixels}) {
-        if (parts_.busy(part) && !parts_.held(part))
+        if (parts_.goes_on(part))
             all ^= (kRuns ^ (kAtRest & kTask)) << (2 * task);
         task++;
     }
@@ -456,7 +518,7 @@ std::uint32_t GpuUnits::read_register(std::uint32_t offset) {
             if (in_bank >= first && in_bank <= last) {
                 return in_bank < kCounters || in_bank > kLastCounter
                            ? progress(part)
-                           : (progress(part) & 0xFFFF) | (parts_.busy(part) && !parts_.held(part) ? 0 : kAllEnded);
+                           : (progress(part) & 0xFFFF) | (parts_.goes_on(part) ? 0 : kAllEnded);
             }
         }
     }
@@ -518,8 +580,8 @@ bool GpuUnits::work(std::uint32_t offset, std::uint32_t value) {
             return true;
     }
     switch (offset) {
-    case kGeometryStarts: draw_geometry(); return true;
-    case kPictureStarts: draw_picture(); return true;
+    case kGeometryStarts: attempt(GpuPart::Geometry, [this] { draw_geometry(); }); return true;
+    case kPictureStarts: attempt(GpuPart::Pixels, [this] { draw_picture(); }); return true;
     case kCopies: copy_.push_back(value); return true;
     // Both kinds of the shared cache's work are one bit each, whatever it is that is written back or forgotten
     case 0x4D2C: answer(kSharedCacheStatus, 2); return true;
@@ -625,7 +687,7 @@ void GpuUnits::begin(GpuPart part, std::uint64_t clocks, std::uint64_t before, A
 namespace {
 // What is left of the time that was measured for all of it
 std::uint64_t less(std::uint64_t clocks, std::uint64_t before, std::uint64_t after) {
-    const std::uint64_t others = before + after * GpuUnits::kInstruction;
+    const std::uint64_t others = before + after * EventCore::kClocks;
     return clocks > others ? clocks - others : 0;
 }
 }  // namespace
@@ -737,8 +799,8 @@ void GpuUnits::draw_picture() {
 
 void GpuUnits::copy() {
     GpuView memory(bus_, directory(reg(kBanks) >> 16 & 15));
-    begin(GpuPart::Transfers, less(transfer(memory, std::exchange(copy_, {})), spent(), kAfterCopy), 0, kSharedStatus,
-          kCopyDone, kCopyEvent);
+    const std::uint64_t clocks = asking(kAsksCopies, [&] { return transfer(memory, std::exchange(copy_, {})); });
+    begin(GpuPart::Transfers, less(clocks, spent(), kAfterCopy), 0, kSharedStatus, kCopyDone, kCopyEvent);
 }
 
 void GpuUnits::set_timer(std::uint32_t value) {
