@@ -377,6 +377,14 @@ that declare them. Clang takes that for an error, not a warning.
 
 - `qemu/target/arm/unicorn_arm.c`.
 
+### 0029-one-doubleword.patch
+
+On a 64-bit ARM host the translator made vector instructions for one element of 64 bits (`neg v2.1d, v1.1d`), which do
+not exist: the program ended with an illegal instruction where 3.60's kernel starts. The host has other instructions for
+a single number, and gets those now. Tested by `arm_neon_doublewords`.
+
+- `qemu/tcg/aarch64/tcg-target.inc.c`.
+
 ## Changing a patch
 
 Work in a clone of Unicorn at the pinned commit, apply the patches, edit, and write

@@ -1,0 +1,36 @@
+diff --git a/qemu/tcg/aarch64/tcg-target.inc.c b/qemu/tcg/aarch64/tcg-target.inc.c
+--- a/qemu/tcg/aarch64/tcg-target.inc.c
++++ b/qemu/tcg/aarch64/tcg-target.inc.c
+@@ -768,9 +768,16 @@
+               | (imm8 & 0xe0) << (16 - 5) | (imm8 & 0x1f) << 5);
+ }
+ 
++/*
++ * VitaEMU: one element of 64 bits is no vector to the host. The same operations
++ * on such a one, alone, are instructions apart, with these two bits set.
++ */
++#define VITA_SCALAR(q, one) (!(q) && (one) ? 0x50000000u : 0)
++
+ static void tcg_out_insn_3614(TCGContext *s, AArch64Insn insn, bool q,
+                               TCGReg rd, TCGReg rn, unsigned immhb)
+ {
++    insn |= VITA_SCALAR(q, immhb >= 64);
+     tcg_out32(s, insn | q << 30 | immhb << 16
+               | (rn & 0x1f) << 5 | (rd & 0x1f));
+ }
+@@ -778,6 +785,7 @@
+ static void tcg_out_insn_3616(TCGContext *s, AArch64Insn insn, bool q,
+                               unsigned size, TCGReg rd, TCGReg rn, TCGReg rm)
+ {
++    insn |= VITA_SCALAR(q, size == 3);
+     tcg_out32(s, insn | q << 30 | (size << 22) | (rm & 0x1f) << 16
+               | (rn & 0x1f) << 5 | (rd & 0x1f));
+ }
+@@ -785,6 +793,7 @@
+ static void tcg_out_insn_3617(TCGContext *s, AArch64Insn insn, bool q,
+                               unsigned size, TCGReg rd, TCGReg rn)
+ {
++    insn |= VITA_SCALAR(q, size == 3);
+     tcg_out32(s, insn | q << 30 | (size << 22)
+               | (rn & 0x1f) << 5 | (rd & 0x1f));
+ }

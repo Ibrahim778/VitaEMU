@@ -1,7 +1,7 @@
 # VitaEMU
 
 A hardware-level PS Vita emulator: it runs Sony's firmware on emulated chips instead of
-reimplementing the operating system. Target firmware is 3.65.
+reimplementing the operating system. Target firmware is 3.65; 3.60 reaches the home screen too.
 
 <p align="center">
   <img src="docs/images/home-1.png" width="49%" alt="The home screen, first page: Browser, Trophies, Friends, Messages, Party and Parental Controls">
@@ -78,7 +78,7 @@ A device or a register the emulator does not know stops the run and is named; no
 passed over in silence.
 
 This repository holds no Sony code, firmware or keys. You supply an update package (PUP): the
-3.65 one for development kits ("TOOL"), the only one `install` knows so far. You also supply
+3.65 one for development kits ("TOOL") is the one it is made for, and `install` knows one of 3.60 (build 567072) as well. You also supply
 a directory of key files (below). An emulated console is generated, not a copy of a
 real one; [docs/STANDINS.md](docs/STANDINS.md) lists every place that matters.
 
@@ -387,7 +387,7 @@ A console installed before VitaEMU had the motion sensor chip has no `motion_fla
 
 Consoles are format 2. One made by an earlier build (format 1) is refused: create a new
 one and install again. `install` works only with a `second_loader` build it knows
-(3.65 TOOL so far), because part of the console's data is derived from constants in
+(3.65 TOOL and 3.60 so far), because part of the console's data is derived from constants in
 that loader.
 
 `install` personalises both loaders for that console and lays the update out as an eMMC:
