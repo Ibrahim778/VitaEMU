@@ -56,6 +56,15 @@ inline simde__m256 vitaemu_max_ps(simde__m256 a, simde__m256 b) {
     return simde_mm256_set_m128(vitaemu_max_ps(simde_mm256_extractf128_ps(a, 1), simde_mm256_extractf128_ps(b, 1)),
                                 vitaemu_max_ps(simde_mm256_castps256_ps128(a), simde_mm256_castps256_ps128(b)));
 }
+// A number to compare: the compiler does not see that it comes from work on its bits, or it compares those with 0.
+inline simde__m256 vitaemu_compared(simde__m256 v) {
+    float32x4_t low = simde__m128_to_neon_f32(simde_mm256_castps256_ps128(v));
+    float32x4_t high = simde__m128_to_neon_f32(simde_mm256_extractf128_ps(v, 1));
+    __asm__("" : "+w"(low), "+w"(high));
+    return simde_mm256_set_m128(simde__m128_from_neon_f32(high), simde__m128_from_neon_f32(low));
+}
+#undef _mm256_cmp_ps
+#define _mm256_cmp_ps(a, b, how) simde_mm256_cmp_ps(vitaemu_compared(a), vitaemu_compared(b), how)
 #undef _mm_min_ps
 #undef _mm_max_ps
 #undef _mm256_min_ps

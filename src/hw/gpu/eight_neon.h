@@ -200,15 +200,17 @@ public:
         case Op::CompareFloats:
             return halves([&](unsigned t, unsigned x, unsigned y, unsigned) {
                 switch (number) {
+                case kOrdered:
                 case kUnordered:
                     three(0x4E20E400, kOwn, x, x);
                     if (x != y) {
                         three(0x4E20E400, kOwn + 1, y, y);
                         three(0x4E201C00, kOwn, kOwn, kOwn + 1);
                     }
-                    return three(0x6E205800, t, kOwn, 0);
+                    return number == kOrdered ? move(t, kOwn) : three(0x6E205800, t, kOwn, 0);
                 case kEqual: return three(0x4E20E400, t, x, y);
                 case kLess: return three(0x6EA0E400, t, y, x);
+                case kGreater: return three(0x6EA0E400, t, x, y);
                 case kNotLess: return three(0x6E20E400, t, x, y);
                 case kNotNotLess: three(0x6E20E400, kOwn, x, y); return three(0x6E205800, t, kOwn, 0);
                 default: throw std::logic_error("a comparison that no shader needs");
@@ -312,8 +314,8 @@ private:
     // v28 and v29 are lent, v30 and v31 are for what takes more than one instruction.
     static constexpr unsigned kLent = 28, kOwn = 30;
     static constexpr std::uint32_t kShiftSigned = 0x4F000400;
-    static constexpr std::uint32_t kEqual = 0, kUnordered = 3, kLess = 0x11, kNotNotLess = 0x19,
-                                   kNotLess = 0x1D;  // as _mm256_cmp_ps has them
+    static constexpr std::uint32_t kEqual = 0, kUnordered = 3, kOrdered = 7, kLess = 0x11, kNotNotLess = 0x19,
+                                   kNotLess = 0x1D, kGreater = 0x1E;  // as _mm256_cmp_ps has them
 
     void code(std::uint32_t c) { e_.code(c); }
     void three(std::uint32_t what, unsigned to, unsigned a, unsigned b) { code(what | b << 16 | a << 5 | to); }
