@@ -15,6 +15,7 @@ The interpreter is the reference: whatever is translated has to do the same, to 
 | Allegrex | the PSP's processor, with its FPU and vector unit | yes | `psp` |
 | USSE, for the microkernel | the GPU's own control program | yes | `gpu` |
 | USSE, for shader programs | the GPU's shader cores | yes, with AVX2 or on ARM64 | `gpu` |
+| PDS | what fetches for the GPU's shaders | no, but [one run does for all vertices](hardware/gpu.md#programs) of a draw | `gpu`: a run for each |
 
 `--interpreter all` is for every one that has the choice. Translated code needs a PC with 64-bit
 Windows, or a Mac with Apple silicon; elsewhere everything but the ARM is interpreted.

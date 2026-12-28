@@ -92,6 +92,11 @@ void gpu_events_tests_and_calls() {
             bits(kOr, sa(22), sa(22), num(1), 1), bits(kOr, sa(22), sa(22), num(2), 2),
             bits(kOr, sa(22), sa(22), num(4), 3), kReturn});
     CHECK(w.core.shared(20) == 5 && w.core.shared(21) == 1 && w.core.shared(22) == 6);
+    // Whether 32 bits are the same, of which the lower halves are
+    w.task({number(r(1), 0x0001'0005), test_and_keep(0, kTestSame, r(2), r(1), num(5), kIsNot),
+            test(1, kTestSame, r(1), r(1), kIsZero), bits(kOr, sa(23), r(2), num(1), 1),
+            bits(kOr, sa(23), sa(23), num(2), 2), kDone});
+    CHECK(w.core.shared(23) == 0x0001'0003);
     // By an index: from there, and to there
     w.task({bits(kOr, kIndex, num(40), num(0)), bits(kOr, by_index(3, 2), num(7), num(0)),
             bits(kOr, sa(44), by_index(3, 2), num(8)), kDone});

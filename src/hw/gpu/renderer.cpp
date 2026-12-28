@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <bitset>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -9,12 +10,14 @@
 #include <iterator>
 #include <numeric>
 #include <optional>
+#include <span>
 #include <thread>
 #include <tuple>
 #include <utility>
 
 #include "common/numbers.h"
 #include "core/ram_gate.h"
+#include "hw/gpu/fence.h"
 #include "hw/gpu/lanes.h"
 #include "hw/gpu/planes.h"
 #include "hw/gpu/surface.h"
@@ -52,6 +55,7 @@ constexpr std::uint32_t kLeastW = 0x8000,
 constexpr std::uint32_t kCullKnown = 0x3 | kLeastW | kDepthByW | kNoViewport;  // the first two: which side is culled
 // What a vertex has, beside its place and texture coordinates: a bit for each plane that it gives its distance to, and
 constexpr std::uint32_t kPlanes = 0xFF, kSize = 0x100, kFog = 0x200, kColour1 = 0x400, kColour0 = 0x800;
+constexpr std::uint32_t kTilesAtTheEnd = 0x2000;  // a block of its own, for the tiler: what the end of a scene covers
 constexpr std::uint32_t kNoOutputs =
     0x00FF'E0F0;  // no vertex has these; bits 7:4 are planes that are not known well enough
 // The first of a vertex's values after its place and its colours. Those are held as bytes at each corner.
@@ -71,6 +75,7 @@ constexpr unsigned kDivided = 143, kPrimitiveControl = 7, kTilerControl = 147, k
 constexpr std::uint32_t kPrimitives = 0x0400'0000, kTilerKnown = 0x02C8'0000, kCutting = 0xA2,
                         kTileSamples = 0x3586'37BD;
 constexpr unsigned kTiles = 7;               // of the details:
+constexpr std::uint32_t kWaits = 0x4'0000;   // of a command of a stream that starts a program: until that says so
 constexpr std::uint32_t kEveryTile = 0x100;  // those that nothing was drawn in are gone through too
 // The words of the details that have one value in all that the library sends.
 constexpr struct {
@@ -102,9 +107,39 @@ unsigned samples_of(std::uint32_t word) {
 // Its texture coordinates as a background has them given: two floats, and no texture
 constexpr std::uint32_t kPlaceInPicture = 0x0240'000F;
 
-void only_vertices_have_numbers(const PdsProgram& program) {
-    if (!program.numbers.empty())
-        throw GpuUnknown("the number of a vertex where there is none");
+// Registers that a PDS program fills, for one that then runs once. Where they end, be that further than there are any.
+unsigned fill(GpuView& memory, const PdsProgram& program, std::span<std::uint32_t> all) {
+    const auto registers = all.first(UsseMachine::kRegisters);
+    unsigned end = 0;
+    for (const PdsLoad& load : program.loads) {
+        const auto to = registers.subspan(std::min<std::size_t>(load.reg, registers.size()));
+        asking(kAsksLoads,
+               [&] { memory.read(load.at.known(), to.data(), std::min<std::size_t>(load.words, to.size()) * 4); });
+        end = std::max(end, load.reg + load.words);
+    }
+    for (const PdsGiven& given : program.given) {
+        if (given.reg < registers.size())
+            registers[given.reg] = given.value.known();
+        end = std::max(end, given.reg + 1);
+    }
+    return end;
+}
+
+// The registers that a vertex is given
+std::bitset<UsseMachine::kRegisters> given_registers(const PdsProgram& program) {
+    std::bitset<UsseMachine::kRegisters> out;
+    for (const PdsLoad& load : program.loads) {
+        if (load.reg + load.words > out.size())
+            throw GpuUnknown("a vertex with too many registers");
+        for (unsigned n = 0; n < load.words; n++)
+            out.set(load.reg + n);
+    }
+    for (const PdsGiven& given : program.given) {
+        if (given.reg >= out.size())
+            throw GpuUnknown("a vertex with too many registers");
+        out.set(given.reg);
+    }
+    return out;
 }
 
 // What a program leaves in memory
@@ -486,14 +521,16 @@ void Renderer::reset() {
     looks_.clear();
 }
 
-void Renderer::state_block(GpuView& memory, State& state, std::uint32_t at, unsigned count) {
+void Renderer::state_block(GpuView& memory, State& state, const PdsProgram& from) {
     // A word that says what follows, then those words.
     constexpr unsigned kMost = 25;
+    std::array<std::uint32_t, UsseMachine::kRegisters> words{};
+    const unsigned count = fill(memory, from, words);
     if (!count || count > kMost)
         throw GpuUnknown("a state block of " + std::to_string(count) + " words");
-    std::array<std::uint32_t, kMost> words{};
-    memory.read(at, words.data(), count * 4);
     const std::uint32_t what = words[0];
+    if (what == kTilesAtTheEnd)
+        return;
     unsigned n = 1;
     const auto next = [&] { return n < count ? words[n++] : throw GpuUnknown("a state block that is too short"); };
     const auto take = [&](unsigned bit, std::uint32_t& to) {
@@ -585,6 +622,13 @@ std::vector<const Texture*> Renderer::textures_of(GpuView& memory, const UssePro
     return out;
 }
 
+namespace {
+template <std::size_t N>
+std::array<std::uint32_t, N> commands(GpuView& memory, std::uint32_t at) {
+    return asking(kAsksCommands, [&] { return memory.words<N>(at); });
+}
+}  // namespace
+
 std::uint64_t Renderer::geometry(Addr directory, const Command& command, const CodeBases& bases,
                                  std::vector<Page>* pages) {
     Target& target = targets_[{directory, command[kTarget]}];
@@ -615,7 +659,7 @@ std::uint64_t Renderer::geometry(Addr directory, const Command& command, const C
     bool changed = false;
     constexpr unsigned kLongest = 1'000'000;
     for (unsigned n = 0; n < kLongest; n++) {
-        const std::uint32_t word = memory.word(at);
+        const std::uint32_t word = commands<1>(memory, at)[0];
         if (word == 0xC000'0000)
             return clocks();
         switch (word >> 28) {
@@ -627,19 +671,21 @@ std::uint64_t Renderer::geometry(Addr directory, const Command& command, const C
             break;
         case 0x4:
         case 0x6: {  // run a program that sets something up
-            const std::uint32_t how = memory.word(at + 4);
-            const PdsProgram program = read_pds(memory, (word & 0x0FFF'FFFF) << 4, how >> 27);
-            only_vertices_have_numbers(program);
+            const std::uint32_t how = commands<1>(memory, at + 4)[0];
+            const std::uint32_t starts = (word & 0x0FFF'FFFF) << 4;
+            if (how & kWaits) {
+                time.fence(run_on_every_pipe(memory, bases, starts, how >> 27));
+                textures_.next_scene();  // what later vertices read may have changed
+                at += 8;
+                break;
+            }
+            const PdsProgram program = run_pds(memory, starts, how >> 27);
             if ((how & 0xF000) == 0x2000) {
-                for (const PdsLoad& load : program.loads)
-                    state_block(memory, target.state, load.at, load.words);
+                state_block(memory, target.state, program);
             } else if ((how & 0xF000) == 0xE000) {
-                for (const PdsLoad& load : program.loads) {
-                    const unsigned count = std::min(load.words, UsseMachine::kRegisters - load.reg);
-                    memory.read(load.at, &target.uniforms[load.reg], count * 4);
-                    for (UsseMachine::Uniforms& there : target.elsewhere)
-                        std::copy_n(&target.uniforms[load.reg], count, &there[load.reg]);
-                }
+                fill(memory, program, target.uniforms);
+                for (UsseMachine::Uniforms& there : target.elsewhere)
+                    fill(memory, program, there);
                 if (program.has_shader)
                     run_once(memory, bases, program.shader, target.uniforms, target.elsewhere);
             } else {
@@ -654,7 +700,7 @@ std::uint64_t Renderer::geometry(Addr directory, const Command& command, const C
         case 0xA:
         case 0xB: {
             GeometryTime::Draw work{.changed = std::exchange(changed, false)};
-            draw(memory, bases, target, memory.words<6>(at), work);
+            draw(memory, bases, target, commands<6>(memory, at), work);
             Draw& last = target.draws.back();
             const std::size_t so_far = pages ? pages->size() : 0;
             measure(target, target.draws.size() - 1, pages);
@@ -739,33 +785,31 @@ void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, con
     // Each vertex once, in the order in which they come up.
     const bool wide = words[2] >> 24 & 1;  // 32 bits each, of which 24 count
     std::vector<std::uint8_t> raw(std::size_t{std::min(count, each)} * (wide ? 4 : 2));
-    memory.read(words[1], raw.data(), raw.size());
-    struct Number {
-        std::uint32_t vertex, copy;
-    };
+    asking(kAsksIndices, [&] { memory.read(words[1], raw.data(), raw.size()); });
     // For each number one more than the place of its vertex, or 0. Those of the copies before are
     // not above where the copy at hand began.
     known_.clear();
-    std::vector<Number> numbers;
+    std::vector<PdsNumbers> numbers;
     std::vector<std::uint32_t> order;
     order.reserve(count);
     std::uint32_t began = 0;
     for (unsigned all = 0; all < count; all++) {
         const unsigned n = all % each;
-        const Number number{wide ? static_cast<std::uint32_t>(raw[4 * n]) | raw[4 * n + 1] << 8 | raw[4 * n + 2] << 16
-                                 : static_cast<std::uint32_t>(raw[2 * n] | raw[2 * n + 1] << 8),
-                            all / each};
+        const PdsNumbers number{
+            wide ? static_cast<std::uint32_t>(raw[4 * n]) | raw[4 * n + 1] << 8 | raw[4 * n + 2] << 16
+                 : static_cast<std::uint32_t>(raw[2 * n] | raw[2 * n + 1] << 8),
+            all / each};
         if (n == 0)
             began = static_cast<std::uint32_t>(numbers.size());
         if (shape == Marked && n % 4 == 3) {  // no vertex, but which sides are there
-            if (number.vertex & ~0x700u)
-                throw GpuUnknown("a triangle whose sides are marked by " + hex_number(number.vertex));
-            draw.sides.push_back(static_cast<std::uint8_t>(number.vertex >> 8));
+            if (number[0] & ~0x700u)
+                throw GpuUnknown("a triangle whose sides are marked by " + hex_number(number[0]));
+            draw.sides.push_back(static_cast<std::uint8_t>(number[0] >> 8));
             continue;
         }
-        if (number.vertex >= known_.size())
-            known_.resize(number.vertex + 1);
-        std::uint32_t& found = known_[number.vertex];  // one more than its place
+        if (number[0] >= known_.size())
+            known_.resize(number[0] + 1);
+        std::uint32_t& found = known_[number[0]];  // one more than its place
         if (found <= began) {
             numbers.push_back(number);
             found = static_cast<std::uint32_t>(numbers.size());
@@ -775,7 +819,13 @@ void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, con
     const auto corners = static_cast<unsigned>(order.size());
     const unsigned corners_each = shape == Marked ? each / 4 * 3 : each;
 
-    const PdsProgram fetch = read_pds(memory, (words[4] & 0x0FFF'FFFF) << 4, words[5] & 0xFF);
+    // What a vertex is given: by one run for all of them, whose numbers are left open, or by one for each.
+    const std::uint32_t starts = (words[4] & 0x0FFF'FFFF) << 4;
+    const unsigned rows = words[5] & 0xFF;
+    const std::optional<PdsProgram> together =
+        PdsProgram::together_by_default ? run_pds_for_vertices(memory, starts, rows) : std::nullopt;
+    const PdsProgram fetch =
+        together ? *together : run_pds_for_vertex(memory, starts, rows, numbers.empty() ? PdsNumbers{} : numbers[0]);
     if (!fetch.has_shader || !fetch.inputs.empty())
         throw GpuUnknown("a vertex program that does not start one");
     const ProgramCache::Known known = programs_.get(memory, bases, fetch.shader, false);
@@ -790,17 +840,7 @@ void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, con
         textures_of(memory, program, target.uniforms, target.elsewhere, nullptr);
     draw.vertices.resize(numbers.size() * draw.stride);
     // Registers that nothing is loaded into are 0, whoever had the machine before.
-    std::array<bool, UsseMachine::kRegisters> loaded{};
-    for (const PdsLoad& load : fetch.loads) {
-        if (load.reg + load.words > UsseMachine::kRegisters)
-            throw GpuUnknown("a vertex with too many registers");
-        std::fill_n(loaded.begin() + load.reg, load.words, true);
-    }
-    for (const PdsNumber& number : fetch.numbers) {
-        if (number.reg >= UsseMachine::kRegisters)
-            throw GpuUnknown("a vertex with too many registers");
-        loaded[number.reg] = true;
-    }
+    const auto loaded = given_registers(fetch);
     const unsigned colours_end = end_of_colours(state.outputs);
     const auto group = [&](unsigned worker, std::size_t number) {
         Corners& corners = *corner_machines_[worker];
@@ -817,19 +857,25 @@ void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, con
         for (unsigned v = 0; v < draw.stride; v++)
             machine.output[v].fill(0);
         std::array<std::uint32_t, UsseMachine::kRegisters> words{};
-        for (const PdsLoad& load : fetch.loads) {
-            for (unsigned lane = 0; lane < lanes; lane++) {
-                const Number& of = numbers[first + lane];
-                view.read(load.at + (load.by_copy ? of.copy : of.vertex) * load.stride, words.data(), load.words * 4);
+        const auto give = [&](unsigned lane, const PdsProgram& run, const PdsNumbers& of) {
+            for (const PdsLoad& load : run.loads) {
+                asking(kAsksLoads, [&] { view.read(load.at.with(of), words.data(), load.words * 4); });
                 for (unsigned w = 0; w < load.words; w++)
                     machine.primary[load.reg + w][lane] = words[w];
             }
-        }
-        for (const PdsNumber& own : fetch.numbers) {
-            for (unsigned lane = 0; lane < lanes; lane++) {
-                machine.primary[own.reg][lane] =
-                    own.by_copy ? numbers[first + lane].copy : numbers[first + lane].vertex;
+            for (const PdsGiven& given : run.given)
+                machine.primary[given.reg][lane] = given.value.with(of);
+        };
+        for (unsigned lane = 0; lane < lanes; lane++) {
+            const PdsNumbers& of = numbers[first + lane];
+            if (together) {
+                give(lane, *together, of);
+                continue;
             }
+            const PdsProgram own = run_pds_for_vertex(view, starts, rows, of);
+            if (own.shader != fetch.shader || given_registers(own) != loaded)
+                throw GpuUnknown("vertices of one draw with different programs or registers");
+            give(lane, own, of);
         }
         // The cores take turns after so many shapes, counted here as if each vertex began one, and in a core the
         // pipes after so many vertices as go through this machine at once.
@@ -1036,18 +1082,15 @@ Renderer::Shading Renderer::shading(GpuView& memory, const CodeBases& bases, con
     const auto place = [&](unsigned word, std::uint32_t top) {
         return (words[word] & 0x07FF'FFFF) << 4 | (words[1] & top ? 0x8000'0000 : 0);
     };
-    const PdsProgram once = read_pds(memory, place(0, 0x4000), words[0] >> 27);
-    only_vertices_have_numbers(once);
-    for (const PdsLoad& load : once.loads)
-        memory.read(load.at, &out.uniforms[load.reg], std::min(load.words, UsseMachine::kRegisters - load.reg) * 4);
+    const PdsProgram once = run_pds(memory, place(0, 0x4000), words[0] >> 27);
+    fill(memory, once, out.uniforms);
     Elsewhere elsewhere;
     out.before = out.uniforms;
     if (once.has_shader)
         run_once(memory, bases, once.shader, out.uniforms, elsewhere, &out.each_tile);
 
-    const PdsProgram fetch = read_pds(memory, place(2, 0x2000), words[2] >> 27);
-    only_vertices_have_numbers(fetch);
-    if (!fetch.has_shader || !fetch.loads.empty())
+    const PdsProgram fetch = run_pds(memory, place(2, 0x2000), words[2] >> 27);
+    if (!fetch.has_shader || !fetch.loads.empty() || !fetch.given.empty())
         throw GpuUnknown("a pixel program that does not start one");
     const ProgramCache::Known read = programs_.get(memory, bases, fetch.shader, false);
     if (read.program->asks_sample && read.program->asks_where)
@@ -1687,18 +1730,22 @@ std::uint64_t Renderer::scene(Addr directory, std::uint32_t of, const Background
     {
         if (!details[kTileData])
             throw GpuUnknown("a picture without a program for the end of a tile");
-        std::uint32_t at = usse_address(bases, memory.word(details[kTileProgram]));
+        std::uint32_t at =
+            usse_address(bases, asking(kAsksConstants, [&] { return memory.word(details[kTileProgram]); }));
+        const auto instruction = [&](std::uint32_t from) {
+            return asking(kAsksCode, [&] { return memory.words<2>(from); });
+        };
         std::array<std::uint32_t, 6> surface{};
-        if (memory.words<2>(at) != std::array<std::uint32_t, 2>{0, 0xFA44'0700})
+        if (instruction(at) != std::array<std::uint32_t, 2>{0, 0xFA44'0700})
             throw GpuUnknown("a program for the end of a tile");
         for (std::uint32_t n = 0; n < 6; n++) {
-            const auto [low, high] = memory.words<2>(at += 8);
+            const auto [low, high] = instruction(at += 8);
             if ((high & 0xFFFC'0E0F) != 0xFCA0'0000 || low >> 21 != n)
                 throw GpuUnknown("an instruction for the end of a tile: " + hex_number(high) + " " + hex_number(low));
             surface[n] = (low & 0x1F'FFFF) | (high >> 4 & 31) << 21 | (high >> 12 & 63) << 26;
         }
         // The last one says how: the mean of the samples or all of them, dithered, with gamma.
-        const auto [low, high] = memory.words<2>(at + 8);
+        const auto [low, high] = instruction(at + 8);
         const std::uint32_t gamma = high >> 22 & 3;
         const bool mean = low & 0x0040'0000;
         const bool dither = low & 0x0200'0000;
@@ -1716,8 +1763,10 @@ std::uint64_t Renderer::scene(Addr directory, std::uint32_t of, const Background
         ColourPacking::Gamma curves = ColourPacking::Gamma::None;
         if (gamma)
             curves = gamma == 1 ? ColourPacking::Gamma::First : ColourPacking::Gamma::Both;
-        picture.colour.set_up(memory, surface, curves, dither, picture.width * fine_x / (picture.halved ? 2 : 1),
-                              picture.height * fine_y / (picture.halved ? 2 : 1));
+        asking(kAsksColours, [&] {
+            picture.colour.set_up(memory, surface, curves, dither, picture.width * fine_x / (picture.halved ? 2 : 1),
+                                  picture.height * fine_y / (picture.halved ? 2 : 1));
+        });
         picture.words = picture.colour.registers();
         if (mean && picture.colour.written() && picture.colour.channels() == Channels::Floats)
             throw GpuUnknown("the mean of samples of a picture of format " + hex_number(surface[0]));
@@ -1725,10 +1774,12 @@ std::uint64_t Renderer::scene(Addr directory, std::uint32_t of, const Background
 
     if ((details[kDepthControl] & kDepthKept) && details[kDepthBase])
         throw GpuUnknown("a depth surface from " + hex_number(details[kDepthBase]));
-    picture.surface.set_up(memory, details[kDepthControl],
-                           {details[kDepthAt], details[kDepthAt + 1], details[kDepthAt + 2], details[kDepthAt + 3]},
-                           picture.width * picture.fine_x(), picture.height * picture.fine_y(),
-                           target.depths != nullptr, part && part->keeps);
+    asking(kAsksDepths, [&] {
+        picture.surface.set_up(memory, details[kDepthControl],
+                               {details[kDepthAt], details[kDepthAt + 1], details[kDepthAt + 2], details[kDepthAt + 3]},
+                               picture.width * picture.fine_x(), picture.height * picture.fine_y(),
+                               target.depths != nullptr, part && part->keeps);
+    });
     picture.every_tile = details[kTiles] & kEveryTile;
     if (picture.surface.loads())
         picture.depths_before = target.depths;
@@ -2004,8 +2055,8 @@ void Renderer::draw_picture(Job& job, Hand& hand) {
             if (!seen)
                 continue;
             if (!counter.at[core]) {
-                throw GpuFault("it needs " + hex_number(counter.address[core]) +
-                               " for what is visible, which is no memory");
+                asking(kAsksDepths,
+                       [&] { throw GpuMemory(bus_, picture.directory).fault("needs", counter.address[core]); });
             }
             std::uint32_t value = 1;
             if (!counter.set) {

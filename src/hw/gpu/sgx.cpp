@@ -73,6 +73,7 @@ void Sgx::run_microkernel(bool itself) {
     if (!itself)
         return;
     units_ = std::make_unique<GpuUnits>(bus_, scheduler_, parts_, renderer_, now_);
+    units_->on_event = [this](const std::string& what) { diag_.event(Channel::Event, "gpu: " + what); };
     units_->on_later = [this](const std::function<void()>& work) {
         attempt(work);
         update();
@@ -132,6 +133,8 @@ std::uint32_t Sgx::read(Addr offset, unsigned size) {
         return 0;
     if (offset == kTimer)
         return static_cast<std::uint32_t>(now_() / 100'000);  // STANDINS row 103
+    if (hung_ && !regs_.contains(offset))
+        return 0;  // the driver saves them all
     return reg(offset);
 }
 
@@ -178,17 +181,25 @@ CodeBases Sgx::code_bases() {
     return bases;
 }
 
-// What asks for a page that is not there waits for it for good, and so does all of the GPU, until it is reset or
-// started anew: STANDINS row 401.
+// What asks for a page that is not there waits for it for good. If the microkernel itself runs, that is only the part
+// that asked. What answers in its place does not tell them apart: all of the GPU hangs. STANDINS row 401.
 void Sgx::hang(const GpuFault& fault) {
-    diag_.event(Channel::Event, std::string("gpu: a page fault, it hangs: ") + fault.what());
-    parts_.reset();
     if (units_) {
-        units_->hang();
+        units_->fault(fault);
         return;
     }
+    diag_.event(Channel::Event, std::string("gpu: a page fault, it hangs: ") + fault.what());
+    parts_.reset();
     hung_ = true;
     waiting_ = false;
+}
+
+void Sgx::picture_fault(const GpuFault& fault) {
+    if (units_) {
+        units_->fault(fault, GpuPart::Pixels);
+    } else {
+        hang(fault);
+    }
 }
 
 void Sgx::start() {
@@ -212,7 +223,7 @@ void Sgx::frame() {
     try {
         renderer_.frame();
     } catch (const GpuFault& fault) {
-        hang(fault);
+        picture_fault(fault);
     } catch (const std::runtime_error& failure) {
         diag_.stop("gpu", failure.what());
     }
@@ -222,7 +233,7 @@ void Sgx::finish() {
     try {
         renderer_.finish();
     } catch (const GpuFault& fault) {
-        hang(fault);
+        picture_fault(fault);
     } catch (const std::runtime_error& failure) {
         diag_.stop("gpu", failure.what());
     }

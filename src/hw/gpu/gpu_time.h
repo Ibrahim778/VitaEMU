@@ -22,6 +22,7 @@ public:
         bool changed = false;            // its state is not all that of the draw before
     };
     void draw(const Draw& draw);
+    void fence(std::uint64_t clocks);  // that all cores take for it, after all that was before
     std::uint64_t clocks(unsigned width, unsigned height, unsigned samples) const;  // of the picture
 
 private:

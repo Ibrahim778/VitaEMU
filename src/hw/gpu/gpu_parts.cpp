@@ -29,6 +29,12 @@ void GpuParts::hold(GpuPart which, bool on) {
     plan();
 }
 
+void GpuParts::stop(GpuPart which) {
+    count();
+    parts_[static_cast<unsigned>(which)].stopped = true;
+    plan();
+}
+
 void GpuParts::begin(GpuPart which, std::uint64_t clocks, std::function<void()> end, std::uint64_t before) {
     Part& part = parts_[static_cast<unsigned>(which)];
     if (part.end)
@@ -58,14 +64,15 @@ void GpuParts::count() {
 }
 
 void GpuParts::plan() {
-    const bool pixels = static_cast<bool>(parts_[static_cast<unsigned>(GpuPart::Pixels)].end);
+    const Part& picture = parts_[static_cast<unsigned>(GpuPart::Pixels)];
+    const bool pixels = picture.end && !picture.stopped;
     for (unsigned n = 0; n < parts_.size(); n++) {
         Part& part = parts_[n];
         if (part.event)
             scheduler_.cancel(std::exchange(part.event, 0));
         if (!part.end)
             continue;
-        if (part.held) {
+        if (part.held || part.stopped) {
             part.clock = 0;
             continue;
         }
