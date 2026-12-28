@@ -138,7 +138,11 @@ TEST(drfp_stays_inside) {
         CHECK(p.result(32, n(name)) == kE + 13 && p.result(30, n("hello.txt") + n(name)) == kE + 13);
     }
     CHECK(p.result(14, n("./data//a.bin")) == 0 && p.result(14, n("console")) == kE + 2);
-    CHECK(p.result(14, n("\xFF\xFE")) == kE + 22);
+    // No UTF-8: no first byte, one too few, "/" and a surrogate in the wrong form, and too large a number.
+    for (const char* name : {"\xFF\xFE", "\x80", "a\xE2\x82", "\xC0\xAF", "\xED\xA0\x80", "\xF4\x90\x80\x80"})
+        CHECK(p.result(14, n(name)) == kE + 22 && p.result(4, w({3 | 0x200, 0}) + n(name)) == kE + 22);
+    for (const char* name : {"\xC3\xB1", "\xE2\x82\xAC", "\xF0\x9F\x8E\xAE"})
+        CHECK(p.result(14, n(name)) == kE + 2);
     // Links, where this PC lets a test make them: one that stays inside is a file like others.
     std::error_code ec;
     std::filesystem::create_directory_symlink(p.dir, p.dir / "game" / "out", ec);
