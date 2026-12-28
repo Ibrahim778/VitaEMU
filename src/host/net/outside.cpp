@@ -99,7 +99,8 @@ public:
     SocketStream& operator=(const SocketStream&) = delete;
     SocketStream(SocketStream&&) = delete;
     SocketStream& operator=(SocketStream&&) = delete;
-    SocketStream(std::uint32_t to, std::uint16_t port) : s_(open_socket(SOCK_STREAM, IPPROTO_TCP)) {
+    // There is no port 0: some systems would say that it refuses.
+    SocketStream(std::uint32_t to, std::uint16_t port) : s_(port ? open_socket(SOCK_STREAM, IPPROTO_TCP) : kNone) {
         if (s_ == kNone)
             return;
         const int on = 1;

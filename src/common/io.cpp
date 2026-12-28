@@ -1,12 +1,14 @@
 #include "common/io.h"
 
 #include <fstream>
+#include <system_error>
 
 namespace vitaemu {
 
 Bytes read_file(const std::filesystem::path& path) {
     std::ifstream in(path, std::ios::binary | std::ios::ate);
-    if (!in)
+    std::error_code ec;
+    if (!in || std::filesystem::is_directory(path, ec))  // which some systems open
         throw std::runtime_error("cannot open " + path.string());
     const std::streamoff size = in.tellg();
     if (size < 0)  // a directory, or a stream that cannot seek

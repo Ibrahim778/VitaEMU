@@ -287,7 +287,10 @@ TEST(gpu_pds_open_numbers) {
             continue;  // it goes by the numbers
         alike++;
         CHECK(open->given.size() == many);
-        for (const PdsNumbers& numbers : {PdsNumbers{0, 0}, {1, 2}, {0xFFFF, 0x1'0000}, {bits(), bits()}}) {
+        for (const PdsNumbers& numbers : {PdsNumbers{0, 0},
+                                          {1, 2},
+                                          {0xFFFF, 0x1'0000},
+                                          {static_cast<std::uint32_t>(bits()), static_cast<std::uint32_t>(bits())}}) {
             const PdsProgram own = run_pds_for_vertex(view, made.at, made.size, numbers);
             CHECK(own.given.size() == many);
             for (unsigned n = 0; n < many; n++)

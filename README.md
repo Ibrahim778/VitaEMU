@@ -105,7 +105,7 @@ A device or a register the emulator does not know stops the run and is named; no
 passed over in silence.
 
 This repository holds no Sony code, firmware or keys. You supply an update package (PUP): one of the
-two for development kits that `install` knows so far ("Which firmware" below). You also supply
+three for development kits that `install` knows so far ("Which firmware" below). You also supply
 a directory of key files (below). An emulated console is generated, not a copy of a
 real one; [docs/STANDINS.md](docs/STANDINS.md) lists every place that matters.
 
@@ -129,12 +129,13 @@ console saves. Restarting, and switching off and on again, work as on a console.
 Every start takes a while. To do it only once, add `--keep-writes --resume D:\vita\sleeping`: closing the window then puts
 the console to sleep, which takes a few seconds more, and the next start wakes it where it was.
 
-**Which firmware.** Two updates to 3.65 work, both for development kits; `vitaemu-fw info` shows a file's build number.
+**Which firmware.** Two updates to 3.65 and one to 3.60 work, all for development kits; `vitaemu-fw info` shows a file's build number.
 
 | Update | Build | What you get |
 |---|---|---|
 | for kits ("TOOL") | 570280 | the home screen at once, with the kit's own tools |
 | the consumer firmware for kits ("CEX for TOOL") | 570052 | what a console in a shop has: the first setup, where you peel the foil off the screen, then the lock screen, PS Store's bubble and the rest. Without an account, answer "No, I don't", or set it later. `--keep-writes` keeps the setup, so that it is needed only once |
+| 3.60 | 567072 | the home screen at once, with a red bar that says the kit is expired. Tried on a Mac with Apple silicon only, and little beyond the home screen |
 
 The update for ordinary consoles is not known to `install`. The free place on the first page of the consumer firmware is
 Welcome Park's: a factory puts that application on the console, and no update has it.

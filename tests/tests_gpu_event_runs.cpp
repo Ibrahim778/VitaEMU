@@ -149,7 +149,7 @@ struct Random {
         }
     }
     unsigned when() { return one_in(3) ? below(7) : 0; }
-    Code flags(std::uint32_t which) { return {bits() & which, 0}; }
+    Code flags(std::uint32_t which) { return {static_cast<std::uint32_t>(bits()) & which, 0}; }
 
     Code plain() {
         switch (below(12)) {
@@ -199,7 +199,8 @@ struct Random {
         case 9:
             if (one_in(2))
                 return join({{0xF800'0100 | when() << 24, 0}, target(Arg{one_in(2) ? 0u : 2u, reg()})});
-            return one_in(4) ? Code{0xFA10'0000, bits() & 0x0303'0303} : Code{0xFA44'0700, 0};
+            return one_in(4) ? Code{0xFA10'0000, static_cast<std::uint32_t>(bits()) & 0x0303'0303}
+                             : Code{0xFA44'0700, 0};
         default: return join({number(r(reg()), word()), {when() << 9, 0}});
         }
     }
