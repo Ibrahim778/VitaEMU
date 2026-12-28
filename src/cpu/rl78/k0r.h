@@ -70,6 +70,9 @@ public:
     std::uint32_t pc() const override { return pc_; }
     void set_pc(std::uint32_t pc) { pc_ = pc; }
     void set_interrupts(K0rInterruptController* controller) { interrupts_ = controller; }
+    // For STOP: names what runs on the clock that it stops, or nullptr if nothing does, and then it is a
+    // HALT. Without this, or with a name, STOP ends the run.
+    void set_clock_users(std::function<const char*()> users) { clock_users_ = std::move(users); }
     // For a controller whose registers were written: none is taken before the next instruction.
     void hold_interrupts() { hold_ = true; }
     // Code that is not ours to run: reaching `entry` runs `call` and returns to the caller.
@@ -107,6 +110,7 @@ private:
 
     void step();
     void run_rom_call();
+    void stop_clocks();                       // STOP
     std::optional<K0rInterrupt> due() const;  // an interrupt that could be taken, but for hold_
     void take(const K0rInterrupt& request);
     void before_access();
@@ -144,6 +148,7 @@ private:
     K0rInterruptController* interrupts_ = nullptr;
     std::uint32_t rom_entry_ = 0;
     std::function<void()> rom_call_;
+    std::function<const char*()> clock_users_;
     bool in_rom_ = false;  // a call that takes time is not over
     std::uint16_t rom_sp_ = 0;
     std::uint64_t rom_clocks_ = 0, rom_passed_ = 0, rom_piece_ = 1;

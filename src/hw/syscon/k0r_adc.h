@@ -27,6 +27,7 @@ public:
 
     // A conversion takes as long as the speed bits of ADM say, and not always the same.
     void take_time() { timed_ = true; }
+    bool converting() const;
     void state(State& s);
 
 private:

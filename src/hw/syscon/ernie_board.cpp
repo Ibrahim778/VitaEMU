@@ -6,6 +6,7 @@
 
 #include "core/bus.h"
 #include "cpu/rl78/k0r.h"
+#include "firmware/syscon_update.h"
 #include "hw/syscon/flash_library.h"
 #include "hw/syscon/k0r_adc.h"
 #include "hw/syscon/k0r_host_link.h"
@@ -31,7 +32,7 @@ constexpr unsigned kPsPin = 13;                                         // P11.5
 constexpr unsigned kModemPort = 12, kModemBit = 6;
 constexpr Picoseconds kHeldAfterLink = 20'000'000'000;       // 20 ms
 constexpr Picoseconds kPressedWhenKept = 1'200'000'000'000;  // 1.2 s: it listens from 0.9 s on
-constexpr std::uint32_t kCsc = 0xFFFA1, kOsts = 0xFFFA3, kCkc = 0xFFFA4, kOsmc = 0xF00F3;
+constexpr std::uint32_t kCsc = 0xFFFA1, kOsts = 0xFFFA3, kCkc = 0xFFFA4, kOsmc = 0xF00F3, kWdte = 0xFFFAB;
 constexpr unsigned kStable[] = {8,  9,  10, 11,
                                 13, 15, 17, 18};  // OSTC's bits from 7 down: after 2 to so many clocks of X1
 constexpr std::uint32_t kRomSize = 0xEFFD0;       // 4 x the number of blocks, in the mask ROM
@@ -112,7 +113,7 @@ ErnieConfig checked(ErnieConfig config) {
         throw FormatError("the syscon's flash has " + std::to_string(config.flash.size()) + " bytes, not 262144");
     const ByteSpan journal = sub(config.flash, kNvsJournalBase, kNvsJournalSize);
     if (!all_erased(journal))
-        static_cast<void>(read_nvs_journal(journal));
+        static_cast<void>(read_nvs_journal(journal, nvs_layout_of(config.flash)));
     static_cast<void>(make_kept_ram(config.scratchpad));
     return config;
 }
@@ -133,6 +134,7 @@ struct ErnieBoard::Parts {
     K0rI2c i2c{registers, interrupts, scheduler, diag};
     PowerController power_controller;
     BatteryChip battery_chip;
+    BatteryChipPart charger_part{battery_chip, 0xA0}, gauge_part{battery_chip, 0};  // of a handheld's board
     std::optional<BatteryCell> cell;  // none: the battery stays as it was set
     std::uint64_t next_second = 0;
     Picoseconds began = 0;                              // the processor's run
@@ -195,7 +197,26 @@ struct ErnieBoard::Parts {
         };
         battery_chip.on_change = [this] { light_changed(); };
         i2c.attach(0xD0, power_controller);
-        i2c.attach(0xA4, battery_chip);
+        if (rd32(config.flash, 0xF00) == kRetailSysconBoard) {
+            i2c.attach(0xA8, charger_part);
+            i2c.attach(0xAA, gauge_part);
+        } else {
+            i2c.attach(0xA4, battery_chip);
+        }
+        // The RTC has a crystal of its own, and the pins need no clock: those wake it.
+        // Timers stand still until then; what else runs on the clock ends the run.
+        cpu.set_clock_users([this]() -> const char* {
+            if (const char* user = adc.converting()    ? "the A/D converter"
+                                   : i2c.busy()        ? "a transfer on the I2C bus"
+                                   : host.busy()       ? "a byte to the SoC"
+                                   : touch_link.busy() ? "a byte to a touch panel"
+                                   : multiplier.busy() ? "a division"
+                                                       : nullptr)
+                return user;
+            if (!interrupts.pending())  // with a request it is over at once
+                timers.stand_still();
+            return nullptr;
+        });
         host.on_channel2 = [this](bool on) { touch_link.enable(on); };
         touch_link.on_byte = [this](std::uint8_t sent) {
             const std::uint8_t a = touch[0].exchange(sent);
@@ -489,6 +510,12 @@ struct ErnieBoard::Parts {
                                   if (config.device_times && value & ~old & 1)
                                       stands = 281 * clock / 2;  // 140.5 clocks
                               }});
+        // The watchdog. 0xAC starts its time anew, anything else resets the chip. Its time does not run out here.
+        registers.add(kWdte, {.name = "WDTE", .reset = 0x9A, .write = [this](std::uint16_t value, std::uint16_t) {
+                                  registers.set(kWdte, 0x9A);
+                                  if (value != 0xAC)
+                                      registers.unsupported(kWdte, "the program resets itself through its watchdog");
+                              }});
         registers.add(0xFFFA8, {.name = "RESF", .write = [this](std::uint16_t, std::uint16_t) {
                                     registers.unsupported(0xFFFA8, "it is a status and cannot be written");
                                 }});
@@ -512,6 +539,7 @@ struct ErnieBoard::Parts {
             scheduler.advance(next);
             return !diag.stopped();
         }
+        timers.go_on();
         began = scheduler.now();
         turn_clock = clock;
         const Picoseconds time = limit == UINT64_MAX ? 0 : std::min(scheduler.until_next_event(), limit - began);
@@ -626,7 +654,8 @@ TouchPanel& ErnieBoard::touch(unsigned panel) { return parts_->touch[panel]; }
 ErnieBoard::Memory ErnieBoard::memory() const {
     const ByteSpan kept = sub(parts_->ram, kKeptRamBase - K0rCpu::kRamBase, kKeptRamSize);
     const ByteSpan pad = kept.subspan(kKeptScratchpad);
-    return {read_nvs_journal(sub(parts_->config.flash, kNvsJournalBase, kNvsJournalSize)),
+    return {read_nvs_journal(sub(parts_->config.flash, kNvsJournalBase, kNvsJournalSize),
+                             nvs_layout_of(parts_->config.flash)),
             Bytes(pad.begin(), pad.end()), rd32(kept, kKeptClock)};
 }
 ByteSpan ErnieBoard::flash() const { return parts_->config.flash; }

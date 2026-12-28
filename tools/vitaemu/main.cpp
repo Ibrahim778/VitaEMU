@@ -65,7 +65,7 @@ void usage(std::FILE* to) {
         "              [--cp-time <seconds>] [--kit-port <n>] [--battery <percent>]\n"
         "              [--gpu-model] [--mixer-model] [--arm-caches] [--arm-watch] [--bus-errors] [--device-times] "
         "[--media-times] [--psp-times] [--psp-exact] [--accurate]\n"
-        "              [--retail-memory] [--interpreter <processors>] [--measure]\n"
+        "              [--retail-memory | --retail-handheld] [--interpreter <processors>] [--measure]\n"
         "\n"
         "run    starts the security processor where its boot ROM would hand over to\n"
         "       second_loader, goes on into the four ARM cores when second_loader releases them, and\n"
@@ -204,6 +204,8 @@ void usage(std::FILE* to) {
         "       the bit where they are known. That is slower.\n"
         "--accurate is --arm-caches, --arm-watch, --device-times, --media-times, --psp-times and\n"
         "       --psp-exact together.\n"
+        "--retail-handheld is for a console from a shop (vitaemu-fw console new --retail): its 512 MiB,\n"
+        "       and nobody at the kit's debug links.\n"
         "--retail-memory gives the console the 512 MiB of one from a shop instead of the gigabyte of\n"
         "       a development kit. The consumer firmware needs a console made with --release for it.\n"
         "--interpreter has these processors interpreted instead of translated into the PC's own code,\n"
@@ -264,6 +266,7 @@ const std::map<std::string, bool> kOptions = {{"console", true},
                                               {"psp-exact", false},
                                               {"accurate", false},
                                               {"retail-memory", false},
+                                              {"retail-handheld", false},
                                               {"interpreter", true},
                                               {"usb", true},
                                               {"cp-time", true},
@@ -297,6 +300,8 @@ const std::string& need(const Options& options, const char* name) {
 // file is known by its size and the time it was last written, down to the clock's tick.
 SleepsOver sleeps_over(const Options& options, const Console& console) {
     Bytes all = console.fingerprint();
+    if (options.contains("retail-handheld"))
+        all.push_back(1);  // distinct from snapshots with kit links
     const auto number = [&all](std::uint64_t v) {
         const std::size_t at = all.size();
         all.resize(at + 8);
@@ -356,6 +361,13 @@ std::uint64_t instruction_count(const std::string& option, const std::string& te
 // anything is read or written.
 RunRequest request_from(const Options& options) {
     RunRequest request;
+    if (options.contains("retail-handheld")) {
+        for (const char* name : {"kit-port", "hdmi", "cp-time", "retail-memory"}) {
+            if (options.contains(name))
+                throw UsageError(std::string("--retail-handheld cannot be combined with --") + name);
+        }
+        request.machine.have_retail_handheld();
+    }
     if (const auto it = options.find("trace"); it != options.end()) {
         try {
             request.trace = parse_trace_channels(it->second);
@@ -600,6 +612,10 @@ int run(const Options& options) {
     if (options.contains("memory-card") && !options.contains("memory-stick"))
         throw UsageError("--memory-card needs --memory-stick, the file with what is on the card");
     Console console = Console::load(need(options, "console"));
+    if (console.handheld() && !options.contains("retail-handheld"))
+        throw UsageError("this console is one from a shop: run it with --retail-handheld");
+    if (options.contains("retail-handheld") && !console.handheld())
+        console.set_development_mode(false);
     const std::filesystem::path keys_at = key_dir(options);
     const KeysPage page = KeysPage::load(keys_at / "keys_page.txt");
     const MachineKeys keys = machine_keys_from(page);

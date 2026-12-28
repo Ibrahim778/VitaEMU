@@ -36,6 +36,10 @@ public:
     // flags rest on, all as it was read. The keys are made here as for any other: a backup has none.
     static Console create_from(Random& random, const ConsoleBackup& backup);
     bool imported() const { return imported_; }
+    // Makes a new console one from a shop, a European PCH-1004: product code 0x0105, its product type, and no word of a
+    // communication processor, which it has not got. Its board is 0x00406000, with the same sub code as a kit's.
+    void make_handheld();
+    bool handheld() const;  // not a development kit, by its product code
     // Sector 21 of the syscon's sealed storage, not encrypted; empty for a console without a QA
     // token. seal_console_data writes it.
     const Bytes& qa_record() const { return qa_record_; }

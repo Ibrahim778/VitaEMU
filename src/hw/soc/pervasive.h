@@ -5,6 +5,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <vector>
 
 #include "core/device.h"
 #include "core/diagnostics.h"
@@ -58,6 +59,9 @@ public:
     // One of the PSP's words was written, or this device was reset.
     std::function<void()> on_psp;
 
+    // This reset word reads 1 from now on and after every reset(), until somebody writes it: for a block that is not
+    // there.
+    void hold_from_reset(Addr word);
     // Host access (stage 0, tests): no events, no callbacks. False for an unlisted offset.
     bool poke(Addr offset, std::uint32_t value);
     std::uint32_t peek(Addr offset) const;
@@ -71,6 +75,7 @@ private:
     std::uint32_t bus_status_ = 0;  // set by the constructor and reset
     std::uint32_t revision_, cache_status_;
     std::map<Addr, std::uint32_t> regs_;
+    std::vector<Addr> held_;
     std::uint32_t vbus_ = 0, vbus_events_ = 0;  // a bit a port; bits 4n (it came) and 4n + 1 (it went)
     std::uint32_t vbus_lines_ = 0;
     std::uint32_t card_ = 0, card_events_ = 0;  // bit 0: one is in; bit 0: it went, bit 1: it came

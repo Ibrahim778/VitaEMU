@@ -102,6 +102,10 @@ address, `EI`, `DI`, `POP PSW`, `RETI`, `RETB`, a skip, whether it skips or not,
 The interrupt controller asks for the same with `hold_interrupts()` when its own registers
 are written.
 
+`STOP` is a HALT that stands the main clock still as well. The board says what runs on that clock (converter, serial
+transfers): while something does, `STOP` ends the run; else it sleeps as HALT does, for the RTC or a pin to wake it. The timers
+stand still meanwhile and count on afterwards.
+
 A request that is not masked ends HALT, also when IE is 0. The interrupt controller is not
 part of this: it is a `K0rInterruptController`, which the chip's model provides.
 
@@ -116,7 +120,7 @@ part of this: it is a `K0rInterruptController`, which the chip's model provides.
 | `write to flash` | in the flash or its mirror |
 | `stack outside RAM` | for any of the bytes. The chip would ignore the write (manual 3.1.3) |
 | `execution outside the flash` | the instruction or a byte of it |
-| `unsupported instruction` | `STOP`; and data from flash for an instruction whose time from flash the manual does not give |
+| `unsupported instruction` | `STOP` while something runs on the clock it stops; and data from flash for an instruction whose time from flash the manual does not give |
 
 The report has the address of the instruction and that of the data. It never has the opcode
 or a value: with the real firmware these would be parts of it.

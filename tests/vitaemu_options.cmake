@@ -3,6 +3,10 @@
 #   cmake -DVITAEMU=<path> -P vitaemu_options.cmake
 foreach(case
         "--arm-frseh"
+        "--retail-handheld;--kit-port;1234"
+        "--retail-handheld;--hdmi"
+        "--retail-handheld;--cp-time;1"
+        "--retail-handheld;--retail-memory"
         "--untill;0x83"
         "--max-instructions;-1"
         "--max-instructions;12x"

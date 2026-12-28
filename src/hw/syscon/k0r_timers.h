@@ -21,6 +21,9 @@ public:
     K0rTimers& operator=(const K0rTimers&) = delete;
     K0rTimers(K0rTimers&&) = delete;
     K0rTimers& operator=(K0rTimers&&) = delete;
+    // Their clock stands still, as in STOP, and goes on: each counts on from where it was.
+    void stand_still();
+    void go_on();
     void state(State& s);
 
 private:
@@ -30,6 +33,7 @@ private:
         std::uint16_t vector;
         std::uint64_t event = 0;         // 0: not running
         Picoseconds due = 0, count = 0;  // when it is through, and how long a count is
+        Picoseconds left = 0;            // standing still: how long it still has
     };
     void start(Channel& channel);
     void load(Channel& channel);

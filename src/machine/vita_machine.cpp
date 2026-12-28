@@ -430,7 +430,7 @@ void VitaMachine::map_lowio() {
             for (const auto& mixer : sound->mixers)
                 mixer->before_change = catch_up;
         }
-        if (n == 6) {
+        if (n == 6 && options_.kit_debug_links) {
             dmac->on_fifo_write = [this](Addr at, ByteSpan data) {
                 if (at != armmap::debug_sdio1)  // the FIFO of function 1, at offset 0
                     return false;
@@ -438,7 +438,7 @@ void VitaMachine::map_lowio() {
                 return true;
             };
         }
-        if (n == 6) {
+        if (n == 6 && options_.kit_debug_links) {
             dmac->on_fifo_read = [this](Addr at, std::size_t size) {
                 return at == armmap::debug_sdio1 ? debug_sdio_[1]->fifo_read(size) : std::nullopt;
             };
@@ -640,8 +640,14 @@ void VitaMachine::map_gpu() {
 // A development kit's communication processor at the other end of the two
 // debug SDIO functions: a channel for each core, and two.
 void VitaMachine::map_devkit() {
+    // Nothing takes a second memory controller that is not there out of its reset: the kernel looks before it uses it.
+    if (!options_.dram2_bytes)
+        cmep.pervasive().hold_from_reset(0x1164);
     static constexpr Addr kAt[2] = {armmap::debug_sdio0, armmap::debug_sdio1};
     cp_ = std::make_unique<Cp>(options_.cp_clock, scheduler, cmep.diag, [this] { return now(); }, options_.cp_firmware);
+    // Keep clock bookkeeping across resets without exposing the kit's SDIO links.
+    if (!options_.kit_debug_links)
+        return;
     cp_->send = [this](unsigned link, unsigned channel, Bytes packet) {
         debug_sdio_[link]->send(channel, std::move(packet));
     };

@@ -78,6 +78,12 @@ struct MachineOptions {
         dram2_bytes = 0;
         pervasive_revision = 0x80000042;
     }
+    // And one that is a handheld: nobody is at the debug links of the kit's communication processor.
+    bool kit_debug_links = true;
+    void have_retail_handheld() {
+        have_retail_memory();
+        kit_debug_links = false;
+    }
     // From the SoC's reset to its first instruction here: what its boot ROM and first loader take.
     std::uint64_t boot_rom_ps = 50'000'000'000;
     bool arm_fresh = false;                     // ArmCore::set_fresh, on every core: slow, for checking

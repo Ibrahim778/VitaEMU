@@ -24,6 +24,7 @@ public:
     // The other end: takes the byte sent and gives the one received.
     std::function<std::uint8_t(std::uint8_t)> on_byte;
 
+    bool busy() const { return busy_; }
     void state(State& s);  // with no byte on its way
 
 private:

@@ -1,5 +1,7 @@
 # VitaEMU
 
+[A retail handheld (3.74) and the build for Apple Silicon](docs/retail-handheld.md)
+
 A hardware-level PS Vita emulator: it runs Sony's firmware on emulated chips instead of
 reimplementing the operating system. Target firmware is 3.65.
 

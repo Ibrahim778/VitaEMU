@@ -1,9 +1,11 @@
 #include "hw/syscon/k0r_timers.h"
 
+#include <utility>
+
 namespace vitaemu {
 namespace {
 
-constexpr std::uint32_t kTs[2] = {0xF01B2, 0xF01DA}, kTt0 = 0xF01B4, kRtcc0 = 0xFFF9D, kRtcc1 = 0xFFF9E;
+constexpr std::uint32_t kTs[2] = {0xF01B2, 0xF01DA}, kTt[2] = {0xF01B4, 0xF01DC}, kRtcc0 = 0xFFF9D, kRtcc1 = 0xFFF9E;
 constexpr std::uint16_t kSecondDivider = 0x8000, kOneCount = 0x0008;
 constexpr Picoseconds kHalfSecond = 500'000'000'000;
 
@@ -37,10 +39,13 @@ K0rTimers::K0rTimers(K0rRegisters& registers, K0rInterruptUnit& interrupts, Sche
                                    .write = [this, unit](std::uint16_t bits, std::uint16_t) {
                                        for_each(kTs[unit], unit, bits, &K0rTimers::start);
                                    }});
+        registers_.add(kTt[unit], {.name = unit ? "TT1" : "TT0",
+                                   .size = 2,
+                                   .read = zero,
+                                   .write = [this, unit](std::uint16_t bits, std::uint16_t) {
+                                       for_each(kTt[unit], unit, bits, &K0rTimers::stop);
+                                   }});
     }
-    registers_.add(kTt0, {.name = "TT0", .size = 2, .read = zero, .write = [this](std::uint16_t bits, std::uint16_t) {
-                              for_each(kTt0, 0, bits, &K0rTimers::stop);
-                          }});
 }
 
 K0rTimers::Channel* K0rTimers::channel(unsigned unit, unsigned number) {
@@ -89,12 +94,32 @@ void K0rTimers::over(Channel& c) {
     interrupts_.request(c.vector);
 }
 
+void K0rTimers::stand_still() {
+    for (Channel& c : channels_) {
+        if (c.event) {
+            c.left = c.due - scheduler_.now();
+            scheduler_.cancel(c.event);
+            c.event = 0;
+        }
+    }
+}
+
+void K0rTimers::go_on() {
+    for (Channel& c : channels_) {
+        if (c.left) {
+            c.due = scheduler_.now() + c.left;
+            c.event = scheduler_.schedule(std::exchange(c.left, 0), [this, &c] { over(c); });
+        }
+    }
+}
+
 void K0rTimers::state(State& s) {
     for (Channel& c : channels_) {
         s.event(scheduler_, c.event, [this, &c] { over(c); });
         s.value(c.due);
         s.value(c.count);
-        if (c.event && !c.count)
+        s.value(c.left);
+        if ((c.event || c.left) && !c.count)
             throw FormatError("a kept state has a timer that cannot be");
     }
 }
