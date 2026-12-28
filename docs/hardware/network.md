@@ -125,7 +125,7 @@ cannot use; each kind of dropped thing is named once in the log, so nothing is s
 
 TCP connections end in the router and are opened again outside, so the console sees its own quick network and the
 far end sees the PC. The console's SYN is answered when the outside is connected, refused when that is refused, and not
-at all when nobody answers there.
+at all when nobody answers there. When the far end resets, the console first gets what had come before.
 
 **What cannot be reached** with `--network internet`:
 
