@@ -203,8 +203,15 @@ tools/mac-build.sh
 
 It needs the command line tools of a recent Xcode (the code uses `std::format` and `std::atomic_ref`), CMake, Ninja and Git, and
 says at the end where the programs are. They are for the Mac's own processor. `VITAEMU_ARCH=x86_64 tools/mac-build.sh` makes ones for Intel's, which Apple silicon runs with Rosetta 2, several times
-more slowly. There is no sound on a Mac yet, its window
-knows no game controllers, and only the emulated ARM processors are translated: the others are interpreted.
+more slowly.
+
+As on Windows there can be a faster `vitaemu` once a console starts:
+
+```sh
+tools/mac-fast-build.sh --console ~/vita/console1 --image ~/vita/emmc.img
+```
+
+The result is `build-mac-arm64-fast/vitaemu`. A shop console's firmware (3.74) runs as well: [how](docs/retail-handheld.md).
 This build is a contributor's, and changes are only tried on Windows before they go in: tell us if one breaks it.
 
 ## vitaemu-fw

@@ -1,0 +1,90 @@
+# A retail handheld on macOS ARM64
+
+Sony's update for shop consoles (3.74, build 571880) starts on an emulated PCH-1004, goes through its first setup
+to the home screen, switches off, and starts again as it was left. This page says how, what was needed for it, and what does not work.
+
+## Build
+
+With CMake, Ninja, Git and the Xcode command line tools, from the repository's root:
+
+```sh
+tools/mac-build.sh
+ctest --test-dir build-mac-arm64 -j6
+```
+
+Once there is a console, a faster `vitaemu` can be made with what a run of it shows, which takes some minutes:
+
+```sh
+tools/mac-fast-build.sh --console <dir>/console --image <dir>/emmc.img --retail-handheld --window --seconds 90
+```
+
+It opens a window. What is done there meanwhile, an application for instance, is what the program gets faster at. The console stays as
+it was.
+
+## Three packages
+
+Sony has a shop console's software in three packages, all named in the
+[update list](http://feu01.psp2.update.playstation.net/update/psp2/list/eu/psp2-updatelist.xml). The MD5 of each is in its URL.
+
+| Package | Holds | In `../vitaemu-build`, or where `VITAEMU_DATA` says |
+|---|---|---|
+| the update | the loaders, os0, vs0, the syscon's firmware | `PSVUPDAT.PUP` |
+| `systemdata` | sa0: the fonts and dictionaries | `sony/systemdata/PSP2UPDAT.PUP` |
+| `preinst` | pd0: what a factory puts on it | `sony/preinst/PSP2UPDAT.PUP` |
+
+Without sa0 the shell shows an error without any text.
+
+## Run
+
+```sh
+VITAEMU_KEYS=<key directory> tools/run-retail.sh
+```
+
+The first time it makes the console and installs all three, then it opens the window. What the console saves is kept. By hand:
+
+```sh
+vitaemu-fw console new <dir>/console --retail
+vitaemu-fw console card <dir>/console on
+vitaemu-fw install PSVUPDAT.PUP --console <dir>/console --image <dir>/emmc.img --system-data <systemdata PUP> --preinst <preinst PUP>
+vitaemu run --console <dir>/console --image <dir>/emmc.img --retail-handheld --window --keep-writes
+```
+
+The keys are those of the README, by their places on the keyboard, and the mouse is a finger. A second finger comes with Option,
+not Ctrl; Shift is the pad on the back. Cmd and Q, or closing the window, ends the run. To switch the console off, hold `P` until it asks. Controllers that macOS knows work beside the keys;
+this has not been tried with a real one.
+
+## Sleep
+
+A short press on `P` darkens the panel, and 15 s later on the machine's clock the console sleeps with only its memory powered. `P` wakes it.
+Tried with 3.74: a wake from the dark panel, two whole sleeps in one run with the home screen used after each, and one that was kept with
+`--resume <file>` and woken by the next run. `run-retail.sh --resume <file>` does the last; treat that file like the keys.
+
+## What is different from a kit
+
+* **Identity.** `console new --retail` gives product code `0x0105` (Europe) and the product type of a PCH-1004. With a kit's code the
+  retail firmware says that the kit is expired, and SKBL forces development mode where no communication processor has set the switches: the kernel
+  then panics after `SceKernelModulemgr`.
+* **System controller.** The update has no firmware for the kit's board `0x00416000`, but one for the first handhelds' `0x00406000`. It
+  runs on the same emulated chip. Seen in that firmware:
+
+  | | Kit | Handheld |
+  |---|---|---|
+  | Charger on I2C | `0xA4`, registers from `0xA0` | `0xA8`, the same registers from 0 |
+  | Battery gauge | `0xA4` | `0xAA` (it tries `0x16` if nobody answers) |
+  | NVS journal | 4 data blocks, changes from block 8, own records at `0xF40` | 3 data blocks, changes from block 6, own records at `0xB60` |
+  | Watchdog, `WDTE` | not used | fed with `0xAC`; its time does not run out here |
+  | Off, waiting for the button | `HALT` between ticks | `STOP`, its timers standing still |
+
+* **Memory.** `--retail-handheld` is `--retail-memory` without the kit's debug links. The second memory controller stays in its reset
+  (pervasive `0x1164`), which the kernel looks at before it uses it, as it does when it switches off.
+
+`--syscon model` starts it too, but the model has no buttons or touch.
+
+## What does not work
+
+* **Speed.** Measured on an M1 Pro with a fast build, a window, and another program using a core: a second takes 0.7 on the
+  home screen and 0.5 to 0.97 in the welcome application, its animations included. Two seconds take longer: one while the console
+  starts (1.15), and the one in which that application is loaded (1.3). The ordinary build takes about a tenth more.
+* The motion sensors: the retail update has no firmware for their chip.
+* What the README names for kits: Wi-Fi, PlayStation Network, Sony's memory cards, games.
+* One test fails on macOS, `drfp_stays_inside`: it makes a file whose name the file system does not take.
