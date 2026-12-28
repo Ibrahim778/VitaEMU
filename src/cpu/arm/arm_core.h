@@ -228,6 +228,7 @@ public:
     void end_run();
 
     bool stays_asleep() const;  // it is asleep, and `run` would find nothing that ends that
+    bool reached_bus() const;   // the last run had an access that went to the bus
     bool halted() const;        // asleep at a wfi or a wfe, until a run finds what wakes it: see run
     bool secure() const;        // in the secure world: SCR.NS clear, or Monitor mode
     // A system register by its coprocessor coordinates (mrc pCP, OPC1, rt, cCRN, cCRM,

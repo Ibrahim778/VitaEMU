@@ -184,6 +184,7 @@ struct ArmCore::Impl {
     std::uint64_t waited_now = 0;  // for devices, in parts of a clock
     std::uint64_t begun = 0;       // instructions, but for those since Unicorn was started last
     bool waits = false;
+    bool reached_bus = false;         // an access of it went there
     std::uint64_t reported = 0;       // how many Diagnostics has been told about
     unsigned exceptions = 0;          // exceptions taken in a row, with no instruction between them,
     std::uint64_t exceptions_at = 0;  // ... when so many instructions had begun
@@ -765,6 +766,7 @@ struct ArmCore::Impl {
     // Before a device access: the instructions completed so far are counted, so the
     // access is seen in its place, and the bus and the report learn where the core is.
     std::uint32_t before_access() {
+        reached_bus = true;
         const Progress at = progress();
         const std::uint64_t completed = at.started ? at.started - 1 : 0;  // all but the one making the access
         if (completed > reported) {
@@ -923,7 +925,7 @@ struct ArmCore::Impl {
         begun = 0;
         waited_now = 0;
         reported = 0;
-        waits = dead = bad_fetch = sent_event = ended = false;
+        waits = dead = bad_fetch = sent_event = ended = reached_bus = false;
         exceptions = 0;
         thrown.reset();
 
@@ -1170,6 +1172,7 @@ void ArmCore::end_run() {
     must(uc_emu_stop(impl_->get()), "stop");
 }
 bool ArmCore::stays_asleep() const { return impl_->stays_asleep(); }
+bool ArmCore::reached_bus() const { return impl_->reached_bus; }
 bool ArmCore::halted() const { return impl_->asleep != Impl::Asleep::No; }
 bool ArmCore::secure() const { return impl_->secure(); }
 std::uint32_t ArmCore::sysreg(unsigned cp, unsigned opc1, unsigned crn, unsigned crm, unsigned opc2,
