@@ -20,10 +20,11 @@ done
 export ARCHFLAGS="-arch $arch"
 # Its configure script stops without a pkg-config, though it needs no package.
 export PKG_CONFIG=/usr/bin/false
-[ -f "$build/build.ninja" ] || cmake -S "$root" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+# VITAEMU_PROFILE: for mac-fast-build.sh
+[ -f "$build/build.ninja" ] && [ -z "${VITAEMU_PROFILE:-}" ] || cmake -S "$root" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_C_FLAGS=-flto=thin -DCMAKE_CXX_FLAGS=-flto=thin \
     -DCMAKE_OSX_ARCHITECTURES="$arch" -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
-    -DCMAKE_C_COMPILER="$build/bin/cc" -DCMAKE_CXX_COMPILER="$build/bin/c++"
+    -DVITAEMU_PROFILE="${VITAEMU_PROFILE:-}" -DCMAKE_C_COMPILER="$build/bin/cc" -DCMAKE_CXX_COMPILER="$build/bin/c++"
 if [ $# -gt 0 ]; then
     cmake --build "$build" --target "$@"
 else

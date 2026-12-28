@@ -7,6 +7,11 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 include(FetchContent)
 
+# The bundled miniz still declares a pre-3.5 policy version.
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 4.0 AND NOT DEFINED CMAKE_POLICY_VERSION_MINIMUM)
+    set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
+endif()
+
 # mbedTLS: AES now; SHA, HMAC and bignum for the Cmep devices later.
 set(ENABLE_PROGRAMS OFF CACHE BOOL "" FORCE)
 set(ENABLE_TESTING OFF CACHE BOOL "" FORCE)
@@ -487,7 +492,7 @@ target_link_libraries(vitaemu_window
         vitaemu_hw
     PRIVATE
         $<$<PLATFORM_ID:Windows>:winmm>
-        "$<$<PLATFORM_ID:Darwin>:-framework Cocoa>")
+        "$<$<PLATFORM_ID:Darwin>:-framework Cocoa;-framework QuartzCore;-framework IOSurface;-framework GameController>")
 
 add_executable(vitaemu
     tools/vitaemu/main.cpp
@@ -503,14 +508,25 @@ target_link_libraries(vitaemu PRIVATE
     $<$<PLATFORM_ID:Windows>:winmm>
     "$<$<PLATFORM_ID:Darwin>:-framework AudioToolbox>")
 
-# A faster vitaemu, which tools/fast-build.ps1 makes: built to record, run once, and built again with the record.
+# A faster vitaemu, which tools/fast-build.ps1 or, on a Mac, tools/mac-fast-build.sh makes: built to record, run once, and built again with the record.
 # Only the parts that every run spends its time in take part, as the linker makes small and slow what the
 # record does not reach: a film or a game may need it.
-set(VITAEMU_PROFILE "" CACHE STRING "record, use, or nothing: see tools/fast-build.ps1")
-if(VITAEMU_PROFILE)
-    if(NOT MSVC OR NOT VITAEMU_PROFILE MATCHES "^(record|use)$")
-        message(FATAL_ERROR "VITAEMU_PROFILE is \"record\" or \"use\", with Visual Studio")
+set(VITAEMU_PROFILE "" CACHE STRING "record, use, or nothing: see tools/fast-build.ps1 and tools/mac-fast-build.sh")
+if(VITAEMU_PROFILE AND (NOT (MSVC OR APPLE) OR NOT VITAEMU_PROFILE MATCHES "^(record|use)$"))
+    message(FATAL_ERROR "VITAEMU_PROFILE is \"record\" or \"use\", with Visual Studio or on a Mac")
+endif()
+if(VITAEMU_PROFILE AND APPLE)
+    if(VITAEMU_PROFILE STREQUAL "record")
+        set(profile "-fprofile-generate=${CMAKE_BINARY_DIR}/record" "SHELL:-mllvm -vp-counters-per-site=8")
+        target_link_options(vitaemu PRIVATE "-fprofile-generate=${CMAKE_BINARY_DIR}/record")
+    else()
+        set(profile "-fprofile-use=${CMAKE_BINARY_DIR}/vitaemu.profdata" -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -Wno-backend-plugin)
     endif()
+    # Not what only a film needs: vitaemu_h264
+    foreach(library unicorn unicorn-common arm-softmmu vitaemu_core vitaemu_jit vitaemu_arm vitaemu_k0r vitaemu_mep vitaemu_cortexm vitaemu_ernie vitaemu_hw vitaemu_machine)
+        target_compile_options(${library} PRIVATE $<$<COMPILE_LANGUAGE:C,CXX>:${profile}>)
+    endforeach()
+elseif(VITAEMU_PROFILE)
     foreach(library unicorn unicorn-common arm-softmmu vitaemu_core vitaemu_arm vitaemu_k0r)
         target_compile_options(${library} PRIVATE $<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/GL>)
     endforeach()
