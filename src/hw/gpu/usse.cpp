@@ -685,7 +685,10 @@ void UsseMachine::blend(const UsseInstruction& op) {
 
 // One level for every square of 2 x 2 pixels, from its first line and column
 void levels_of(const Texture& texture, const float* u, const float* v, float* levels, unsigned lanes) {
-    for (unsigned n = 0; n < lanes; n++) {
+    unsigned done = 0;
+    while (done + kPiece <= lanes && texture.levels_of_piece(u + done, v + done, levels + done))
+        done += kPiece;
+    for (unsigned n = done; n < lanes; n++) {
         const unsigned first = n & ~(1u | kBelow);
         const unsigned right = first | 1;
         const unsigned below = first | kBelow;

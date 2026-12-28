@@ -199,7 +199,7 @@ is in between is done as before. In a program that branches, every stretch exist
 out an instruction, or a pixel is not drawn, there is no branch: the program stays in one piece.
 
 **Left to the interpreter's functions** are textures, memory, slopes (they need the lanes beside these eight), registers that an index register names, and tests of 10-bit
-fixed point.
+fixed point. The functions for textures read eight pixels at once (`texture_eights.cpp`, [gpu.md](hardware/gpu.md)); a level is found for 16 lanes at once.
 
 Random programs run both ways, with branches, loops and predicates, and give the same in every register. So do all the shader and picture tests if every
 program is translated at once. A start of 31 seconds took all threads together 90 to 103 s of processor time, and 118 to 121 s with the shaders and the microkernel interpreted, on

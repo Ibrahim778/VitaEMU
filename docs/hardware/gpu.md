@@ -864,7 +864,9 @@ A program runs for up to 64 vertices or pixels (lanes) at once.
   A program that runs often is translated into machine code of the same instructions
   ([translators.md](../translators.md#how-a-shader-is-translated)).
   Textures are read in the same way (`texture_eights.cpp`), and so are the values between the
-  corners, the depth test and the samples' mean (`lanes.cpp`).
+  corners, the depth test and the samples' mean (`lanes.cpp`). For most textures, bytes that end or
+  begin again at the edges, all that the texture alone decides is found once for the whole group.
+  Mixed 16-bit floats and the levels of 16 lanes are done at once on x86-64 only.
 - What follows from constants alone is worked out once for each draw (`UsseMachine::settle`). A
   program that gives one colour does not run at all.
 - Sums, products and functions of 32-bit floats are the chip's own, see below. Of 16-bit floats `log2`

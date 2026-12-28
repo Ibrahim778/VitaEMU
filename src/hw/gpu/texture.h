@@ -109,6 +109,9 @@ struct Texture {
     float level(float u_across, float v_across, float u_down, float v_down) const;
     // The same from the places of three pixels: the first one, that beside it and that below it
     float level_between(const float (&across)[3], const float (&down)[3]) const;
+    // The same for the 16 lanes of a piece (lanes.h), of which each square of 2 x 2 has one level. false: nothing is
+    // done, for the processor cannot do it for eight at once.
+    bool levels_of_piece(const float* at_u, const float* at_v, float* levels) const;
     float given_level(float level) const;  // one that a program names
     // One pixel of every place. The levels: below 0, or below -1/2 if copies could be there but are not mixed, the
     // texture is shown larger than it is, as with nullptr.

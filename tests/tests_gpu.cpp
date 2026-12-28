@@ -1,8 +1,11 @@
 // The GPU: its memory, small programs, textures and queues. docs/hardware/gpu.md.
 #include <algorithm>
+#include <array>
 #include <atomic>
+#include <bit>
 #include <cmath>
 #include <cstring>
+#include <optional>
 #include <random>
 
 #include "core/ram_gate.h"
@@ -14,6 +17,7 @@
 #include "hw/gpu/programs.h"
 #include "hw/gpu/sgx.h"
 #include "hw/gpu/texture.h"
+#include "hw/gpu/usse.h"
 #include "hw/gpu/workers.h"
 #include "test_util.h"
 
@@ -536,6 +540,119 @@ TEST(gpu_texture_eight_agree) {
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+// The same for mixed 16-bit floats of every kind, infinite ones and what is no number too, with the least numbers
+// kept or flushed as the drawing threads have it.
+TEST(gpu_texture_eight_halves_agree) {
+    std::mt19937 random(2);
+    for (const bool flushed : {false, true}) {
+        std::optional<FlushDenormals> flush;
+        if (flushed)
+            flush.emplace();
+        for (unsigned round = 0; round < 400; round++) {
+            Texture t;
+            t.width = 16;
+            t.height = 8;
+            t.u = round & 1 ? Texture::Outside::Clamp : Texture::Outside::Repeat;
+            t.kind = Texture::Kind::Halves;
+            t.smooth_small = t.smooth_large = true;
+            // Any there are, or of about the same size, so that all their bits count
+            const std::uint32_t kept = round & 2 ? 0xFFFF : 0x87FF;
+            const std::uint32_t size = round & 2 ? 0 : (random() % 31) << 10;
+            for (unsigned n = 0; n < t.width * t.height; n++) {
+                std::array<float, 4>& pixel = t.floats.emplace_back();
+                for (float& value : pixel)
+                    value = from_half((static_cast<std::uint32_t>(random()) & kept) | size);
+            }
+            float u[64];
+            float v[64];
+            for (unsigned n = 0; n < 64; n++) {  // a fourth of each in the middle of pixels, where nothing is mixed
+                u[n] = (static_cast<float>(random() % 1280) + (random() % 4 ? 0.0f : 0.5f)) / 1280.0f;
+                v[n] = random() % 4 ? static_cast<float>(random() % 640) / 640.0f
+                                    : (static_cast<float>(random() % 8) + 0.5f) / 8.0f;
+            }
+            float many[4][64];
+            float one[4][64];
+            t.sample(u, v, nullptr, many, 64);
+            for (unsigned n = 0; n < 64; n++) {
+                t.sample(u + n, v + n, nullptr, one, 1);
+                for (unsigned c = 0; c < 4; c++)
+                    CHECK(bits(one[c][0]) == bits(many[c][n]));
+            }
+        }
+    }
+}
+
+// A byte of a texture as a 16-bit float is the one nearest to the byte over the largest number of its channel.
+TEST(gpu_texture_bytes_as_halves) {
+    Texture t;
+    t.width = 256;
+    t.height = 1;
+    for (std::uint32_t n = 0; n < 256; n++)
+        t.pixels.push_back(n * 0x0101'0101);
+    for (const unsigned most : {1u, 3u, 7u, 15u, 31u, 63u, 127u, 255u}) {
+        t.most.fill(static_cast<float>(most));
+        for (unsigned first = 0; first < 256; first += 64) {
+            float u[64];
+            float v[64];
+            for (unsigned n = 0; n < 64; n++) {
+                u[n] = (static_cast<float>(first + n) + 0.5f) / 256.0f;
+                v[n] = 0.5f;
+            }
+            std::uint32_t out[4][64];
+            CHECK(t.read(Texture::As::Half, Texture::Share{}, u, v, nullptr, out, 64) == 2);
+            for (unsigned n = 0; n < 64; n++) {
+                const std::uint32_t half = to_half(static_cast<float>(first + n) / static_cast<float>(most));
+                CHECK(out[0][n] == (half | half << 16) && out[1][n] == out[0][n]);
+            }
+        }
+    }
+}
+
+// The levels of many pixels at once are those of each square of 2 x 2 alone.
+TEST(gpu_texture_levels_agree) {
+    std::mt19937 random(3);
+    const std::array odd{0x0000'0000u, 0x8000'0000u, 0x0000'0001u, 0x807F'FFFFu, 0x7F80'0000u, 0xFF80'0000u,
+                         0x7FC0'0000u, 0x3F80'0000u, 0xBF80'0000u, 0x0080'0000u, 0x7F7F'FFFFu, 0x3F80'0001u};
+    const auto small = [&](unsigned below) { return static_cast<float>(random() % below) / static_cast<float>(below); };
+    for (const bool flushed : {false, true}) {
+        std::optional<FlushDenormals> flush;
+        if (flushed)
+            flush.emplace();
+        for (unsigned round = 0; round < 3000; round++) {
+            Texture t;
+            t.width = 1 + random() % 4096;
+            t.height = 1 + random() % 4096;
+            t.bias = round & 1 ? 0.0f : static_cast<float>(random() % 64) / 8.0f - 4.0f;
+            const float start = small(4000) * 4.0f - 2.0f;
+            const float step = small(1000) / 100.0f;
+            float place[2][64];
+            for (auto& along : place) {
+                for (unsigned n = 0; n < 64; n++) {
+                    const unsigned column = n % 8;
+                    const unsigned line = n / 8;
+                    switch (round % 4) {
+                    case 0: along[n] = std::bit_cast<float>(static_cast<std::uint32_t>(random())); break;
+                    case 1: along[n] = std::bit_cast<float>(odd[random() % odd.size()]); break;
+                    default:
+                        along[n] = start + step * static_cast<float>(column) - step * static_cast<float>(line) * 0.7f +
+                                   small(100) * 1e-4f;
+                    }
+                }
+            }
+            float levels[64];
+            const auto& [u, v] = place;
+            const unsigned lanes = round & 4 ? 64 : 32;
+            levels_of(t, u, v, levels, lanes);
+            for (unsigned n = 0; n < lanes; n++) {
+                const unsigned first = n & ~(1u | kBelow);
+                const float level = t.level_between({u[first], u[first + 1], u[first + kBelow]},
+                                                    {v[first], v[first + 1], v[first + kBelow]});
+                CHECK(bits(levels[n]) == bits(level));
             }
         }
     }
