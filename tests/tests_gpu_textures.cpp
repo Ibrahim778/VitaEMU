@@ -156,7 +156,8 @@ TEST(gpu_texture_numbers) {
         const float no_number = pixel(one(m, 0x1A, 0, {31u << 6 | 1}), 0)[0];
         float from[4][64] = {{no_number}, {no_number}, {1}, {no_number}};
         std::uint32_t out[4][64];
-        CHECK(std::isnan(no_number) && one(m, 0x0C, 0, {}).registers(Texture::As::Stored, 4, from, out, 1) == 1 &&
+        CHECK(std::isnan(no_number) &&
+              one(m, 0x0C, 0, {}).registers(Texture::As::Stored, Texture::Share{}, from, out, 1) == 1 &&
               out[0][0] == 0xFF'0000);
     }
     CHECK(is(m, 0x12, 0, {0xBFC0'0000}, {-1.5f, 0, 0, 0}) && is(m, 0x13, 0, {0xBFC0'0000}, {1.5f, 0, 0, 0}));
