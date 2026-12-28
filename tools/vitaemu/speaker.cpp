@@ -84,6 +84,79 @@ void Speaker::play(const std::vector<std::int16_t>& samples) {
     }
 }
 
+#elif defined(__APPLE__)
+
+#include <AudioToolbox/AudioToolbox.h>
+
+#include <algorithm>
+#include <cstring>
+
+#include "hw/board/sound_track.h"
+
+namespace {
+constexpr std::size_t kPause = vitaemu::kSoundRate / 10 * 2;   // samples: a tenth of a second of silence ends a sound
+constexpr std::size_t kLongest = vitaemu::kSoundRate * 5 * 2;  // and so do five seconds
+}  // namespace
+
+struct Speaker::State {
+    AudioQueueRef out = nullptr;
+    std::vector<std::int16_t> sound;
+    std::size_t quiet = 0;  // samples of silence at the end of it
+
+    void send() {
+        sound.resize(sound.size() - quiet);
+        quiet = 0;
+        AudioQueueBufferRef piece = nullptr;
+        const auto size = static_cast<UInt32>(sound.size() * 2);
+        if (size && !AudioQueueAllocateBuffer(out, size, &piece)) {
+            std::memcpy(piece->mAudioData, sound.data(), size);
+            piece->mAudioDataByteSize = size;
+            if (AudioQueueEnqueueBuffer(out, piece, 0, nullptr))
+                AudioQueueFreeBuffer(out, piece);
+        }
+        sound.clear();
+    }
+};
+
+Speaker::Speaker() : state_(std::make_unique<State>()) {
+    AudioStreamBasicDescription format{};
+    format.mSampleRate = vitaemu::kSoundRate;
+    format.mFormatID = kAudioFormatLinearPCM;
+    format.mFormatFlags = kLinearPCMFormatFlagIsSignedInteger | kLinearPCMFormatFlagIsPacked;
+    format.mBytesPerPacket = format.mBytesPerFrame = 4;
+    format.mFramesPerPacket = 1;
+    format.mChannelsPerFrame = 2;
+    format.mBitsPerChannel = 16;
+    const auto played = [](void*, AudioQueueRef queue, AudioQueueBufferRef piece) {
+        AudioQueueFreeBuffer(queue, piece);
+    };
+    if (AudioQueueNewOutput(&format, played, nullptr, nullptr, nullptr, 0, &state_->out)) {
+        state_->out = nullptr;
+    } else {
+        AudioQueueStart(state_->out, nullptr);
+    }
+}
+
+Speaker::~Speaker() {
+    if (state_->out)
+        AudioQueueDispose(state_->out, true);
+}
+
+void Speaker::play(const std::vector<std::int16_t>& samples) {
+    State& s = *state_;
+    if (!s.out)
+        return;
+    for (std::size_t i = 0; i + 1 < samples.size(); i += 2) {
+        const bool silent = !samples[i] && !samples[i + 1];
+        if (silent && s.sound.empty())
+            continue;
+        s.sound.insert(s.sound.end(), {samples[i], samples[i + 1]});
+        s.quiet = silent ? s.quiet + 2 : 0;
+        if (s.quiet >= kPause || s.sound.size() >= kLongest)
+            s.send();
+    }
+}
+
 #else
 
 struct Speaker::State {};

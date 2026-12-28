@@ -500,7 +500,8 @@ target_link_libraries(vitaemu PRIVATE
     vitaemu_usb_bridge
     vitaemu_usb_folder
     vitaemu_window
-    $<$<PLATFORM_ID:Windows>:winmm>)
+    $<$<PLATFORM_ID:Windows>:winmm>
+    "$<$<PLATFORM_ID:Darwin>:-framework AudioToolbox>")
 
 # A faster vitaemu, which tools/fast-build.ps1 makes: built to record, run once, and built again with the record.
 # Only the parts that every run spends its time in take part, as the linker makes small and slow what the
