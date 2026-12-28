@@ -40,10 +40,12 @@ inline void upright(Motion& m) {
     m.roll = 0;
 }
 
-// The window's title: whose picture it is if not the panel's, and pitch and roll in degrees while the
-// console is not level.
-inline std::string title(const Motion& m, bool monitor = false) {
+// The window's title: whose picture it is if not the panel's, how fast it all goes (run_rates.h) if that is known, and
+// pitch and roll in degrees while the console is not level.
+inline std::string title(const Motion& m, bool monitor = false, const std::string& rates = "") {
     std::string name = monitor ? "VitaEMU - the monitor on HDMI" : "VitaEMU";
+    if (!rates.empty())
+        name += " - " + rates;
     if (m.pitch == 0 && m.roll == 0)
         return name;
     const auto degrees = [](int tenths) {

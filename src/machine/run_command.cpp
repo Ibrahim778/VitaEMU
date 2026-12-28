@@ -200,8 +200,11 @@ std::string date_text(std::uint32_t seconds) {
                        unsigned(date.day()), clock.hours().count(), clock.minutes().count(), clock.seconds().count());
 }
 
+Picture black(unsigned width, unsigned height) {
+    return {width, height, std::vector<std::uint32_t>(std::size_t{width} * height, 0xFF00'0000)};
+}
 // What a monitor shows without a signal.
-void black_picture(Picture& out) { out = {1280, 720, std::vector<std::uint32_t>(1280 * 720, 0xFF00'0000)}; }
+void black_picture(Picture& out) { out = black(1280, 720); }
 }  // namespace
 
 unsigned parse_progress_code(const std::string& text) {
@@ -417,6 +420,12 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
     const auto monitor_wanted = [&] {
         return request.hdmi && request.show_later && request.monitor_wanted && request.monitor_wanted();
     };
+    // A panel that gets no more pictures is dark, while the window would go on showing the last one.
+    std::optional<Picoseconds> last_picture;  // none: it is dark
+    const auto go_dark = [&] {
+        if (std::exchange(last_picture, std::nullopt) && request.show && !leaving && !monitor_wanted())
+            request.show(black(960, 544));
+    };
     bool time_is_up = false;
     // The communication processor goes on while the console is off. It says the time when the
     // console first gets its power; a restart finds what it said then (docs/STANDINS.md).
@@ -556,6 +565,7 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         if (leaving)
             on->scheduler.schedule(*leaving + kGoingToSleep - std::min(before, *leaving + kGoingToSleep), give_up);
         on->on_picture = [&, give_up] {
+            last_picture = time();
             if (request.pace && !leaving)
                 request.pace(time());
             if (time() > kLongestPiece)
@@ -607,6 +617,9 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
                     say(meter.second(*on, time()));
                 if (request.pace && !leaving)
                     request.pace(time());
+                constexpr Picoseconds kDark = 500'000'000'000;
+                if (last_picture && time() - *last_picture >= kDark)
+                    go_dark();
             };
         }
     };
@@ -643,6 +656,7 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         constexpr Picoseconds kPatience = 5'000'000'000'000;
         before = time();
         is_off = true;
+        go_dark();
         say(on->kept_memory().dram ? "the console sleeps: the syscon put the SoC into reset, its memory keeps its power"
                                    : "the syscon put the SoC into reset");
         for (Picoseconds off = 0;;) {
@@ -666,8 +680,11 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
                 return false;
             if (!request.controls && step == request.input.size() && off >= kPatience)
                 return false;  // there is nobody who could switch it on
-            if (request.controls)
+            if (request.pace && !leaving) {
+                request.pace(before);
+            } else if (request.controls) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(1000 / 60));
+            }
         }
     };
 

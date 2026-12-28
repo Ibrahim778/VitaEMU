@@ -76,8 +76,8 @@ struct RunRequest {  // NOLINT(bugprone-exception-escape): MSVC's std::map alloc
     // monitor's is black.
     std::function<bool()> monitor_wanted;
     std::function<bool()> quit;
-    // The machine's clock, told with each picture and each second: it may wait, to hold the
-    // machine to the PC's clock (machine/pace.h). What the run does stays the same.
+    // The machine's clock, told with each picture and each second, and 60 times a second while the console is off: it
+    // may wait, to hold the machine to the PC's clock (machine/pace.h). What the run does stays the same.
     std::function<void(Picoseconds time)> pace;
     // What the user does, in time and by hand, looked at as each picture begins. Both need
     // `syscon`; the second is asked once the steps are over.

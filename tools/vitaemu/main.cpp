@@ -87,7 +87,8 @@ void usage(std::FILE* to) {
         "       directory; model is a quicker stand-in, and works for older consoles.\n"
         "--seconds ends the run after so many seconds on the machine's own clock.\n"
         "--window shows the panel's picture as it changes. Closing the window ends the run, and\n"
-        "       without --max-instructions nothing else limits it.\n"
+        "       without --max-instructions nothing else limits it. Its title has the pictures of the last\n"
+        "       second, and the console's speed: at 100%% its clock goes as fast as the PC's.\n"
         "       Keys: arrows; X, C, V, Z for cross, circle, triangle, square; Q and E for L and R;\n"
         "       Enter start, Backspace select, H the PS button, P power, + and - volume; WASD and\n"
         "       IJKL the sticks; U puts the USB cable in and out, N the network's adapter, O headphones.\n"
@@ -623,12 +624,12 @@ int run(const Options& options) {
     }
     if (syscon_firmware && console.motion_flash().empty())
         std::printf("this console has no motion sensor chip: vitaemu-fw console motion gives it one\n");
-    if (syscon_firmware)
     if (request.network && !console.development_mode()) {
         std::printf(
             "this console is in release mode, whose Settings do not offer the network's adapter: vitaemu-fw console "
             "mode changes that\n");
     }
+    if (syscon_firmware)
         request.motion_flash = console.motion_flash();
     if (request.machine.scene && request.motion_flash.empty()) {
         throw UsageError(
@@ -693,11 +694,11 @@ int run(const Options& options) {
         request.picture_wanted = [&window] { return window->wants_more(); };
         request.show = [&window](const Picture& picture) { window->show(picture); };
         request.show_later = [&window](RunRequest::Draw draw) { window->show_later(std::move(draw)); };
-        if (!request.measure) {
-            request.pace = [pace = Pace()](Picoseconds time) mutable {
+        request.pace = [&window, pace = Pace(), held = !request.measure](Picoseconds time) mutable {
+            if (held)
                 std::this_thread::sleep_for(pace.wait(time, std::chrono::steady_clock::now().time_since_epoch()));
-            };
-        }
+            window->tell_time(time);
+        };
         if (syscon_firmware)
             request.controls = [&window] { return window->controls(); };
         speaker = std::make_unique<Speaker>();

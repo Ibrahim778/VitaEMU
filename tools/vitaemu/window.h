@@ -4,6 +4,7 @@
 #include <functional>
 #include <memory>
 
+#include "core/scheduler.h"
 #include "hw/board/controls.h"
 #include "hw/display/picture.h"
 
@@ -19,6 +20,7 @@ public:
     Window& operator=(Window&&) = delete;
     void show(const vitaemu::Picture& picture);
     void show_later(std::function<void(vitaemu::Picture&)> draw);  // on a thread of the window's
+    void tell_time(vitaemu::Picoseconds machine);                  // on its clock now: the title says how fast it runs
     vitaemu::Controls controls() const;                            // what the keys and the mouse hold now
     bool wants_more() const;  // open, and the last picture has been up for half of 1/60 of a second
     bool monitor() const;     // its picture is wanted, not the panel's

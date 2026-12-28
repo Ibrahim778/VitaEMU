@@ -17,6 +17,7 @@
 #include "button_bar.h"
 #include "motion_keys.h"
 #include "mouse_fingers.h"
+#include "run_rates.h"
 #include "screenshot.h"
 #include "window.h"
 
@@ -71,6 +72,7 @@ struct Shared {
     MouseFingers mouse;
     unsigned mouse_x = 0, mouse_y = 0;
     double wheeled = 0;
+    RunRates rates;
 
     // The picture's place in the window: as large as it fits, in its own proportions.
     Place place(NSSize area) const {
@@ -265,7 +267,7 @@ int key_of(NSEvent* event) {
     std::string text;
     {
         const std::lock_guard hold(_shared->lock);
-        text = motion_keys::title(_shared->controls.motion, _shared->monitor);
+        text = motion_keys::title(_shared->controls.motion, _shared->monitor, _shared->rates.text());
     }
     self.window.title = @(text.c_str());
 }
@@ -275,7 +277,7 @@ int key_of(NSEvent* event) {
         const std::lock_guard hold(_shared->lock);
         back = _shared->mouse.turn();
     }
-    self.sideButton.title = @(back ? button_bar::kBack : button_bar::kItems[3].text);
+    self.sideButton.title = @(back ? button_bar::kBack : button_bar::kFront);
     self.sideButton.state = back ? NSControlStateValueOn : NSControlStateValueOff;
 }
 - (void)keepPicture:(id)sender {
@@ -299,7 +301,7 @@ int key_of(NSEvent* event) {
         }
         dispatch_async(dispatch_get_main_queue(), ^{ says.title = kept ? @"Saved" : @"Not saved"; });
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1500 * NSEC_PER_MSEC), dispatch_get_main_queue(),
-                       ^{ says.title = @(button_bar::kItems[4].text); });
+                       ^{ says.title = @(button_bar::kScreenshot); });
     });
 }
 - (NSPoint)placeOf:(NSEvent*)event {
@@ -383,6 +385,7 @@ constexpr CGFloat kBar = button_bar::kHeight;
 
 NSView* bar_of(VitaScreen* screen, const std::shared_ptr<Shared>& shared, CGFloat width) {
     NSMutableArray<NSButton*>* const all = [NSMutableArray array];
+    NSButton* last_of_console = nil;
     for (const auto& item : button_bar::kItems) {
         NSButton* b;
         if (item.what == button_bar::What::Console)
@@ -394,21 +397,21 @@ NSView* bar_of(VitaScreen* screen, const std::shared_ptr<Shared>& shared, CGFloa
                          action:item.what == button_bar::What::Side ? @selector(turnSide:) : @selector(keepPicture:)];
         b.bezelStyle = NSBezelStyleRounded;
         b.refusesFirstResponder = YES;  // the keys stay the console's
+        b.toolTip = @(item.hint);
         [b.widthAnchor constraintEqualToConstant:item.width].active = YES;
+        if (item.what == button_bar::What::Console) {
+            last_of_console = b;
+        } else if (item.what == button_bar::What::Side) {
+            b.buttonType = NSButtonTypePushOnPushOff;
+            screen.sideButton = b;
+        } else {
+            screen.pictureButton = b;
+        }
         [all addObject:b];
     }
-    NSButton *const side = all[3], *const picture = all[4];
-    side.buttonType = NSButtonTypePushOnPushOff;
-    screen.sideButton = side;
-    screen.pictureButton = picture;
-    all[0].toolTip = @"PS button (H)";
-    all[1].toolTip = @"SELECT (Backspace)";
-    all[2].toolTip = @"START (Enter)";
-    side.toolTip = @"Which side the mouse touches (B); with Shift the other one";
-    picture.toolTip = @"Keeps the picture in Pictures/VitaEMU (F)";
     NSStackView* const row = [NSStackView stackViewWithViews:all];
     row.spacing = button_bar::kBetween;
-    [row setCustomSpacing:button_bar::kApart afterView:all[2]];
+    [row setCustomSpacing:button_bar::kApart afterView:last_of_console];
     row.translatesAutoresizingMaskIntoConstraints = NO;
     NSView* const bar = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, width, kBar)];
     bar.autoresizingMask = NSViewWidthSizable | NSViewMaxYMargin;
@@ -452,6 +455,7 @@ struct Window::State {
     void put(const vitaemu::Picture& picture) {
         {
             const std::lock_guard hold(shared->lock);
+            shared->rates.add_picture();
             shared->width = picture.width;
             shared->height = picture.height;
             shared->pixels = picture.pixels;
@@ -529,6 +533,16 @@ void Window::show_later(std::function<void(vitaemu::Picture&)> draw) {
             state_->artist = std::thread([s = state_.get()] { s->draw_all(); });
     }
     state_->changed.notify_all();
+}
+
+void Window::tell_time(vitaemu::Picoseconds machine) {
+    {
+        const std::lock_guard hold(state_->shared->lock);
+        if (!state_->shared->rates.tell(machine, Clock::now().time_since_epoch()))
+            return;
+    }
+    VitaScreen* const on = state_->screen;
+    dispatch_async(dispatch_get_main_queue(), ^{ [on retitle]; });
 }
 
 vitaemu::Controls Window::controls() const {

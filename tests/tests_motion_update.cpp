@@ -227,6 +227,9 @@ TEST(motion_drag) {
     CHECK(keys::title({125, 0, 0, false}, true) == "VitaEMU - the monitor on HDMI - pitch 12.5, roll 0");
     CHECK(keys::title({125, -5, 0, false}) == "VitaEMU - pitch 12.5, roll -0.5");
     CHECK(keys::title({0, -900, 0, false}) == "VitaEMU - pitch 0, roll -90");
+    CHECK(keys::title({}, false, "60 FPS / 100% Speed") == "VitaEMU - 60 FPS / 100% Speed");
+    CHECK(keys::title({125, 0, 0, false}, true, "9 FPS / 15% Speed") ==
+          "VitaEMU - the monitor on HDMI - 9 FPS / 15% Speed - pitch 12.5, roll 0");
 }
 
 // The 3.65 update: numbers only, never contents. Its programs stay in memory.

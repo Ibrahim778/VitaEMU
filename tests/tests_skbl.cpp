@@ -817,11 +817,13 @@ TEST(console_sleeps_between_runs) {
     std::shared_ptr<SleepingConsole> asleep = std::make_shared<SleepingConsole>();
     unsigned pictures = 0;
     std::uint32_t clock = 1'800'000'000;
+    Picoseconds now = 0;
+    Picture last;  // of those that are given as a whole
     // Closed after so long; whether it sleeps then.
-    const auto run = [&](Picoseconds closed_at) {
+    const auto run = [&](Picoseconds closed_at, const std::string& input = "") {
         lines.clear();
         pictures = 0;
-        Picoseconds now = 0;
+        now = 0;
         bool kept = false;
         RunRequest request;
         request.max_instructions = 40'000'000'000;
@@ -829,7 +831,10 @@ TEST(console_sleeps_between_runs) {
         request.machine.cp_clock.seconds = clock;
         request.out = [&](const std::string& line) { lines.push_back(line); };
         request.pace = [&](Picoseconds time) { now = time; };
-        request.show = [&](const Picture&) { pictures++; };
+        request.show = [&](const Picture& picture) {
+            pictures++;
+            last = picture;
+        };
         request.show_later =
             [&](const RunRequest::Draw& draw) {  // every other one is drawn here, and the others not at all
                 Picture picture;
@@ -839,6 +844,9 @@ TEST(console_sleeps_between_runs) {
                       (picture.width == 960 && picture.height == 544 && picture.pixels.size() == 960 * 544));
             };
         request.quit = [&] { return now >= closed_at; };
+        request.input = parse_input_script(input);
+        request.controls = [] { return Controls{}; };  // there is somebody who could switch it on again
+        request.time_limit = closed_at + 30 * kSecond;
         request.sleeping = asleep;
         request.keep_sleeping = [&](const SleepingConsole& console) {
             *asleep = console;
@@ -865,6 +873,11 @@ TEST(console_sleeps_between_runs) {
         CHECK(closed_at < 5 * kSecond || pictures > 60);
         clock += 1000;
     }
+    // Asleep by its own button: its time goes on and is told, so that the window can be closed then too.
+    CHECK(run(25 * kSecond, "3000 push power") && now >= 25 * kSecond && !said("the console is put to sleep") &&
+          said("sleeps until the next run"));
+    CHECK(last.width == 960 && last.height == 544 &&  // and its screen is dark
+          std::ranges::all_of(last.pixels, [](std::uint32_t pixel) { return pixel == 0xFF00'0000; }));
     // One that cannot wake is given up, and the console starts.
     asleep->memory.video_ram.reset();
     CHECK(!run(kSecond) && said("does not wake, and the console starts") && said("still starting"));

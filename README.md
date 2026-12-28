@@ -311,7 +311,9 @@ does not come back can also be the PC's own: Windows notes hardware errors in it
   `--interpreter psp` the PSP's processor, `--interpreter gpu` the GPU's microkernel and the shader programs. That is slower and otherwise the
   same, to the last bit ([translators.md](docs/translators.md)). `all` is for every processor that has the choice.
 - `--window` shows the panel's picture as it changes. Closing the window ends the run. The console
-  keeps to the PC's clock; where the PC is too slow for that, it does not hurry afterwards. The
+  keeps to the PC's clock; where the PC is too slow for that, it does not hurry afterwards. The title says how many pictures the
+  window got in the last second and how fast the console ran, as in "60 FPS / 100% Speed"; a game that draws 30 pictures a second
+  has 60 there too, as the panel shows each of them twice. The
   keys are the console's: arrows; `X` `C` `V` `Z` cross, circle, triangle, square; `Q` `E`
   L and R; Enter start, Backspace select, `H` the PS button, `P` power, `+` `-` volume;
   `W` `A` `S` `D` and `I` `J` `K` `L` the sticks. The mouse is a finger on the front,
@@ -326,7 +328,7 @@ does not come back can also be the PC's own: Windows notes hardware errors in it
   and the DualSense, whose touch pad is the pad on the back. Both triggers are L and R too; the middle button is the PS button, as
   are both sticks pressed together on an Xbox controller. This was written from the controllers' descriptions and has not been
   tried with a real one. `F11`, or Alt and Enter, fills the screen; again, or Esc, goes back.
-  Below the picture, unless it fills the screen, are buttons: PS, SELECT and START, down for as long as the mouse holds them; `Touch`, or `B`,
+  Below the picture, unless it fills the screen, are buttons: POWER, PS, SELECT and START, down for as long as the mouse holds them; `Touch`, or `B`,
   for whether the mouse touches the front or the back (with Shift the other one); and `Screenshot`, or `F`, which keeps the
   console's picture as a PNG file in the user's `Pictures/VitaEMU`.
 - `--input <file>` does the same from a file, at the same moments every time. One action a

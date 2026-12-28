@@ -15,16 +15,22 @@ struct Item {
     std::uint32_t button;  // of the console
     const char* text;
     int width;
+    const char* hint;
 };
-inline constexpr std::array<Item, 5> kItems = {{{What::Console, vitaemu::button::ps, "PS", 78},
-                                                {What::Console, vitaemu::button::select, "SELECT", 78},
-                                                {What::Console, vitaemu::button::start, "START", 78},
-                                                {What::Side, 0, "Touch: front", 116},
-                                                {What::Picture, 0, "Screenshot", 116}}};
+inline constexpr const char* kFront = "Touch: front";
 inline constexpr const char* kBack = "Touch: back";
+inline constexpr const char* kScreenshot = "Screenshot";
+inline constexpr std::array<Item, 6> kItems = {{
+    {What::Console, vitaemu::button::power, "POWER", 78, "Power button (P)"},
+    {What::Console, vitaemu::button::ps, "PS", 78, "PS button (H)"},
+    {What::Console, vitaemu::button::select, "SELECT", 78, "SELECT (Backspace)"},
+    {What::Console, vitaemu::button::start, "START", 78, "START (Enter)"},
+    {What::Side, 0, kFront, 116, "Which side the mouse touches (B); with Shift the other one"},
+    {What::Picture, 0, kScreenshot, 116, "Keeps the picture in Pictures/VitaEMU (F)"},
+}};
 inline constexpr int kHeight = 44, kButton = 26, kBetween = 8,
                      kApart = 24;                            // the last one before the two that are no console's
-inline constexpr int kLeastWidth = 560, kLeastHeight = 317;  // of the picture
+inline constexpr int kLeastWidth = 640, kLeastHeight = 363;  // of the picture
 inline constexpr int kLeastPress = 100;                      // milliseconds: long enough for the console to see it
 
 struct Box {

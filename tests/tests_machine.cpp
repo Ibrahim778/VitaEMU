@@ -13,6 +13,7 @@
 #include "../tools/vitaemu/button_bar.h"
 #include "../tools/vitaemu/gamepads.h"
 #include "../tools/vitaemu/mouse_fingers.h"
+#include "../tools/vitaemu/run_rates.h"
 #include "../tools/vitaemu/screenshot.h"
 #include "boot/install.h"
 #include "boot/loader_image.h"
@@ -5038,6 +5039,27 @@ TEST(pace_follows_the_clock) {
     CHECK(pace.wait(9000 * ms, 6662ms) == 0ms && pace.wait(9010 * ms, 6662ms) == 10ms);
 }
 
+// Pictures and speed for the window's title: of the last second, told with the pictures or without.
+TEST(window_rates) {
+    using namespace std::chrono_literals;
+    constexpr Picoseconds ms = 1'000'000'000;
+    RunRates rates;
+    CHECK(!rates.tell(700 * ms, 5000ms) && rates.text().empty());  // it begins anywhere
+    // At full speed, with a picture for each 1/60 of a second.
+    unsigned news = 0;
+    for (unsigned n = 1; n <= 57; n++) {
+        rates.add_picture();
+        news += rates.tell(700 * ms + n * 1000 * ms / 60, 5000ms + n * 1000ms / 60);
+    }
+    CHECK(news == 1 && rates.text() == "60 FPS / 100% Speed");
+    // No pictures, and only half the speed: nothing is new until a second is over.
+    CHECK(!rates.tell(1800 * ms, 6200ms) && rates.text() == "60 FPS / 100% Speed");
+    CHECK(rates.tell(2650 * ms, 7950ms) && rates.text() == "0 FPS / 50% Speed");
+    for (unsigned n = 0; n < 45; n++)
+        rates.add_picture();
+    CHECK(rates.tell(6650 * ms, 9450ms) && rates.text() == "30 FPS / 267% Speed");
+}
+
 TEST(input_script_reads) {
     const auto steps = parse_input_script(
         "# a walk through the menu\n"
@@ -5206,8 +5228,12 @@ TEST(window_buttons) {
             CHECK(std::abs(button_bar::place(0, width, 0, dpi).left - (width - before)) <= 3);
         }
     }
-    CHECK(button_bar::kItems[0].button == button::ps && button_bar::kItems[1].button == button::select &&
-          button_bar::kItems[2].button == button::start);
+    std::vector<std::uint32_t> buttons;
+    for (const button_bar::Item& item : button_bar::kItems) {
+        if (item.what == button_bar::What::Console)
+            buttons.push_back(item.button);
+    }
+    CHECK((buttons == std::vector{button::power, button::ps, button::select, button::start}));
 }
 
 TEST(window_screenshots) {

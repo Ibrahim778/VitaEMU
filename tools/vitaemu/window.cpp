@@ -24,6 +24,7 @@
 #include "gamepads.h"
 #include "motion_keys.h"
 #include "mouse_fingers.h"
+#include "run_rates.h"
 #include "screenshot.h"
 
 using Clock = std::chrono::steady_clock;
@@ -57,6 +58,8 @@ constexpr struct {
     std::uint8_t value;
 } kSticks[] = {{'A', 0, 0}, {'D', 0, 255}, {'W', 1, 0}, {'S', 1, 255},
                {'J', 2, 0}, {'L', 2, 255}, {'I', 3, 0}, {'K', 3, 255}};
+
+constexpr UINT kNewRates = WM_APP;  // a message of our own: the title is another
 
 // Windows' own library for controllers of the Xbox kind, if it is there.
 class XInput {
@@ -129,6 +132,7 @@ struct Window::State {
     bool fresh = false;                  // `pixels` is not `painted` yet
     std::vector<std::uint32_t> painted;  // the window's thread's own
     Clock::time_point shown;
+    RunRates rates;
     std::vector<std::uint32_t> turned;            // of put(), which one thread is in at a time
     std::function<void(vitaemu::Picture&)> next;  // for `artist`
     bool drawing = false, ending = false;
@@ -177,6 +181,7 @@ struct Window::State {
             to[i] = (from[i] & 0xFF00) | (from[i] & 0xFF) << 16 | (from[i] >> 16 & 0xFF);
         {
             const std::lock_guard hold(lock);
+            rates.add_picture();
             width = picture.width;
             height = picture.height;
             pixels.swap(turned);
@@ -460,7 +465,7 @@ struct Window::State {
         std::string text;
         {
             const std::lock_guard hold(lock);
-            text = motion_keys::title(controls.motion, monitor);
+            text = motion_keys::title(controls.motion, monitor, rates.text());
         }
         SetWindowTextA(of, text.c_str());
     }
@@ -532,6 +537,10 @@ struct Window::State {
             return 0;
         }
         case WM_ERASEBKGND: return 1;
+        case kNewRates:
+            if (self)
+                self->retitle(window);
+            return 0;
         case WM_SIZE:
         case WM_DPICHANGED:  // the buttons are elsewhere now; a new picture only draws over its own part
             InvalidateRect(window, nullptr, FALSE);
@@ -722,6 +731,16 @@ void Window::show_later(std::function<void(vitaemu::Picture&)> draw) {
     state_->changed.notify_all();
 }
 
+void Window::tell_time(vitaemu::Picoseconds machine) {
+    {
+        const std::lock_guard hold(state_->lock);
+        if (!state_->rates.tell(machine, Clock::now().time_since_epoch()))
+            return;
+    }
+    if (!state_->closed)
+        PostMessageA(state_->window, kNewRates, 0, 0);  // its own thread writes the title, and nobody waits for it
+}
+
 vitaemu::Controls Window::controls() const {
     const std::lock_guard hold(state_->lock);
     vitaemu::Controls all = state_->controls;
@@ -748,6 +767,7 @@ Window::Window(bool /*has_monitor*/, bool /*monitor_first*/) {
 Window::~Window() = default;
 void Window::show(const vitaemu::Picture& /*picture*/) {}
 void Window::show_later(std::function<void(vitaemu::Picture&)> /*draw*/) {}
+void Window::tell_time(vitaemu::Picoseconds /*machine*/) {}
 vitaemu::Controls Window::controls() const { return {}; }
 bool Window::wants_more() const { return false; }
 bool Window::monitor() const { return false; }
