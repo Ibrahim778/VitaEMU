@@ -129,14 +129,14 @@ TEST(gpu_eight_code_each) {
                : kind == 1 ? (any & 0x81FF'FFFF) | 0x3E00'0000
                            : any;
     };
-    for (unsigned round = 0; round < 40; round++)
+    for (unsigned round = 0; round < 40; round++) {
         for (auto op = Op::Add32; op < Op::kCount; op = static_cast<Op>(static_cast<unsigned>(op) + 1)) {
 #ifndef __aarch64__
             if (op == Op::Columns || op == Op::TurnLow)
                 continue;
 #endif
-            const bool shift = op >= Op::Right32 && op <= Op::Right16,
-                       each = op >= Op::RightEach && op <= Op::RightSignedEach;
+            const bool shift = op >= Op::Right32 && op <= Op::Right16;
+            const bool each = op >= Op::RightEach && op <= Op::RightSignedEach;
             constexpr std::uint32_t kCompare[] = {0, 3, 0x11, 0x19, 0x1D};
             const std::uint32_t with = op == Op::CompareFloats ? kCompare[shaders.below(5)]
                                        : op == Op::Round || op == Op::Insert || op == Op::Extract ? 1
@@ -144,25 +144,29 @@ TEST(gpu_eight_code_each) {
                                        : shift ? 1 + shaders.below(op == Op::Right16 ? 15 : 31)
                                                : shaders.below(256);
             Machine machine{};
-            for (unsigned k = 0; k < 3; k++)
-                for (Words& words : machine.in[k])
+            for (unsigned k = 0; k < 3; k++) {
+                for (Words& words : machine.in[k]) {
                     for (std::uint32_t& w : words.w) {
                         w = number(each && k == 1);
                         if (op == Op::Columns)
                             w = (w & 0x7F'FFFF) | 0x80'0000;
                     }
+                }
+            }
             const auto place = [&](const Words& w) {
                 return static_cast<std::uint32_t>(reinterpret_cast<const std::byte*>(&w) -
                                                   reinterpret_cast<const std::byte*>(&machine));
             };
             // Its operands are of one value or of several, stay or go, and the second one may be a constant.
-            const bool same = shaders.below(4) == 0, stay = shaders.below(2) != 0,
-                       fixed = !same && shaders.below(3) == 0;
+            const bool same = shaders.below(4) == 0;
+            const bool stay = shaders.below(2) != 0;
+            const bool fixed = !same && shaders.below(3) == 0;
             const unsigned operands = op <= Op::CompareFloats ? 2 : op <= Op::Columns ? 3 : 1;
             if (fixed)
                 machine.in[1][1] = machine.in[1][0];
             const auto noted = [&](EightCode& code, auto&& operand) {
-                const Value a = operand(0), b = operands < 2 ? EightCode::kNone : same ? a : operand(1);
+                const Value a = operand(0);
+                const Value b = operands < 2 ? EightCode::kNone : same ? a : operand(1);
                 const Value c = operands < 3        ? EightCode::kNone
                                 : op == Op::Columns ? code.make(Op::TurnLow, b)
                                                     : operand(2);
@@ -173,12 +177,13 @@ TEST(gpu_eight_code_each) {
                 return k == 1 && fixed ? code.constant(machine.in[1][0]) : code.load(place(machine.in[k][0]), true);
             });
             code.put(place(machine.out[0][0]), made);
-            if (stay)  // the operands are wanted afterwards
+            if (stay) {  // the operands are wanted afterwards
                 code.put(place(machine.out[1][0]),
                          code.make(Op::Xor,
                                    code.make(Op::Add32, code.load(place(machine.in[0][0]), true),
                                              code.load(place(machine.in[1][0]), true)),
                                    code.load(place(machine.in[2][0]), true)));
+            }
             x64::Emitter to(memory.begin(), memory.end());
             const std::uint8_t* const start = code.write(to, memory.leave());
             {
@@ -190,8 +195,8 @@ TEST(gpu_eight_code_each) {
                 const Words want =
                     *known.constant_of(noted(known, [&](unsigned k) { return known.constant(machine.in[k][n]); }));
                 const unsigned count = op == Op::Extract || op == Op::ToHalves ? 4 : 8;
-                for (unsigned lane = 0; lane < count; lane++)
-                    if (machine.out[0][n].w[lane] != want.w[lane])
+                for (unsigned lane = 0; lane < count; lane++) {
+                    if (machine.out[0][n].w[lane] != want.w[lane]) {
                         throw TestFailure("instruction " + std::to_string(static_cast<unsigned>(op)) + " with " +
                                           std::to_string(with) +
                                           (same    ? ", of one value"
@@ -202,12 +207,17 @@ TEST(gpu_eight_code_each) {
                                           std::to_string(want.w[lane]) + "; of " +
                                           std::to_string(machine.in[0][n].w[lane]) + " and " +
                                           std::to_string(machine.in[1][n].w[lane]));
-                if (stay)
-                    for (unsigned lane = 0; lane < 8; lane++)
+                    }
+                }
+                if (stay) {
+                    for (unsigned lane = 0; lane < 8; lane++) {
                         CHECK(machine.out[1][n].w[lane] ==
                               ((machine.in[0][n].w[lane] + machine.in[1][n].w[lane]) ^ machine.in[2][n].w[lane]));
+                    }
+                }
             }
         }
+    }
 }
 
 // One instruction after the other, up to as many as need more registers than the PC has.

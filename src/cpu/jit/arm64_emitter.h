@@ -39,39 +39,92 @@ public:
 
     // ---- moves
     void mov(Reg to, Reg from) {
-        if (to != from)
-            change(to), insn(0x2A0003E0 | h(from) << 16 | h(to));
+        if (to != from) {
+            change(to);
+            insn(0x2A0003E0 | h(from) << 16 | h(to));
+        }
     }
     void mov64(Reg to, Reg from) {
-        if (to != from)
-            change(to), insn(0xAA0003E0 | h(from) << 16 | h(to));
+        if (to != from) {
+            change(to);
+            insn(0xAA0003E0 | h(from) << 16 | h(to));
+        }
     }
-    void mov(Reg to, std::uint32_t v) { change(to), number(false, h(to), v); }
+    void mov(Reg to, std::uint32_t v) {
+        change(to);
+        number(false, h(to), v);
+    }
     void keep(Reg to, std::uint32_t v) { mov(to, v); }
-    void mov64(Reg to, std::uint64_t v) { change(to), number(true, h(to), v); }
+    void mov64(Reg to, std::uint64_t v) {
+        change(to);
+        number(true, h(to), v);
+    }
     void address(Reg to, const void* p) { mov64(to, reinterpret_cast<std::uint64_t>(p)); }
-    void load(Reg to, Mem m) { change(to), access(0xB9400000, h(to), m, 2); }
-    void load64(Reg to, Mem m) { change(to), access(0xF9400000, h(to), m, 3); }
-    void load8(Reg to, Mem m) { change(to), access(0x39400000, h(to), m, 0); }
-    void load16(Reg to, Mem m) { change(to), access(0x79400000, h(to), m, 1); }
-    void load8s(Reg to, Mem m) { change(to), access(0x39C00000, h(to), m, 0); }
-    void load16s(Reg to, Mem m) { change(to), access(0x79C00000, h(to), m, 1); }
-    void load32s(Reg to, Mem m) { change(to), access(0xB9800000, h(to), m, 2); }
+    void load(Reg to, Mem m) {
+        change(to);
+        access(0xB9400000, h(to), m, 2);
+    }
+    void load64(Reg to, Mem m) {
+        change(to);
+        access(0xF9400000, h(to), m, 3);
+    }
+    void load8(Reg to, Mem m) {
+        change(to);
+        access(0x39400000, h(to), m, 0);
+    }
+    void load16(Reg to, Mem m) {
+        change(to);
+        access(0x79400000, h(to), m, 1);
+    }
+    void load8s(Reg to, Mem m) {
+        change(to);
+        access(0x39C00000, h(to), m, 0);
+    }
+    void load16s(Reg to, Mem m) {
+        change(to);
+        access(0x79C00000, h(to), m, 1);
+    }
+    void load32s(Reg to, Mem m) {
+        change(to);
+        access(0xB9800000, h(to), m, 2);
+    }
     void store(Mem m, Reg from) { access(0xB9000000, h(from), m, 2); }
     void store64(Mem m, Reg from) { access(0xF9000000, h(from), m, 3); }
     void store16(Mem m, Reg from) { access(0x79000000, h(from), m, 1); }
     void store8(Mem m, Reg from) { access(0x39000000, h(from), m, 0); }
     void store(Mem m, std::uint32_t v) { access(0xB9000000, v ? (number(false, kValue, v), kValue) : kZero, m, 2); }
     void store8(Mem m, std::uint8_t v) { access(0x39000000, v ? (number(false, kValue, v), kValue) : kZero, m, 0); }
-    void lea(Reg to, Mem m) { change(to), sum(false, h(to), m); }
-    void lea64(Reg to, Mem m) { change(to), sum(true, h(to), m); }
-    void zero8(Reg to, Reg from) { change(to), insn(0x53001C00 | h(from) << 5 | h(to)); }
-    void zero16(Reg to, Reg from) { change(to), insn(0x53003C00 | h(from) << 5 | h(to)); }
-    void sign8(Reg to, Reg from) { change(to), insn(0x13001C00 | h(from) << 5 | h(to)); }
-    void sign16(Reg to, Reg from) { change(to), insn(0x13003C00 | h(from) << 5 | h(to)); }
-    void sign32(Reg to, Reg from) { change(to), insn(0x93407C00 | h(from) << 5 | h(to)); }
+    void lea(Reg to, Mem m) {
+        change(to);
+        sum(false, h(to), m);
+    }
+    void lea64(Reg to, Mem m) {
+        change(to);
+        sum(true, h(to), m);
+    }
+    void zero8(Reg to, Reg from) {
+        change(to);
+        insn(0x53001C00 | h(from) << 5 | h(to));
+    }
+    void zero16(Reg to, Reg from) {
+        change(to);
+        insn(0x53003C00 | h(from) << 5 | h(to));
+    }
+    void sign8(Reg to, Reg from) {
+        change(to);
+        insn(0x13001C00 | h(from) << 5 | h(to));
+    }
+    void sign16(Reg to, Reg from) {
+        change(to);
+        insn(0x13003C00 | h(from) << 5 | h(to));
+    }
+    void sign32(Reg to, Reg from) {
+        change(to);
+        insn(0x93407C00 | h(from) << 5 | h(to));
+    }
     void swap(Reg a, Reg b) {
-        change(a), change(b);
+        change(a);
+        change(b);
         insn(0x2A0003E0 | h(a) << 16 | kValue);
         insn(0x2A0003E0 | h(b) << 16 | h(a));
         insn(0x2A0003E0 | kValue << 16 | h(b));
@@ -80,8 +133,14 @@ public:
     // ---- arithmetic
     void alu(Alu op, Reg to, Reg from) { alu_registers(false, op, h(to), h(from)); }
     void alu64(Alu op, Reg to, Reg from) { alu_registers(true, op, h(to), h(from)); }
-    void alu(Alu op, Reg to, Mem m) { access(0xB9400000, kValue, m, 2), alu_registers(false, op, h(to), kValue); }
-    void alu64(Alu op, Reg to, Mem m) { access(0xF9400000, kValue, m, 3), alu_registers(true, op, h(to), kValue); }
+    void alu(Alu op, Reg to, Mem m) {
+        access(0xB9400000, kValue, m, 2);
+        alu_registers(false, op, h(to), kValue);
+    }
+    void alu64(Alu op, Reg to, Mem m) {
+        access(0xF9400000, kValue, m, 3);
+        alu_registers(true, op, h(to), kValue);
+    }
     void alu(Alu op, Reg to, std::uint32_t v) { alu_number(false, op, h(to), v); }
     void alu64(Alu op, Reg to, std::int32_t v) {
         alu_number(true, op, h(to), static_cast<std::uint64_t>(std::int64_t{v}));
@@ -92,12 +151,23 @@ public:
     void alu(Alu op, Mem m, std::uint32_t v) {
         in_memory(op, m, [&] { alu_number(false, op, kResult, v); });
     }
-    void alu8(Alu op, Reg to, Reg from) { insn(0x53001C00 | h(from) << 5 | kNumber), alu_small(op, h(to), 7); }
-    void alu8(Alu op, Reg to, std::uint32_t v) { number(false, kNumber, v & 0xFF), alu_small(op, h(to), 7); }
-    void alu16(Alu op, Reg to, Reg from) { insn(0x53003C00 | h(from) << 5 | kNumber), alu_small(op, h(to), 15); }
+    void alu8(Alu op, Reg to, Reg from) {
+        insn(0x53001C00 | h(from) << 5 | kNumber);
+        alu_small(op, h(to), 7);
+    }
+    void alu8(Alu op, Reg to, std::uint32_t v) {
+        number(false, kNumber, v & 0xFF);
+        alu_small(op, h(to), 7);
+    }
+    void alu16(Alu op, Reg to, Reg from) {
+        insn(0x53003C00 | h(from) << 5 | kNumber);
+        alu_small(op, h(to), 15);
+    }
     void bit_test(Reg r, unsigned bit) {
         insn(0xBA000400 | ((bit - 1) & 63) << 15 | h(r) << 5 | 2);
-        later_ = Later::Nothing, known_ = false, carry_ = Carry::Same;
+        later_ = Later::Nothing;
+        known_ = false;
+        carry_ = Carry::Same;
     }
     void flags_into_eax(std::uint32_t wanted = 0xFF) {
         if (later_ != Later::Small)
@@ -135,12 +205,30 @@ public:
     void test(Reg a, Reg b) { test_registers(false, a, b); }
     void test64(Reg a, Reg b) { test_registers(true, a, b); }
     void test(Reg a, std::uint32_t v) { test_number(h(a), v); }
-    void test(Mem m, std::uint32_t v) { access(0xB9400000, kValue, m, 2), test_number(kValue, v); }
-    void neg(Reg r) { insn(0x6B0003E0 | h(r) << 16 | h(r)), set_flags(Carry::Opposite); }
-    void neg64(Reg r) { insn(0xEB0003E0 | h(r) << 16 | h(r)), set_flags(Carry::Opposite); }
-    void invert(Reg r) { change(r), insn(0x2A2003E0 | h(r) << 16 | h(r)); }
-    void imul(Reg to, Reg from) { insn(0x1B007C00 | h(from) << 16 | h(to) << 5 | h(to)), forget_flags(); }
-    void imul64(Reg to, Reg from) { insn(0x9B007C00 | h(from) << 16 | h(to) << 5 | h(to)), forget_flags(); }
+    void test(Mem m, std::uint32_t v) {
+        access(0xB9400000, kValue, m, 2);
+        test_number(kValue, v);
+    }
+    void neg(Reg r) {
+        insn(0x6B0003E0 | h(r) << 16 | h(r));
+        set_flags(Carry::Opposite);
+    }
+    void neg64(Reg r) {
+        insn(0xEB0003E0 | h(r) << 16 | h(r));
+        set_flags(Carry::Opposite);
+    }
+    void invert(Reg r) {
+        change(r);
+        insn(0x2A2003E0 | h(r) << 16 | h(r));
+    }
+    void imul(Reg to, Reg from) {
+        insn(0x1B007C00 | h(from) << 16 | h(to) << 5 | h(to));
+        forget_flags();
+    }
+    void imul64(Reg to, Reg from) {
+        insn(0x9B007C00 | h(from) << 16 | h(to) << 5 | h(to));
+        forget_flags();
+    }
     void mul64(Reg by) {
         insn(0x9BC07C00 | h(by) << 16 | h(rax) << 5 | kValue);
         insn(0x9B007C00 | h(by) << 16 | h(rax) << 5 | h(rax));
@@ -156,7 +244,10 @@ public:
         insn(0x93407C00 | h(by) << 5 | kPlace);
         divide(0x9AC00C00);
     }
-    void sign_into_edx() { change(rdx), insn(0x131F7C00 | h(rax) << 5 | h(rdx)); }
+    void sign_into_edx() {
+        change(rdx);
+        insn(0x131F7C00 | h(rax) << 5 | h(rdx));
+    }
     void shift(Shift op, Reg r, unsigned by) { shift_by(false, op, h(r), by); }
     void shift64(Shift op, Reg r, unsigned by) { shift_by(true, op, h(r), by); }
     void shift_cl(Shift op, Reg r) { shift_by_cl(false, op, h(r)); }
@@ -185,7 +276,10 @@ public:
         const unsigned cond = condition(c);
         insn(0x1A800000 | h(to) << 16 | cond << 12 | h(from) << 5 | h(to));
     }
-    void carry_on() { insn(0x2B1F03FF), set_flags(Carry::Opposite); }
+    void carry_on() {
+        insn(0x2B1F03FF);
+        set_flags(Carry::Opposite);
+    }
 
     // ---- control
     void ret() {
@@ -195,7 +289,10 @@ public:
         insn(0xD65F03C0);
     }
     void jump(Reg r) { insn(0xD61F0000 | h(r) << 5); }
-    void jump(Mem m) { access(0xF9400000, kValue, m, 3), insn(0xD61F0000 | kValue << 5); }
+    void jump(Mem m) {
+        access(0xF9400000, kValue, m, 3);
+        insn(0xD61F0000 | kValue << 5);
+    }
     void trap() { insn(0xD4200000); }
 
     struct Label {
@@ -212,14 +309,20 @@ public:
     // The result is the jump: for set_jump.
     std::uint8_t* jump(Label& l) { return distance(0x14000000, l); }
     std::uint8_t* jump(If c, Label& l) { return distance(conditional(c), l); }
-    std::uint8_t* call(Label& l) { return save_way_back(), called(distance(0x94000000, l)); }
+    std::uint8_t* call(Label& l) {
+        save_way_back();
+        return called(distance(0x94000000, l));
+    }
     std::uint8_t* jump_to(const std::uint8_t* to) { return distance(0x14000000, to); }
     std::uint8_t* jump_to(If c, const std::uint8_t* to) {
         const std::uint32_t over = conditional(c) ^ (later_ == Later::Nothing ? 1u : 1u << 24);  // the opposite
         insn(over | 2u << 5);
         return distance(0x14000000, to);
     }
-    std::uint8_t* call_to(const std::uint8_t* to) { return save_way_back(), called(distance(0x94000000, to)); }
+    std::uint8_t* call_to(const std::uint8_t* to) {
+        save_way_back();
+        return called(distance(0x94000000, to));
+    }
     std::uint8_t* jump_next() { return distance(0x14000000, at_ + 4); }
     static void set_jump(std::uint8_t* jump, const std::uint8_t* to) {
         put_jump(jump, to, arm64::written_at(jump));
@@ -382,9 +485,10 @@ public:
         vector_copy(16, v(from));
         for (unsigned n = 0; n < 4; n++) {
             const unsigned k = number >> 2 * n & 3;
-            if (k != n)
+            if (k != n) {
                 insn(0x6E000400 | (words ? n << 3 | 4 : n << 2 | 2) << 16 | (words ? k << 2 : k << 1) << 11 |
                      v(from) << 5 | 16);
+            }
         }
         vector_copy(v(to), 16);
     }
@@ -435,9 +539,15 @@ public:
             vector_copy(v(to), v(from));
     }
     void mov64(Xmm to, Reg from) { insn(0x9E670000 | h(from) << 5 | v(to)); }
-    void mov64(Reg to, Xmm from) { change(to), insn(0x9E660000 | v(from) << 5 | h(to)); }
+    void mov64(Reg to, Xmm from) {
+        change(to);
+        insn(0x9E660000 | v(from) << 5 | h(to));
+    }
     void mov(Xmm to, Reg from) { insn(0x1E270000 | h(from) << 5 | v(to)); }
-    void mov(Reg to, Xmm from) { change(to), insn(0x1E260000 | v(from) << 5 | h(to)); }
+    void mov(Reg to, Xmm from) {
+        change(to);
+        insn(0x1E260000 | v(from) << 5 | h(to));
+    }
     void signs32(Reg to, Xmm from) {
         change(to);
         insn(0x6F210400 | v(from) << 5 | 16);  // each to its lowest bit
@@ -492,10 +602,22 @@ private:
     }
 
     // ---- flags
-    void forget_flags() { later_ = Later::Nothing, known_ = floats_ = false, carry_ = Carry::Unknown; }
-    void set_flags(Carry c) { later_ = Later::Nothing, known_ = true, floats_ = false, overflow_ = true, carry_ = c; }
+    void forget_flags() {
+        later_ = Later::Nothing;
+        known_ = floats_ = false;
+        carry_ = Carry::Unknown;
+    }
+    void set_flags(Carry c) {
+        later_ = Later::Nothing;
+        known_ = true;
+        floats_ = false;
+        overflow_ = true;
+        carry_ = c;
+    }
     void later(Later what, unsigned of, bool carry) {
-        later_ = what, of_ = static_cast<std::uint8_t>(of), later_carry_ = carry;
+        later_ = what;
+        of_ = static_cast<std::uint8_t>(of);
+        later_carry_ = carry;
     }
     void change(Reg r) {  // which is no longer what the flags may be about
         if ((later_ == Later::Result || later_ == Later::Result64) && of_ == h(r))
@@ -522,12 +644,17 @@ private:
     }
     void want(Carry c) {
         settle();
-        if (floats_)
-            insn(0xD500405F), floats_ = false, carry_ = Carry::Opposite;  // axflag
+        if (floats_) {
+            insn(0xD500405F);
+            floats_ = false;
+            carry_ = Carry::Opposite;
+        }  // axflag
         if (carry_ == Carry::Unknown)
             throw std::logic_error("Emitter: nobody knows the carry here");
-        if (carry_ != c)
-            insn(0xD500401F), carry_ = c;
+        if (carry_ != c) {
+            insn(0xD500401F);
+            carry_ = c;
+        }
     }
     unsigned condition(If c) {
         settle();
@@ -569,7 +696,8 @@ private:
         unsigned size = 64;
         while (size > 2 && (n & ((1ull << size / 2) - 1)) == (n >> size / 2 & ((1ull << size / 2) - 1)))
             size /= 2;
-        const std::uint64_t mask = size == 64 ? ~0ull : (1ull << size) - 1, one = n & mask;
+        const std::uint64_t mask = size == 64 ? ~0ull : (1ull << size) - 1;
+        const std::uint64_t one = n & mask;
         const unsigned ones = static_cast<unsigned>(std::popcount(one));
         const unsigned turned = one & 1 ? static_cast<unsigned>(std::countl_one(one << (64 - size))) % size
                                         : size - static_cast<unsigned>(std::countr_zero(one));
@@ -583,7 +711,8 @@ private:
         const unsigned halves = wide ? 4 : 2;
         if (!wide)
             n &= 0xFFFFFFFF;
-        unsigned zeros = 0, ones = 0;
+        unsigned zeros = 0;
+        unsigned ones = 0;
         for (unsigned i = 0; i < halves; i++) {
             zeros += (n >> 16 * i & 0xFFFF) == 0;
             ones += (n >> 16 * i & 0xFFFF) == 0xFFFF;
@@ -610,8 +739,8 @@ private:
         }
     }
     void add(bool wide, unsigned to, unsigned from, std::int32_t n) {
-        const std::uint32_t w = wide ? 1u << 31 : 0,
-                            by = n < 0 ? 0u - static_cast<std::uint32_t>(n) : static_cast<std::uint32_t>(n);
+        const std::uint32_t w = wide ? 1u << 31 : 0;
+        const std::uint32_t by = n < 0 ? 0u - static_cast<std::uint32_t>(n) : static_cast<std::uint32_t>(n);
         const std::uint32_t code = w | (n < 0 ? 0x51000000 : 0x11000000);
         if (by >> 24) {
             number(wide, kNumber, static_cast<std::uint64_t>(std::int64_t{n}));
@@ -622,10 +751,11 @@ private:
             insn(code | 1u << 22 | by >> 12 << 10 | from << 5 | to);
             from = to;
         }
-        if (by & 0xFFF)
+        if (by & 0xFFF) {
             insn(code | (by & 0xFFF) << 10 | from << 5 | to);
-        else if (!by && (to != from || !wide))
+        } else if (!by && (to != from || !wide)) {
             insn(w | 0x2A0003E0 | from << 16 | to);
+        }
     }
     void sum(bool wide, unsigned to, Mem m) {
         unsigned base = h(m.base);
@@ -662,7 +792,8 @@ private:
 
     // ---- arithmetic
     void alu_registers(bool wide, Alu op, unsigned to, unsigned from) {
-        const std::uint32_t w = wide ? 1u << 31 : 0, rest = from << 16 | to << 5 | to;
+        const std::uint32_t w = wide ? 1u << 31 : 0;
+        const std::uint32_t rest = from << 16 | to << 5 | to;
         switch (op) {
         case Alu::Add: insn(w | 0x2B000000 | rest), set_flags(Carry::Same); return;
         case Alu::Sub: insn(w | 0x6B000000 | rest), set_flags(Carry::Opposite); return;
@@ -677,7 +808,8 @@ private:
     }
     void alu_number(bool wide, Alu op, unsigned to, std::uint64_t n) {
         const std::uint32_t w = wide ? 1u << 31 : 0;
-        const std::uint64_t mask = wide ? ~0ull : 0xFFFFFFFF, minus = (0 - n) & mask;
+        const std::uint64_t mask = wide ? ~0ull : 0xFFFFFFFF;
+        const std::uint64_t minus = (0 - n) & mask;
         n &= mask;
         std::uint32_t bits;
         switch (op) {
@@ -731,11 +863,14 @@ private:
         if (op != Alu::Cmp)
             insn(0x2A0003E0 | kSmall << 16 | to);
         forget_flags();
-        later_ = Later::Small, small_ = static_cast<std::uint8_t>(highest);
+        later_ = Later::Small;
+        small_ = static_cast<std::uint8_t>(highest);
     }
     void test_registers(bool wide, Reg a, Reg b) {
-        if (a == b)
-            return forget_flags(), later(wide ? Later::Result64 : Later::Result, h(a), true);
+        if (a == b) {
+            forget_flags();
+            return later(wide ? Later::Result64 : Later::Result, h(a), true);
+        }
         insn((wide ? 1u << 31 : 0) | 0x6A00001F | h(b) << 16 | h(a) << 5);
         set_flags(Carry::Same);
     }
@@ -750,7 +885,8 @@ private:
         set_flags(Carry::Same);
     }
     void divide(std::uint32_t how) {  // edx:eax by kPlace
-        const unsigned eax = h(rax), edx = h(rdx);
+        const unsigned eax = h(rax);
+        const unsigned edx = h(rdx);
         insn(0x2A0003E0 | eax << 16 | kValue);
         insn(0xAA000000 | edx << 16 | 32u << 10 | kValue << 5 | kValue);
         insn(how | kPlace << 16 | kValue << 5 | kNumber);
@@ -771,19 +907,23 @@ private:
         case Shift::Ror: insn(w | 0x13800000 | r << 16 | by << 10 | r << 5 | r); break;
         case Shift::Rol: insn(w | 0x13800000 | r << 16 | (top + 1 - by) << 10 | r << 5 | r); break;
         }
-        forget_flags(), later(wide ? Later::Result64 : Later::Result, r, false);
+        forget_flags();
+        later(wide ? Later::Result64 : Later::Result, r, false);
     }
     void shift_by_cl(bool wide, Shift op, unsigned r) {
         const std::uint32_t w = wide ? 1u << 31 : 0;
         unsigned by = h(rcx);
-        if (op == Shift::Rol)
-            insn(0x4B0003E0 | by << 16 | kNumber), by = kNumber;
+        if (op == Shift::Rol) {
+            insn(0x4B0003E0 | by << 16 | kNumber);
+            by = kNumber;
+        }
         const std::uint32_t code = op == Shift::Shl   ? 0x1AC02000
                                    : op == Shift::Shr ? 0x1AC02400
                                    : op == Shift::Sar ? 0x1AC02800
                                                       : 0x1AC02C00;
         insn(w | code | by << 16 | r << 5 | r);
-        forget_flags(), later(wide ? Later::Result64 : Later::Result, r, false);
+        forget_flags();
+        later(wide ? Later::Result64 : Later::Result, r, false);
     }
 
     // ---- control
@@ -805,7 +945,8 @@ private:
         std::memcpy(&code, jump + apart, 4);
         const std::ptrdiff_t d = (to - jump) >> 2;
         const bool far = (code & 0x7C000000) == 0x14000000;
-        const unsigned bits = far ? 26 : 19, at = far ? 0 : 5;
+        const unsigned bits = far ? 26 : 19;
+        const unsigned at = far ? 0 : 5;
         if (d >= std::ptrdiff_t{1} << (bits - 1) || d < -(std::ptrdiff_t{1} << (bits - 1)))
             throw std::logic_error("Emitter: a jump too far");
         const std::uint32_t mask = ((1u << bits) - 1) << at;
@@ -839,8 +980,14 @@ private:
     }
     // Numbers with a point. After an operation on one of them nobody asks what is above it. False: it is none of these.
     bool points(std::uint8_t prefix, std::uint32_t op, Xmm to, Xmm from) {
-        const auto two = [&](std::uint32_t code) { return insn(code | v(from) << 16 | v(to) << 5 | v(to)), true; };
-        const auto one = [&](std::uint32_t code) { return insn(code | v(from) << 5 | v(to)), true; };
+        const auto two = [&](std::uint32_t code) {
+            insn(code | v(from) << 16 | v(to) << 5 | v(to));
+            return true;
+        };
+        const auto one = [&](std::uint32_t code) {
+            insn(code | v(from) << 5 | v(to));
+            return true;
+        };
         // The four that calculate, and the root: of two singles, one double, four singles or two doubles.
         const unsigned kind = op == 0x0F58   ? 0
                               : op == 0x0F5C ? 1
@@ -867,10 +1014,12 @@ private:
         case 0x0F57: return two(0x6E201C00);
         case 0x0F5D:
         case 0x0F5F: {  // the second one unless the first is less, or more
-            const unsigned less = op == 0x0F5D ? v(to) : v(from), more = op == 0x0F5D ? v(from) : v(to);
+            const unsigned less = op == 0x0F5D ? v(to) : v(from);
+            const unsigned more = op == 0x0F5D ? v(from) : v(to);
             insn(0x6EA0E400 | less << 16 | more << 5 | 16);
             insn(0x6E601C00 | v(from) << 16 | v(to) << 5 | 16);
-            return vector_copy(v(to), 16), true;
+            vector_copy(v(to), 16);
+            return true;
         }
         case 0x0F5B: return one(0x4E21D800);
         case 0x0F5A: return one(0x0E617800);
@@ -884,10 +1033,12 @@ private:
             insn((prefix == 0x66 ? 0x4E21A800 : 0x4EA1B800) | v(from) << 5 | 17);
             insn(0x4F046400 | 18);
             insn(0x6E601C00 | 18u << 16 | 17u << 5 | 16);
-            return vector_copy(v(to), 16), true;
+            vector_copy(v(to), 16);
+            return true;
         case 0x0F2E:
             insn(0x1E202000 | v(from) << 16 | v(to) << 5);
-            set_flags(Carry::Unknown), floats_ = true;
+            set_flags(Carry::Unknown);
+            floats_ = true;
             return true;
         case 0xF3'0F10: return vector_copy(v(to), v(from)), true;
         case 0xF3'0F2A: return one(0x5E21D800);  // from a word that came from memory
@@ -907,7 +1058,8 @@ private:
         }
     }
     void compare(Xmm to, Xmm from, unsigned how) {
-        const unsigned a = v(to), b = v(from);
+        const unsigned a = v(to);
+        const unsigned b = v(from);
         switch (how & 3) {
         case 0: insn(0x4E20E400 | b << 16 | a << 5 | a); break;
         case 1: insn(0x6EA0E400 | a << 16 | b << 5 | a); break;

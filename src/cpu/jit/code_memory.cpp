@@ -163,7 +163,8 @@ CodeMemory::CodeMemory(std::size_t size) : size_((size + 0x3FFF) & ~std::size_t{
     if (mmap(base_ + kApart, size_, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0) == MAP_FAILED)
         give_up();
     auto at = reinterpret_cast<mach_vm_address_t>(base_);
-    vm_prot_t now, most;
+    vm_prot_t now;
+    vm_prot_t most;
     if (mach_vm_remap(mach_task_self(), &at, size_, 0, VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE, mach_task_self(),
                       at + kApart, false, &now, &most, VM_INHERIT_NONE) != KERN_SUCCESS ||
         mprotect(base_, size_, PROT_READ | PROT_EXEC) != 0)
@@ -181,11 +182,13 @@ CodeMemory::CodeMemory(std::size_t size) : size_((size + 0x3FFF) & ~std::size_t{
     const auto pair = [](std::uint32_t code, unsigned first, unsigned second, unsigned at_) {
         return code | (at_ / 8) << 15 | second << 10 | 31u << 5 | first;
     };
-    std::vector<std::uint32_t> in, out;
+    std::vector<std::uint32_t> in;
+    std::vector<std::uint32_t> out;
     in.push_back(0xA9800000 | ((0u - kSaved / 8) & 0x7F) << 15 | 30u << 10 | 31u << 5 |
                  29);  // stp x29, x30, [sp, #-kSaved]!
     for (unsigned n = 0; n < 9; n++) {
-        const unsigned r = n < 5 ? 19 + 2 * n : 8 + 2 * (n - 5), where = 16 + 16 * n;
+        const unsigned r = n < 5 ? 19 + 2 * n : 8 + 2 * (n - 5);
+        const unsigned where = 16 + 16 * n;
         in.push_back(pair(n < 5 ? 0xA9000000 : 0x6D000000, r, r + 1, where));   // stp
         out.push_back(pair(n < 5 ? 0xA9400000 : 0x6D400000, r, r + 1, where));  // ldp
     }
@@ -215,16 +218,19 @@ CodeMemory::CodeMemory(std::size_t size) : size_((size + 0x3FFF) & ~std::size_t{
     put(shape_, common, sizeof common);
     const auto kept = [&](unsigned r, unsigned at_) {
         const auto n = static_cast<std::uint8_t>((kSaved - at_) / 8);
-        if (r < 64)
+        if (r < 64) {
             shape_.push_back(static_cast<std::uint8_t>(0x80 | r));
-        else
+        } else {
             shape_.insert(shape_.end(), {0x05, static_cast<std::uint8_t>(r)});
+        }
         shape_.push_back(n);
     };
-    kept(29, 0), kept(30, 8);
-    for (unsigned n = 0; n < 9; n++)
+    kept(29, 0);
+    kept(30, 8);
+    for (unsigned n = 0; n < 9; n++) {
         for (unsigned half = 0; half < 2; half++)
             kept((n < 5 ? 19 + 2 * n : 72 + 2 * (n - 5)) + half, 16 + 16 * n + 8 * half);
+    }
     finish(shape_, 0);
     const std::size_t entry = shape_.size();
     put(shape_, &zero, 4);

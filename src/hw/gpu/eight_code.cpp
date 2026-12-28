@@ -110,7 +110,10 @@ public:
     void copy(unsigned to, unsigned from) { e_.wide({0, 0x0F28}, to, 0, static_cast<x64::Xmm>(from)); }
     void zero(unsigned reg) { e_.wide({0x66, 0x0FEF}, reg, reg, static_cast<x64::Xmm>(reg)); }
     // An operand that no register is kept for: the next instruction reads it itself.
-    Pair borrow(x64::Mem from, bool) { return lent_ = from, kLent; }
+    Pair borrow(x64::Mem from, bool) {
+        lent_ = from;
+        return kLent;
+    }
     static bool may_borrow(Op op) {
         const Shape shape = form_of(op).shape;
         return shape != Shape::Shift && shape != Shape::Out;
