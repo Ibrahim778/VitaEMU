@@ -1,6 +1,7 @@
 // The tests that the program has: TEST(name) { ... } defines one, and it registers itself.
 #pragma once
 
+#include <functional>
 #include <map>
 #include <string>
 #include <string_view>

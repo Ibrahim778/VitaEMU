@@ -5,6 +5,7 @@
 
 #include <crtdbg.h>
 #endif
+#include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <cstdio>

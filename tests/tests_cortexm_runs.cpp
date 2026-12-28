@@ -1,6 +1,7 @@
 // The motion chip's processor, translated: it has to do the same as the interpreter, which
 // tests_cortexm.cpp compares with the manual. Registered from tests.cpp.
 #include <algorithm>
+#include <bit>
 #include <cstdio>
 #include <format>
 #include <map>

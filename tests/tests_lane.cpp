@@ -1,6 +1,7 @@
 // A host thread for jobs in a row: src/common/lane.h.
 #include <atomic>
 #include <future>
+#include <memory>
 #include <vector>
 
 #include "common/lane.h"

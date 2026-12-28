@@ -5,6 +5,7 @@
 // addresses and sizes, never data bytes.
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <functional>

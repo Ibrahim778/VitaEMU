@@ -3,6 +3,7 @@
 // same words is the same colours, and is copied instead of drawn. docs/hardware/gpu.md.
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <span>

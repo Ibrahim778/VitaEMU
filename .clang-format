@@ -21,4 +21,16 @@ Language: ObjC
 BasedOnStyle: Google
 ColumnLimit: 120
 IndentWidth: 4
+ObjCBlockIndentWidth: 4
+AccessModifierOffset: -4
+IndentCaseLabels: false
+DerivePointerAlignment: false
 PointerAlignment: Left
+AllowShortFunctionsOnASingleLine: All
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+AllowShortLambdasOnASingleLine: All
+AllowShortBlocksOnASingleLine: Always
+SpacesBeforeTrailingComments: 2
+IncludeBlocks: Preserve
+SortIncludes: CaseSensitive

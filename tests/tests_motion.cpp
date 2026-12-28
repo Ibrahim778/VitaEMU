@@ -2,6 +2,7 @@
 // of 59 bytes, each answered in the next (docs/hardware/motion.md).
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <filesystem>
 #include <string>
 #include <vector>

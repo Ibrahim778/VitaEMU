@@ -1,6 +1,7 @@
 // The debug SDIO blocks and the development kit's communication processor
 // (docs/hardware/debug-sdio.md). The test plays the ARM's part, register by register.
 #include <algorithm>
+#include <chrono>
 #include <memory>
 #include <stdexcept>
 #include <string>

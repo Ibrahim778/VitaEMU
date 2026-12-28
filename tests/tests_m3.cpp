@@ -1,4 +1,9 @@
 // Milestone 3 tests.
+#include <cstdio>
+#include <filesystem>
+#include <string>
+#include <vector>
+
 #include "test_firmware.h"
 #include "test_util.h"
 
