@@ -41,6 +41,10 @@ The driver uses 32-bit accesses, and 1 or 4 bytes on the FIFO [D].
 | `+18` | physical address of the descriptor | D |
 | `+28` | bytes moved (the driver takes it for OUT; for IN it takes the request's size) | D |
 
+GPIO 0's pin 5 tells of the cable too [D]. The driver has it interrupt while it is low (mode 1, the third of the port's masks), takes low for a
+cable that is in, and its handler neither masks it nor does anything once the console is connected. So it cannot stay low: here it is from when
+the cable comes in until command `A` ([STANDINS](../STANDINS.md), 405). Low all the time, it kept two cores busy with some 85,000 interrupts a second.
+
 ## Commands
 
 | | Command | The driver waits for [D] |

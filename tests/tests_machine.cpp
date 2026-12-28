@@ -1927,24 +1927,32 @@ TEST(vita_machine_usb) {
 
     put(armmap::pervasive + 0x2098, 0xB);
     CHECK(!pending(171) && !pending(155) && !pending(156));
+    // GPIO 0's pin 5, which the driver has interrupt while it is low: only while a cable waits for it
+    const auto waits = [&] { return !(m.cmep.gpio(0).read(4, 4) & 0x20); };
+    CHECK(!waits());
     m.set_usb_cable(true);
+    CHECK(waits());
     CHECK(pending(171) && get(armmap::pervasive + 0x10F50) == 4 && !pending(155));
     put(armmap::pervasive + 0x10F54, get(armmap::pervasive + 0x10F54));
     m.scheduler.advance(1'000'000'000'000);
     CHECK(!pending(155));  // no pull-up: the host does nothing
+    CHECK(waits());
     put(armmap::usb_device + 0x20C, 0xA);
+    CHECK(!waits());
+    m.set_usb_cable(true);  // it is in already
+    CHECK(!waits());
     m.scheduler.advance(105'000'000'000);  // 100 ms, and into the bus reset
     CHECK(pending(155) && (get(armmap::usb_device + 0x24) & 0x70000) == 0x10000);
     m.scheduler.advance(10'000'000'000);
     CHECK((get(armmap::usb_device + 0x24) & 0x70000) == 0x30000 &&
           (get(armmap::usb_device + 0x200) & 0x3000) == 0x2000);
     put(armmap::pervasive + 0x1098, 2);
-    CHECK(!pending(155) && get(armmap::usb_device + 0x200) == 0);
+    CHECK(!pending(155) && get(armmap::usb_device + 0x200) == 0 && !waits());
     put(armmap::pervasive + 0x1098, 0);
     m.scheduler.advance(1'000'000'000'000);
     CHECK(!pending(155) && said.empty());  // the driver would have to begin again
     m.set_usb_cable(false);
-    CHECK(pending(171) && get(armmap::pervasive + 0x10F50) == 0);
+    CHECK(pending(171) && get(armmap::pervasive + 0x10F50) == 0 && !waits());
     CHECK(!m.cmep.diag.stopped());
 }
 

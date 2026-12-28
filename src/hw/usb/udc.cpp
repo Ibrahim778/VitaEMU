@@ -357,7 +357,11 @@ void Udc::command(std::uint32_t value) {
         for (unsigned i = 1; i < kEndpoints; i++)
             endpoint_[i].state = kInvalid;
         break;
-    case 0xA: pull_up_ = true; break;
+    case 0xA:
+        pull_up_ = true;
+        if (on_pull_up)
+            on_pull_up();
+        break;
     case 0xB: break;  // the SETUP registers have been read; they stay until the next one
     case 0xC:         // the end of a packet shorter than the packet size
     case 0xE:         // send an empty one

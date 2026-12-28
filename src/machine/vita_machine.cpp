@@ -145,7 +145,8 @@ constexpr Picoseconds kIdleSyscon = kSecond / 1000;  // how far it may be behind
 constexpr unsigned kCardInterrupt = 60,
                    kMsifInterrupt = 61;  // something went into the memory card slot or came out; its controller
 constexpr Addr kDmac[] = {0xE3000000, 0xE3010000, 0xE5000000, 0xE5010000, 0xE0400000, armmap::dmac5, 0xE50C0000};
-constexpr unsigned kHdmiLine = 13;                        // GPIO 0's pin from the HDMI transmitter
+constexpr unsigned kCableLine = 5;  // GPIO 0's pin that is low while a PC's cable waits for the driver
+constexpr unsigned kHdmiLine = 13;  // GPIO 0's pin from the HDMI transmitter
 constexpr unsigned kMotionSelect = 27, kMotionLine = 28;  // GPIO 0's pins to the motion sensor chip
 constexpr Picoseconds kSocPatience = 5 * kSecond;         // the syscon lets the SoC go after 1.77 s
 constexpr unsigned kDebugSdioInterrupt[2] = {176, 184};   // of the first channel of each function
@@ -310,6 +311,7 @@ void VitaMachine::map_lowio() {
         };
     }
     arm_bus.map_device(armmap::gpio1, 0x100, cmep.gpio_ptr(1));
+    cmep.gpio(0).set_input(kCableLine, true);  // nothing is in the connector
     arm_bus.map_device(armmap::spi0, 0x100, cmep.spi_ptr());
     // Which interrupt controller 1 has is not known, and nobody asks for it.
     motion_spi_ = std::make_shared<SpiMaster>(1, 8, cmep.diag);
@@ -708,7 +710,12 @@ void VitaMachine::map_usb() {
         if (port == kUsbPort && held)
             udc_->reset();
     };
+    udc_->on_pull_up = [this] { cable_waits(false); };
 }
+
+// The controller's driver has the pin interrupt for as long as it is low, looks at it when the cable comes, and never
+// masks it. So it is high without a cable, and once the driver has done what there is to do: STANDINS row 405.
+void VitaMachine::cable_waits(bool waits) { cmep.gpio(0).set_input(kCableLine, !waits); }
 
 void VitaMachine::attach_usb(std::unique_ptr<MtpProgram> program, UsbLog log) {
     if (usb_host_)
@@ -723,7 +730,8 @@ void VitaMachine::set_usb_cable(bool in) {
         throw std::logic_error("VitaMachine: nothing at the other end of the USB cable");
     if (in && adapter_)
         throw std::logic_error("VitaMachine: the network adapter is in the connector");
-    usb_cable_ = in;
+    if (std::exchange(usb_cable_, in) != in)
+        cable_waits(in);
     cmep.pervasive().set_vbus(kUsbPort, in);
     udc_->set_cable(in);
 }

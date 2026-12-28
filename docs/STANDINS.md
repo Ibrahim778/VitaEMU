@@ -342,6 +342,7 @@ this page, it is a bug.
 | 403 | The [fence between vertices](hardware/gpu.md#the-fence) runs its program on all 16 pipes with registers of its own, which nobody else sees. The write-back of the two caches is over at once. All cores wait for the latest one and then for as long as one pipe has instructions, 4 clocks each | What the registers mean follows from the library's program alone. How long the chip takes was not measured, nor what a pixel or the microkernel sees meanwhile | `src/hw/gpu/fence.cpp`, `GeometryTime::fence`; `gpu_picture_fence` | A program on a dev kit that times draws with and without the fence, and one whose vertices read what the last draw wrote |
 | 404 | A PDS program's condition 3 holds for every vertex, and a program that gives one vertex other registers or another shader than the next stops the run | The library puts it on the start of the shader: only the last vertex of a group starts it. Which vertices make a group is not known, and shows nowhere but in the time | `PdsCore::step` in `src/hw/gpu/pds.cpp`, `Renderer::draw`; `gpu_picture_vertex_numbers`, `gpu_pds_open_numbers` | Nothing in the firmware does otherwise |
 | 412 | Only with `--pretend-hdcp`: the transmitter says that the monitor has HDCP and took it, 10 ms and 110 ms after it was asked. The receiver's number is `0F` five times, nobody's; there is no key, and nothing is encrypted | A television with HDCP, and a transmitter that Sony has given its key. The times are chosen | `HdmiTransmitter::authenticate`; `docs/hardware/hdmi.md`; `hdmi_pretends_hdcp` | Nothing planned |
+| 405 | GPIO 0's pin 5 is low from when a PC's cable comes into the connector until the driver switches the device controller's pull-up on, and else high | What drives the pin, and when. The driver has it interrupt while it is low, takes low for a cable, does nothing with it once the console is connected, and never masks it: were it low for longer, two cores would do nothing but answer it | `VitaMachine::cable_waits` | A reading of the pin on a console, with and without a cable |
 
 ## What the open ones wait for
 
@@ -354,14 +355,14 @@ the row.
 21, 34, 40, 44, 45, 51, 55, 56, 60, 77, 80, 84, 85, 96-98, 102-105, 116, 135, 136, 165-168, 170,
 171, 183, 210, 214, 220, 222, 260, 262, 275, 314, 320, 321, 359.
 
-**Needs a part to measure or to copy from** (202). A development kit, a console, a card, a chip or a
+**Needs a part to measure or to copy from** (203). A development kit, a console, a card, a chip or a
 dump of one: no source we have says what the real one does.
 1, 3-11, 13, 16, 18-20, 23-27, 30, 31, 35, 36, 39, 41, 42, 50, 54, 58, 64, 65, 68, 70, 71, 73, 76,
 82, 83, 87-94, 99-101, 106, 108, 111-113, 117, 123-125, 128-130, 132, 137-139, 141, 142, 144, 151,
 153, 154, 158, 160-163, 169, 173-176, 178, 179, 181, 182, 187-190, 192, 195, 196, 199-204, 206-209,
 211-213, 216, 218, 219, 221, 227, 230, 233-236, 238, 246-256, 261, 263, 266, 268, 272, 274, 276,
 277, 280-286, 288, 292, 296-298, 304-307, 310, 315, 317-319, 323-325, 336-338, 342-345, 358,
-363-374, 377-381, 385, 387-402.
+363-374, 377-381, 385, 387-402, 405.
 
 **Not described anywhere, and no program we have uses it** (30). There is nothing to build from and
 nothing to try it with yet.
