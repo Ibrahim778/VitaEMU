@@ -502,6 +502,10 @@ struct Renderer::Tile {
     std::vector<const Triangle*> triangles;  // of this tile, in order
     TilePlane w{};                           // of the triangle at hand in this tile, and all of its values
     std::vector<TilePlane> planes;
+    // Of each of these the first one with the same values at the corners, which is the same everywhere: only that one
+    // is there. repeats: some have one before them.
+    std::vector<std::uint8_t> first_like;
+    bool repeats = false;
     const ColourSurface* surface = nullptr;
     unsigned wide = kTile, high = kTile;        // pixels of the chip's tiles, of which up to four are in this one
     std::array<unsigned, 4> cores{};            // that draw these
@@ -3091,8 +3095,20 @@ void Renderer::Tile::shade(Shading& shading, const Triangle* t, unsigned tile_x,
         if (!t->flat)
             w = t->between.value(t->w, left, top);
         planes.resize(t->held / 3);
-        for (std::size_t n = 0; n < planes.size(); n++)
-            planes[n] = t->between.value(t->values + 3 * n, left, top);
+        first_like.resize(planes.size());
+        repeats = false;
+        for (std::size_t n = 0; n < planes.size(); n++) {
+            const float* const values = t->values + 3 * n;
+            std::size_t first = 0;
+            while (first < n && std::memcmp(values, t->values + 3 * first, 3 * sizeof *values) != 0)
+                first++;
+            first_like[n] = static_cast<std::uint8_t>(first);
+            if (first == n) {
+                planes[n] = t->between.value(values, left, top);
+            } else {
+                repeats = true;
+            }
+        }
     }
     program = shading.program.get();
     uniforms = &shading.uniforms;
@@ -3269,8 +3285,9 @@ void Renderer::Tile::run(const Shading& s, const Triangle* t, unsigned tile_x, u
         }
         find_w(insides);
     }
-    // Several textures often have the same coordinates. The first ones are kept for whatever asks again.
-    constexpr unsigned kKept = 8;
+    // Several textures often have the same coordinates, and a mesh values that are all 0 or 1. The first ones are kept
+    // for whatever asks again.
+    constexpr unsigned kKept = 16;
     alignas(32) float kept[kKept][kLanes];
     std::array<int, kKept> kept_of{};
     unsigned keeps = 0;
@@ -3279,18 +3296,18 @@ void Renderer::Tile::run(const Shading& s, const Triangle* t, unsigned tile_x, u
         const Places& at = inside ? insides : middles_of;
         if (from >= 4 && from < kInPicture) {
             const bool in_point = from >= kInPoint;
-            const int name = from * 2 + inside;
+            const std::size_t plane = first_like[static_cast<std::size_t>(in_point ? from - kInPoint : from - 4) +
+                                                 (in_point ? planes.size() - 2 : 0)];
+            const int name = static_cast<int>(plane) * 4 + in_point * 2 + inside;
             if (const auto known = std::find(kept_of.begin(), kept_of.begin() + keeps, name) - kept_of.begin();
                 known < std::ptrdiff_t{keeps}) {
                 std::copy_n(kept[known], lanes, to);
                 return;
             }
-            vitaemu::interpolate(planes[static_cast<std::size_t>(in_point ? from - kInPoint : from - 4) +
-                                        (in_point ? planes.size() - 2 : 0)],
-                                 at.x, at.y, to, lanes);
+            vitaemu::interpolate(planes[plane], at.x, at.y, to, lanes);
             if (!t->flat && !in_point)
                 divide(to, at.over_w, lanes);
-            if (s.asks_again && keeps < kKept) {
+            if ((s.asks_again || repeats) && keeps < kKept) {
                 std::copy_n(to, lanes, kept[keeps]);
                 kept_of[keeps++] = name;
             }
