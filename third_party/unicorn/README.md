@@ -485,6 +485,19 @@ The thread's state is asked for once, as each call leaves it as it was.
 
 - `qemu/accel/tcg/cpu-exec.c`, `cpu-exec-common.c`, `tcg-runtime.c`, `translate-all.c`, `uc.c`, `include/uc_priv.h`.
 
+### 0037-host-floats-on-arm64.patch
+
+Singles were added and multiplied by a call of a function in C each, four for one instruction of NEON, a seventh of the time
+that Welcome Park takes. On an ARM64 host the translated code now calls routines that do it with the host's own
+instruction and see whether that is what `softfloat.c` gives: operands and result are 0 or normal, the rounding is to
+the nearest, and "inexact" is among the flags already. If not, `softfloat.c` does it as before, flags and all. So are
+NEON's estimates and steps of reciprocals and roots. The look at the flags behind each such instruction, for
+`watch_float()`, no longer ends a block of QEMU's intermediate code, which made it write all registers back.
+Other hosts have what they had. `arm_singles_alike` compares the two ways.
+
+- `qemu/tcg/aarch64/vita-float.inc.c` (new), `tcg-target.inc.c`, `tcg-target.h`, `qemu/tcg/tcg.c`, `qemu/include/tcg/tcg.h`,
+  `tcg-opc.h`, `qemu/target/arm/translate.c`, `translate-vfp.inc.c`.
+
 ### What 0025 to 0027 brought
 
 Measured on the first 7 seconds of a start, side by side on a loaded PC, CPU seconds of the emulator's thread, means of
