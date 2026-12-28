@@ -43,7 +43,7 @@ void MepTranslator::write_common(const MepCpu& like) {
         e.ret();
         e.bind(next);
     }
-    e.byte(0xF9);  // stc
+    e.carry_on();
     e.ret();
     // eax: the name of a place to go on at.
     e.align(16);
@@ -358,8 +358,7 @@ const std::uint8_t* MepWriter::write(std::uint8_t*& otherwise) {
     e_.store(at(&like_.pc_), pc_);
     leave(Out::Short);
     e_.bind(unlike);
-    otherwise = e_.here() + 1;
-    e_.jump_to(e_.here() + 5);
+    otherwise = e_.jump_next();
     e_.store(at(&like_.pc_), pc_);
     leave(Out::Unlike);
     return entry;
@@ -611,7 +610,8 @@ void MepWriter::by_function(const Insn& i) {
     later([this, out, &i, rest = rest()] {
         Label unfinished;
         e_.bind(*out);
-        e_.jump(If::Below, unfinished);
+        e_.test(rax, rax);
+        e_.jump(If::Equal, unfinished);
         go_on(i, rest);
         e_.bind(unfinished);
         leave_unfinished(rest);

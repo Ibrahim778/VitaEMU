@@ -13,23 +13,96 @@
 
 namespace vitaemu {
 
-#if VITAEMU_EIGHTS && !defined(__aarch64__)  // it writes x86-64's instructions
-// Some compilers have macros for these.
+#if VITAEMU_EIGHTS
+// Some compilers have macros for some of these, and simde for all.
+#undef _mm256_abs_epi32
+#undef _mm256_add_epi32
+#undef _mm256_add_epi8
+#undef _mm256_add_ps
+#undef _mm256_and_ps
+#undef _mm256_and_si256
+#undef _mm256_andnot_ps
+#undef _mm256_andnot_si256
 #undef _mm256_blend_epi16
 #undef _mm256_blend_epi32
+#undef _mm256_blendv_epi8
+#undef _mm256_blendv_ps
+#undef _mm256_broadcastsi128_si256
+#undef _mm256_castps_si256
+#undef _mm256_castsi128_si256
+#undef _mm256_castsi256_ps
+#undef _mm256_castsi256_si128
 #undef _mm256_cmp_ps
+#undef _mm256_cmpeq_epi32
+#undef _mm256_cmpgt_epi32
+#undef _mm256_cvtepi32_ps
+#undef _mm256_cvtepu16_epi32
+#undef _mm256_cvtph_ps
+#undef _mm256_cvtps_epi32
 #undef _mm256_cvtps_ph
+#undef _mm256_cvttps_epi32
+#undef _mm256_div_ps
 #undef _mm256_extracti128_si256
 #undef _mm256_floor_ps
 #undef _mm256_i32gather_epi32
 #undef _mm256_inserti128_si256
+#undef _mm256_madd_epi16
+#undef _mm256_maddubs_epi16
+#undef _mm256_max_epi32
+#undef _mm256_max_epu8
+#undef _mm256_max_ps
+#undef _mm256_min_epi32
+#undef _mm256_min_epu8
+#undef _mm256_min_ps
+#undef _mm256_mul_epu32
+#undef _mm256_mul_ps
+#undef _mm256_mullo_epi32
+#undef _mm256_or_ps
+#undef _mm256_or_si256
+#undef _mm256_packs_epi32
+#undef _mm256_packus_epi16
+#undef _mm256_packus_epi32
 #undef _mm256_permute4x64_epi64
+#undef _mm256_set1_epi16
+#undef _mm256_set1_epi32
+#undef _mm256_set1_epi8
+#undef _mm256_set1_ps
+#undef _mm256_set_m128i
+#undef _mm256_setr_epi8
+#undef _mm256_setzero_ps
+#undef _mm256_setzero_si256
+#undef _mm256_shuffle_epi8
+#undef _mm256_sll_epi32
 #undef _mm256_slli_epi32
 #undef _mm256_slli_epi64
+#undef _mm256_sllv_epi32
+#undef _mm256_sqrt_ps
 #undef _mm256_srai_epi32
+#undef _mm256_srav_epi32
 #undef _mm256_srli_epi32
 #undef _mm256_srli_epi64
+#undef _mm256_srlv_epi32
+#undef _mm256_sub_epi16
+#undef _mm256_sub_epi32
+#undef _mm256_sub_ps
+#undef _mm256_unpackhi_epi16
+#undef _mm256_unpackhi_epi8
+#undef _mm256_unpacklo_epi16
+#undef _mm256_unpacklo_epi8
+#undef _mm256_xor_ps
+#undef _mm256_xor_si256
+#undef _mm_add_epi16
+#undef _mm_add_epi8
+#undef _mm_and_si128
+#undef _mm_cmpeq_epi16
+#undef _mm_cvtsi32_si128
+#undef _mm_or_si128
+#undef _mm_packs_epi32
+#undef _mm_set1_epi16
+#undef _mm_setr_epi8
+#undef _mm_setzero_si128
 #undef _mm_srli_epi16
+#undef _mm_sub_epi8
 #undef VITAEMU_AVX2
 #define VITAEMU_AVX2
 #undef VITAEMU_ALWAYS
@@ -231,6 +304,13 @@ void better_order(__m256i& a, __m256i& b) {  // more can be worked out of the se
     if (code->constant_of(a.v) && !code->constant_of(b.v))
         std::swap(a, b);
 }
+#ifdef __aarch64__
+#define VITAEMU_COLUMNS                                               \
+    __m256i columns(__m256i a, __m256i b) {                           \
+        better_order(a, b);                                           \
+        return {make(Op::Columns, a.v, b.v, make(Op::TurnLow, b.v))}; \
+    }
+#endif
 #include "hw/gpu/chip_eights.inc"
 }  // namespace eights
 }  // namespace chip

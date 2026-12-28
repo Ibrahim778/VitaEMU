@@ -348,8 +348,7 @@ void CortexM3Writer::go_to(std::uint32_t pc) {
         leave(Out::Next);
         return;
     }
-    e_.jump_to(e_.here() + 5);
-    std::uint8_t* const jump = e_.here() - 4;
+    std::uint8_t* const jump = e_.jump_next();
     e_.store(at(&cpu_.pc), pc);
     e_.address(rcx, jump);
     e_.address(rdx, static_cast<const void*>(&owner_.link_));
@@ -643,9 +642,11 @@ void CortexM3Writer::compute() {
                 flag(kC, If::Sign);
             }
         } else if (i.amount) {
-            e_.shift(kShifts[i.type], rcx, i.amount);
-            if (carry)
+            if (carry) {
+                e_.bit_test(rcx, i.type == kLsl ? 32U - i.amount : i.amount - 1U);  // the last one out
                 flag(kC, If::Below);
+            }
+            e_.shift(kShifts[i.type], rcx, i.amount);
         }
     }
     if (arithmetic) {

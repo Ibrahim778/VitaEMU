@@ -6,17 +6,22 @@
 #include <stdexcept>
 #include <utility>
 
+#include "hw/gpu/chip_floats.h"
 #include "hw/gpu/lanes.h"
+#ifdef __aarch64__
+#include "hw/gpu/eight_neon.h"
+#endif
 
 namespace vitaemu {
 
-#if VITAEMU_EIGHTS && !defined(__aarch64__)  // it writes x86-64's instructions
+#if VITAEMU_EIGHTS
 namespace {
 using Value = EightCode::Value;
 using Words = EightCode::Words;
 using Op = EightOp;
 constexpr Value kNone = EightCode::kNone;
 
+#ifndef __aarch64__
 // How an instruction is written: where its operands and its number go.
 enum class Shape : std::uint8_t { None, Two, TwoNumber, Choice, One, OneNumber, Shift, Out };
 struct Form {
@@ -90,6 +95,75 @@ constexpr Form form_of(Op op) {
     default: return {};
     }
 }
+
+// Writes them as AVX2's instructions, each of which takes one.
+class EightPen {
+public:
+    static constexpr unsigned kRegisters = 16;
+    using Pair = unsigned;  // which register it is
+    static constexpr Pair pair(unsigned reg) { return reg; }
+
+    explicit EightPen(x64::Emitter& to) : e_(to) {}
+
+    void load(unsigned reg, x64::Mem from) { e_.wide({0, 0x0F10}, reg, 0, from); }
+    void save(x64::Mem to, unsigned reg) { e_.wide({0, 0x0F11}, reg, 0, to); }
+    void copy(unsigned to, unsigned from) { e_.wide({0, 0x0F28}, to, 0, static_cast<x64::Xmm>(from)); }
+    void zero(unsigned reg) { e_.wide({0x66, 0x0FEF}, reg, reg, static_cast<x64::Xmm>(reg)); }
+    // An operand that no register is kept for: the next instruction reads it itself.
+    Pair borrow(x64::Mem from, bool) {
+        lent_ = from;
+        return kLent;
+    }
+    static bool may_borrow(Op op) {
+        const Shape shape = form_of(op).shape;
+        return shape != Shape::Shift && shape != Shape::Out;
+    }
+
+    void begin(const void* pool) {
+        e_.address(x64::r14, pool);
+        e_.mov(x64::rsi, 0u);
+    }
+    void again(x64::Emitter::Label& top) {
+        e_.alu64(x64::Alu::Add, x64::rsi, 32);
+        e_.alu64(x64::Alu::Cmp, x64::rsi, x64::r15);
+        e_.jump(x64::If::Below, top);
+    }
+    void end() { e_.end_wide(); }
+    void jump_if_any(unsigned mask, bool half, x64::Emitter::Label& to) {
+        e_.wide({0x66, 0x0F3817}, mask, 0, static_cast<x64::Xmm>(mask), half);
+        e_.jump(x64::If::NotEqual, to);
+    }
+    void gather(unsigned to, const void* table, unsigned index, unsigned mask) {
+        e_.address(x64::rax, table);
+        e_.wide({0x66, 0x0F76}, mask, mask, static_cast<x64::Xmm>(mask));
+        e_.gather(static_cast<x64::Xmm>(to), x64::rax, static_cast<x64::Xmm>(index), static_cast<x64::Xmm>(mask));
+    }
+
+    // to = a op b, or op b if it has one operand; c is what chooses.
+    void work(Op op, unsigned to, Pair a, Pair b, Pair c, std::uint32_t number, bool, bool) {
+        const Form form = form_of(op);
+        const x64::Emitter::Wide what{form.prefix, form.op, op == Op::Permute64};
+        switch (form.shape) {
+        case Shape::Shift: e_.wide(what, form.digit, to, static_cast<x64::Xmm>(b)); break;
+        case Shape::Out: e_.wide(what, b, 0, static_cast<x64::Xmm>(to)); break;
+        default: b == kLent ? e_.wide(what, to, a, lent_) : e_.wide(what, to, a, static_cast<x64::Xmm>(b));
+        }
+        if (form.shape == Shape::Choice)
+            e_.byte(c << 4);
+        else if (form.shape != Shape::Two && form.shape != Shape::One)
+            e_.byte(number & 0xFF);
+    }
+
+private:
+    static constexpr Pair kLent = kRegisters;
+    x64::Emitter& e_;
+    x64::Mem lent_{x64::none};
+};
+#endif
+
+constexpr bool has_two(Op op) { return op >= Op::Add32 && op <= Op::Columns; }
+constexpr bool has_three(Op op) { return op >= Op::ChooseBytes && op <= Op::Columns; }
+constexpr bool chooses(Op op) { return op == Op::ChooseBytes || op == Op::ChooseWords; }
 constexpr bool in_any_order(Op op) { return op >= Op::Add32 && op <= Op::MultiplyFloats; }
 constexpr bool is_leaf(Op op) { return op == Op::Constant || op == Op::Load; }
 
@@ -208,6 +282,13 @@ VITAEMU_AVX2 Words EightCode::work_out(EightOp op, const Words& first, const Wor
     case Op::Right16: whole(_mm256_srl_epi16(a, by)); break;
     case Op::ToHalves: part(_mm256_cvtps_ph(floats(a), 0)); break;
     case Op::Extract: part(_mm256_extracti128_si256(a, 1)); break;
+#ifdef __aarch64__
+    case Op::Columns: whole(chip::eights::columns(a, b)); break;
+    case Op::TurnLow:
+        for (unsigned n = 0; n < 8; n++)
+            out.w[n] = __builtin_arm_rbit(first.w[n]) >> 14;
+        break;
+#endif
     default: throw std::logic_error("no instruction to work out");
     }
     _mm256_zeroupper();
@@ -443,13 +524,13 @@ void EightCode::put(std::uint32_t at, Value value) {
 // needed again last.
 class EightWriter {
 public:
-    EightWriter(EightCode& code, x64::Emitter& to) : code_(code), nodes_(code.nodes_), e_(to) {}
+    EightWriter(EightCode& code, x64::Emitter& to) : code_(code), nodes_(code.nodes_), e_(to), pen_(to) {}
     const std::uint8_t* write(const std::uint8_t* leave);
 
 private:
     using Node = EightCode::Node;
     static constexpr std::uint32_t kNever = ~0u;
-    static constexpr unsigned kRegisters = 16, kSlots = 64;
+    static constexpr unsigned kRegisters = EightPen::kRegisters, kSlots = 64;
     static constexpr std::uint8_t kNowhere = 0xFF;
     struct State {
         std::array<Value, kRegisters> reg;
@@ -513,6 +594,7 @@ private:
     void copy_in(unsigned reg, Value v);
     void let_registers_go(const Node& n);
     void let_slots_go(const Node& n);
+    bool is_mask(Value v, unsigned deep) const;
     void write_node(Value id);
     void write_rarely(Value id);
     void write_store(const Store& store);
@@ -521,6 +603,7 @@ private:
     EightCode& code_;
     const std::vector<Node>& nodes_;
     x64::Emitter& e_;
+    EightPen pen_;
     std::vector<Store> stores_;
     std::vector<Value> list_, loads_;
     std::vector<std::vector<Value>> slow_lists_;
@@ -613,7 +696,7 @@ void EightWriter::give_up(unsigned reg) {
         if (free == state_.slot.begin() + std::min(code_.room_, kSlots))
             throw EightCode::TooMuch();
         *free = v;
-        e_.wide({0, 0x0F11}, reg, 0, home(v));
+        pen_.save(home(v), reg);
     }
     state_.reg[reg] = kNone;
     where_[v] = kNowhere;
@@ -638,10 +721,10 @@ unsigned EightWriter::room(std::uint32_t busy) {
 
 void EightWriter::copy_in(unsigned reg, Value v) {
     if (const Words* const known = code_.constant_of(v); known && is_all(*known, 0)) {
-        e_.wide({0x66, 0x0FEF}, reg, reg, static_cast<x64::Xmm>(reg));
+        pen_.zero(reg);
         return;
     }
-    e_.wide({0, 0x0F10}, reg, 0, home(v));
+    pen_.load(reg, home(v));
 }
 
 unsigned EightWriter::need(Value v, std::uint32_t busy) {
@@ -668,27 +751,43 @@ void EightWriter::let_slots_go(const Node& n) {
     });
 }
 
+// Whether all bits of each word are the same.
+bool EightWriter::is_mask(Value v, unsigned deep) const {
+    const Node& n = nodes_[v];
+    switch (n.op) {
+    case Op::Constant:
+        return std::all_of(code_.constants_[n.number].w.begin(), code_.constants_[n.number].w.end(),
+                           [](std::uint32_t w) { return w == 0 || w == ~0u; });
+    case Op::Equal32:
+    case Op::Greater32:
+    case Op::CompareFloats: return true;
+    case Op::And:
+    case Op::Or:
+    case Op::Xor:
+    case Op::AndNot: return deep && is_mask(n.a, deep - 1) && is_mask(n.b, deep - 1);
+    default: return false;
+    }
+}
+
 void EightWriter::write_node(Value id) {
     const Node& n = nodes_[id];
     if (n.op == Op::Gather) {
         const unsigned index = need(n.a, 0);
         const unsigned to = room(1u << index);
-        const unsigned mask = room(1u << index | 1u << to);
-        e_.address(x64::rax, code_.tables_[n.number]);
-        e_.wide({0x66, 0x0F76}, mask, mask, static_cast<x64::Xmm>(mask));
-        e_.gather(static_cast<x64::Xmm>(to), x64::rax, static_cast<x64::Xmm>(index), static_cast<x64::Xmm>(mask));
+#ifdef __aarch64__
+        pen_.gather(to, code_.tables_[n.number], index);
+#else
+        pen_.gather(to, code_.tables_[n.number], index, room(1u << index | 1u << to));
+#endif
         at_++;
         let_registers_go(n);
         let_slots_go(n);
         take(to, id);
         return;
     }
-    const Form form = form_of(n.op);
-    const x64::Emitter::Wide what{form.prefix, form.op, n.op == Op::Permute64};
-    const bool two = form.shape == Shape::Two || form.shape == Shape::TwoNumber || form.shape == Shape::Choice;
     Value first = n.a;
     Value second = n.b;
-    if (!two) {
+    if (!has_two(n.op)) {
         second = n.a;
         first = kNone;
     } else if (in_any_order(n.op) && where_[first] == kNowhere && where_[second] != kNowhere) {
@@ -705,28 +804,22 @@ void EightWriter::write_node(Value id) {
         return reg;
     };
     const unsigned a = first == kNone ? 0 : placed(first);
-    const unsigned c = form.shape == Shape::Choice ? placed(n.c) : 0;
+    const unsigned c = has_three(n.op) ? placed(n.c) : 0;
     // The second one can come from memory, if nobody else wants it soon.
-    const bool in_register = where_[second] != kNowhere || form.shape == Shape::Shift || form.shape == Shape::Out ||
+    const bool in_register = where_[second] != kNowhere || !EightPen::may_borrow(n.op) ||
                              (nodes_[second].op != Op::Constant && next_use(second, true) != kNever);
-    const unsigned b = in_register ? placed(second) : 0;
-    const x64::Mem there = in_register ? x64::Mem{x64::none} : home(second);
+    const Words* const known = code_.constant_of(second);
+    const EightPen::Pair b =
+        in_register ? EightPen::pair(placed(second))
+                    : pen_.borrow(home(second),
+                                  known && std::equal(known->w.begin(), known->w.begin() + 4, known->w.begin() + 4));
     at_++;
     let_registers_go(n);
     const unsigned to = room(0);
-    const auto with_second = [&](unsigned one, unsigned other) {
-        in_register ? e_.wide(what, one, other, static_cast<x64::Xmm>(b)) : e_.wide(what, one, other, there);
-    };
-    switch (form.shape) {
-    case Shape::Shift: e_.wide(what, form.digit, to, static_cast<x64::Xmm>(b)); break;
-    case Shape::Out: e_.wide(what, b, 0, static_cast<x64::Xmm>(to)); break;
-    default: with_second(to, a);
-    }
-    if (form.shape == Shape::Choice) {
-        e_.byte(c << 4);
-    } else if (form.shape != Shape::Two && form.shape != Shape::One) {
-        e_.byte(n.number & 0xFF);
-    }
+    const bool plain = known && std::ranges::all_of(known->w, [](std::uint32_t w) {
+                           return !((w & 0x7070'7070) & ~((w >> 7 & 0x0101'0101) * 0x70));
+                       });
+    pen_.work(n.op, to, EightPen::pair(a), b, EightPen::pair(c), n.number, chooses(n.op) && is_mask(n.c, 4), plain);
     let_slots_go(n);
     take(to, id);
 }
@@ -738,11 +831,10 @@ void EightWriter::write_rarely(Value id) {
     unsigned to = usual;
     if (next_use(n.b, true) != kNever) {
         to = room(1u << usual | 1u << mask);
-        e_.wide({0, 0x0F28}, to, 0, static_cast<x64::Xmm>(usual));
+        pen_.copy(to, usual);
     }
-    e_.wide({0x66, 0x0F3817}, mask, 0, static_cast<x64::Xmm>(mask), n.half);
     Slow& slow = slows_.emplace_back();
-    e_.jump(x64::If::NotEqual, slow.start);
+    pen_.jump_if_any(mask, n.half, slow.start);
     slow.back = e_.here();
     slow.before = state_;
     slow.region = static_cast<std::uint16_t>(n.number);
@@ -774,7 +866,7 @@ void EightWriter::write_slow(Slow& slow) {
     for (const Value v : *slow_list_)
         write_node(v);
     if (const unsigned from = need(slow.result, 0); from != slow.to)
-        e_.wide({0, 0x0F28}, slow.to, 0, static_cast<x64::Xmm>(from));
+        pen_.copy(slow.to, from);
     for (unsigned r = 0; r < kRegisters; r++) {
         if (r != slow.to && slow.after.reg[r] != kNone && state_.reg[r] != slow.after.reg[r])
             copy_in(r, slow.after.reg[r]);
@@ -793,7 +885,7 @@ void EightWriter::write_store(const Store& store) {
             gone_[v] = true;
         }
     }
-    e_.wide({0, 0x0F11}, from, 0, x64::Mem{x64::rbx, static_cast<std::int32_t>(store.at), x64::rsi});
+    pen_.save(x64::Mem{x64::rbx, static_cast<std::int32_t>(store.at), x64::rsi}, from);
     const Node only{Op::Add32, false, 0, store.value};
     let_registers_go(only);
     let_slots_go(only);
@@ -824,8 +916,7 @@ const std::uint8_t* EightWriter::write(const std::uint8_t* leave) {
     state_.slot.fill(kNone);
 
     const std::uint8_t* const start = e_.here();
-    e_.address(x64::r14, pool);
-    e_.mov(x64::rsi, 0u);
+    pen_.begin(pool);
     x64::Emitter::Label top;
     e_.bind(top);
     slows_.reserve(list_.size());
@@ -833,10 +924,8 @@ const std::uint8_t* EightWriter::write(const std::uint8_t* leave) {
         nodes_[v].op == Op::Rarely ? write_rarely(v) : write_node(v);
     for (const Store& store : stores_)
         write_store(store);
-    e_.alu64(x64::Alu::Add, x64::rsi, 32);
-    e_.alu64(x64::Alu::Cmp, x64::rsi, x64::r15);
-    e_.jump(x64::If::Below, top);
-    e_.end_wide();
+    pen_.again(top);
+    pen_.end();
     e_.mov(x64::rax, 0u);
     e_.jump_to(leave);
     gone_.assign(nodes_.size(), false);  // the stores come after all of these

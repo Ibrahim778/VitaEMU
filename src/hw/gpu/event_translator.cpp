@@ -185,8 +185,7 @@ private:
             e_.jump_to(entry_);
             return;
         }
-        e_.jump_to(e_.here() + 5);
-        std::uint8_t* const jump = e_.here() - 4;
+        std::uint8_t* const jump = e_.jump_next();
         e_.address(rcx, jump);
         e_.store64(of_owner(owner_.link_), rcx);
         leave(Out::Linked, 0, at);
@@ -272,8 +271,7 @@ const std::uint8_t* EventWriter::write(const std::uint8_t* code, EventTranslator
     Label& too_short = label();
     Label& look = label();
     Label& good = label();
-    e_.alu(Alu::Cmp, kLeft, 0x7FFFFFFFu);
-    std::uint8_t* const size = e_.here() - 4;
+    std::uint8_t* const size = e_.compare_later(kLeft);
     e_.jump(If::Less, too_short);
     e_.address(rcx, &block.checked);
     e_.load64(rax, Mem{rcx});
@@ -300,7 +298,7 @@ const std::uint8_t* EventWriter::write(const std::uint8_t* code, EventTranslator
     }
     if (!done_)
         return nullptr;
-    std::memcpy(size, &done_, 4);
+    e_.set_number(size, done_);
     if (!finished_)
         go_to(first_ + done_, done_);
     stubs_.write();

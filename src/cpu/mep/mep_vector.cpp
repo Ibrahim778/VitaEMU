@@ -111,6 +111,8 @@ bool VectorWriter::possible() {
         return (r[2] >> 9 & 1) && (r[2] >> 19 & 1);  // SSSE3 and SSE4.1
     }();
     return there;
+#elif defined(__aarch64__)
+    return true;
 #else
     return false;
 #endif

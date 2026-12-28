@@ -353,8 +353,7 @@ void K0rWriter::go_to(std::uint32_t pc, unsigned bank) {
         leave(Out::Next);
         return;
     }
-    e_.jump_to(e_.here() + 5);
-    std::uint8_t* const jump = e_.here() - 4;
+    std::uint8_t* const jump = e_.jump_next();
     e_.store(at(&like_.pc_), pc);
     e_.address(rax, jump);
     e_.store64(at(static_cast<const void*>(&like_.host_.link)), rax);
@@ -410,7 +409,7 @@ void K0rWriter::flags(std::uint32_t taken, std::uint32_t cleared) {
     now_->sets |= taken | cleared;
     if (!(now_->wanted & (taken | cleared)))
         return;
-    e_.flags_into_eax();
+    e_.flags_into_eax(taken);
     e_.alu(Alu::And, rax, taken);
     e_.alu(Alu::And, kStatus, ~(taken | cleared));
     e_.alu(Alu::Or, kStatus, rax);
@@ -1551,6 +1550,8 @@ bool K0rTranslator::possible() {
         return r[2] & 1;  // LAHF in 64-bit code
     }();
     return there && CodeMemory::possible();
+#elif defined(__aarch64__)
+    return CodeMemory::possible();
 #else
     return false;
 #endif
