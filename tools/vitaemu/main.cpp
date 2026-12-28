@@ -65,7 +65,7 @@ void usage(std::FILE* to) {
         "              [--cp-time <seconds>] [--kit-port <n>] [--battery <percent>]\n"
         "              [--gpu-model] [--mixer-model] [--arm-caches] [--arm-watch] [--bus-errors] [--device-times] "
         "[--media-times] [--psp-times] [--psp-exact] [--accurate]\n"
-        "              [--retail-memory | --retail-handheld] [--interpreter <processors>] [--measure]\n"
+        "              [--retail-memory | --retail-handheld | --retail-tv] [--interpreter <processors>] [--measure]\n"
         "\n"
         "run    starts the security processor where its boot ROM would hand over to\n"
         "       second_loader, goes on into the four ARM cores when second_loader releases them, and\n"
@@ -208,6 +208,8 @@ void usage(std::FILE* to) {
         "       --psp-exact together.\n"
         "--retail-handheld is for a console from a shop (vitaemu-fw console new --retail): its 512 MiB,\n"
         "       and nobody at the kit's debug links.\n"
+        "--retail-tv is for a PS TV (vitaemu-fw console new --retail-tv): the same, with a monitor on\n"
+        "       its HDMI socket. --hdmi <file> writes the monitor's picture.\n"
         "--retail-memory gives the console the 512 MiB of one from a shop instead of the gigabyte of\n"
         "       a development kit. The consumer firmware needs a console made with --release for it.\n"
         "--interpreter has these processors interpreted instead of translated into the PC's own code,\n"
@@ -269,6 +271,7 @@ const std::map<std::string, bool> kOptions = {{"console", true},
                                               {"accurate", false},
                                               {"retail-memory", false},
                                               {"retail-handheld", false},
+                                              {"retail-tv", false},
                                               {"interpreter", true},
                                               {"usb", true},
                                               {"cp-time", true},
@@ -303,6 +306,8 @@ const std::string& need(const Options& options, const char* name) {
 // file is known by its size and the time it was last written, down to the clock's tick.
 SleepsOver sleeps_over(const Options& options, const Console& console) {
     Bytes all = console.fingerprint();
+    if (options.contains("retail-tv"))
+        all.push_back(2);
     if (options.contains("retail-handheld"))
         all.push_back(1);  // distinct from snapshots with kit links
     const auto number = [&all](std::uint64_t v) {
@@ -364,12 +369,15 @@ std::uint64_t instruction_count(const std::string& option, const std::string& te
 // anything is read or written.
 RunRequest request_from(const Options& options) {
     RunRequest request;
-    if (options.contains("retail-handheld")) {
-        for (const char* name : {"kit-port", "hdmi", "cp-time", "retail-memory"}) {
+    const bool television = options.contains("retail-tv");
+    if (options.contains("retail-handheld") || television) {
+        const std::string shop = television ? "--retail-tv" : "--retail-handheld";
+        for (const char* name : {"kit-port", "cp-time", "retail-memory", television ? "retail-handheld" : "hdmi"}) {
             if (options.contains(name))
-                throw UsageError(std::string("--retail-handheld cannot be combined with --") + name);
+                throw UsageError(shop + " cannot be combined with --" + name);
         }
         request.machine.have_retail_handheld();
+        request.hdmi = television;
     }
     if (const auto it = options.find("trace"); it != options.end()) {
         try {
@@ -438,7 +446,7 @@ RunRequest request_from(const Options& options) {
         request.usb_hub = options.contains("usb-hub");
         request.retail_network = options.contains("retail-network");
         if (request.retail_network && !options.contains("retail-handheld"))
-            throw UsageError("--retail-network is for --retail-handheld: a kit's drivers need no help");
+            throw UsageError("--retail-network is for --retail-handheld: a kit's drivers and a PS TV's need no help");
         if (const auto adapter = options.find("network-adapter"); adapter != options.end()) {
             if (adapter->second == "realtek") {
                 request.network_adapter = NetAdapter::Kind::Realtek;
@@ -463,7 +471,7 @@ RunRequest request_from(const Options& options) {
     if (const auto it = options.find("input"); it != options.end()) {
         Controls start;
         start.network_adapter = Plugs(options.contains("usb"), options.contains("network")).network_at_first();
-        start.hdmi_cable = options.contains("hdmi");
+        start.hdmi_cable = options.contains("hdmi") || options.contains("retail-tv");
         start.memory_stick =
             options.count("memory-stick") + options.count("sd-card") + options.count("sd-adapter") != 0;
         const Bytes text = read_file(it->second);
@@ -568,8 +576,8 @@ int run(const Options& options) {
     const std::uint64_t percent = battery == options.end() ? 0 : instruction_count("--battery", battery->second, false);
     if (percent > 100)
         throw UsageError("--battery takes a percentage, from 1 to 100");
-    if (!syscon_firmware && options.contains("hdmi"))
-        throw UsageError("--hdmi needs --syscon firmware");
+    if (!syscon_firmware && request.hdmi)
+        throw UsageError("--hdmi and --retail-tv need --syscon firmware");
     if (!syscon_firmware && options.contains("memory-stick"))
         throw UsageError("--memory-stick needs --syscon firmware");
     if (!syscon_firmware && options.contains("sd-card"))
@@ -619,9 +627,12 @@ int run(const Options& options) {
     if (options.contains("memory-card") && !options.contains("memory-stick"))
         throw UsageError("--memory-card needs --memory-stick, the file with what is on the card");
     Console console = Console::load(need(options, "console"));
-    if (console.handheld() && !options.contains("retail-handheld"))
+    if (console.television() != options.contains("retail-tv"))
+        throw UsageError(console.television() ? "this console is a PS TV: run it with --retail-tv"
+                                              : "--retail-tv is for a console of vitaemu-fw console new --retail-tv");
+    if (console.from_shop() && !console.television() && !options.contains("retail-handheld"))
         throw UsageError("this console is one from a shop: run it with --retail-handheld");
-    if (options.contains("retail-handheld") && !console.handheld())
+    if (options.contains("retail-handheld") && !console.from_shop())
         console.set_development_mode(false);
     const std::filesystem::path keys_at = key_dir(options);
     const KeysPage page = KeysPage::load(keys_at / "keys_page.txt");
@@ -712,7 +723,8 @@ int run(const Options& options) {
     std::unique_ptr<Speaker> speaker;
     if (options.contains("window")) {
         // Nobody touches the panel of a kit that does as a PS TV, and the monitor is where one looks.
-        window = std::make_unique<Window>(request.hdmi, request.hdmi && console.plays_ps_tv());
+        window =
+            std::make_unique<Window>(request.hdmi, request.hdmi && (console.plays_ps_tv() || console.television()));
         request.monitor_wanted = [&window] { return window->monitor(); };
         request.picture_wanted = [&window] { return window->wants_more(); };
         request.show = [&window](const Picture& picture) { window->show(picture); };

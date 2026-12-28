@@ -199,7 +199,8 @@ Bytes named_value(const Sections& sections, const std::string& section, const st
 }
 
 // The families of boards that share a syscon update key, as the page's headings name them.
-constexpr const char* kSysconFamilies[] = {"0x10/0x30/0x31/0x40/0x41", "0x60"};
+constexpr const char* kSysconFamilies[] = {"0x10/0x30/0x31/0x40/0x41 (PHAT)", "0x60 (PHAT)", "0x70/0x72 (PSTV)",
+                                           "0x80/0x82 (PS Vita SLIM)"};
 
 const char* syscon_family(std::uint32_t hardware_info) {
     switch (hardware_info >> 16) {
@@ -209,6 +210,10 @@ const char* syscon_family(std::uint32_t hardware_info) {
     case 0x40:
     case 0x41: return kSysconFamilies[0];
     case 0x60: return kSysconFamilies[1];
+    case 0x70:
+    case 0x72: return kSysconFamilies[2];
+    case 0x80:
+    case 0x82: return kSysconFamilies[3];
     default: return nullptr;
     }
 }
@@ -324,7 +329,7 @@ KeysPage KeysPage::parse(std::string_view wikitext) {
     page.keyset_f_ = keyset('F');
 
     for (const std::string family : kSysconFamilies) {
-        const std::string section = "Ernie Update AES128CBC Key " + family + " (PHAT)";
+        const std::string section = "Ernie Update AES128CBC Key " + family;
         add("syscon update key (" + family + ")", section, 16, named_value(sections, section, "key"));
         add("syscon update IV (" + family + ")", section, 16, named_value(sections, section, "iv"));
     }

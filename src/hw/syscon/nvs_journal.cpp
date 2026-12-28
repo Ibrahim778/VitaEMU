@@ -31,7 +31,8 @@ void require(ByteSpan data, std::size_t size, const char* what) {
 }  // namespace
 
 const NvsLayout& nvs_layout_of(ByteSpan flash) {
-    return rd32(flash, 0xF00) == kRetailSysconBoard ? kHandheldNvs : kKitNvs;
+    const std::uint32_t board = rd32(flash, 0xF00);
+    return board == kRetailSysconBoard || board == kTelevisionSysconBoard ? kHandheldNvs : kKitNvs;
 }
 
 Bytes make_nvs_journal(ByteSpan nvs, ByteSpan own, const NvsLayout& layout) {

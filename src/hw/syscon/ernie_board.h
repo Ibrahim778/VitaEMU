@@ -17,8 +17,9 @@
 namespace vitaemu {
 
 struct ErnieConfig {
-    Bytes flash;               // 256 KiB: the firmware, and the NVS journal (hw/syscon/nvs_journal.h)
-    Bytes scratchpad;          // 0x100 bytes, which the chip keeps over a reset
+    Bytes flash;       // 256 KiB: the firmware, and the NVS journal (hw/syscon/nvs_journal.h)
+    Bytes scratchpad;  // 0x100 bytes, which the chip keeps over a reset
+    // A PS TV's: a short press at 1.2 s, which it goes on after.
     bool power_button = true;  // held from the start (with a clock: from 1.2 s on) until 20 ms after the link opens;
                                // false: never pressed
     Battery battery{};         // as the power chips see it (ErnieBoard::set_battery)

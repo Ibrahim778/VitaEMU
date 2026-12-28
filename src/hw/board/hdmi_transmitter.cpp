@@ -26,7 +26,13 @@ constexpr std::uint8_t kDdcFailed = 0x80;                                       
 constexpr std::uint8_t kHdcpOn = 0x80;
 constexpr std::uint8_t kOutputsOff = 0x3C;
 // And of the map for CEC and DSI.
-constexpr std::uint8_t kHdmiOn = 0x03, kFormat = 0x25, kTest = 0x55, kTransmit = 0x81;
+constexpr std::uint8_t kHdmiOn = 0x03, kFormat = 0x25, kTest = 0x55;
+// Messages over CEC: who to whom is the first byte, and how many there are.
+constexpr std::uint8_t kMessage = 0x70, kMessageSize = 0x80, kTransmit = 0x81, kRetries = 0x82, kNotTaken = 0x84;
+constexpr std::uint8_t kSent = 0x20, kNobody = 0x08;  // of kStatus2
+constexpr std::uint8_t kToAll = 0x0F;
+// CEC's own times: the start of a message, a byte with its two more bits, and the wait before it is sent again.
+constexpr Picoseconds kCecStart = 4'500'000'000, kCecByte = 24 * kMillisecond, kCecAgain = 7'200'000'000;
 
 const char* name_of(unsigned map) {
     switch (map) {
@@ -81,7 +87,7 @@ struct HdmiTransmitter::Port : I2cDevice {
 };
 
 HdmiTransmitter::~HdmiTransmitter() {
-    for (std::uint64_t* event : {&sensing_, &reading_, &authenticating_})
+    for (std::uint64_t* event : {&sensing_, &reading_, &authenticating_, &sending_})
         forget(*event);
 }
 
@@ -312,11 +318,24 @@ void HdmiTransmitter::write_cec(std::uint8_t at, std::uint8_t value) {
         unknown(kCec, at, "a test picture of its own", value);
         return;
     }
-    if (at == kTransmit && (value & 1)) {
-        unknown(kCec, at, "a message for the monitor", value);
-        return;
-    }
     cec_[at] = value;
+    if (at == kTransmit) {
+        forget(sending_);
+        if (value & 1)
+            send_message();
+    }
+}
+
+// The monitor has no CEC: nobody takes a message that is for one address, and nobody minds one for all.
+void HdmiTransmitter::send_message() {
+    const bool to_all = (cec_[kMessage] & 0x0F) == kToAll;
+    const unsigned retries = to_all ? 0 : cec_[kRetries] >> 4 & 7;
+    const unsigned bytes = to_all ? std::max(cec_[kMessageSize] & 0x1F, 1) : 1;  // it ends at the first not taken
+    later(sending_, (retries + 1) * (kCecStart + bytes * kCecByte) + retries * kCecAgain, [this, to_all, retries] {
+        cec_[kTransmit] &= 0xFE;
+        cec_[kNotTaken] = static_cast<std::uint8_t>(to_all ? 0 : retries + 1);
+        raise(kStatus2, to_all ? kSent : kNobody);
+    });
 }
 
 void HdmiTransmitter::write_main(std::uint8_t at, std::uint8_t value) {

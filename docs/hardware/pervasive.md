@@ -15,7 +15,7 @@ be mistaken for one that reads zero.
 | `0x0004` | cache status | Read-only. Bit 1 says the level 2 cache is defective; the ARM boot loader reads the word beside the revision and only prints a line if the bit is set. The emulator returns 0 unless the device is built with another value (`docs/STANDINS.md`, 54) |
 | `0x0030`, `0x0050`, `0x0180` | unnamed | written during ARM start and early boot |
 | `0x0044` | DDR isolation | DDR bring-up |
-| `0x0110`, `0x0114` | SDIF settings | NSKBL writes `0x200` to both after `0xA9`; what they set is not known |
+| `0x0110`, `0x0114`, `0x0118` | SDIF settings | NSKBL writes `0x200` to the first two after `0xA9`, and on a PS TV something to the third; what they set is not known |
 | `0x0124` | SDIF voltage | bit 0 set before the eMMC is used |
 | `0x0194` | game card | cleared after an SNVS command |
 | `0x1000` | reset: ARM | `0x0001000F` holds the cores in reset. A write is shown as the event `arm reset` |

@@ -248,7 +248,7 @@ vitaemu run --console <dir> (--image <file> | --pup <PUP> --overlay <file>)
             [--microphone <file>]
             [--seconds <n>] [--input <file>] [--keep-writes [--resume <file>]] [--measure] [--cp-time <seconds>]
             [--gpu-model] [--mixer-model] [--arm-caches] [--arm-watch] [--bus-errors] [--device-times] [--media-times]
-            [--psp-times] [--psp-exact] [--accurate] [--retail-memory]
+            [--psp-times] [--psp-exact] [--accurate] [--retail-memory | --retail-handheld | --retail-tv]
             [--interpreter <processors>]
             [--kit-port <n>] [--usb qcma|<folder>]
             [--network test|internet|<recording> [--network-lan] [--network-imported] [--network-record <file>]

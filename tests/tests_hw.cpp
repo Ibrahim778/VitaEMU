@@ -2291,14 +2291,14 @@ TEST(pervasive_storage_controllers) {
     Diagnostics diag;
     Events ev;
     Pervasive p(diag, ev.sink(), 0x42);
-    for (Addr o : {0x0110u, 0x0114u, 0x10A4u, 0x10A8u, 0x20A4u, 0x20A8u}) {
+    for (Addr o : {0x0110u, 0x0114u, 0x0118u, 0x10A4u, 0x10A8u, 0x20A4u, 0x20A8u}) {
         CHECK(p.read(o, 4) == 0);
         p.write(o, 4, 0x200);
         CHECK(p.read(o, 4) == 0x200);
         p.reset();
         CHECK(p.read(o, 4) == 0);
     }
-    for (Addr o : {0x0118u, 0x111Cu, 0x211Cu}) {
+    for (Addr o : {0x011Cu, 0x111Cu, 0x211Cu}) {
         CHECK(throws<UnmappedOffset>([&] { (void)p.read(o, 4); }));
         CHECK(throws<UnmappedOffset>([&] { p.write(o, 4, 1); }));
     }

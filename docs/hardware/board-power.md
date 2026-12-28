@@ -11,6 +11,12 @@ gauge's commands from their match with TI's bq27520. None of this was measured o
 after nine clocks), a byte received (after eight, then the ninth with or without an
 acknowledge). An address without a chip is not acknowledged.
 
+## A PS TV's thermometer, `0x98`
+
+Board `0x00703030` has the power controller, no charger and no gauge, and a thermometer with an LM90's registers. As it starts the
+firmware reads the maker (`0xFE`, anything but `0xFF`) and the chip (`0xFF`), writes `0x84` to `0x09` and `0x04` to `0x0A`, and
+reads the temperature (`0x00`) once. It was not seen to read it again in 30 s (`STANDINS.md`, 407).
+
 ## Power controller, `0xD0`
 
 Registers of 16 bits, the high byte first; one write may set several.

@@ -174,9 +174,10 @@ bool Pervasive::is_storage(Addr o) {
     case 0x30C0:
     case 0x30C4:  // clocks
     case 0x10FC0:
-    // NSKBL, for the SD controllers: a setting each for two of them, resets, clock gates.
+    // NSKBL, for the SD controllers: a setting each for two of them, on a PS TV for the third too, resets, clock gates.
     case 0x0110:
     case 0x0114:
+    case 0x0118:
     // The kernel: the camera's, by the wiki; the memory stick controller's clock.
     // 0x0188: the motion sensors' SPI, off or on.
     case 0x0144:

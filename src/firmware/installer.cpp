@@ -191,7 +191,7 @@ UnpackReport unpack_pup(const fs::path& pup_path, const fs::path& out, const Key
     return report;
 }
 
-PupImages unpack_pup_to_memory(const fs::path& pup_path, const KeyStore& keys) {
+PupImages unpack_pup_to_memory(const fs::path& pup_path, const KeyStore& keys, ConsoleModel model) {
     PupImages out;
     const Bytes file = read_file(pup_path);
     const Pup pup = parse_pup(file);
@@ -215,8 +215,11 @@ PupImages unpack_pup_to_memory(const fs::path& pup_path, const KeyStore& keys) {
             if (addition) {
                 // An archive says itself which model it is for; of a list, the PUP's entry does.
                 constexpr std::uint64_t kListForPsTv = 0x231;
-                if ((info.platform & 0xFFFF) == 2 || (kind == "vs0_chmod" && entry.type == kListForPsTv)) {
-                    out.report.log.push_back(entry.name + ": for the PS TV, not used");
+                const bool list = kind == "vs0_chmod";
+                const unsigned is_for = list ? (entry.type == kListForPsTv ? 2 : 1) : info.platform & 0xFFFF;
+                if (is_for != 0 && is_for != static_cast<unsigned>(model)) {
+                    out.report.log.push_back(entry.name + ": for the " + (is_for == 2 ? "PS TV" : "handheld") +
+                                             ", not used");
                     continue;
                 }
             } else if (!wanted) {

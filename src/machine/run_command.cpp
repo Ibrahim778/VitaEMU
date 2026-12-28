@@ -464,14 +464,14 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         } else if (request.syscon) {
             ErnieConfig config = *request.syscon;
             config.device_times = request.device_times;
-            if (!console.handheld())
+            if (!console.from_shop())
                 Console::give_cp_words(config.scratchpad, told_time, cp_clock.seconds);
             if (kit)
                 Console::set_switch(config.scratchpad, kKitPortSwitch, true);
             on->attach_ernie(std::move(config));
         } else {
             SysconInputs inputs = syscon_inputs_for(console, keys);
-            if (!console.handheld())
+            if (!console.from_shop())
                 Console::give_cp_words(inputs.scratchpad, told_time, cp_clock.seconds);
             if (kit)
                 Console::set_switch(inputs.scratchpad, kKitPortSwitch, true);

@@ -212,6 +212,7 @@ std::string synthetic_keys_page(const std::string& omit = "") {
     update_key("Ernie Updater AES128CBC Key 0x10/0x30/0x31/0x40/0x41 (PHAT)", 0x11, 0x12);
     update_key("Ernie Update AES128CBC Key 0x10/0x30/0x31/0x40/0x41 (PHAT)", 0x13, 0x14);
     update_key("Ernie Update AES128CBC Key 0x60 (PHAT)", 0x15, 0x16);
+    update_key("Ernie Update AES128CBC Key 0x70/0x72 (PSTV)", 0x17, 0x18);
     // A later section that reuses a heading must not replace the first.
     page += "== Static Keyslot 0x605 (OTP, ALL Types) ==\n<pre>00</pre>\n";
     return page;
@@ -238,11 +239,14 @@ TEST(keys_page_syscon_update) {
         }
         CHECK(page.syscon_update_key(0x00601000).key == ramp(16, 0x15));
         CHECK(page.syscon_update_key(0x00601000).iv == ramp(16, 0x16));
-        CHECK(throws<KeyError>([&] { page.syscon_update_key(0x00703030); }));  // PS TV: no heading known here
-        CHECK(throws<KeyError>([&] { page.syscon_update_key(0x00823000); }));  // slim
+        for (const std::uint32_t board : {0x00703030u, 0x00723030u})  // PS TV
+            CHECK(page.syscon_update_key(board).key == ramp(16, 0x17) &&
+                  page.syscon_update_key(board).iv == ramp(16, 0x18));
+        CHECK(throws<KeyError>([&] { page.syscon_update_key(0x00823000); }));  // slim: not on this page
         CHECK(throws<KeyError>([&] { page.syscon_update_key(0x01416000); }));  // the top byte counts too
         CHECK(KeysPage::knows_syscon_board(0x00416000) && KeysPage::knows_syscon_board(0x00601000));
-        CHECK(!KeysPage::knows_syscon_board(0x00703030) && !KeysPage::knows_syscon_board(0x01416000));
+        CHECK(KeysPage::knows_syscon_board(0x00703030) && KeysPage::knows_syscon_board(0x00823000));
+        CHECK(!KeysPage::knows_syscon_board(0x00903030) && !KeysPage::knows_syscon_board(0x01416000));
     }
 }
 
@@ -1737,10 +1741,12 @@ TEST(install_syscon_board) {
         wr32(p, 0x18, 1);
         return p;
     };
-    const auto installed = [&](std::vector<Bytes> packages) {
+    const auto installed = [&](std::vector<Bytes> packages, bool television = false) {
         SyntheticFirmware fw = synthetic_firmware();
         fw.pup.syscon_updates = std::move(packages);
         Console console = console_a();
+        if (television)
+            console.make_television();
         adopt_firmware(console, fw.pup, fake_smi_keys(), fake_console_seeds(), fake_loader_keys());
         return console.syscon_update();
     };
@@ -1750,20 +1756,29 @@ TEST(install_syscon_board) {
     CHECK(installed({other, handheld}) == handheld);
     CHECK(installed({handheld, kit, other}) == kit);
     CHECK(installed({other}).empty());
+    const Bytes tv = package(0x00703030);
+    CHECK(installed({handheld, kit, tv}, true) == tv && installed({handheld, kit}, true).empty());
+    CHECK(installed({tv, handheld}) == handheld);
 }
 
 TEST(console_handheld) {
     const fs::path dir = scratch_dir("console_handheld");
     Console c = console_a();
-    CHECK(!c.handheld() && c.ps_code()[5] == 0x01);
+    CHECK(!c.from_shop() && c.ps_code()[5] == 0x01);
     c.make_handheld();
     const Bytes code = c.ps_code();
-    CHECK(c.handheld() && code[3] == 1 && code[4] == 0x01 && code[5] == 0x05 && code[7] == 0x10);
+    CHECK(c.from_shop() && code[3] == 1 && code[4] == 0x01 && code[5] == 0x05 && code[7] == 0x10);
     CHECK(c.scratchpad() == Bytes(c.scratchpad().size(), 0) && !c.plays_ps_tv());
     const Bytes product = *c.idstorage().leaf(0x115);
     CHECK(std::string(product.begin(), product.begin() + 8) == "PCH01004");
     c.save(dir / "c");
-    CHECK(Console::load(dir / "c").handheld());
+    CHECK(Console::load(dir / "c").from_shop() && !c.television());
+
+    Console tv = console_a();
+    tv.make_television();
+    CHECK(tv.from_shop() && tv.television() && tv.ps_code()[5] == 0x05 && (tv.ps_code()[6] & 2) && !tv.plays_ps_tv());
+    tv.save(dir / "tv");
+    CHECK(Console::load(dir / "tv").television());
 }
 
 // A failed installation leaves the image that was there, and a console's keys are

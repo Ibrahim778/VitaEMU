@@ -43,7 +43,7 @@ void usage(std::FILE* to) {
         "  vitaemu-fw unpack  <PSP2UPDAT.PUP> <out-dir> [--keys <dir>]\n"
         "  vitaemu-fw slb2    <slb2-image>    <out-dir> [--keys <dir>]\n"
         "  vitaemu-fw syscon  <PSP2UPDAT.PUP> [--keys <dir>]\n"
-        "  vitaemu-fw console new <console-dir> [--seed <text>] [--release | --retail] [--dip <n>]...\n"
+        "  vitaemu-fw console new <console-dir> [--seed <text>] [--release | --retail | --retail-tv] [--dip <n>]...\n"
         "  vitaemu-fw console import <console-dir> <backup-dir> [--release] [--dip <n>]...\n"
         "  vitaemu-fw console card <console-dir> on|off\n"
         "  vitaemu-fw console mode <console-dir> development|release\n"
@@ -66,7 +66,8 @@ void usage(std::FILE* to) {
         "             release mode, whose loaders print next to nothing and which starts none of\n"
         "             the kit's debug modules.\n"
         "             --retail makes one from a shop, a PCH-1004, for Sony's update for those and\n"
-        "             vitaemu run --retail-handheld.\n"
+        "             vitaemu run --retail-handheld. --retail-tv makes a PS TV, a VTE-1016, for\n"
+        "             vitaemu run --retail-tv.\n"
         "             --dip <n> turns DIP switch n (128-255) on, and may be given several times.\n"
         "             The kit's communication processor writes 0-95 itself as the console is\n"
         "             switched on, and 96-127 are drawn by second_loader.\n"
@@ -152,8 +153,9 @@ const std::string& need(const Options& options, const char* name) {
     return it->second;
 }
 
-PupImages unpack_for_install(const std::string& pup_path, const std::string& keys_option) {
-    PupImages pup = unpack_pup_to_memory(pup_path, load_keys(keys_option));
+PupImages unpack_for_install(const std::string& pup_path, const std::string& keys_option,
+                             ConsoleModel model = ConsoleModel::Handheld) {
+    PupImages pup = unpack_pup_to_memory(pup_path, load_keys(keys_option), model);
     for (const auto& l : pup.report.log)
         std::printf("  %s\n", l.c_str());
     if (!pup.report.failures.empty()) {
@@ -162,6 +164,10 @@ PupImages unpack_for_install(const std::string& pup_path, const std::string& key
         throw std::runtime_error("the update could not be unpacked completely");
     }
     return pup;
+}
+
+ConsoleModel model_of(const Console& console) {
+    return console.television() ? ConsoleModel::Television : ConsoleModel::Handheld;
 }
 
 // The syscon firmware in an update, a line for each board. Status 0 when there is some and
@@ -224,7 +230,7 @@ struct UsageError : std::runtime_error {
 };
 
 // With `backup_dir`, the identity comes from the backup in it.
-int console_new(const std::string& dir, const Options& options, bool release, bool retail,
+int console_new(const std::string& dir, const Options& options, bool release, const std::string& shop,
                 const std::vector<std::string>& dips, const std::string& backup_dir = "") {
     // The switches first: a console is not made, nor its keys generated, for a bad one.
     std::vector<unsigned> switches;
@@ -256,8 +262,10 @@ int console_new(const std::string& dir, const Options& options, bool release, bo
         std::printf("note: a seeded console is reproducible by anyone who knows the seed\n");
     std::printf("generating keys...\n");
     Console console = backup ? Console::create_from(random, *backup) : Console::create(random);
-    if (retail)
+    if (shop == "--retail")
         console.make_handheld();
+    else if (shop == "--retail-tv")
+        console.make_television();
     if (release)
         console.set_development_mode(false);
     for (unsigned n : switches)
@@ -307,7 +315,7 @@ int console_mode(const std::string& dir, const std::string& what) {
         throw UsageError("console mode takes development or release; \"" + what + "\" is neither");
     const HeldFile ours(std::filesystem::path(dir) / "keyring.bin");  // a run would write its own switches over these
     Console console = Console::load(dir);
-    if (console.handheld())
+    if (console.from_shop())
         throw UsageError("console mode is for development kits: a console from a shop has no other mode");
     console.set_development_mode(what == "development");
     console.save_state(dir);
@@ -341,7 +349,7 @@ int install(const std::string& pup_path, const Options& options, const std::stri
         throw std::runtime_error(
             "--system-data and --preinst go with --image: an overlay is rebuilt from one update alone");
     }
-    PupImages pup = unpack_for_install(pup_path, keys_option);
+    PupImages pup = unpack_for_install(pup_path, keys_option, model_of(console));
     for (const char* extra : {"system-data", "preinst"}) {
         if (const auto it = options.find(extra); it != options.end())
             add_system_data(pup, unpack_for_install(it->second, keys_option));
@@ -396,7 +404,7 @@ int patch(const std::string& pup_path, const Options& options, const std::string
     if (options.count("image") == options.count("overlay"))
         throw std::runtime_error("give exactly one of --image <file> and --overlay <file>");
     const Console console = Console::load(need(options, "console"));
-    const PupImages pup = unpack_for_install(pup_path, keys_option);
+    const PupImages pup = unpack_for_install(pup_path, keys_option, model_of(console));
     if (console.installed_version() != pup.version)
         throw std::runtime_error("this console does not have that firmware installed; run install first");
     std::shared_ptr<BlockDevice> dev;
@@ -418,7 +426,7 @@ std::shared_ptr<BlockDevice> open_storage(const Options& options, const std::str
         return FileBlockDevice::open(options.at("image"), writable);
     if (options.contains("pup") && options.contains("overlay") && !options.contains("image")) {
         const Console console = Console::load(need(options, "console"));
-        const PupImages pup = unpack_for_install(options.at("pup"), keys_option);
+        const PupImages pup = unpack_for_install(options.at("pup"), keys_option, model_of(console));
         return open_overlay(pup, console, loader_keys_from(load_keys_page(keys_option)), options.at("overlay"));
     }
     throw std::runtime_error("give --image <file>, or --pup <PUP> with --overlay <file>");
@@ -518,7 +526,7 @@ int program(int argc, char** argv) {
     Options options;
     std::vector<std::string> dips;  // --dip may be given several times
     bool release = false;
-    bool retail = false;
+    std::string shop;  // --retail or --retail-tv
     for (int i = 1; i < argc; i++) {
         const std::string_view argument = argv[i];
         if (argument == "--help" || argument == "-h") {
@@ -527,8 +535,10 @@ int program(int argc, char** argv) {
         }
         if (argument == "--release") {
             release = true;
-        } else if (argument == "--retail") {
-            retail = true;
+        } else if (argument == "--retail" || argument == "--retail-tv") {
+            if (!shop.empty() && shop != argument)
+                throw UsageError("--retail and --retail-tv are two consoles: give one of them");
+            shop = argument;
         } else if (argument.starts_with("--") && argument != "--") {
             if (i + 1 >= argc) {
                 std::fprintf(stderr, "error: %s needs a value\n", argv[i]);
@@ -557,9 +567,9 @@ int program(int argc, char** argv) {
         throw UsageError(
             "--dip and --release go with console new and console import: they are set when a console is made");
     }
-    if (retail && (release || !(command == "console" && positional.size() == 3 && positional[1] == "new"))) {
-        throw UsageError(
-            "--retail goes with console new, and without --release: a console from a shop has no other mode");
+    if (!shop.empty() && (release || !(command == "console" && positional.size() == 3 && positional[1] == "new"))) {
+        throw UsageError(shop +
+                         " goes with console new, and without --release: a console from a shop has no other mode");
     }
     if (command == "info" && positional.size() == 2) {
         const Bytes file = read_file(positional[1]);
@@ -580,9 +590,9 @@ int program(int argc, char** argv) {
     if (command == "syscon" && positional.size() == 2)
         return syscon(positional[1], keys_dir);
     if (command == "console" && positional.size() == 3 && positional[1] == "new")
-        return console_new(positional[2], options, release, retail, dips);
+        return console_new(positional[2], options, release, shop, dips);
     if (command == "console" && positional.size() == 4 && positional[1] == "import")
-        return console_new(positional[2], options, release, false, dips, positional[3]);
+        return console_new(positional[2], options, release, "", dips, positional[3]);
     if (command == "console" && positional.size() == 4 && positional[1] == "card")
         return console_card(positional[2], positional[3]);
     if (command == "console" && positional.size() == 4 && positional[1] == "mode")

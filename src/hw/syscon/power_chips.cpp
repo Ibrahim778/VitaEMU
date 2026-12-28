@@ -1,6 +1,7 @@
 #include "hw/syscon/power_chips.h"
 
 #include <algorithm>
+#include <utility>
 
 #include "core/device.h"
 
@@ -42,6 +43,13 @@ constexpr std::uint16_t kDeviceTypeValue = 0x0520, kFirmwareValue = 0x0409, kHar
 // The maker's block of its data flash, class 57: the one thing read from it is which data it is.
 constexpr std::uint8_t kMakerClass = 0x39;
 constexpr std::uint16_t kDataVersion = 0x0001;
+
+// The thermometer.
+constexpr const char* kThermometer = "syscon thermometer";
+constexpr std::uint8_t kOwnTemperature = 0x00, kSetSettings = 0x09, kSetRate = 0x0A, kMaker = 0xFE, kChip = 0xFF;
+constexpr std::uint8_t kMakerValue = 0x41, kChipValue = 0x51;
+constexpr std::uint8_t kWideRange = 0x04, kWideOffset = 64;  // it counts from -64 degrees then
+constexpr std::uint8_t kDegrees = 35;
 
 constexpr int kZeroCelsius = 2731;       // the gauge's temperatures are tenths of a kelvin
 constexpr unsigned kHealthMeasured = 1;  // the high byte of the health: it has been worked out
@@ -235,6 +243,34 @@ void BatteryChip::state(State& s) {
     s.value(number_);
     s.value(written_);
     s.value(read_);
+}
+
+void Thermometer::start(bool read) { number_next_ = !read; }
+
+void Thermometer::write(std::uint8_t byte) {
+    if (std::exchange(number_next_, false)) {
+        number_ = byte;
+    } else if (number_ == kSetSettings) {
+        settings_ = byte;
+    } else if (number_ == kSetRate) {
+        rate_ = byte;
+    } else {
+        throw UnmappedOffset(kThermometer, number_);
+    }
+}
+
+std::uint8_t Thermometer::read() {
+    switch (number_) {
+    case kOwnTemperature: return kDegrees + (settings_ & kWideRange ? kWideOffset : 0);
+    case kMaker: return kMakerValue;
+    case kChip: return kChipValue;
+    default: throw UnmappedOffset(kThermometer, number_);
+    }
+}
+
+void Thermometer::state(State& s) {
+    s.value(settings_);
+    s.value(rate_);
 }
 
 }  // namespace vitaemu

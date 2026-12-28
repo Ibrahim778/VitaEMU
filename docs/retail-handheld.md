@@ -99,6 +99,25 @@ From then on the console connects by itself as it starts, and shows the sign of 
 What it writes is in [network.md](hardware/network.md#a-saved-connection). Seen with 3.74 and both adapters: an address, and in the Browser
 the test host's page and `http://info.cern.ch/`; with SMSC's also a second start. "Internet Connection Test" in Settings stays grey, as on a kit.
 
+## A PS TV
+
+```sh
+vitaemu-fw console new <dir>/console --retail-tv
+vitaemu run --console <dir>/console --image <dir>/emmc.img --retail-tv --window --keep-writes
+```
+
+The card and the installation are as above. The keys' page needs the heading `Ernie Update AES128CBC Key 0x70/0x72 (PSTV)`. The same update
+has all that a PS TV needs: its syscon's firmware, additions of its own for vs0, and `os0:psp2config_dolce.skprx`, its own list of what the
+kernel starts. **It starts, and shows nothing:** the console asks the monitor for HDCP, which there is none of here, and keeps the picture
+off ([hdmi.md](hardware/hdmi.md#the-monitor)). Whether the shell behind it is well was not seen. Nothing has been tried with a controller, a
+network or `--keep-writes`.
+
+* **Identity.** The kernel takes a console for a PS TV by bit 9 of the product sub code (`STANDINS.md`, 409), the kernel's loader by the syscon's
+  board. If only the second is right, the kernel gets a PS TV's 32 MiB for itself (a handheld has 36) and starts a handheld's modules in it: there is
+  no room for them, and it restarts for ever.
+* **System controller.** [Its button](hardware/ernie.md#the-board) and [its thermometer](hardware/board-power.md). It has no touch panels, and its NVS
+  journal is laid out like a handheld's.
+
 ## What does not work
 
 * **Speed.** Measured on an M1 Pro with a fast build, a window, and another program using a core: a second takes 0.7 on the
