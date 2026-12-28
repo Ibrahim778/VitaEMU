@@ -24,9 +24,11 @@ struct Host {
     // Runs what `body` writes: with rbx at `data`; the result is eax and r15d as they are at its end.
     template <class F>
     CodeMemory::Out run(std::uint64_t left, const F& body) {
-        Emitter e(at, memory.end());
-        body(e);
-        e.jump_to(memory.leave());
+        {
+            Emitter e(at, memory.end());
+            body(e);
+            e.jump_to(memory.leave());
+        }
         return memory.enter(data, left, at);
     }
 };

@@ -251,8 +251,7 @@ void MixerWriter::go_to(unsigned pc) {
     } else if (const std::uint8_t* const code = owner_.places_[name].code) {
         e_.jump_to(code);
     } else {
-        e_.jump_to(e_.here() + 5);  // until it is there
-        std::uint8_t* const jump = e_.here() - 4;
+        std::uint8_t* const jump = e_.jump_next();  // until it is there
         e_.address(rax, jump);
         e_.store64(at(&like_.host_.link), rax);
         leave(Out::Linked, pc, late_);

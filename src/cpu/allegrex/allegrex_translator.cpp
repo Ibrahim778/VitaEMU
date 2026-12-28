@@ -425,8 +425,7 @@ void AllegrexWriter::go_to(std::uint32_t pc) {
         e_.jump_to(entry_);
         return;
     }
-    e_.jump_to(e_.here() + 5);
-    std::uint8_t* const jump = e_.here() - 4;
+    std::uint8_t* const jump = e_.jump_next();
     e_.store(at(&cpu_.pc_), pc);
     e_.address(rcx, jump);
     e_.address(rdx, static_cast<const void*>(&owner_.link_));

@@ -1,10 +1,14 @@
 // Writes x86-64 machine code: only the instructions that the translators in here use.
 // Forms are named as in the processor's manuals, destination first; a 32-bit result clears the
 // upper half of its register. Jumps are 32-bit ones, which can be set later (Label, set_jump).
+// Where the PC is an ARM64 one the same class is another: arm64_emitter.h.
 #pragma once
 
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <initializer_list>
 #include <stdexcept>
 #include <vector>
 
@@ -78,7 +82,13 @@ struct Mem {
 // Numbered as the first operand of their short forms.
 enum class Alu : std::uint8_t { Add, Or, Adc, Sbb, And, Sub, Xor, Cmp };
 enum class Shift : std::uint8_t { Rol = 0, Ror = 1, Shl = 4, Shr = 5, Sar = 7 };
+}  // namespace vitaemu::x64
 
+#if defined(__aarch64__) || defined(_M_ARM64)
+#include "cpu/jit/arm64_emitter.h"
+#else
+
+namespace vitaemu::x64 {
 class Emitter {
 public:
     // Too little room throws OutOfRoom: whoever writes begins anew with more.
@@ -187,10 +197,13 @@ public:
         rr(false, 0x0FBA, rsp, r);
         byte(bit);
     }  // into the carry flag
-    void flags_into_eax() {
+    // After alu8 or alu16, as LAHF has them: sign, zero, 0, half carry, 0, parity, 1, carry. Those not wanted may be
+    // anything.
+    void flags_into_eax(std::uint32_t = 0xFF) {
         byte(0x9F);
         rr(false, 0x0FB6, rax, rsp);
-    }  // as LAHF has them: sign, zero, 0, half carry, 0, parity, 1, carry
+    }
+    void carry_on() { byte(0xF9); }
     void test(Reg a, Reg b) { rr(false, 0x85, b, a); }
     void test64(Reg a, Reg b) { rr(true, 0x85, b, a); }
     void test(Reg a, std::uint32_t v) {
@@ -272,10 +285,17 @@ public:
         byte(0xE8);
         return distance(to);
     }
+    std::uint8_t* jump_next() { return jump_to(at_ + 5); }  // to what follows, until it is set
     static void set_jump(std::uint8_t* number, const std::uint8_t* to) {
         const auto d = static_cast<std::int32_t>(to - (number + 4));
         std::memcpy(number, &d, 4);
     }
+    // cmp with a number that set_number() says later.
+    std::uint8_t* compare_later(Reg r) {
+        alu(Alu::Cmp, r, 0x7FFFFFFFu);
+        return at_ - 4;
+    }
+    static void set_number(std::uint8_t* n, std::uint32_t v) { std::memcpy(n, &v, 4); }
     // Any function of the program; it may change what the calling convention lets it.
     void call(const void* function) {
         address(rax, function);
@@ -493,3 +513,4 @@ private:
 };
 
 }  // namespace vitaemu::x64
+#endif

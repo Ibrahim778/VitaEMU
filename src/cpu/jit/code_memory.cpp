@@ -101,6 +101,160 @@ CodeMemory::Out CodeMemory::enter(void* rbx, std::uint64_t r15, const std::uint8
 }
 
 }  // namespace vitaemu
+#elif defined(__APPLE__) && defined(__aarch64__)
+#include <libkern/OSCacheControl.h>
+#include <mach/mach.h>
+#include <mach/mach_vm.h>
+#include <sys/mman.h>
+
+#include <atomic>
+
+extern "C" void __register_frame(const void*);
+extern "C" void __deregister_frame(const void*);
+
+namespace vitaemu {
+namespace {
+// No memory of a Mac's can be written and run at once. So the same memory is there twice: to be run, and this far
+// behind it to be written.
+constexpr std::size_t kApart = 1u << 28;
+std::atomic<std::uint8_t*> memories[256];
+constexpr std::int32_t kSaved = 160, kStack = 1024;
+
+void put(std::vector<std::uint8_t>& to, const void* from, std::size_t size) {
+    const auto* const p = static_cast<const std::uint8_t*>(from);
+    to.insert(to.end(), p, p + size);
+}
+void finish(std::vector<std::uint8_t>& to, std::size_t begin) {  // a multiple of 8, and its length before it
+    while ((to.size() - begin) % 8)
+        to.push_back(0);
+    const auto size = static_cast<std::uint32_t>(to.size() - begin - 4);
+    std::memcpy(to.data() + begin, &size, 4);
+}
+}  // namespace
+
+namespace x64::arm64 {
+std::ptrdiff_t written_at(const std::uint8_t* code) {
+    for (const auto& memory : memories) {
+        const std::uint8_t* const base = memory.load(std::memory_order_acquire);
+        if (base && code >= base && code < base + kApart)
+            return kApart;
+    }
+    return 0;
+}
+void changed(const std::uint8_t* from, const std::uint8_t* to) {
+    sys_dcache_flush(const_cast<std::uint8_t*>(from) + kApart, static_cast<std::size_t>(to - from));
+    sys_icache_invalidate(const_cast<std::uint8_t*>(from), static_cast<std::size_t>(to - from));
+}
+}  // namespace x64::arm64
+
+bool CodeMemory::possible() { return true; }
+
+CodeMemory::CodeMemory(std::size_t size) : size_((size + 0x3FFF) & ~std::size_t{0x3FFF}) {
+    if (size_ > kApart)
+        throw std::bad_alloc();
+    void* const room = mmap(nullptr, 2 * kApart, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    if (room == MAP_FAILED)
+        throw std::bad_alloc();
+    base_ = static_cast<std::uint8_t*>(room);
+    const auto give_up = [&] {
+        munmap(room, 2 * kApart);
+        throw std::bad_alloc();
+    };
+    if (mmap(base_ + kApart, size_, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0) == MAP_FAILED)
+        give_up();
+    auto at = reinterpret_cast<mach_vm_address_t>(base_);
+    vm_prot_t now, most;
+    if (mach_vm_remap(mach_task_self(), &at, size_, 0, VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE, mach_task_self(),
+                      at + kApart, false, &now, &most, VM_INHERIT_NONE) != KERN_SUCCESS ||
+        mprotect(base_, size_, PROT_READ | PROT_EXEC) != 0)
+        give_up();
+    bool noted = false;
+    for (auto& memory : memories) {
+        std::uint8_t* nobody = nullptr;
+        if ((noted = memory.compare_exchange_strong(nobody, base_)))
+            break;
+    }
+    if (!noted)
+        give_up();
+
+    // enter(x0, x1, x2), and what gives everything back. The frame is found from x29.
+    const auto pair = [](std::uint32_t code, unsigned first, unsigned second, unsigned at_) {
+        return code | (at_ / 8) << 15 | second << 10 | 31u << 5 | first;
+    };
+    std::vector<std::uint32_t> in, out;
+    in.push_back(0xA9800000 | ((0u - kSaved / 8) & 0x7F) << 15 | 30u << 10 | 31u << 5 |
+                 29);  // stp x29, x30, [sp, #-kSaved]!
+    for (unsigned n = 0; n < 9; n++) {
+        const unsigned r = n < 5 ? 19 + 2 * n : 8 + 2 * (n - 5), where = 16 + 16 * n;
+        in.push_back(pair(n < 5 ? 0xA9000000 : 0x6D000000, r, r + 1, where));   // stp
+        out.push_back(pair(n < 5 ? 0xA9400000 : 0x6D400000, r, r + 1, where));  // ldp
+    }
+    in.insert(in.end(), {0x910003FD,                                             // mov x29, sp
+                         0xD10003FF | static_cast<std::uint32_t>(kStack) << 10,  // sub sp, sp, #kStack
+                         0xAA1D03FB,                                             // mov x27, x29
+                         0xAA0003F3,                                             // mov x19, x0
+                         0xAA0103FA,                                             // mov x26, x1
+                         0xD61F0040});                                           // br x2
+    out.insert(out.begin(), {0x2A0803E0,                                         // mov w0, w8
+                             0xAA1A8000,                                         // orr x0, x0, x26, lsl #32
+                             0x910003BF});                                       // mov sp, x29
+    out.push_back(0xA8C00000 | static_cast<std::uint32_t>(kSaved / 8) << 15 | 30u << 10 | 31u << 5 |
+                  29);  // ldp x29, x30, [sp], #kSaved
+    out.push_back(0xD65F03C0);
+    std::memcpy(base_ + kApart, in.data(), 4 * in.size());
+    leave_ = base_ + 128;
+    std::memcpy(leave_ + kApart, out.data(), 4 * out.size());
+    first_ = base_ + 256;
+    x64::arm64::changed(base_, first_);
+
+    // What a stack walk wants to know (DWARF's call frame information).
+    const std::uint32_t zero = 0;
+    put(shape_, &zero, 4);  // the length
+    put(shape_, &zero, 4);
+    const std::uint8_t common[] = {1, 'z', 'R', 0, 1, 0x78, 30, 1, 0, 0x0C, 29, (kSaved & 0x7F) | 0x80, kSaved >> 7};
+    put(shape_, common, sizeof common);
+    const auto kept = [&](unsigned r, unsigned at_) {
+        const auto n = static_cast<std::uint8_t>((kSaved - at_) / 8);
+        if (r < 64)
+            shape_.push_back(static_cast<std::uint8_t>(0x80 | r));
+        else
+            shape_.insert(shape_.end(), {0x05, static_cast<std::uint8_t>(r)});
+        shape_.push_back(n);
+    };
+    kept(29, 0), kept(30, 8);
+    for (unsigned n = 0; n < 9; n++)
+        for (unsigned half = 0; half < 2; half++)
+            kept((n < 5 ? 19 + 2 * n : 72 + 2 * (n - 5)) + half, 16 + 16 * n + 8 * half);
+    finish(shape_, 0);
+    const std::size_t entry = shape_.size();
+    put(shape_, &zero, 4);
+    const auto back = static_cast<std::uint32_t>(entry + 4);
+    put(shape_, &back, 4);
+    const std::uint64_t range[] = {reinterpret_cast<std::uint64_t>(base_), size_};
+    put(shape_, range, sizeof range);
+    shape_.push_back(0);
+    finish(shape_, entry);
+    table_ = shape_.data() + entry;
+    __register_frame(table_);
+}
+
+CodeMemory::~CodeMemory() {
+    __deregister_frame(table_);
+    for (auto& memory : memories) {
+        std::uint8_t* mine = base_;
+        if (memory.compare_exchange_strong(mine, nullptr))
+            break;
+    }
+    munmap(base_, 2 * kApart);
+}
+
+CodeMemory::Out CodeMemory::enter(void* rbx, std::uint64_t r15, const std::uint8_t* code) const {
+    using Entry = std::uint64_t (*)(void*, std::uint64_t, const std::uint8_t*);
+    const std::uint64_t out = reinterpret_cast<Entry>(base_)(rbx, r15, code);
+    return {static_cast<std::uint32_t>(out), static_cast<std::uint32_t>(out >> 32)};
+}
+
+}  // namespace vitaemu
 #else
 
 namespace vitaemu {
