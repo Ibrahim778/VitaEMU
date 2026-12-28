@@ -140,8 +140,11 @@ UsbLink::Answer DualShock3::refuse(const std::string& why) {
 }
 
 UsbLink::Answer DualShock3::setup(std::span<const std::uint8_t, 8> p) {
-    const unsigned type = p[0], request = p[1];
-    const unsigned value = p[2] | p[3] << 8, index = p[4] | p[5] << 8, length = p[6] | p[7] << 8;
+    const unsigned type = p[0];
+    const unsigned request = p[1];
+    const unsigned value = p[2] | p[3] << 8;
+    const unsigned index = p[4] | p[5] << 8;
+    const unsigned length = p[6] | p[7] << 8;
     const auto reply = [&](Bytes data) {
         data.resize(std::min<std::size_t>(data.size(), length));
         data_ = std::move(data);

@@ -110,7 +110,7 @@ public:
     void copy(unsigned to, unsigned from) { e_.wide({0, 0x0F28}, to, 0, static_cast<x64::Xmm>(from)); }
     void zero(unsigned reg) { e_.wide({0x66, 0x0FEF}, reg, reg, static_cast<x64::Xmm>(reg)); }
     // An operand that no register is kept for: the next instruction reads it itself.
-    Pair borrow(x64::Mem from, bool) {
+    Pair borrow(x64::Mem from, bool /*same_halves*/) {
         lent_ = from;
         return kLent;
     }
@@ -140,7 +140,7 @@ public:
     }
 
     // to = a op b, or op b if it has one operand; c is what chooses.
-    void work(Op op, unsigned to, Pair a, Pair b, Pair c, std::uint32_t number, bool, bool) {
+    void work(Op op, unsigned to, Pair a, Pair b, Pair c, std::uint32_t number, bool /*full*/, bool /*plain*/) {
         const Form form = form_of(op);
         const x64::Emitter::Wide what{form.prefix, form.op, op == Op::Permute64};
         switch (form.shape) {
@@ -148,10 +148,11 @@ public:
         case Shape::Out: e_.wide(what, b, 0, static_cast<x64::Xmm>(to)); break;
         default: b == kLent ? e_.wide(what, to, a, lent_) : e_.wide(what, to, a, static_cast<x64::Xmm>(b));
         }
-        if (form.shape == Shape::Choice)
+        if (form.shape == Shape::Choice) {
             e_.byte(c << 4);
-        else if (form.shape != Shape::Two && form.shape != Shape::One)
+        } else if (form.shape != Shape::Two && form.shape != Shape::One) {
             e_.byte(number & 0xFF);
+        }
     }
 
 private:

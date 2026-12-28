@@ -111,11 +111,13 @@ void K0rCpu::fail(const char* kind, const std::string& detail) {
 }
 
 void K0rCpu::stop_clocks() {
-    if (!clock_users_)
-        return fail("unsupported instruction", "STOP: the clocks it stops are not modelled");
-    if (const char* user = clock_users_())
-        return fail("unsupported instruction", std::string("STOP: it would stop ") + user);
-    sleeping_ = true;
+    if (!clock_users_) {
+        fail("unsupported instruction", "STOP: the clocks it stops are not modelled");
+    } else if (const char* user = clock_users_()) {
+        fail("unsupported instruction", std::string("STOP: it would stop ") + user);
+    } else {
+        sleeping_ = true;
+    }
 }
 
 RunResult K0rCpu::run(std::uint64_t max_cycles) {

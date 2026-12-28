@@ -641,9 +641,10 @@ int run(const Options& options) {
     if (options.contains("memory-card") && !options.contains("memory-stick"))
         throw UsageError("--memory-card needs --memory-stick, the file with what is on the card");
     Console console = Console::load(need(options, "console"));
-    if (console.television() != options.contains("retail-tv"))
+    if (console.television() != options.contains("retail-tv")) {
         throw UsageError(console.television() ? "this console is a PS TV: run it with --retail-tv"
                                               : "--retail-tv is for a console of vitaemu-fw console new --retail-tv");
+    }
     if (console.from_shop() && !console.television() && !options.contains("retail-handheld"))
         throw UsageError("this console is one from a shop: run it with --retail-handheld");
     if (options.contains("retail-handheld") && !console.from_shop())

@@ -324,8 +324,9 @@ TEST(gpu_picture_in_portions) {
                 const unsigned cell = number * 77 % (kCells - 1);
                 const unsigned red = number % 256;
                 const unsigned green = number / 256;  // one is never drawn to
+                const unsigned line = cell / kAcross;
                 const float x = static_cast<float>(cell % kAcross) / 10.0f - 1.0f;
-                const float y = 1.0f - static_cast<float>(cell / kAcross) / 6.0f;
+                const float y = 1.0f - static_cast<float>(line) / 6.0f;
                 const Words one = sheet(x, y - 1.0f / 6, x + 1.0f / 10, y, 0, static_cast<float>(red) / 255.0f,
                                         static_cast<float>(green) / 255.0f, 0, 1);
                 vertices.insert(vertices.end(), one.begin(), one.end());
@@ -813,7 +814,7 @@ TEST(gpu_picture_again) {
             r.start = 0x301;
         },
     };
-    const auto places = [](Scene& s, std::uint32_t (&textures)[2]) {
+    const auto places = [](Scene& s, std::uint32_t(&textures)[2]) {
         for (unsigned n = 0; n < 2; n++) {
             Words texels(16 * 16);
             for (std::uint32_t t = 0; t < 256; t++)

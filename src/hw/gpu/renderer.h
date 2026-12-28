@@ -157,11 +157,11 @@ private:
     // A draw goes through these one after the other: its command is read; which vertices it has; the vertices, a few at
     // a time; then what follows from their places. The last three can be on any thread, each with a machine of its own.
     void draw(GpuView& memory, const CodeBases& bases, Target& target, const std::array<std::uint32_t, 6>& words,
-              Vertices& vertices);
+              Vertices& of);
     void number(Vertices& of, unsigned worker, Addr directory);
-    void work_out(Vertices& of, unsigned worker, std::size_t group, Addr directory);
+    void work_out(Vertices& of, unsigned worker, std::size_t number, Addr directory);
     struct Line;  // all draws on their way
-    void place(Draw& draw, std::size_t first, std::size_t count) const;
+    static void place(Draw& draw, std::size_t first, std::size_t count);
     // Of what a draw covers in the picture; shapes: gets those that the tiler takes memory for
     struct InPicture {
         std::uint32_t corner;                   // the first of its corners
@@ -171,10 +171,10 @@ private:
     };
     static void measure(const Target& target, Draw& draw, std::vector<InPicture>* shapes);
     // The memory for them, which depends on those before: gives the pages that they need.
-    static void take_memory(Target& target, std::size_t draw, const std::vector<InPicture>& shapes,
+    static void take_memory(Target& target, std::size_t number, const std::vector<InPicture>& shapes,
                             std::vector<Page>& pages);
     // Takes those that come before a part's end from a target
-    std::vector<Draw> first_draws(Target& target, const Part& part);
+    static std::vector<Draw> first_draws(Target& target, const Part& part);
     // each_tile: gets the program if it asks for the tile, so that it has to run again for each
     void run_once(GpuView& memory, const CodeBases& bases, std::uint32_t shader, UsseMachine::Uniforms& uniforms,
                   Elsewhere& elsewhere, std::shared_ptr<const UsseProgram>* each_tile = nullptr);
@@ -187,7 +187,7 @@ private:
                     bool behind = false, unsigned samples = 1);
     // depth_step: the unit of a depth bias
     static void set_up(const Draw& draw, unsigned number, const Picture& picture, Portion& portion);
-    void prepare(Job& job, Hand& hand);  // its triangles, from the vertices
+    static void prepare(Job& job, Hand& hand);  // its triangles, from the vertices
     static void prepare(Job& job, Portion& portion);
     void draw_picture(Job& job, Hand& hand);
     void hand_over(std::unique_ptr<Job> job);

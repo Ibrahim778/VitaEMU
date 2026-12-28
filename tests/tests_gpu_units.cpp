@@ -507,7 +507,7 @@ void waits_for_good(Units& w, const std::vector<Do>& begins, const Missing& miss
     // It is at work, as far as the driver can see, and that one may save all of the registers, known or not
     CHECK(w.gpu.read(0x4008, 4) != 0 && w.gpu.read(0x018, 4) == 0 && w.gpu.read(0x8C84, 4) == kDirectory);
     w.gpu.write(0x8090, 4, 0);
-    const unsigned begun = missing.part == GpuPart::Geometry ? 1 : missing.part == GpuPart::Pixels ? 2 : 0;
+    const unsigned begun = (missing.part == GpuPart::Geometry ? 1 : 0) | (missing.part == GpuPart::Pixels ? 2 : 0);
     CHECK(w.gpu.read(0x8070, 4) == begun);
     // The microkernel goes on. A start of it alone does not help the part, but a reset does
     w.start();

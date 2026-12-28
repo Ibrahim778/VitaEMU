@@ -53,6 +53,10 @@ public:
     // count 1: only the thread that has it. urgent: is one more while they work.
     Crew(unsigned count, std::atomic<unsigned>& urgent);
     ~Crew();
+    Crew(const Crew&) = delete;
+    Crew& operator=(const Crew&) = delete;
+    Crew(Crew&&) = delete;
+    Crew& operator=(Crew&&) = delete;
     unsigned count() const { return static_cast<unsigned>(threads_.size()) + 1; }
     // From here to end() the other threads call step(worker) again and again, which says whether it found
     // something to do. They do not sleep meanwhile, so it should not be long. worker: from 1 on.

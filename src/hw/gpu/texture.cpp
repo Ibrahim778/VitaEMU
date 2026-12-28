@@ -1310,7 +1310,7 @@ float Texture::cube_level(const float (&d)[3], const float (&across)[3], const f
 float Texture::cube_level_between(const float (&d)[3], const float (&beside)[3], const float (&below)[3]) const {
     // All on the face that the first one points at, even where the others point at another one
     const unsigned n = face_of(d[0], d[1], d[2]);
-    const auto place = [n](const float (&v)[3]) {
+    const auto place = [n](const float(&v)[3]) {
         const auto [across, down, out] = onto(n, v[0], v[1], v[2]);
         return std::array{in_face(across, out), in_face(down, out)};
     };
@@ -1548,9 +1548,10 @@ const Texture& TextureCache::get(GpuView& memory, const TextureWords& words, Lat
         out.start = at % GpuView::kPage;
         out.size = size;
         asking(asker, [&] {
-            for (std::size_t done = 0; done < size; done += GpuView::kPage - (at + done) % GpuView::kPage)
+            for (std::size_t done = 0; done < size; done += GpuView::kPage - (at + done) % GpuView::kPage) {
                 out.pages.push_back(
                     ram_gate::readable(memory.page(at + static_cast<std::uint32_t>(done)), GpuView::kPage));
+            }
         });
         return out;
     };

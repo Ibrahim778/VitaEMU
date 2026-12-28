@@ -376,7 +376,7 @@ private:
     struct Ones {
         std::uint32_t of;
         const Ones& begin() const { return *this; }
-        std::uint32_t end() const { return 0; }
+        static std::uint32_t end() { return 0; }
         unsigned operator*() const { return static_cast<unsigned>(std::countr_zero(of)); }
         void operator++() { of &= of - 1; }
         bool operator!=(std::uint32_t none) const { return of != none; }

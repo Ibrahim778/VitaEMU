@@ -687,7 +687,7 @@ TEST(gpu_texture_levels) {
     // taken from it; so is the shorter part of a way. As a dev kit has them, in steps of 1/64.
     Texture square;
     square.width = square.height = 256;
-    const auto steps = [&](const float (&u)[3], const float (&v)[3]) {
+    const auto steps = [&](const float(&u)[3], const float(&v)[3]) {
         return static_cast<int>(square.level_between(u, v) * 64.0f);
     };
     CHECK(steps({1.30573249f, 1.39820623f, 0.336100608f}, {0.0361824036f, 0.0363731384f, 0.050655365f}) == 508);

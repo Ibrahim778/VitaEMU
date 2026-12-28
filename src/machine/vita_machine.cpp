@@ -5,6 +5,7 @@
 #include <cstring>
 #include <format>
 #include <map>
+#include <ranges>
 #include <stdexcept>
 #include <utility>
 
@@ -1376,11 +1377,8 @@ std::uint64_t VitaMachine::spent(unsigned processor) {
 
 // Whether an ARM core that is awake has not looked yet what the last event was about.
 bool VitaMachine::stays_close() const {
-    for (const unsigned p : Ones{kArms & ~asleep_ones_}) {
-        if (unlooked_[p - kArm0])
-            return true;
-    }
-    return false;
+    return std::ranges::any_of(std::views::iota(unsigned{kArm0}, unsigned{kArmEnd}),
+                               [this](unsigned p) { return unlooked_[p - kArm0] && !asleep(p); });
 }
 
 // Not much further than the one that is behind.

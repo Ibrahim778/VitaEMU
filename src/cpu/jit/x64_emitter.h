@@ -199,7 +199,7 @@ public:
     }  // into the carry flag
     // After alu8 or alu16, as LAHF has them: sign, zero, 0, half carry, 0, parity, 1, carry. Those not wanted may be
     // anything.
-    void flags_into_eax(std::uint32_t = 0xFF) {
+    void flags_into_eax(std::uint32_t /*wanted*/ = 0xFF) {
         byte(0x9F);
         rr(false, 0x0FB6, rax, rsp);
     }

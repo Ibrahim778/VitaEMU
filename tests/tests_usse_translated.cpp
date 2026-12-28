@@ -125,13 +125,31 @@ TEST(gpu_eight_code_each) {
     struct Machine {
         alignas(32) Words in[3][2], out[2][2], spare[8];
     };
-    const auto number = [&](bool small) {
+    const auto number = [&](bool small) -> std::uint32_t {
         const std::uint32_t any = shaders.below(1 << 16) << 16 | shaders.below(1 << 16);
         const unsigned kind = shaders.below(4);
-        return small       ? shaders.below(40)
-               : kind == 0 ? kSpecial[shaders.below(static_cast<unsigned>(std::size(kSpecial)))]
-               : kind == 1 ? (any & 0x81FF'FFFF) | 0x3E00'0000
-                           : any;
+        if (small)
+            return shaders.below(40);
+        if (kind == 0)
+            return kSpecial[shaders.below(static_cast<unsigned>(std::size(kSpecial)))];
+        return kind == 1 ? (any & 0x81FF'FFFF) | 0x3E00'0000 : any;
+    };
+    const auto operands_of = [](Op op) {
+        if (op <= Op::CompareFloats)
+            return 2;
+        return op <= Op::Columns ? 3 : 1;
+    };
+    const auto number_with = [&](Op op) -> std::uint32_t {
+        constexpr std::uint32_t kCompare[] = {0, 3, 0x11, 0x19, 0x1D};
+        if (op == Op::CompareFloats)
+            return kCompare[shaders.below(5)];
+        if (op == Op::Round || op == Op::Insert || op == Op::Extract)
+            return 1;
+        if (op == Op::ToHalves)
+            return 0;
+        if (op >= Op::Right32 && op <= Op::Right16)
+            return 1 + shaders.below(op == Op::Right16 ? 15 : 31);
+        return shaders.below(256);
     };
     for (unsigned round = 0; round < 40; round++) {
         for (auto op = Op::Add32; op < Op::kCount; op = static_cast<Op>(static_cast<unsigned>(op) + 1)) {
@@ -139,14 +157,8 @@ TEST(gpu_eight_code_each) {
             if (op == Op::Columns || op == Op::TurnLow)
                 continue;
 #endif
-            const bool shift = op >= Op::Right32 && op <= Op::Right16;
             const bool each = op >= Op::RightEach && op <= Op::RightSignedEach;
-            constexpr std::uint32_t kCompare[] = {0, 3, 0x11, 0x19, 0x1D};
-            const std::uint32_t with = op == Op::CompareFloats ? kCompare[shaders.below(5)]
-                                       : op == Op::Round || op == Op::Insert || op == Op::Extract ? 1
-                                       : op == Op::ToHalves                                       ? 0
-                                       : shift ? 1 + shaders.below(op == Op::Right16 ? 15 : 31)
-                                               : shaders.below(256);
+            const std::uint32_t with = number_with(op);
             Machine machine{};
             for (unsigned k = 0; k < 3; k++) {
                 for (Words& words : machine.in[k]) {
@@ -165,15 +177,17 @@ TEST(gpu_eight_code_each) {
             const bool same = shaders.below(4) == 0;
             const bool stay = shaders.below(2) != 0;
             const bool fixed = !same && shaders.below(3) == 0;
-            const unsigned operands = op <= Op::CompareFloats ? 2 : op <= Op::Columns ? 3 : 1;
+            const int operands = operands_of(op);
             if (fixed)
                 machine.in[1][1] = machine.in[1][0];
             const auto noted = [&](EightCode& code, auto&& operand) {
                 const Value a = operand(0);
-                const Value b = operands < 2 ? EightCode::kNone : same ? a : operand(1);
-                const Value c = operands < 3        ? EightCode::kNone
-                                : op == Op::Columns ? code.make(Op::TurnLow, b)
-                                                    : operand(2);
+                Value b = EightCode::kNone;
+                if (operands > 1)
+                    b = same ? a : operand(1);
+                Value c = EightCode::kNone;
+                if (operands > 2)
+                    c = op == Op::Columns ? code.make(Op::TurnLow, b) : operand(2);
                 return code.make(op, a, b, c, with);
             };
             EightCode code(place(machine.spare[0]), 8);
@@ -202,11 +216,8 @@ TEST(gpu_eight_code_each) {
                 for (unsigned lane = 0; lane < count; lane++) {
                     if (machine.out[0][n].w[lane] != want.w[lane]) {
                         throw TestFailure("instruction " + std::to_string(static_cast<unsigned>(op)) + " with " +
-                                          std::to_string(with) +
-                                          (same    ? ", of one value"
-                                           : fixed ? ", of a constant"
-                                                   : "") +
-                                          ", lane " + std::to_string(lane) + ": " +
+                                          std::to_string(with) + (same ? ", of one value" : "") +
+                                          (fixed ? ", of a constant" : "") + ", lane " + std::to_string(lane) + ": " +
                                           std::to_string(machine.out[0][n].w[lane]) + ", not " +
                                           std::to_string(want.w[lane]) + "; of " +
                                           std::to_string(machine.in[0][n].w[lane]) + " and " +

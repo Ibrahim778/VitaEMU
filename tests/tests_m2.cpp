@@ -239,9 +239,10 @@ TEST(keys_page_syscon_update) {
         }
         CHECK(page.syscon_update_key(0x00601000).key == ramp(16, 0x15));
         CHECK(page.syscon_update_key(0x00601000).iv == ramp(16, 0x16));
-        for (const std::uint32_t board : {0x00703030u, 0x00723030u})  // PS TV
+        for (const std::uint32_t board : {0x00703030u, 0x00723030u}) {  // PS TV
             CHECK(page.syscon_update_key(board).key == ramp(16, 0x17) &&
                   page.syscon_update_key(board).iv == ramp(16, 0x18));
+        }
         CHECK(throws<KeyError>([&] { page.syscon_update_key(0x00823000); }));  // slim: not on this page
         CHECK(throws<KeyError>([&] { page.syscon_update_key(0x01416000); }));  // the top byte counts too
         CHECK(KeysPage::knows_syscon_board(0x00416000) && KeysPage::knows_syscon_board(0x00601000));

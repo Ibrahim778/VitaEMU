@@ -262,10 +262,11 @@ int console_new(const std::string& dir, const Options& options, bool release, co
         std::printf("note: a seeded console is reproducible by anyone who knows the seed\n");
     std::printf("generating keys...\n");
     Console console = backup ? Console::create_from(random, *backup) : Console::create(random);
-    if (shop == "--retail")
+    if (shop == "--retail") {
         console.make_handheld();
-    else if (shop == "--retail-tv")
+    } else if (shop == "--retail-tv") {
         console.make_television();
+    }
     if (release)
         console.set_development_mode(false);
     for (unsigned n : switches)
@@ -458,9 +459,10 @@ int wired(const std::string& what, const Options& options, const std::string& ke
     const std::shared_ptr<BlockDevice> dev = open_storage(options, keys_option, true);
     const Partition* settings = nullptr;
     const MasterBlock layout = MasterBlock::parse(dev->read_bytes(0, kSectorSize));
-    for (const bool active : {false, true})
+    for (const bool active : {false, true}) {
         if (!settings)
             settings = layout.find(PartCode::Vd0, active);
+    }
     if (!settings)
         throw std::runtime_error("this storage has no vd0, where the settings are");
     Fat16Volume volume(*dev, settings->offset, settings->size);

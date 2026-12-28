@@ -7,7 +7,7 @@
 #include "machine/network_drivers.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 
@@ -18,8 +18,6 @@ const Bytes kRealtek = {0x05, 0x46, 0x33, 0xF0, 0x44, 0xEA, 0x18, 0xB1, 0x55, 0x
 void put(Bytes& memory, std::size_t at, const Bytes& code) {
     std::ranges::copy(code, memory.begin() + static_cast<std::ptrdiff_t>(at));
 }
-
-}  // namespace
 
 TEST(network_drivers_stay) {
     Bytes memory(0x3000, 0xFF);
@@ -57,3 +55,6 @@ TEST(network_drivers_other_code) {
     }
     CHECK(let_network_drivers_stay({}).empty());
 }
+
+}  // namespace
+}  // namespace vitaemu

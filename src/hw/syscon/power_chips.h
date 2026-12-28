@@ -73,7 +73,10 @@ private:
 class BatteryChipPart : public I2cDevice {
 public:
     BatteryChipPart(BatteryChip& chip, std::uint8_t first_register) : chip_(chip), first_register_(first_register) {}
-    void start(bool read) override { number_next_ = !read, chip_.start(read); }
+    void start(bool read) override {
+        number_next_ = !read;
+        chip_.start(read);
+    }
     void write(std::uint8_t byte) override {
         chip_.write(static_cast<std::uint8_t>(byte + (number_next_ ? first_register_ : 0)));
         number_next_ = false;

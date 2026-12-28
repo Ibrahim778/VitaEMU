@@ -542,9 +542,11 @@ TEST(arm_singles_alike) {
         // A quarter of the cases has ordinary numbers only, one has some of the others, one many, and one any bits at
         // all.
         const unsigned kind = i / 12 % 4;
-        in.push_back(kind == 3                 ? random()
-                     : random() % 8 < kind * 2 ? kSpecial[random() % std::size(kSpecial)]
-                                               : ordinary);
+        if (kind == 3) {
+            in.push_back(random());
+        } else {
+            in.push_back(random() % 8 < kind * 2 ? kSpecial[random() % std::size(kSpecial)] : ordinary);
+        }
     }
     const auto results = [&in](std::uint32_t code, std::uint32_t fpscr) {
         Rig rig;
@@ -563,6 +565,7 @@ TEST(arm_singles_alike) {
         rig.core.run(7 + kCases * 10 + 1);
         CHECK(rig.core.pc() == 0x44 && !rig.diag.stopped());
         std::vector<std::uint32_t> out;
+        out.reserve(kCases * 5);
         for (std::uint32_t i = 0; i < kCases * 5; i++)
             out.push_back(rig.mem32(kOut + 4 * i) | (i % 5 == 4 ? kInexact : 0));
         return out;

@@ -24,6 +24,13 @@ bool stands(std::span<const std::uint8_t> at, const std::array<int, kSize>& code
            std::ranges::equal(at.first(kSize), code, [](int is, int needed) { return needed == kAny || is == needed; });
 }
 
+// The length of the code that stands there, 0 if it is neither of them.
+std::size_t code_at(std::span<const std::uint8_t> at) {
+    if (stands(at, kSmsc))
+        return kSmsc.size();
+    return stands(at, kRealtek) ? kRealtek.size() : 0;
+}
+
 }  // namespace
 
 std::vector<std::size_t> let_network_drivers_stay(std::span<std::uint8_t> memory) {
@@ -31,8 +38,7 @@ std::vector<std::size_t> let_network_drivers_stay(std::span<std::uint8_t> memory
     for (std::size_t at = 0; at + kSmsc.size() <= memory.size(); at += 2) {
         if (memory[at] != 0x05 || memory[at + 1] != 0x46)
             continue;
-        const std::span<std::uint8_t> here = memory.subspan(at);
-        const std::size_t size = stands(here, kSmsc) ? kSmsc.size() : stands(here, kRealtek) ? kRealtek.size() : 0;
+        const std::size_t size = code_at(memory.subspan(at));
         if (!size)
             continue;
         std::memcpy(&memory[at + size - 2], kNop, 2);

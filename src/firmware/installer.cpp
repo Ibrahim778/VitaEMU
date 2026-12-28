@@ -215,8 +215,9 @@ PupImages unpack_pup_to_memory(const fs::path& pup_path, const KeyStore& keys, C
             if (addition) {
                 // An archive says itself which model it is for; of a list, the PUP's entry does.
                 constexpr std::uint64_t kListForPsTv = 0x231;
-                const bool list = kind == "vs0_chmod";
-                const unsigned is_for = list ? (entry.type == kListForPsTv ? 2 : 1) : info.platform & 0xFFFF;
+                unsigned is_for = info.platform & 0xFFFF;
+                if (kind == "vs0_chmod")
+                    is_for = entry.type == kListForPsTv ? 2 : 1;
                 if (is_for != 0 && is_for != static_cast<unsigned>(model)) {
                     out.report.log.push_back(entry.name + ": for the " + (is_for == 2 ? "PS TV" : "handheld") +
                                              ", not used");

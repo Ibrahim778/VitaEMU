@@ -261,12 +261,13 @@ void Console::save_state(const std::filesystem::path& dir) const {
     if (!qa_record_.empty())
         write_file_atomic(dir / "qa_record.bin", qa_record_);
     const std::string version = std::format("0x{:08X}", installed_version_);
+    std::string profile = from_shop() ? "handheld" : "dev";
+    if (television())
+        profile = "television";
     const std::string json = std::string("{\n") + "  \"format\": " + std::to_string(kFormat) +
                              ",\n"
                              "  \"profile\": \"" +
-                             (television()  ? "television"
-                              : from_shop() ? "handheld"
-                                            : "dev") +
+                             profile +
                              "\",\n"
                              "  \"identity\": \"" +
                              (imported_ ? "imported" : "generated") +

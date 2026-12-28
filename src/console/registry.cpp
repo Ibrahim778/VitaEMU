@@ -102,24 +102,27 @@ const Registry::Blocks& Registry::blocks(const std::string& category) const {
 
 Bytes Registry::read(const Blocks& blocks) const {
     Bytes all;
-    for (const std::size_t at : blocks)
+    for (const std::size_t at : blocks) {
         all.insert(all.end(), data_.begin() + static_cast<std::ptrdiff_t>(at),
                    data_.begin() + static_cast<std::ptrdiff_t>(at + kBlock));
+    }
     return all;
 }
 
 void Registry::write(const Blocks& blocks, Bytes category) {
     std::ranges::copy(sum_of(category), category.begin() + kSumAt);
-    for (std::size_t i = 0; i < blocks.size(); i++)
+    for (std::size_t i = 0; i < blocks.size(); i++) {
         std::copy_n(category.begin() + static_cast<std::ptrdiff_t>(i * kBlock), kBlock,
                     data_.begin() + static_cast<std::ptrdiff_t>(blocks[i]));
+    }
 }
 
 // A key's line: its kind, its name (27), and a number, or a text's size, its lines and the first of them.
 std::size_t Registry::find(ByteSpan category, const std::string& key, Kind kind) {
-    for (std::size_t at = kLine; at < category.size(); at += kLine)
+    for (std::size_t at = kLine; at < category.size(); at += kLine) {
         if (category[at] == static_cast<std::uint8_t>(kind) && name_at(category, at + 1, 27) == key)
             return at;
+    }
     throw std::invalid_argument("the registry has no key " + key + " of that kind");
 }
 
@@ -142,7 +145,9 @@ void Registry::set_number(const std::string& category, const std::string& key, s
 
 void Registry::set_text(const std::string& category, const std::string& key, const std::string& value) {
     Bytes all = read(blocks(category));
-    const std::size_t at = find(all, key, Kind::Text), first = all[at + 31] * kLine, size = rd16(all, at + 28);
+    const std::size_t at = find(all, key, Kind::Text);
+    const std::size_t first = all[at + 31] * kLine;
+    const std::size_t size = rd16(all, at + 28);
     sub(all, first, size);
     if (value.size() >= size)
         throw std::invalid_argument("\"" + value + "\" is too long for the registry's " + key);

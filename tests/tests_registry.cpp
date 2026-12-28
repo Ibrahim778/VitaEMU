@@ -8,7 +8,7 @@
 #include "crypto/crypto.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 
@@ -78,8 +78,6 @@ Files registry_files(int connections) {
     return files;
 }
 
-}  // namespace
-
 TEST(registry_reads_and_writes) {
     const Files files = registry_files(2);
     Registry registry(files.index, files.data);
@@ -118,7 +116,8 @@ TEST(registry_refuses_damage) {
 TEST(registry_wired_connection) {
     const Files files = registry_files(2);
     Registry registry(files.index, files.data);
-    const std::string first = "/CONFIG/NET/01/COMMON", second = "/CONFIG/NET/02/COMMON";
+    const std::string first = "/CONFIG/NET/01/COMMON";
+    const std::string second = "/CONFIG/NET/02/COMMON";
     CHECK(!forget_wired_connection(registry) && registry.data() == files.data);
     CHECK(save_wired_connection(registry));
     CHECK(registry.number(first, "conf_flag") == 1 && registry.number(first, "device") == 1);
@@ -134,3 +133,6 @@ TEST(registry_wired_connection) {
     registry.set_number(second, "conf_flag", 1);
     CHECK(throws<std::runtime_error>([&] { save_wired_connection(registry); }));  // no place left
 }
+
+}  // namespace
+}  // namespace vitaemu

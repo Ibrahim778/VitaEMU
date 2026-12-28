@@ -212,13 +212,16 @@ struct ErnieBoard::Parts {
         // The RTC has a crystal of its own, and the pins need no clock: those wake it.
         // Timers stand still until then; what else runs on the clock ends the run.
         cpu.set_clock_users([this]() -> const char* {
-            if (const char* user = adc.converting()    ? "the A/D converter"
-                                   : i2c.busy()        ? "a transfer on the I2C bus"
-                                   : host.busy()       ? "a byte to the SoC"
-                                   : touch_link.busy() ? "a byte to a touch panel"
-                                   : multiplier.busy() ? "a division"
-                                                       : nullptr)
-                return user;
+            if (adc.converting())
+                return "the A/D converter";
+            if (i2c.busy())
+                return "a transfer on the I2C bus";
+            if (host.busy())
+                return "a byte to the SoC";
+            if (touch_link.busy())
+                return "a byte to a touch panel";
+            if (multiplier.busy())
+                return "a division";
             if (!interrupts.pending())  // with a request it is over at once
                 timers.stand_still();
             return nullptr;

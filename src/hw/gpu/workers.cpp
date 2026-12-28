@@ -93,8 +93,10 @@ Crew::~Crew() {
 }
 
 void Crew::pause(unsigned& times) {
-    if (++times > 32)
-        return std::this_thread::yield();
+    if (++times > 32) {
+        std::this_thread::yield();
+        return;
+    }
 #if defined(__aarch64__)
     __asm__ volatile("isb");
 #elif defined(__x86_64__) || defined(_M_X64)

@@ -298,6 +298,7 @@ const std::uint8_t* EventWriter::write(const std::uint8_t* code, EventTranslator
     }
     if (!done_)
         return nullptr;
+    // NOLINTNEXTLINE(readability-static-accessed-through-instance): on ARM64 it takes the writer
     e_.set_number(size, done_);
     if (!finished_)
         go_to(first_ + done_, done_);

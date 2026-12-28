@@ -64,8 +64,6 @@ struct Rig {
     }
 };
 
-}  // namespace
-
 TEST(dualshock3_descriptors) {
     Rig t;
     const Bytes device = t.get(0x80, 6, 0x100, 18);
@@ -145,4 +143,5 @@ TEST(dualshock3_in_the_machine) {
     CHECK(m.arm_bus.read(kPort + 0x254, 4, v) && (v & 0x303) == 0x103);
 }
 
+}  // namespace
 }  // namespace vitaemu

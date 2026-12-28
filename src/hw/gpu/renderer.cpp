@@ -621,7 +621,8 @@ struct Renderer::Line {
                 of.failure = failed;
                 of.failed = group;
             }
-            if (!(of.left -= count))
+            of.left -= count;
+            if (!of.left)
                 finish(of, lock);
             return true;
         }
@@ -866,10 +867,10 @@ std::uint64_t Renderer::geometry(Addr directory, const Command& command, const C
     bool changed = false;
     Line& line = *line_;
     line.begin(target, pages, directory);
-    const struct Leave {
-        Line& line;
-        ~Leave() { line.drop(); }  // after an exception others may still be at it
-    } leave{line};
+    struct Drop {
+        void operator()(Line* l) const { l->drop(); }
+    };
+    const std::unique_ptr<Line, Drop> leave(&line);  // after an exception others may still be at it
     std::shared_ptr<Same> same;
     std::uint32_t shapes_before = target.size.shapes();
     const auto next_draw = [&] {
@@ -886,8 +887,10 @@ std::uint64_t Renderer::geometry(Addr directory, const Command& command, const C
         same = of.same;
         of.shapes_before = shapes_before;
         // What it leaves in memory is not for those before it, and it is there for those that follow.
-        if (!of.program->writes)
-            return line.add(std::move(of));
+        if (!of.program->writes) {
+            line.add(std::move(of));
+            return;
+        }
         line.catch_up();
         of.shapes_before = target.size.shapes();
         number(of, 0, directory);
@@ -1242,7 +1245,7 @@ namespace {
 constexpr float kBehind = -1e9f;
 }
 
-void Renderer::place(Draw& draw, std::size_t first, std::size_t count) const {
+void Renderer::place(Draw& draw, std::size_t first, std::size_t count) {
     constexpr float kFar = 1e6f;
     const State& state = draw.state;
     const bool placed = state.cull & kNoViewport;
@@ -2308,10 +2311,11 @@ void Renderer::prepare(Job& job, Portion& portion) {
                         std::rethrow_exception(job.shaded[d].failure);
                     t.shading = t.behind && job.shaded[d].behind ? job.shaded[d].behind : job.shaded[d].shading;
                 }
-                if (t.front & kVisibility)
+                if (t.front & kVisibility) {
                     if (const std::pair now{counter_of(t.front, t.index), (t.front & kSetVisible) != 0};
                         portion.sets.empty() || portion.sets.back() != now)
                         portion.sets.push_back(now);
+                }
                 t.right = std::min(t.right, static_cast<int>(picture.width) - 1);
                 t.bottom = std::min(t.bottom, static_cast<int>(picture.height) - 1);
                 t.kept_out = clip == 3 ? &state : nullptr;
@@ -2962,7 +2966,7 @@ void Renderer::Tile::run(const Shading& s, const Triangle* t, unsigned tile_x, u
     // Several textures often have the same coordinates. The first ones are kept for whatever asks again.
     constexpr unsigned kKept = 8;
     alignas(32) float kept[kKept][kLanes];
-    std::array<int, kKept> kept_of;
+    std::array<int, kKept> kept_of{};
     unsigned keeps = 0;
     const auto interpolate = [&](int from, float* to, bool inside) {
         inside = inside && apart;
@@ -3008,7 +3012,7 @@ void Renderer::Tile::run(const Shading& s, const Triangle* t, unsigned tile_x, u
             to[n] += (from ? below : over)[n];
     };
     const auto registers = [&](unsigned reg) {
-        return reinterpret_cast<std::uint32_t (*)[kLanes]>(&machine.primary[reg]);
+        return reinterpret_cast<std::uint32_t(*)[kLanes]>(&machine.primary[reg]);
     };
     unsigned reg = 0;
     for (const Shading::Input& i : s.inputs) {
@@ -3273,8 +3277,8 @@ void Renderer::draw_tile(Picture& picture, unsigned tile_x, unsigned tile_y, Til
     const int top = static_cast<int>(tile_y * kTile);
     // Of each part for the depth, whether some shape is in it, if only at its edge and whether or not a pixel is
     unsigned touched = picture.every_tile ? (1u << parts) - 1 : 0;
-    const auto touch = [&](const Triangle& t, const std::int64_t (&at_corner)[3], const std::int64_t (&across)[3],
-                           const std::int64_t (&down)[3]) {
+    const auto touch = [&](const Triangle& t, const std::int64_t(&at_corner)[3], const std::int64_t(&across)[3],
+                           const std::int64_t(&down)[3]) {
         for (unsigned p = 0; p < parts; p++) {
             const int x = static_cast<int>(p % picture.fine_x() * part_wide);
             const int y = static_cast<int>(p / picture.fine_x() * part_high);

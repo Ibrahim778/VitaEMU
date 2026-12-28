@@ -129,7 +129,7 @@ SysconModel::Answer SysconModel::run(std::uint16_t command, ByteSpan payload) {
         const std::size_t size = payload[2];
         if (size == 0 || size > 0x20 || payload.size() != size + 3 || offset + size > store.size())
             return error(sysconresult::bad_argument);
-        std::copy(payload.begin() + 3, payload.end(), store.begin() + offset);
+        std::copy(payload.begin() + 3, payload.end(), store.begin() + static_cast<std::ptrdiff_t>(offset));
         return data({});
     };
 
@@ -156,8 +156,9 @@ SysconModel::Answer SysconModel::run(std::uint16_t command, ByteSpan payload) {
     case 0x0005: return data(le32(p.hardware_info));
     case 0x0006: return p.hardware_info2.empty() ? error(sysconresult::refused) : data(p.hardware_info2);
     case 0x0010: return data(p.wakeup_factor);
-    case 0x0011: return data(le32(0));  // clock, unset on a freshly built console
-    case 0x0012: return data(le32(0));  // manufacturing/status word
+    case 0x0011:  // clock, unset on a freshly built console
+    case 0x0012:  // manufacturing/status word
+        return data(le32(0));
     case 0x0100: return data(p.controls_info);
     case 0x0103: return data(le32(p.multi_connector_info));
     case 0x0104: return data(Bytes(8, 0));  // power notification snapshot
@@ -186,7 +187,6 @@ SysconModel::Answer SysconModel::run(std::uint16_t command, ByteSpan payload) {
     case 0x0301:  // touch-panel front sample (no touches at boot)
         return wants(0) ? data({}) : error(sysconresult::bad_argument);
     case 0x0886:  // HDMI CEC power control (one data byte; packet length is two)
-        return wants(1) ? data({}) : error(sysconresult::bad_argument);
     case 0x00B2:  // lifecycle mode
     case 0x0888:  // SD power
         return wants(1) ? data({}) : error(sysconresult::bad_argument);
