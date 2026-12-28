@@ -58,7 +58,7 @@ void usage(std::FILE* to) {
         "              [--seconds <n>] [--input <file>] [--usb qcma|<folder>]\n"
         "              [--network test|internet|<recording> [--network-lan] [--network-imported]\n"
         "               [--network-record <file>]\n"
-        "               [--network-adapter smsc|realtek] [--usb-hub]]\n"
+        "               [--network-adapter smsc|realtek] [--usb-hub] [--retail-network]]\n"
         "              [--hdmi [<file>]] [--sd-card <file> | --memory-stick <file> [--memory-card <file>] |\n"
         "               --sd-adapter <file> [--sd-driver] [--sd-wiring <wires>]]\n"
         "              [--scene room] [--keep-writes] [--resume <file>]\n"
@@ -124,6 +124,8 @@ void usage(std::FILE* to) {
         "--usb-hub puts a USB 1.1 hub between the console and the network adapter, which then runs\n"
         "       at full speed, 12 Mbit/s, over the console's other host controller. Not with realtek,\n"
         "       which the console's own drivers cannot use at that speed.\n"
+        "--retail-network has a shop console's own drivers for the adapter stay, which leave there\n"
+        "       otherwise. They are changed in the machine's memory; the storage stays as it is.\n"
         "--sound writes what the machine plays to a WAV file, on the machine's own clock.\n"
         "--microphone is what the console's own microphone and a headset's hear: a WAV file of 16 bits, from the\n"
         "       start of the run on the machine's clock, and silence after it. Without it the\n"
@@ -276,6 +278,7 @@ const std::map<std::string, bool> kOptions = {{"console", true},
                                               {"network-imported", false},
                                               {"network-record", true},
                                               {"usb-hub", false},
+                                              {"retail-network", false},
                                               {"network-adapter", true},
                                               {"battery", true},
                                               {"hdmi", true},
@@ -433,6 +436,9 @@ RunRequest request_from(const Options& options) {
             };
         }
         request.usb_hub = options.contains("usb-hub");
+        request.retail_network = options.contains("retail-network");
+        if (request.retail_network && !options.contains("retail-handheld"))
+            throw UsageError("--retail-network is for --retail-handheld: a kit's drivers need no help");
         if (const auto adapter = options.find("network-adapter"); adapter != options.end()) {
             if (adapter->second == "realtek") {
                 request.network_adapter = NetAdapter::Kind::Realtek;
@@ -449,9 +455,10 @@ RunRequest request_from(const Options& options) {
         }
     } else if (options.contains("network-lan") || options.contains("network-imported") ||
                options.contains("network-record") || options.contains("network-adapter") ||
-               options.contains("usb-hub")) {
+               options.contains("usb-hub") || options.contains("retail-network")) {
         throw UsageError(
-            "--network-lan, --network-imported, --network-record, --network-adapter and --usb-hub need --network");
+            "--network-lan, --network-imported, --network-record, --network-adapter, --usb-hub and --retail-network "
+            "need --network");
     }
     if (const auto it = options.find("input"); it != options.end()) {
         Controls start;

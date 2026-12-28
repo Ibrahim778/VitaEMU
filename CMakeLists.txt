@@ -411,6 +411,7 @@ target_link_libraries(vitaemu_usb_folder PUBLIC vitaemu_core)
 
 add_library(vitaemu_machine STATIC
     src/machine/adapter_driver.cpp
+    src/machine/network_drivers.cpp
     src/machine/audio_path.cpp
     src/machine/card_check.cpp
     src/machine/cmep_machine.cpp
@@ -643,6 +644,7 @@ add_executable(vitaemu_tests
     tests/tests_router_udp.cpp
     tests/tests_rtl8152.cpp
     tests/tests_sd_adapter.cpp
+    tests/tests_network_drivers.cpp
     tests/tests_secure.cpp
     tests/tests_skbl.cpp
     tests/tests_sound.cpp

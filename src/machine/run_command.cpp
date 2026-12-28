@@ -522,6 +522,8 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
             }
             on->set_memory_stick(user.memory_stick);
         }
+        if (request.retail_network)
+            on->let_network_drivers_in();
         if (network) {
             on->attach_network(*network, mac, request.usb_hub, request.network_adapter);
             on->set_controls(user);  // and so does the adapter

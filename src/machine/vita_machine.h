@@ -171,6 +171,9 @@ public:
     // The adapter, which set_controls moves too; a new one each time it goes in. std::logic_error
     // if it goes in without attach_network, or while the cable to the PC is in.
     void set_network_adapter(bool in);
+    // A shop console's drivers for the two adapters leave as they start. From the next start of its USB ports on they
+    // are changed in memory so that they stay (network_drivers.h). Before the first `run`.
+    void let_network_drivers_in() { network_drivers_ = true; }
 
     // A model answers in the place of the GPU's own control program, its microkernel. Before the first `run`.
     void model_gpu_microkernel();
@@ -479,6 +482,8 @@ private:
     std::unique_ptr<MemoryStick> stick_;
     std::unique_ptr<SlotAdapter> sd_adapter_;
     bool sd_driver_ = false, sd_driver_said_ = false;
+    void let_network_in();
+    bool network_drivers_ = false;
     std::shared_ptr<Venezia> venezia_;
     std::shared_ptr<Vip> vip_;
     Picoseconds vip_instruction_ = 0;  // 0: it has no clock

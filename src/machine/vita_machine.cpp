@@ -23,6 +23,7 @@
 #include "machine/adapter_driver.h"
 #include "machine/audio_path.h"
 #include "machine/card_check.h"
+#include "machine/network_drivers.h"
 
 namespace vitaemu {
 
@@ -709,6 +710,11 @@ void VitaMachine::map_usb() {
     p.on_usb_host = [this](unsigned port, bool held) {
         if (held)
             usb_ports_[port]->reset();
+        if (held || port != kUsbPort || !network_drivers_)
+            return;
+        // The kernel's USB driver starts before those of the adapters.
+        scheduler.schedule(now() - scheduler.now(), [this] { let_network_in(); });  // when no core is running
+        wake_ends_slice();
     };
     p.on_usb_device = [this](unsigned port, bool held, bool) {
         if (port == kUsbPort && held)
@@ -958,6 +964,14 @@ void VitaMachine::put_driver_in() {
             in ? "its driver is in the place of the firmware's memory card driver"
                : "this firmware's memory card driver is not like the one of 3.65: the adapter's cannot take its place");
     }
+}
+
+void VitaMachine::let_network_in() {
+    if (let_network_drivers_stay(cmep.dram()->bytes()).empty())
+        return;
+    for (const auto& core : cores_)
+        core->apply({ArmMaintenance::What::Code, std::nullopt});
+    cmep.event("network", "the firmware's drivers for the adapters stay on this shop console");
 }
 
 void VitaMachine::set_memory_stick(bool in) {

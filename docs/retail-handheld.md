@@ -80,6 +80,14 @@ Tried with 3.74: a wake from the dark panel, two whole sleeps in one run with th
 
 `--syscon model` starts it too, but the model has no buttons or touch.
 
+## A network
+
+`--network test|internet` with `--retail-network` puts a kit's USB network adapter into the connector and has the console use it. 3.74 has the
+drivers for both adapters and starts them, but on a shop console they leave at once: SMSC's unless the board's number has bit
+`0x80`, Realtek's if the console is no PS TV. The option takes that one jump out of each, in memory and before they start; the
+storage stays as it is. Seen so far with both: the driver stays, and the kernel has its interface, `eth0`. Not yet: a
+connection. That takes a profile, and Settings does not offer one for the adapter on a console in release mode ([network.md](hardware/network.md)).
+
 ## What does not work
 
 * **Speed.** Measured on an M1 Pro with a fast build, a window, and another program using a core: a second takes 0.7 on the
