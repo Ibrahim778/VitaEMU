@@ -9,6 +9,7 @@
 #pragma once
 
 #include <array>
+#include <bit>
 #include <cstdint>
 #include <functional>
 #include <limits>
@@ -362,6 +363,16 @@ private:
         default: return processor;
         }
     }
+    static constexpr std::uint32_t kArms = 15u << kArm0;
+    // Goes through the places of the bits that are set, the lowest first
+    struct Ones {
+        std::uint32_t of;
+        const Ones& begin() const { return *this; }
+        std::uint32_t end() const { return 0; }
+        unsigned operator*() const { return static_cast<unsigned>(std::countr_zero(of)); }
+        void operator++() { of &= of - 1; }
+        bool operator!=(std::uint32_t none) const { return of != none; }
+    };
     enum class ResetWrite { None, Release, Hold };
     struct Progress {
         std::string source;
@@ -382,7 +393,7 @@ private:
         }
     }
     std::uint32_t runnable_ones() const {  // a bit for each, for the loops that ask for all at every turn
-        return (cmep_state_ == CmepState::Running ? 1u << kCmep : 0) | (released_ ? 15u << kArm0 : 0) |
+        return (cmep_state_ == CmepState::Running ? 1u << kCmep : 0) | (released_ ? kArms : 0) |
                (venezia_->held() || !venezia_instruction_ ? 0 : 1u << kVenezia) |
                (vip_->held() || !vip_instruction_ ? 0 : 1u << kVip) |
                (psp_started_ && kermit_->running() ? 1u << kPsp : 0);
@@ -391,7 +402,11 @@ private:
     // Those that something has woken are awake from `at` on, before their first turn: the turns of
     // the others depend on who is. Not those in `but`, a bit for each.
     void wake(Picoseconds at, std::uint32_t but);
-    bool awake(unsigned processor) const { return runnable(processor) && !asleep_[processor]; }
+    bool awake(unsigned processor) const { return runnable(processor) && !asleep(processor); }
+    bool asleep(unsigned processor) const { return asleep_ones_ >> processor & 1; }
+    void set_asleep(unsigned processor, bool is) {
+        asleep_ones_ = (asleep_ones_ & ~(1u << processor)) | std::uint32_t{is} << processor;
+    }
     // The time of the processor that is running, as it has it; between slices, the clock.
     Picoseconds now();
     void wake_ends_slice();
@@ -506,11 +521,11 @@ private:
     std::array<std::unique_ptr<ArmCore>, 4> cores_;
 
     Picoseconds time_[kProcessors] = {};  // each processor's own time
-    bool asleep_[kProcessors] = {};
-    std::uint32_t woken_ = 0;           // a bit for each that `wake` found and that has had no turn since
-    std::uint64_t cmep_remainder_ = 0;  // of the Cmep's time: see elapsed
-    unsigned running_ = kNobody;        // whose slice it is
-    std::uint64_t slice_start_ = 0;     // that processor's `spent` when the slice began
+    std::uint32_t asleep_ones_ = 0;       // a bit for each
+    std::uint32_t woken_ = 0;             // a bit for each that `wake` found and that has had no turn since
+    std::uint64_t cmep_remainder_ = 0;    // of the Cmep's time: see elapsed
+    unsigned running_ = kNobody;          // whose slice it is
+    std::uint64_t slice_start_ = 0;       // that processor's `spent` when the slice began
 
     // Held: in reset, or its boot ROM has given up. Waiting: let go, and its boot ROM
     // polls the mailbox for an image's address. In neither does it run an instruction.

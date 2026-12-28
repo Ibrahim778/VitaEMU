@@ -549,3 +549,11 @@ More of the same, for ARM64: a block took 390 bytes of code memory, and a third 
   Why is not known. The machine's buffer has 1 GB and was never seen full.
 - A C function too far for `BL` was called with its address from a constant after each block (16 bytes). There are now 256
   shared places near the prologue that jump there (`vita_via()`).
+
+### 0040-count-without-leaving.patch
+
+At the end of a turn there is mostly less of the count left than the next block needs, and it gets the rest of the spare
+count (0016). For that the generated code was left and entered again, 1.2 million times a second in a scene with four busy
+cores. On ARM64 a block that has not begun now goes to code near the prologue that calls `vita_more()`, which does the same
+and gives the address of the block again. Whatever is not that simple is still for `vita_exec_tb()`, and until
+`vita_more()` has decided that it changes nothing.
