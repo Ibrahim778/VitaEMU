@@ -515,7 +515,10 @@ struct Renderer::Line {
     // There is one for all commands: another thread may still look whether there is something to do when all is done.
     explicit Line(Renderer& of) : renderer(of) {}
     void begin(Target& of, std::vector<Page>* needs, Addr where) {
-        target = &of, pages = needs, directory = where, time = {};
+        target = &of;
+        pages = needs;
+        directory = where;
+        time = {};
     }
     std::uint64_t clocks() const {
         return time.clocks((target->screen & 0xFFF) + 1, (target->screen >> 12 & 0xFFF) + 1,
@@ -565,7 +568,8 @@ struct Renderer::Line {
                 continue;
             }
             constexpr std::size_t kAtOnce = 4;
-            const std::size_t first = of.next, count = std::min(kAtOnce, of.groups() - first);
+            const std::size_t first = of.next;
+            const std::size_t count = std::min(kAtOnce, of.groups() - first);
             of.next += count;
             lock.unlock();
             std::exception_ptr failed;
@@ -577,8 +581,10 @@ struct Renderer::Line {
                 failed = std::current_exception();
             }
             lock.lock();
-            if (failed && group < of.failed)
-                of.failure = failed, of.failed = group;
+            if (failed && group < of.failed) {
+                of.failure = failed;
+                of.failed = group;
+            }
             if (!(of.left -= count))
                 finish(of, lock);
             return true;
@@ -608,7 +614,8 @@ struct Renderer::Line {
         done = failure || to_take == draws.size();
     }
     void take(Vertices& of) {
-        const std::size_t number = target->draws.size(), so_far = pages ? pages->size() : 0;
+        const std::size_t number = target->draws.size();
+        const std::size_t so_far = pages ? pages->size() : 0;
         Draw& draw = target->draws.emplace_back(std::move(of.draw));
         if (of.failure)
             return;
@@ -623,11 +630,13 @@ struct Renderer::Line {
     }
     // Returns when all so far are in the target, or throws what was thrown for the first that failed.
     void catch_up() {
-        for (unsigned idle = 0; !done;)
-            if (step(0))
+        for (unsigned idle = 0; !done;) {
+            if (step(0)) {
                 idle = 0;
-            else
+            } else {
                 Crew::pause(idle);
+            }
+        }
         const std::exception_ptr failed = failure;
         drop();
         if (failed)
@@ -639,7 +648,9 @@ struct Renderer::Line {
         const std::lock_guard lock(mutex);
         draws.clear();
         to_number = to_work_out = to_take = corners = 0;
-        taking = false, done = true, failure = nullptr;
+        taking = false;
+        done = true;
+        failure = nullptr;
     }
 };
 
@@ -1003,7 +1014,9 @@ void Renderer::number(Vertices& of, unsigned worker, Addr directory) {
         scratch.view.emplace(bus_, directory);
     const std::array<std::uint32_t, 6>& words = of.words;
     Draw& draw = of.draw;
-    const unsigned shape = words[0] >> 26 & 15, count = words[0] & 0x3F'FFFF, each = words[3] ? words[3] : count;
+    const unsigned shape = words[0] >> 26 & 15;
+    const unsigned count = words[0] & 0x3F'FFFF;
+    const unsigned each = words[3] ? words[3] : count;
     // Each vertex once, in the order in which they come up.
     const bool wide = words[2] >> 24 & 1;  // 32 bits each, of which 24 count
     std::vector<std::uint8_t>& raw = scratch.raw;
@@ -1011,14 +1024,17 @@ void Renderer::number(Vertices& of, unsigned worker, Addr directory) {
     scratch.view->read(words[1], raw.data(), raw.size());
     using Number = Vertices::Number;
     const unsigned once = std::min(count, each);  // what one copy has
-    std::vector<std::uint32_t>&own = scratch.own, &known = scratch.known, &order = scratch.order;
+    std::vector<std::uint32_t>& own = scratch.own;
+    std::vector<std::uint32_t>& known = scratch.known;
+    std::vector<std::uint32_t>& order = scratch.order;
     own.resize(once);
-    if (wide)
+    if (wide) {
         for (unsigned n = 0; n < once; n++)
             own[n] = raw[4 * n] | raw[4 * n + 1] << 8 | raw[4 * n + 2] << 16;
-    else
+    } else {
         for (unsigned n = 0; n < once; n++)
             own[n] = raw[2 * n] | raw[2 * n + 1] << 8;
+    }
     if (shape == Marked) {  // each fourth is no vertex, but which sides are there
         for (unsigned all = 3; all < count; all += 4) {
             const std::uint32_t sides = own[all % each];
@@ -1027,13 +1043,14 @@ void Renderer::number(Vertices& of, unsigned worker, Addr directory) {
             draw.sides.push_back(static_cast<std::uint8_t>(sides >> 8));
         }
         unsigned kept = 0;
-        for (unsigned n = 0; n < once; n++)
+        for (unsigned n = 0; n < once; n++) {
             if (n % 4 != 3)
                 own[kept++] = own[n];
+        }
         own.resize(kept);
     }
-    const unsigned corners_each = shape == Marked ? each / 4 * 3 : each,
-                   corners = shape == Marked ? count / 4 * 3 : count;
+    const unsigned corners_each = shape == Marked ? each / 4 * 3 : each;
+    const unsigned corners = shape == Marked ? count / 4 * 3 : count;
     // For each number one more than the place of its vertex, or 0. Those of the copies before are
     // not above where the copy at hand began.
     std::uint32_t most = 0;
@@ -1049,7 +1066,8 @@ void Renderer::number(Vertices& of, unsigned worker, Addr directory) {
         numbers.resize(std::size_t{began} + many);  // as many as there can be
         // Without branches, which would follow no pattern
         for (unsigned n = 0; n < many; n++) {
-            const std::uint32_t vertex = own[n], place = known[vertex];
+            const std::uint32_t vertex = own[n];
+            const std::uint32_t place = known[vertex];
             const bool is_new = place <= began;
             numbers[found] = {vertex, copy};
             found += is_new;
@@ -1062,7 +1080,8 @@ void Renderer::number(Vertices& of, unsigned worker, Addr directory) {
     draw.vertices.resize(numbers.size() * draw.stride);
     draw.places.resize(numbers.size());
     for (unsigned first = 0; first < corners; first += corners_each) {  // each copy is a shape of its own
-        const unsigned many = std::min(corners_each, corners - first), whole = many - many % draw.ends;
+        const unsigned many = std::min(corners_each, corners - first);
+        const unsigned whole = many - many % draw.ends;
         const auto from = order.begin() + first;
         if (shape != Strip && shape != Fan) {
             draw.corners.insert(draw.corners.end(), from, from + whole);
@@ -1182,13 +1201,14 @@ void Renderer::take_memory(Target& target, std::size_t number, const std::vector
                            std::vector<Page>& pages) {
     const Draw& draw = target.draws[number];
     target.size.draw(draw.bytes, draw.places.size());
-    for (const InPicture& s : shapes)
+    for (const InPicture& s : shapes) {
         target.size.shape(
             {s.left, s.top, s.right, s.bottom, {&draw.corners[s.corner], draw.ends}, s.several ? &s.at : nullptr},
             [&](unsigned core, unsigned part) {
                 pages.push_back({static_cast<std::uint32_t>(number), s.corner / draw.ends, 0,
                                  static_cast<std::uint8_t>(core), static_cast<std::uint8_t>(part)});
             });
+    }
 }
 
 void Renderer::measure(const Target& target, Draw& draw, std::vector<InPicture>* shapes) {
@@ -1539,8 +1559,8 @@ Renderer::Shading Renderer::shading(GpuView& memory, const CodeBases& bases, con
         if (i.texture && i.place >= 0 && i.divisor)
             taken.push_back(i.place + static_cast<int>(i.divisor));
     }
-    std::sort(taken.begin(), taken.end());
-    out.asks_again = std::adjacent_find(taken.begin(), taken.end()) != taken.end();
+    std::ranges::sort(taken);
+    out.asks_again = std::ranges::adjacent_find(taken) != taken.end();
     out.plain = out.inputs.empty() && out.program->direct && out.program->steps.empty() &&
                 (results[0].same || results[0].untouched) && (results[1].same || results[1].untouched);
     const UsseMachine& machine = corner_machines_[0]->machine;
@@ -2163,7 +2183,8 @@ void Renderer::prepare(Job& job, Hand& hand) {
     const std::size_t count = std::clamp<std::size_t>(shapes / kLeast, 1, std::size_t{hand.workers.count()} * 3);
     if (hand.portions.size() < count)
         hand.portions.resize(count);
-    std::size_t draw = 0, first = 0;
+    std::size_t draw = 0;
+    std::size_t first = 0;
     for (std::size_t n = 0; n < count; n++) {
         while (draw < job.draws.size() && first >= shapes_of(job.draws[draw]))
             first -= shapes_of(job.draws[draw++]);
@@ -2172,10 +2193,11 @@ void Renderer::prepare(Job& job, Hand& hand) {
         hand.portions[n].shapes = shapes * (n + 1) / count - shapes * n / count;
         first += hand.portions[n].shapes;
     }
-    if (count == 1)
+    if (count == 1) {
         prepare(job, hand.portions[0]);
-    else
+    } else {
         hand.workers.run(count, [&](unsigned, std::size_t n) { prepare(job, hand.portions[n]); });
+    }
     picture.portions = {hand.portions.data(), count};
     for (const Portion& portion : picture.portions) {
         picture.masked |= portion.masked;
@@ -2510,7 +2532,7 @@ void Renderer::wait_for(std::uint64_t picture) {
 void Renderer::wait_for_loads(std::uint64_t picture) {
     std::unique_lock lock(mutex_);
     drawn_.wait(lock, [&] {
-        return finished_ >= picture || std::any_of(jobs_.begin(), jobs_.end(), [&](const auto& job) {
+        return finished_ >= picture || std::ranges::any_of(jobs_, [&](const auto& job) {
                    return job->number == picture && (job->loaded || job->done);
                });
     });
@@ -3089,9 +3111,10 @@ void Renderer::draw_tile(Picture& picture, unsigned tile_x, unsigned tile_y, Til
     bool depths = loaded || picture.surface.stores();
     bool marks = depths;
     tile.triangles.clear();
-    for (const Portion& portion : picture.portions)
+    for (const Portion& portion : picture.portions) {
         tile.triangles.insert(tile.triangles.end(), portion.binned.begin() + portion.starts[here],
                               portion.binned.begin() + portion.starts[here + 1]);
+    }
     for (std::size_t n = 0; n < tile.triangles.size() && !(depths && marks); n++) {
         const Triangle& t = *tile.triangles[n];
         const std::uint32_t front = t.front;

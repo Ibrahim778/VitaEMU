@@ -215,7 +215,7 @@ public:
           words_((share.count + 1u) / 2) {
         good_ = as != Texture::As::Float && turns(t.width, t.u, across_) && turns(t.height, t.v, down_);
         // Which bytes of eight pixels a register has, two for each, and what stands for 1
-        for (unsigned w = 0; w < words_ && as == Texture::As::Half; w++)
+        for (unsigned w = 0; w < words_ && as == Texture::As::Half; w++) {
             for (unsigned n = 0; n < 16; n++) {
                 const unsigned c = 2 * w + n % 2;
                 bytes_[w][n] = c < share.count ? static_cast<std::uint8_t>(share.of[c] + n / 2 * 4) : 255;
@@ -225,6 +225,7 @@ public:
                 if (n < 8)
                     most_[w][n] = static_cast<float16_t>(most);
             }
+        }
     }
     explicit operator bool() const { return good_; }
     // false: nothing is done, for one of them is at an edge of the texture
@@ -232,7 +233,8 @@ public:
                              unsigned lane) const {
         uint8x16x2_t eight;
         if (smooth) {
-            const Places low(*this, at_u, at_v), high(*this, at_u + 4, at_v + 4);
+            const Places low(*this, at_u, at_v);
+            const Places high(*this, at_u + 4, at_v + 4);
             if (vminvq_u32(vandq_u32(low.beside, high.beside)) == 0)
                 return false;
             eight = {mixed(low), mixed(high)};
@@ -266,18 +268,22 @@ private:
         return vminq_s32(vmaxq_s32(vandq_s32(at, vdupq_n_s32(turn.mask)), vdupq_n_s32(0)), vdupq_n_s32(turn.last));
     }
     VITAEMU_ALWAYS static float32x4_t place(const float* at, float size) {
-        const float32x4_t v = vmulq_n_f32(vld1q_f32(at), size),
-                          held = vmaxq_f32(vminq_f32(v, vdupq_n_f32(1e6f)), vdupq_n_f32(-1e6f));
+        const float32x4_t v = vmulq_n_f32(vld1q_f32(at), size);
+        const float32x4_t held = vmaxq_f32(vminq_f32(v, vdupq_n_f32(1e6f)), vdupq_n_f32(-1e6f));
         return vreinterpretq_f32_u32(vandq_u32(vreinterpretq_u32_f32(held), vceqq_f32(v, v)));
     }
     // Four places: the first of the pixels to be mixed in the upper and the lower line, whether the second one
     // is beside it, and how many of 64 parts are of the second one and of the lower line, for each byte
     struct Places {
         VITAEMU_ALWAYS Places(const Near& t, const float* at_u, const float* at_v) {
-            const float32x4_t half = vdupq_n_f32(0.5f), x = vsubq_f32(place(at_u, t.wide_), half),
-                              y = vsubq_f32(place(at_v, t.high_), half);
-            const float32x4_t left = vrndmq_f32(x), top = vrndmq_f32(y);
-            const int32x4_t one = vdupq_n_s32(1), x0 = vcvtq_s32_f32(left), y0 = vcvtq_s32_f32(top);
+            const float32x4_t half = vdupq_n_f32(0.5f);
+            const float32x4_t x = vsubq_f32(place(at_u, t.wide_), half);
+            const float32x4_t y = vsubq_f32(place(at_v, t.high_), half);
+            const float32x4_t left = vrndmq_f32(x);
+            const float32x4_t top = vrndmq_f32(y);
+            const int32x4_t one = vdupq_n_s32(1);
+            const int32x4_t x0 = vcvtq_s32_f32(left);
+            const int32x4_t y0 = vcvtq_s32_f32(top);
             const int32x4_t first = inside(x0, t.across_);
             beside = vceqq_s32(inside(vaddq_s32(x0, one), t.across_), vaddq_s32(first, one));
             upper = vmlaq_n_u32(vreinterpretq_u32_s32(first), vreinterpretq_u32_s32(inside(y0, t.down_)), t.width_);
@@ -298,12 +304,13 @@ private:
     }
     VITAEMU_ALWAYS uint8x16_t line(uint32x4_t at, uint8x16_t across) const {
         const auto two = [&](std::uint64_t both) {  // the pixels at two places, and those beside them
-            const uint32x2_t one = vld1_u32(pixels_ + static_cast<std::uint32_t>(both)),
-                             other = vld1_u32(pixels_ + (both >> 32));
+            const uint32x2_t one = vld1_u32(pixels_ + static_cast<std::uint32_t>(both));
+            const uint32x2_t other = vld1_u32(pixels_ + (both >> 32));
             return vcombine_u32(one, other);
         };
         const uint64x2_t places = vreinterpretq_u64_u32(at);
-        const uint32x4_t a = two(vgetq_lane_u64(places, 0)), b = two(vgetq_lane_u64(places, 1));
+        const uint32x4_t a = two(vgetq_lane_u64(places, 0));
+        const uint32x4_t b = two(vgetq_lane_u64(places, 1));
         return mix(vreinterpretq_u8_u32(vuzp1q_u32(a, b)), vreinterpretq_u8_u32(vuzp2q_u32(a, b)),
                    vsubq_u8(vdupq_n_u8(64), across), across);
     }
@@ -311,11 +318,12 @@ private:
         return mix(line(at.upper, at.across), line(at.lower, at.across), vsubq_u8(vdupq_n_u8(64), at.down), at.down);
     }
     VITAEMU_ALWAYS uint8x16_t nearest(const float* at_u, const float* at_v) const {
-        const int32x4_t x = inside(vcvtmq_s32_f32(place(at_u, wide_)), across_),
-                        y = inside(vcvtmq_s32_f32(place(at_v, high_)), down_);
+        const int32x4_t x = inside(vcvtmq_s32_f32(place(at_u, wide_)), across_);
+        const int32x4_t y = inside(vcvtmq_s32_f32(place(at_v, high_)), down_);
         const uint64x2_t at =
             vreinterpretq_u64_u32(vmlaq_n_u32(vreinterpretq_u32_s32(x), vreinterpretq_u32_s32(y), width_));
-        const std::uint64_t low = vgetq_lane_u64(at, 0), high = vgetq_lane_u64(at, 1);
+        const std::uint64_t low = vgetq_lane_u64(at, 0);
+        const std::uint64_t high = vgetq_lane_u64(at, 1);
         uint32x4_t out = vld1q_dup_u32(pixels_ + static_cast<std::uint32_t>(low));
         out = vld1q_lane_u32(pixels_ + (low >> 32), out, 1);
         out = vld1q_lane_u32(pixels_ + static_cast<std::uint32_t>(high), out, 2);

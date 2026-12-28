@@ -244,9 +244,10 @@ std::uint8_t* ram_gate::steady(std::uint8_t* p, std::size_t size) {
         const std::size_t from = g->place(p) % kPage;
         const std::uint8_t* const page = p - from;
         const std::lock_guard lock(gates().mutex);
-        for (const Part& part : g->parts)
+        for (const Part& part : g->parts) {
             if (part.page == page && from < part.to && part.from < from + size)
                 return nullptr;
+        }
     }
     return g->inside + (p - g->outside);
 }
@@ -277,7 +278,7 @@ void ram_gate::open(std::span<const Part> parts) {
         const std::lock_guard lock(gates().mutex);
         for (const Part& part : parts) {
             std::vector<Part>& all = gates().of(part.page)->parts;
-            all.erase(std::find(all.begin(), all.end(), part));
+            all.erase(std::ranges::find(all, part));
             protect({&part.page, 1}, true, Changes::None);
         }
     }

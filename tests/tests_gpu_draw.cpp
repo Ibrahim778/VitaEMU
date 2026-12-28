@@ -1,4 +1,5 @@
 // Pictures that the GPU draws. docs/hardware/gpu.md.
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -310,16 +311,19 @@ TEST(gpu_picture_many_vertices) {
 TEST(gpu_picture_in_portions) {
     for (const unsigned workers : {1u, 2u, 6u}) {
         Scene s(workers);
-        constexpr unsigned kAcross = 20, kCells = kAcross * 12;  // of 4 x 4 pixels
+        constexpr unsigned kAcross = 20;
+        constexpr unsigned kCells = kAcross * 12;  // of 4 x 4 pixels
         std::vector<std::uint32_t> last(kCells, 0xFF00'0000);
         unsigned number = 0;
         const auto draw = [&](unsigned shapes, bool seen) {
-            Words vertices, indices;
+            Words vertices;
+            Words indices;
             for (unsigned n = 0; n < shapes; n++, number++) {
-                const unsigned cell = number * 77 % (kCells - 1), red = number % 256,
-                               green = number / 256;  // one is never drawn to
-                const float x = static_cast<float>(cell % kAcross) / 10.0f - 1.0f,
-                            y = 1.0f - static_cast<float>(cell / kAcross) / 6.0f;
+                const unsigned cell = number * 77 % (kCells - 1);
+                const unsigned red = number % 256;
+                const unsigned green = number / 256;  // one is never drawn to
+                const float x = static_cast<float>(cell % kAcross) / 10.0f - 1.0f;
+                const float y = 1.0f - static_cast<float>(cell / kAcross) / 6.0f;
                 const Words one = sheet(x, y - 1.0f / 6, x + 1.0f / 10, y, 0, static_cast<float>(red) / 255.0f,
                                         static_cast<float>(green) / 255.0f, 0, 1);
                 vertices.insert(vertices.end(), one.begin(), one.end());
@@ -339,7 +343,7 @@ TEST(gpu_picture_in_portions) {
             s.render();
             for (unsigned cell = 0; cell < kCells; cell++)
                 CHECK(s.at(cell % kAcross * 4 + 1, cell / kAcross * 4 + 2) == last[cell]);
-            std::fill(last.begin(), last.end(), 0xFF00'0000);
+            std::ranges::fill(last, 0xFF00'0000);
             draw(300, true);
         }
     }
@@ -514,7 +518,8 @@ TEST(ram_gate_waits) {
     other.join();
 
     // Of a page that is closed only in part the GPU may read the rest, and all of one that is only to stay as it is.
-    std::uint8_t *const there = at + page, *const by_the_other = ram_gate::inside(there);
+    std::uint8_t* const there = at + page;
+    std::uint8_t* const by_the_other = ram_gate::inside(there);
     const ram_gate::Part parts[] = {{there, 0x400, ram_gate::kPage}, {there, 0, 0x100}};
     ram_gate::close(parts);
     CHECK(ram_gate::closed(one)[0] && ram_gate::readable(there + 0x100, 0x300) == by_the_other + 0x100);

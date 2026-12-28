@@ -68,14 +68,15 @@ void interpolate_eights(const TilePlane& value, const float* x, const float* y, 
     // Only such planes give what is no number, which has all bits.
     const bool odd = !std::isfinite(value.start) || !std::isfinite(value.across) || !std::isfinite(value.down);
     for (unsigned n = 0; n < lanes; n += 4) {
-        const float32x4_t across = vld1q_f32(x + n), down = vld1q_f32(y + n);
+        const float32x4_t across = vld1q_f32(x + n);
+        const float32x4_t down = vld1q_f32(y + n);
         const auto two = [&](float64x2_t at_x, float64x2_t at_y) {
             const float64x2_t v =
                 vaddq_f64(vaddq_f64(start, vmulq_n_f64(at_x, value.across)), vmulq_n_f64(at_y, value.down));
             return vreinterpretq_f64_u64(vandq_u64(vreinterpretq_u64_f64(v), kept));
         };
-        const float64x2_t first = two(vcvt_f64_f32(vget_low_f32(across)), vcvt_f64_f32(vget_low_f32(down))),
-                          second = two(vcvt_high_f64_f32(across), vcvt_high_f64_f32(down));
+        const float64x2_t first = two(vcvt_f64_f32(vget_low_f32(across)), vcvt_f64_f32(vget_low_f32(down)));
+        const float64x2_t second = two(vcvt_high_f64_f32(across), vcvt_high_f64_f32(down));
         const float32x4_t v = vcvt_high_f32_f64(vcvt_f32_f64(first), second);
         uint32x4_t bits = vandq_u32(vreinterpretq_u32_f32(v), whole);
         if (odd)
@@ -91,27 +92,29 @@ void divisors_eights(const float* w, Divisors& out, unsigned lanes) {
             all[k] = vld1q_u8_x4(reinterpret_cast<const std::uint8_t*>(kReciprocal[k]));
         return all;
     }();
-    const uint8x16x4_t t0 = tables[0], t1 = tables[1], t2 = tables[2];
+    const uint8x16x4_t t0 = tables[0];
+    const uint8x16x4_t t1 = tables[1];
+    const uint8x16x4_t t2 = tables[2];
     for (unsigned n = 0; n < lanes; n += 8) {
         uint32x4_t by[2];
         int32x4_t up[2];
         for (unsigned half = 0; half < 2; half++) {
             const float32x4_t v = vld1q_f32(w + n + 4 * half);
-            const uint32x4_t bits = vreinterpretq_u32_f32(v),
-                             exponent = vandq_u32(vshrq_n_u32(bits, 23), vdupq_n_u32(255)),
-                             rest = vandq_u32(vshrq_n_u32(bits, 8), vdupq_n_u32(0x7FFF));
+            const uint32x4_t bits = vreinterpretq_u32_f32(v);
+            const uint32x4_t exponent = vandq_u32(vshrq_n_u32(bits, 23), vdupq_n_u32(255));
+            const uint32x4_t rest = vandq_u32(vshrq_n_u32(bits, 8), vdupq_n_u32(0x7FFF));
             const int32x4_t t = vsubq_s32(vreinterpretq_s32_u32(vandq_u32(rest, vdupq_n_u32(2047))), vdupq_n_s32(1024));
             const uint8x16_t bytes =
                 vreinterpretq_u8_u32(vmlaq_n_u32(vdupq_n_u32(0x0302'0100), vshrq_n_u32(rest, 11), 0x0404'0404));
             const auto coefficient = [&](const uint8x16x4_t& table) {
                 return vreinterpretq_s32_u8(vqtbl4q_u8(table, bytes));
             };
-            const int32x4_t first = vshrq_n_s32(vmulq_s32(coefficient(t1), t), 6),
-                            second = vshrq_n_s32(vmulq_s32(coefficient(t2), vmulq_s32(t, t)), 12);
+            const int32x4_t first = vshrq_n_s32(vmulq_s32(coefficient(t1), t), 6);
+            const int32x4_t second = vshrq_n_s32(vmulq_s32(coefficient(t2), vmulq_s32(t, t)), 12);
             const uint32x4_t sum =
                 vreinterpretq_u32_s32(vshrq_n_s32(vaddq_s32(coefficient(t0), vaddq_s32(first, second)), 12));
-            const uint32x4_t one = vceqzq_u32(rest),
-                             odd = vorrq_u32(vceqzq_u32(exponent), vceqq_u32(exponent, vdupq_n_u32(255)));
+            const uint32x4_t one = vceqzq_u32(rest);
+            const uint32x4_t odd = vorrq_u32(vceqzq_u32(exponent), vceqq_u32(exponent, vdupq_n_u32(255)));
             by[half] = vbslq_u32(one, vdupq_n_u32(0x8000), sum);
             up[half] = vbslq_s32(odd, vdupq_n_s32(kNoDivisor),
                                  vreinterpretq_s32_u32(vsubq_u32(vsubq_u32(vdupq_n_u32(126), exponent), one)));
@@ -134,10 +137,12 @@ void divisors_eights(const float* w, Divisors& out, unsigned lanes) {
 // below place 3 of theirs counts, for which there is this table: a's three bits, and b's times 8.
 constexpr auto kCorner = [] {
     std::array<std::uint8_t, 64> all{};
-    for (unsigned n = 0; n < 64; n++)
-        for (unsigned i = 0; i < 3; i++)
+    for (unsigned n = 0; n < 64; n++) {
+        for (unsigned i = 0; i < 3; i++) {
             for (unsigned k = 0; i + k < 3; k++)
                 all[n] = static_cast<std::uint8_t>(all[n] + ((n >> i & n >> (3 + k) & 1) << (i + k)));
+        }
+    }
     return all;
 }();
 
@@ -153,11 +158,12 @@ void divide_eights(float* v, const Divisors& by, unsigned lanes) {
             a[half] = vorrq_u16(vshrn_high_n_u32(vshrn_n_u32(bits[half].val[0], 8), bits[half].val[1], 8),
                                 vdupq_n_u16(0x8000));
         }
-        const uint8x16_t a_low = vuzp1q_u8(vreinterpretq_u8_u16(a[0]), vreinterpretq_u8_u16(a[1])),
-                         a_high = vuzp2q_u8(vreinterpretq_u8_u16(a[0]), vreinterpretq_u8_u16(a[1]));
-        const uint8x16_t b_low = vcombine_u8(vld1_u8(by.low + at(0)), vld1_u8(by.low + at(1))),
-                         b_high = vcombine_u8(vld1_u8(by.high + at(0)), vld1_u8(by.high + at(1)));
-        const uint8x16_t a_next = vshrq_n_u8(a_low, 4), b_next = vshrq_n_u8(b_low, 4);
+        const uint8x16_t a_low = vuzp1q_u8(vreinterpretq_u8_u16(a[0]), vreinterpretq_u8_u16(a[1]));
+        const uint8x16_t a_high = vuzp2q_u8(vreinterpretq_u8_u16(a[0]), vreinterpretq_u8_u16(a[1]));
+        const uint8x16_t b_low = vcombine_u8(vld1_u8(by.low + at(0)), vld1_u8(by.low + at(1)));
+        const uint8x16_t b_high = vcombine_u8(vld1_u8(by.high + at(0)), vld1_u8(by.high + at(1)));
+        const uint8x16_t a_next = vshrq_n_u8(a_low, 4);
+        const uint8x16_t b_next = vshrq_n_u8(b_low, 4);
         const auto of = [&](uint8x16_t x, uint8x16_t y) {
             return vqtbl4q_u8(corner, vandq_u8(vsliq_n_u8(x, y, 3), vdupq_n_u8(63)));
         };
@@ -168,19 +174,20 @@ void divide_eights(float* v, const Divisors& by, unsigned lanes) {
             vaddq_u16(vmull_high_u8(a_low, b_low), vshll_high_n_u8(above, 8))};
         for (unsigned half = 0; half < halves; half++) {
             const unsigned from = at(half);
-            const uint16x8_t b = vld1q_u16(by.short_by + from),
-                             rounding = vsubq_u16(vdupq_n_u16(0x7000), dropped[half]);  // never below 0
+            const uint16x8_t b = vld1q_u16(by.short_by + from);
+            const uint16x8_t rounding = vsubq_u16(vdupq_n_u16(0x7000), dropped[half]);  // never below 0
             const uint16x8_t first = vreinterpretq_u16_u32(
                 vmlal_u16(vmovl_u16(vget_low_u16(rounding)), vget_low_u16(a[half]), vget_low_u16(b)));
             const uint16x8_t second = vreinterpretq_u16_u32(vmlal_high_u16(vmovl_high_u16(rounding), a[half], b));
-            const uint16x8_t upper = vuzp2q_u16(first, second), lower = vuzp1q_u16(first, second);
+            const uint16x8_t upper = vuzp2q_u16(first, second);
+            const uint16x8_t lower = vuzp1q_u16(first, second);
             const uint16x8_t large = vcltzq_s16(vreinterpretq_s16_u16(upper));
             const uint16x8_t rest =
                 vbicq_u16(vbslq_u16(large, upper, vsriq_n_u16(vshlq_n_u16(upper, 1), lower, 15)), vdupq_n_u16(0x8000));
             const uint16x8_t top =
                 vuzp2q_u16(vreinterpretq_u16_u32(bits[half].val[0]), vreinterpretq_u16_u32(bits[half].val[1]));
-            const uint16x8_t up = vshrq_n_u16(vshlq_n_u16(top, 1), 8),
-                             now = vaddq_u16(vsubq_u16(up, large), vld1q_u16(by.short_up + from));
+            const uint16x8_t up = vshrq_n_u16(vshlq_n_u16(top, 1), 8);
+            const uint16x8_t now = vaddq_u16(vsubq_u16(up, large), vld1q_u16(by.short_up + from));
             const uint16x8_t outcome = vbslq_u16(vdupq_n_u16(0x8000), veorq_u16(top, vld1q_u16(by.sign + from)),
                                                  vsraq_n_u16(vshlq_n_u16(now, 7), rest, 8));
             const uint16x8_t end = vshlq_n_u16(rest, 8);

@@ -149,12 +149,13 @@ TEST(gpu_time_vertices_fetched) {
     // As with twelve places that are filled in turn
     std::uint32_t random = 1;
     for (unsigned numbers = 8; numbers <= 64; numbers += 7) {
-        Words corners(2000), places(12, UINT32_MAX);
+        Words corners(2000);
+        Words places(12, UINT32_MAX);
         std::uint32_t come = 0;
         for (std::uint32_t& corner : corners) {
             random = random * 1'103'515'245 + 12'345;
             corner = (random >> 16) % numbers;
-            if (std::find(places.begin(), places.end(), corner) == places.end())
+            if (std::ranges::find(places, corner) == places.end())
                 places[come++ % places.size()] = corner;
         }
         CHECK(fetched(corners) == come);

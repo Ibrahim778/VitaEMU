@@ -109,11 +109,13 @@ void Crew::work(unsigned worker) {
         busy_++;  // until it is less again, end() does not return
         const auto& step = *step_;
         lock.unlock();
-        for (unsigned idle = 0; open_;)
-            if (step(worker))
+        for (unsigned idle = 0; open_;) {
+            if (step(worker)) {
                 idle = 0;
-            else
+            } else {
                 pause(idle);
+            }
+        }
         busy_--;
         lock.lock();
     }
