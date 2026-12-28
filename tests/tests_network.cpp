@@ -113,6 +113,35 @@ void plug_kind(NetAdapter::Kind kind, std::uint32_t who) {
     CHECK(g.network.outs == 2 && !g.network.on_frame);
 }
 
+// The kernel's crash path wipes the DRAM and has the console restarted, and stops no device before. The controller then
+// finds lists that lead to address 0, the secure memory that this path runs from, which is not for it to read.
+TEST(network_lists_wiped) {
+    Rig g;
+    g.m->set_network_adapter(true);
+    g.put(kPort + 0x54, 0x1100);
+    g.m->scheduler.advance(20 * kMs);
+    g.put(kPort + 0x54, 0x1000);
+    constexpr Addr kList = armmap::dram + 0x4000;
+    for (unsigned i = 0; i < 1024; i++)
+        g.put(kList + 4 * i, 1);
+    g.put(kPort + 0x24, kList);
+    CHECK(g.who() == 0x95000424);
+    g.put(kPort + 0x10, 0x31);
+    g.m->scheduler.advance(5 * kMs);
+    const auto status = [&] {
+        std::uint32_t v = 0;
+        CHECK(g.m->arm_bus.read(kPort + 0x14, 4, v));
+        return v;
+    };
+    CHECK(!(status() & 0x1010));
+    for (Addr at = 0; at < 0x40; at += 4)
+        g.put(armmap::scratch + at, 0xF3BF'B677);
+    for (Addr at = armmap::dram; at < armmap::dram + 0x8000; at += 4)
+        g.put(at, 0);
+    g.m->scheduler.advance(5 * kMs);
+    CHECK(!g.m->cmep.diag.stopped() && (status() & 0x1010) == 0x1010);
+}
+
 TEST(network_plug) {
     plug_kind(NetAdapter::Kind::Smsc, 0x95000424);
     plug_kind(NetAdapter::Kind::Realtek, 0x81520BDA);

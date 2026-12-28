@@ -144,6 +144,10 @@ list does not run, it waits until the list does; the driver does that after a sl
 
 A device that is pulled out leaves its transfers to fail for 100 ms, three tries each. Not modelled, and named in the stop: isochronous and split
 transactions, suspend and resume, and a wrong packet identifier or length.
+
+Lists that lead where the controller reaches no memory do not end the run: it halts with a host system error (USBSTS bit 4), as EHCI has it, until
+software starts it again (`docs/STANDINS.md`, 402). A kernel crash needs that. The kernel then wipes the DRAM and has the syscon restart
+the console, and does not stop the controller before; its frame list is all zeros then, each a descriptor at address 0.
 Tested by `ehci_*`, `network_plug`, `kernel_finds_adapter` and `kernel_finds_realtek`.
 
 ## Low and full speed: the companion

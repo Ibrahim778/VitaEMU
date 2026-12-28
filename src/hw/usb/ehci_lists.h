@@ -17,6 +17,11 @@ struct EhciFault : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
 
+// No memory answers where the lists lead: a host system error, at which a controller halts.
+struct EhciHostError : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
 class EhciLists {
 public:
     static constexpr unsigned kPackets = 13;  // of 512 bytes, the most a microframe holds (USB 2.0, 5.8.4)
@@ -37,7 +42,7 @@ public:
     // A packet takes the room of its bytes, so that small ones are more than 13 in a microframe.
     void count_bytes() { bytes_ = true; }
     Pass pass() const { return {bytes_ ? kBytes : kPackets}; }
-    // device: who answers, or nullptr for nobody. Both throw EhciFault.
+    // device: who answers, or nullptr for nobody. Both throw EhciFault and EhciHostError.
     void asynchronous(Addr head, UsbLink* device, Pass& pass);
     void periodic(Addr entry, UsbLink* device, Pass& pass);  // entry: this frame's in the frame list
 

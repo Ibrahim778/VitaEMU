@@ -689,6 +689,21 @@ TEST(ohci_periodic) {
     CHECK(g.toy.from_host.size() == 8 && g.r(0x20C) & 1 && !g.diag.stopped());
 }
 
+// Its lists end at address 0, so memory that is wiped while it runs only empties them.
+TEST(ohci_lists_wiped) {
+    Rig g;
+    g.attach();
+    g.td(kTds, 0, kData, 8, kTds + 0x10);
+    g.bulk(kTds, kTds + 0x10, kEdIn);
+    g.run(3 * kMs);
+    for (Addr at = kMemory; at < kMemory + 0x8000; at += 4)
+        g.set(at, 0);
+    const std::size_t asked = g.toy.count("in1");
+    CHECK(asked > 0);
+    g.run(5 * kMs);
+    CHECK(!g.diag.stopped() && g.toy.count("in1") == asked);
+}
+
 TEST(ohci_unknown) {
     const auto stops = [](const char* word, const std::function<void(Rig&)>& what) {
         Rig g;

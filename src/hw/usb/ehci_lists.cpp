@@ -29,13 +29,15 @@ std::uint32_t bytes_of(std::uint32_t token) { return token >> 16 & 0x7FFF; }
     throw EhciFault(std::format("{} (0x{:08x})", why, value));
 }
 
+[[noreturn]] void lost(Addr at) { throw EhciHostError(std::format("a list leads outside memory (0x{:08x})", at)); }
+
 }  // namespace
 
 template <std::size_t N>
 std::array<std::uint32_t, N> EhciLists::words(Addr at) const {
     std::array<std::uint8_t, 4 * N> raw{};
     if (!memory_.read_block(at, raw))
-        fault("a list leads outside memory", at);
+        lost(at);
     std::array<std::uint32_t, N> out{};
     for (std::size_t i = 0; i < N; i++)
         out[i] = rd32(raw, 4 * i);
@@ -47,7 +49,7 @@ void EhciLists::store(Addr at, std::uint32_t value) {
                                           static_cast<std::uint8_t>(value >> 16),
                                           static_cast<std::uint8_t>(value >> 24)};
     if (!memory_.write_block(at, raw))
-        fault("a list leads outside memory", at);
+        lost(at);
 }
 
 // Round and round, one packet for each queue head in turn, until nothing answers or the microframe is full.

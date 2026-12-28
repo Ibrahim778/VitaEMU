@@ -337,6 +337,8 @@ this page, it is a bug.
 | 398 | A core's own timer that is at 0 already, or goes round with 0 to load, does not come to 0 again. A watchdog that is not fed stops the run. They count at the rate that DTrace takes for the global timer, at every clock of the cores | Whether such a one asks again; what the console does with the request for a reset; the rate at other clocks | `src/hw/arm/private_timers.cpp`; `docs/hardware/arm-mpcore.md` | A program on a console. Nothing in the firmware uses them |
 | 399 | Shaders: a pack from float to float, or one that normalizes, gives each channel the component named at its own place; every other pack hands out the names in order | Sony's compiler writes them so: programs of our own that change only z, w, or y and z were compiled and their names compared with what was written. That covers floats both ways, 10-bit fixed point to a float (which normalizes) and to itself (which does not), and bytes to floats and to bytes. In order was measured on a dev kit as well, from 32-bit floats to bytes and from bytes to bytes. Bytes and 16-bit numbers that are normalized are taken to go like the 10-bit ones, as Vita3K has it: the compiler makes none | `Decoder::pack`; `gpu_usse_packs_as_measured` | A measurement of a pack that normalizes bytes and writes only z or w |
 | 400 | The GPU counts the driver's writes of its event (`0x8AC8`) and starts a task of the microkernel for each | What the chip does with a second one that comes before the first is taken. The microkernel takes one command from its queue for each and does not look for another, so a lost one would stay there; the count itself was not measured | `kKick` in `src/hw/gpu/gpu_units.cpp`; `gpu_units_kicks` | A measurement: how many tasks run after several such writes in a row |
+| 401 | A page that the GPU asks for and does not find hangs all of it until its reset or the next start of the microkernel, and the output says so. With pictures drawn on another thread that is up to two pictures later. No register tells of the fault | Which of its parts go on, and the registers and events of its memory unit's faults | `Sgx::hang`, `GpuUnits::hang`; `gpu_units_hang`, `gpu_microkernel` | A program on a dev kit that draws from an address without a page |
+| 402 | A USB host whose lists lead where it reaches no memory halts with EHCI's host system error, and the output says so. It reaches the DRAM, the video memory and the compatibility RAM. Address 0, the secure memory, is not among them: that is assumed | What the bus answers a USB host there | `UsbHostPorts::host_error`, `VitaMachine::map_usb`; `ehci_host_error`, `network_lists_wiped` | A console whose lists are pointed there |
 
 ## What the open ones wait for
 
@@ -349,14 +351,14 @@ the row.
 21, 34, 40, 44, 45, 51, 55, 56, 60, 77, 80, 84, 85, 96-98, 102-105, 116, 135, 136, 165-168, 170,
 171, 183, 210, 214, 220, 222, 260, 262, 275, 314, 320, 321, 359.
 
-**Needs a part to measure or to copy from** (200). A development kit, a console, a card, a chip or a
+**Needs a part to measure or to copy from** (202). A development kit, a console, a card, a chip or a
 dump of one: no source we have says what the real one does.
 1, 3-11, 13, 16, 18-20, 23-27, 30, 31, 35, 36, 39, 41, 42, 50, 54, 58, 64, 65, 68, 70, 71, 73, 76,
 82, 83, 87-94, 99-101, 106, 108, 111-113, 117, 123-125, 128-130, 132, 137-139, 141, 142, 144, 151,
 153, 154, 158, 160-163, 169, 173-176, 178, 179, 181, 182, 187-190, 192, 195, 196, 199-204, 206-209,
 211-213, 216, 218, 219, 221, 227, 230, 233-236, 238, 246-256, 261, 263, 266, 268, 272, 274, 276,
 277, 280-286, 288, 292, 296-298, 304-307, 310, 315, 317-319, 323-325, 336-338, 342-345, 358,
-363-374, 377-381, 385, 387-400.
+363-374, 377-381, 385, 387-402.
 
 **Not described anywhere, and no program we have uses it** (30). There is nothing to build from and
 nothing to try it with yet.

@@ -99,7 +99,7 @@ void Sgx::reset() {
     parts_.reset();
     queues_.reset();
     renderer_.reset();
-    running_ = waiting_ = false;
+    running_ = waiting_ = hung_ = false;
     control_ = 0;
     if (units_)
         units_->reset();
@@ -127,7 +127,7 @@ std::uint32_t Sgx::read(Addr offset, unsigned size) {
     // What the microkernel last did, which the driver watches to tell that it is alive: it
     // looks at least at its timer, a thousand times a second.
     if (offset == kTasks0)
-        return running_ ? static_cast<std::uint32_t>(now_() / 1'000'000'000) : 0;
+        return running_ && !hung_ ? static_cast<std::uint32_t>(now_() / 1'000'000'000) : 0;
     if (offset == kTasks1)
         return 0;
     if (offset == kTimer)
@@ -178,6 +178,19 @@ CodeBases Sgx::code_bases() {
     return bases;
 }
 
+// What asks for a page that is not there waits for it for good, and so does all of the GPU, until it is reset or
+// started anew: STANDINS row 401.
+void Sgx::hang(const GpuFault& fault) {
+    diag_.event(Channel::Event, std::string("gpu: a page fault, it hangs: ") + fault.what());
+    parts_.reset();
+    if (units_) {
+        units_->hang();
+        return;
+    }
+    hung_ = true;
+    waiting_ = false;
+}
+
 void Sgx::start() {
     // The first event runs the program of the events, and what that program gives to its
     // task is where the control block is.
@@ -190,12 +203,16 @@ void Sgx::start() {
         return;
     }
     running_ = true;
+    if (std::exchange(hung_, false))
+        queues_.reset();
     diag_.event(Channel::Event, "gpu: started; a model answers for its microkernel");
 }
 
 void Sgx::frame() {
     try {
         renderer_.frame();
+    } catch (const GpuFault& fault) {
+        hang(fault);
     } catch (const std::runtime_error& failure) {
         diag_.stop("gpu", failure.what());
     }
@@ -204,6 +221,8 @@ void Sgx::frame() {
 void Sgx::finish() {
     try {
         renderer_.finish();
+    } catch (const GpuFault& fault) {
+        hang(fault);
     } catch (const std::runtime_error& failure) {
         diag_.stop("gpu", failure.what());
     }
@@ -216,11 +235,13 @@ void Sgx::attempt(const Work& work) {
     } catch (const GpuUnknown& unknown) {
         diag_.stop("gpu", unknown.what());
     } catch (const GpuFault& fault) {
-        diag_.stop("gpu", fault.what());
+        hang(fault);
     }
 }
 
 void Sgx::kick() {
+    if (hung_)
+        return;
     if (!running_) {
         diag_.stop("gpu", "a command, and its microkernel has not started");
         return;

@@ -31,6 +31,10 @@ A directory of 1,024 entries, 4 MiB each: bit 0 valid, bits 3:1 the size of its 
 4 MiB in steps of four), and where the table of pages is. An entry of that table: bit 0 valid,
 and the page.
 
+What asks for a page that is not there waits for good, and the GPU hangs until its reset or the next start of the
+microkernel (`docs/STANDINS.md`, 401). The output names the address. After a kernel crash, which wipes the page tables while the GPU
+draws, the restart of the console follows.
+
 ## The microkernel
 
 It is not a program that goes round and round. Something happens, a task starts, does what there is to

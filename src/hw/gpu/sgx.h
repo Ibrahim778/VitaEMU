@@ -48,7 +48,8 @@ private:
     void kick();
     void commands();
     template <typename Work>
-    void attempt(const Work& work);  // which may stop the machine
+    void attempt(const Work& work);  // which may stop the machine, or hang the GPU
+    void hang(const GpuFault& fault);
     void command(std::uint32_t function, const std::array<std::uint32_t, 8>& words);
     void misc_info(std::uint32_t at);
     void tell_host();
@@ -67,6 +68,7 @@ private:
     std::unique_ptr<GpuUnits> units_;  // if the microkernel runs: then all that follows is idle
     std::map<Addr, std::uint32_t> regs_;
     bool running_ = false;
+    bool hung_ = false;
     bool waiting_ = false;       // a command waits until nothing is being done
     std::uint32_t control_ = 0;  // where the block that the driver made for the microkernel is
 };

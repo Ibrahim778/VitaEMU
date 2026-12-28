@@ -28,6 +28,7 @@ public:
     GpuUnits& operator=(GpuUnits&&) = delete;
 
     void reset();
+    void hang();  // nothing goes on until the next reset or start, and all look at work
     void set_clock(std::uint64_t hz);
 
     // The driver's side. Writing may run the microkernel: throws GpuUnknown and GpuFault then.
@@ -51,10 +52,11 @@ private:
     const std::uint8_t* code(std::uint32_t at) override { return view().page(at) + at % GpuView::kPage; }
     bool timed(std::uint32_t offset) const override;
 
+    void drop_work();                                       // whatever was begun, or was to come
     void raise(std::uint32_t first, std::uint32_t second);  // events, by their bits in the two words of the PDS
     void run();                                             // the microkernel, as far as its time has come
     bool more() const { return core_.stopped() || waiting_ || !copy_.empty(); }  // for it to do
-    bool works() const { return more() || now_() < free_; }
+    bool works() const { return hung_ || more() || now_() < free_; }
     Picoseconds time() const;                     // for the instruction at hand
     void answer(Addr status, std::uint32_t bit);  // in a little while
     void take_answers();                          // those that have come
@@ -120,7 +122,7 @@ private:
         bool waits = false;  // for memory
         bool is(Addr from, std::uint32_t name) const { return from == directory && name == target; }
     } making_;
-    bool running_ = false, inside_ = false;
+    bool running_ = false, inside_ = false, hung_ = false;
     std::uint64_t hz_ = 111'000'000, timer_ = 0, events_ = 0, instructions_ = 0;
     // When the microkernel has done what it did so far, when the event came that it is at work on, and, if there
     // is more to do, the scheduler's event for it

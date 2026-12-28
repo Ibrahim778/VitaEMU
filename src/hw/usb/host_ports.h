@@ -56,6 +56,7 @@ private:
     void visit_at(Picoseconds at);
     void arm_visits();
     void visit();
+    void host_error(const std::string& why);
     std::uint32_t ohci_read(Addr offset) const;
     void ohci_write(Addr offset, std::uint32_t value);
     void ohci_reset();

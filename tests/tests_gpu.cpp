@@ -683,6 +683,16 @@ TEST(gpu_microkernel) {
           !line);
     CHECK(throws<UnmappedOffset>([&] { (void)gpu.read(0x018, 4); }) &&
           throws<UnmappedOffset>([&] { gpu.write(0xC84, 2, 0); }));
+    // Its page tables gone, the GPU hangs: nothing moves any more until the next start.
+    gpu.write(0xC84, 4, 0x7000'0000);
+    memory.set_word(ring, 3);
+    gpu.write(0x8AC8, 4, 1);
+    gpu.write(0xC84, 4, kDirectory);
+    gpu.write(0x8AC8, 4, 1);
+    CHECK(memory.word(ring + 4) == 2 && gpu.read(0xB10, 4) == 0 && !diag.stopped());
+    memory.set_word(ring, 2);
+    gpu.write(0x8AC0, 4, 1);
+    CHECK(gpu.read(0xB10, 4) == 5 && !diag.stopped());
     memory.set_word(commands + 64, 0x7);
     memory.set_word(ring, 3);
     gpu.write(0x8AC8, 4, 1);

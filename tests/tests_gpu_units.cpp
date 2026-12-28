@@ -142,6 +142,23 @@ TEST(gpu_units_start) {
     CHECK(w.diag.stopped() && w.diag.report().kind == "gpu");
 }
 
+// What asks for a page that is not there waits for it for good, and so all of the GPU stands still. The driver finds
+// it at work without getting anywhere, and starts it anew.
+TEST(gpu_units_hang) {
+    constexpr std::uint32_t kNowhere = 0x7000'0000;
+    Units w;
+    w.start();
+    w.kick({read_to(0x024, kNowhere), put_in(0x12C, 0x4000)});
+    CHECK(!w.diag.stopped() && w.works() && w.gpu.read(0x8008, 4) != 0);
+    CHECK(w.gpu.read(0x12C, 4) == 0 && w.scheduler.until_next_event() == UINT64_MAX);
+    const std::size_t before = w.seen().size();
+    w.kick({put_in(0x12C, 0x4000)});
+    CHECK(w.gpu.read(0x12C, 4) == 0 && w.seen().size() == before && w.works() && !w.diag.stopped());
+    w.start();
+    w.kick({put_in(0x12C, 0x4000)});
+    CHECK(!w.works() && w.gpu.read(0x12C, 4) == 0x4000 && !w.diag.stopped());
+}
+
 // Passes the time of a few answers
 std::vector<Do> a_while() { return std::vector<Do>(8, put_in(0x410, 0)); }
 std::vector<Do> operator+(std::vector<Do> a, const std::vector<Do>& b) {

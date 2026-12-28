@@ -527,6 +527,7 @@ private:
     Work work_;
     Picoseconds next_second_ = 1'000'000'000'000;
 
+    Bus usb_memory_;  // what the USB hosts reach
     std::array<std::shared_ptr<UsbHostPorts>, 3> usb_ports_;
     std::shared_ptr<Udc> udc_;
     std::unique_ptr<MtpProgram> usb_program_;

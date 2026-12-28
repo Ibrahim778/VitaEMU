@@ -202,15 +202,12 @@ GpuUnits::GpuUnits(Bus& bus, Scheduler& scheduler, GpuParts& parts, Renderer& re
     reset();
 }
 
-void GpuUnits::reset() {
-    std::ranges::fill(regs_, 0);
+void GpuUnits::drop_work() {
     if (timer_)
         scheduler_.cancel(std::exchange(timer_, 0));
     if (next_)
         scheduler_.cancel(std::exchange(next_, 0));
     free_ = began_ = 0;
-    parts_.hold(GpuPart::Geometry, false);
-    parts_.hold(GpuPart::Pixels, false);
     core_.reset();
     forget_pages();
     pending_ = {};
@@ -218,9 +215,21 @@ void GpuUnits::reset() {
     kicks_ = 0;
     answers_.clear();
     copy_.clear();
-    lists_.reset();
     making_ = {};
-    running_ = inside_ = fresh_ = false;
+}
+
+void GpuUnits::hang() {
+    drop_work();
+    hung_ = true;
+}
+
+void GpuUnits::reset() {
+    std::ranges::fill(regs_, 0);
+    drop_work();
+    parts_.hold(GpuPart::Geometry, false);
+    parts_.hold(GpuPart::Pixels, false);
+    lists_.reset();
+    running_ = inside_ = hung_ = fresh_ = false;
     reg(0x4754) = 7;  // the unit for geometry memory has nothing to do
     reg(kRevision) = 0x20106;
     events_ = instructions_ = 0;
@@ -264,6 +273,7 @@ void GpuUnits::write(Addr offset, std::uint32_t value) {
     case kStart:
         if (value & 1) {
             running_ = true;
+            hung_ = false;
             raise(0, 0);
         }
         return;
@@ -324,6 +334,8 @@ void GpuUnits::set_word(std::uint32_t at, std::uint32_t value) {
 }
 
 void GpuUnits::raise(std::uint32_t first, std::uint32_t second) {
+    if (hung_)
+        return;
     pending_[0] |= first;
     pending_[1] |= second;
     if (!running_)

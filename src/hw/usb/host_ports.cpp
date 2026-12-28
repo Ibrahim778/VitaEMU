@@ -14,7 +14,7 @@ constexpr Picoseconds kFrame = 1'000'000'000, kMicroframe = kFrame / 8;
 // EHCI: USBCMD, USBSTS, PORTSC.
 constexpr std::uint32_t kRun = 1, kReset = 2, kListSize = 0xC, kPeriodic = 0x10, kAsync = 0x20, kDoorbell = 0x40,
                         kCommandBits = 0x00FF0B3D;
-constexpr std::uint32_t kAdvanced = 0x20, kHalted = 0x1000, kStatusEvents = 0x3F, kRollover = 8;
+constexpr std::uint32_t kHostError = 0x10, kAdvanced = 0x20, kHalted = 0x1000, kStatusEvents = 0x3F, kRollover = 8;
 constexpr std::uint32_t kPortChange = 0x04;
 constexpr std::uint32_t kConnected = 0x1, kConnectChange = 0x2, kEnabled = 0x4, kEnableChange = 0x8,
                         kOverCurrentChange = 0x20, kResume = 0x40, kSuspend = 0x80, kPortReset = 0x100, kLineK = 0x400,
@@ -326,6 +326,8 @@ void UsbHostPorts::visit() {
             }
             if (ehci_.command & kAsync)
                 lists_.asynchronous(ehci_.async, device, pass);
+        } catch (const EhciHostError& error) {
+            host_error(error.what());
         } catch (const EhciFault& fault) {
             stop(fault.what());
             return;
@@ -337,6 +339,13 @@ void UsbHostPorts::visit() {
     arm_frames();
     if (lists_run())
         visit_at(time() + (moved ? kMicroframe : kFrame));
+}
+
+// It stops by itself, until software has it run again (EHCI 1.0, 2.3.2).
+void UsbHostPorts::host_error(const std::string& why) {
+    diag_.event(Channel::Event, name_ + ": a host system error, it halts: " + why);
+    ehci_command(ehci_.command & ~kRun);
+    ehci_.status |= kHostError;
 }
 
 // ---- OHCI

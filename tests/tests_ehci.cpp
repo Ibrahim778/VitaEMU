@@ -726,8 +726,6 @@ TEST(ehci_unknown) {
     CHECK(stops("ring", [](Rig& g) { g.set(kPipe, kEnd | kQueueHead); }));
     CHECK(stops("come round", [](Rig& g) { g.set(kPipe, kAnchor | kQueueHead); }));
     CHECK(stops("no head", [](Rig& g) { g.set(kHead + 4, 0); }));
-    CHECK(stops("memory", [](Rig& g) { g.w(0x28, 0x30000000); }));
-    CHECK(stops("memory", [](Rig& g) { g.set(kPipe + 16, 0x30000000); }));
     CHECK(stops("outside memory", [](Rig& g) {
         g.set(kTransfers + 12, 0x30000000);
         g.toy.to_host[1] = {pattern(8)};
@@ -770,6 +768,44 @@ TEST(ehci_unknown) {
     g.w(0x10, g.r(0x10) & ~0x0Cu);
     g.run(1100 * kMs);
     CHECK(!g.diag.stopped());
+}
+
+// A list that leads where no memory answers is not the end: the controller halts and says so, and begins anew.
+TEST(ehci_host_error) {
+    constexpr std::uint32_t kHostError = 0x10;
+    constexpr std::uint32_t kHasHalted = 0x1000;
+    constexpr std::uint32_t kRun = 1;
+    const auto halts = [](const std::function<void(Rig&)>& break_it) {
+        Rig g;
+        g.attach();
+        g.w(0x18, 0x17);
+        g.transfer(kTransfers, kActive | kIn | kThree | kIoc | bytes(512), kData);
+        g.pipe(0, 1, 512, 0, kTransfers);
+        break_it(g);
+        g.run(2 * kMs);
+        CHECK(!g.diag.stopped() && g.status() == kHostError && g.r(0x14) & kHasHalted && !(g.r(0x10) & kRun));
+        CHECK(g.line == std::vector<bool>{true} && g.idle());
+        const std::uint32_t frame = g.r(0x1C);
+        g.run(5 * kMs);
+        CHECK(g.r(0x1C) == frame);
+        g.w(0x14, kHostError);
+        CHECK((g.line == std::vector<bool>{true, false}));
+        // Reset and with good lists again it does its work.
+        g.w(0x10, 2);
+        g.toy.to_host[1] = {pattern(512)};
+        g.attach();
+        g.transfer(kTransfers, kActive | kIn | kThree | kIoc | bytes(512), kData);
+        g.pipe(0, 1, 512, 0, kTransfers);
+        g.run(2 * kMs);
+        CHECK(g.read(kData, 512) == pattern(512) && !g.diag.stopped() && !(g.r(0x14) & kHasHalted));
+    };
+    halts([](Rig& g) { g.w(0x28, 0x30000000); });          // the ring
+    halts([](Rig& g) { g.set(kPipe + 16, 0x30000000); });  // a transfer descriptor
+    halts([](Rig& g) { g.w(0x24, 0x30000000); });          // the frame list
+    halts([](Rig& g) {                                     // what the lists are in has been wiped
+        for (Addr at = kMemory; at < kMemory + 0x8000; at += 4)
+            g.set(at, 0);
+    });
 }
 
 TEST(ehci_unplug) {

@@ -675,10 +675,17 @@ void VitaMachine::map_devkit() {
 // LCD DMA reach into the video memory and the DRAM.
 // Port 2 is the connector's: a console on a PC's cable, or a host with the network's adapter.
 // The device controller of port 1 is not modelled.
+// The hosts reach the memories of the normal world. Address 0 is not among them: it is the secure world's.
 void VitaMachine::map_usb() {
+    const std::shared_ptr<Ram> dram = cmep.dram();
+    usb_memory_.map_ram(armmap::dram, dram, 0, dram->bytes().size(), "dram");
+    if (dram2_)
+        usb_memory_.map_ram(armmap::dram2, dram2_, 0, dram2_->bytes().size(), "dram, second bank");
+    usb_memory_.map_ram(armmap::compat_ram, compat_ram_, 0, armmap::compat_ram_size, "compat ram");
+    usb_memory_.map_ram(armmap::video_ram, video_ram_, 0, armmap::video_ram_size, "video ram");
     for (unsigned n = 0; n < 3; n++) {
         const auto host = usb_ports_[n] = std::make_shared<UsbHostPorts>(
-            "usb host " + std::to_string(n), arm_bus, cmep.diag, scheduler, [this] { return now(); });
+            "usb host " + std::to_string(n), usb_memory_, cmep.diag, scheduler, [this] { return now(); });
         host->on_ohci_interrupt = [this, n](bool level) { gic_->set_line(145 + 2 * n, level); };
         host->on_ehci_interrupt = [this, n](bool level) { gic_->set_line(146 + 2 * n, level); };
         host->on_alarm_set = [this] { wake_ends_slice(); };
