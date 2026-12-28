@@ -44,8 +44,6 @@ public:
     std::function<void(std::function<void()> work)> on_later = [](const std::function<void()>& work) { work(); };
 
     std::uint64_t instructions() const { return instructions_; }
-    // How long an instruction of the microkernel takes: STANDINS row 389
-    static constexpr std::uint64_t kInstruction = 4;
 
 private:
     std::uint32_t read_register(std::uint32_t offset) override;

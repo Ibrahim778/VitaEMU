@@ -705,26 +705,23 @@ struct InParts {
 
 // The same of the indices or a vertex of the last of many draws, which other threads work on
 TEST(gpu_units_faults_of_vertices) {
+    constexpr std::uint32_t kNowhere = 0x7000'0000;
     for (const bool vertex : {false, true}) {
         Units w;
         w.start();
         Words indices;
         const Words shapes = layers(200, indices);
-        for (unsigned n = 0; n < 4; n++)
+        for (unsigned n = 0; n < 5; n++)
             w.draw(shapes, indices);
-        if (vertex)
-            indices.back() = 0xFF'FFFF;
-        w.draw(shapes, indices);
         std::uint32_t* const words = &w.stream[w.stream.size() - 6];
-        std::uint32_t missing = 0x7000'0000;
         if (vertex) {
-            missing = w.memory().word(words[4] << 4) + 32 * 0xFF'FFFF;
+            w.memory().set_word(words[4] << 4, kNowhere);  // where its program finds the first one
         } else {
-            words[1] = missing;
+            words[1] = kNowhere;
         }
-        waits_for_good(w, PageTable(w, 64).load(64) + drawing(w).geometry,
-                       {GpuPart::Geometry, vertex ? 0x5'0400u : 0x5'0008u,
-                        (missing & ~0xFFFu) | (vertex ? 0x20u : 0x10u), 0x8000});
+        waits_for_good(
+            w, PageTable(w, 64).load(64) + drawing(w).geometry,
+            {GpuPart::Geometry, vertex ? 0x5'0400u : 0x5'0008u, kNowhere | (vertex ? 0x20u : 0x10u), 0x8000});
     }
 }
 

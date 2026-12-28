@@ -187,49 +187,111 @@ TEST(gpu_pds) {
     // A load and a shader; then what fetches for a pixel.
     const auto once = w.small({kGpu, 0x0203, 0, 0, 0x1230, 2, 0, 0}, {0x0700'0103, 0x0704'0185});
     GpuView view = w.view();
-    PdsProgram program = read_pds(view, once.at, once.size);
-    CHECK(program.loads.size() == 1 && program.loads[0].at == kGpu && program.loads[0].words == 4 &&
+    PdsProgram program = run_pds(view, once.at, once.size);
+    CHECK(program.loads.size() == 1 && program.loads[0].at.known() == kGpu && program.loads[0].words == 4 &&
           program.loads[0].reg == 2);
     CHECK(program.has_shader && program.shader == 0x1230 && program.inputs.empty());
 
     const auto pixel = w.small({0x0E40'0900, 0, 0, 0, 1, 2, 3, 4}, {0x0700'0012, 0x0704'1024, 0x0700'0185});
-    program = read_pds(view, pixel.at, pixel.size);
+    program = run_pds(view, pixel.at, pixel.size);
     CHECK(program.inputs.size() == 1 && program.inputs[0].iterator == 0x0E40'0900 &&
           program.inputs[0].value_registers == 2 && program.inputs[0].texture_registers == 1);
     CHECK(program.inputs[0].textured && program.inputs[0].format == 2 &&
           (program.inputs[0].texture == TextureWords{1, 2, 3, 4}));
 
     const auto vertex = w.small({kGpu + 8, 0x0402, 12, 20}, {0x6780'0270, 0x2F01'81A3});
-    program = read_pds(view, vertex.at, vertex.size);
-    CHECK(program.loads.size() == 1 && program.loads[0].stride == 20 && program.loads[0].words == 3 &&
-          program.loads[0].reg == 4);
+    program = run_pds_for_vertices(view, vertex.at, vertex.size).value();
+    CHECK(program.loads.size() == 1 && program.loads[0].at.with({7, 5}) == kGpu + 8 + 20 * 7 &&
+          program.loads[0].words == 3 && program.loads[0].reg == 4);
+    // Of such a number only the lower half counts
+    CHECK(program.loads[0].at.with({0x3'0007, 0}) == kGpu + 8 + 20 * 7);
 
     // The same for numbers of 32 bits, in two halves
     const auto wide =
         w.small({kGpu + 8, 0x0402, 12, 20}, {0x6780'0270, 0x6781'0230, 0xF730'1030, 0x4760'6070, 0x2F01'81A3});
-    program = read_pds(view, wide.at, wide.size);
-    CHECK(program.loads.size() == 1 && program.loads[0].stride == 20 && program.loads[0].words == 3 &&
-          !program.loads[0].by_copy);
+    program = run_pds_for_vertices(view, wide.at, wide.size).value();
+    CHECK(program.loads.size() == 1 && program.loads[0].at.with({0x3'0007, 9}) == kGpu + 8 + 20 * 0x3'0007);
 
     // The number of the vertex and that of its copy, as the library puts them into registers of their own
     const auto numbers = w.small({kGpu + 8, 0x0402, 20, 9 << 8, 0, 0, 11 << 8, 0},
                                  {0x6780'0070, 0x2F01'81A3, 0x0780'0336, 0x0784'1226, 0x0784'1226, 0x0784'1226});
-    program = read_pds(view, numbers.at, numbers.size);
-    CHECK(program.loads.size() == 1 && program.numbers.size() == 2 && program.numbers[0].reg == 9 &&
-          !program.numbers[0].by_copy && program.numbers[1].reg == 11 && program.numbers[1].by_copy);
-    // Another such register, other halves of the data, and more than the number of a register
-    for (const Words& bad : {Words{0x0788'0226, 0, 0, 0}, Words{0x0780'0326, 0, 0, 0}, Words{0x0780'0626, 0, 0, 0},
-                             Words{0x0780'0226, 0, 0, 1}, Words{0x0780'0226, 0, 0, 0x1'0000}}) {
-        const auto unknown = w.small({0, 0, bad[3], 0}, {bad[0]});
-        CHECK(throws<GpuUnknown>([&] { read_pds(view, unknown.at, unknown.size); }));
+    program = run_pds_for_vertices(view, numbers.at, numbers.size).value();
+    CHECK(program.loads.size() == 1 && program.given.size() == 4 && program.given[0].reg == 9 &&
+          program.given[0].value == PdsWord::number(0));
+    for (unsigned n = 1; n < 4; n++)
+        CHECK(program.given[n].reg == 11 && program.given[n].value == PdsWord::number(1));
+    // Without such numbers, and then: another one, half of one, and more than the number of a register
+    CHECK(throws<GpuUnknown>([&] { run_pds(view, numbers.at, numbers.size); }));
+    for (const Words& bad :
+         {Words{0x0788'0226, 0}, Words{0x0780'0626, 0}, Words{0x0780'0226, 1}, Words{0x0780'0226, 0x1'0000}}) {
+        const auto unknown = w.small({0, 0, bad[1], 0}, {bad[0]});
+        CHECK(throws<GpuUnknown>([&] { run_pds_for_vertices(view, unknown.at, unknown.size); }));
     }
 
     for (const Words& bad :
-         {Words{0x6780'0070, 0x6781'0030, 0x2F01'81A3}, Words{0x6780'0070, 0x6781'0230}, Words{0x6781'0030},
-          Words{0x9000'0000}, Words{0x0700'0009}, Words{0x0704'0103}, Words{0x0700'0004}}) {
+         {Words{0x2F01'81A3}, Words{0x6780'0470}, Words{0x6780'00F0}, Words{0x9700'0000}, Words{0x0700'0009},
+          Words{0x0704'0103}, Words{0x0700'0004}, Words{0x7F00'0000}, Words{0x0100'0103}}) {
         const auto unknown = w.small({0, 0, 0, 0}, bad);
-        CHECK(throws<GpuUnknown>([&] { read_pds(view, unknown.at, unknown.size); }));
+        CHECK(throws<GpuUnknown>([&] { run_pds_for_vertices(view, unknown.at, unknown.size); }));
     }
+}
+
+// Programs that compute with the two numbers: one run that leaves them open gives what a run for each of them gives
+TEST(gpu_pds_open_numbers) {
+    World w;
+    GpuView view = w.view();
+    std::mt19937 bits(1);
+    const auto below = [&](std::uint32_t n) { return static_cast<std::uint32_t>(std::uint64_t{bits()} * n >> 32); };
+    constexpr std::uint32_t kPlaces = 48;  // from there on in both banks
+    unsigned alike = 0;
+    for (unsigned round = 0; round < 2000; round++) {
+        Words data(16);
+        for (std::uint32_t& word : data)
+            word = bits() >> below(32);
+        // Its results go to places of the first bank and of the second in turns, then each is given to a register
+        const auto place = [&](unsigned n) { return n % 2 << 6 | (kPlaces + n / 2); };
+        const auto of_bank = [&](unsigned bank, unsigned made) {
+            const unsigned there = (made + 1 - bank) / 2;
+            return there && below(3) ? kPlaces + below(there) : below(8);
+        };
+        Words program;
+        const unsigned many = 2 + below(8);
+        for (unsigned n = 0; n < many; n++) {
+            const std::uint32_t number = 1u << 23 | below(2) << 17;
+            const std::uint32_t first = below(3) ? of_bank(0, n) << 17 : number;
+            const std::uint32_t second = of_bank(1, n) << 9;
+            switch (below(8)) {
+            case 0: program.push_back(0xF700'0000 | of_bank(0, n) << 16 | below(32) << 8 | place(n)); break;
+            case 1: program.push_back(0xCF00'0000 | first | second | place(n)); break;
+            case 2: program.push_back(0xD700'0000 | first | second | place(n)); break;
+            case 3:
+            case 4: program.push_back(0x4700'0000 | first | second | place(n)); break;
+            default: program.push_back(0x6700'0000 | number | below(2) << 16 | second | place(n)); break;
+            }
+        }
+        data[13] = 7 << 8;  // the register, for all of them
+        for (unsigned n = 0; n < many; n++) {
+            const unsigned pair = kPlaces / 2 + n / 4;
+            const unsigned word = n / 2 % 2;
+            program.push_back(n % 2 ? 0x0700'0006 | 3u << 18 | pair << 12 | (2 + word) << 10 | 1u << 8
+                                    : 0x0700'0006 | pair << 18 | 3u << 12 | word << 10 | 3u << 8);
+        }
+        data[15] = 7 << 8;
+        const auto made = w.small(data, program);
+        const auto open = run_pds_for_vertices(view, made.at, made.size);
+        if (!open)
+            continue;  // it goes by the numbers
+        alike++;
+        CHECK(open->given.size() == many);
+        for (const PdsNumbers& numbers : {PdsNumbers{0, 0}, {1, 2}, {0xFFFF, 0x1'0000}, {bits(), bits()}}) {
+            const PdsProgram own = run_pds_for_vertex(view, made.at, made.size, numbers);
+            CHECK(own.given.size() == many);
+            for (unsigned n = 0; n < many; n++)
+                CHECK(open->given[n].value.with(numbers) == own.given[n].value.known());
+        }
+        w.free = kGpu + 0x2'0000;
+    }
+    CHECK(alike > 500 && alike < 2000);
 }
 // The words of a texture: its type, format, size, address and the order of its channels.
 TextureWords texture_words(std::uint32_t type, std::uint32_t format, unsigned width, unsigned height, std::uint32_t at,

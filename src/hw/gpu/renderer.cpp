@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <bitset>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -10,12 +11,14 @@
 #include <iterator>
 #include <numeric>
 #include <optional>
+#include <span>
 #include <thread>
 #include <tuple>
 #include <utility>
 
 #include "common/numbers.h"
 #include "core/ram_gate.h"
+#include "hw/gpu/fence.h"
 #include "hw/gpu/lanes.h"
 #include "hw/gpu/planes.h"
 #include "hw/gpu/surface.h"
@@ -53,6 +56,7 @@ constexpr std::uint32_t kLeastW = 0x8000,
 constexpr std::uint32_t kCullKnown = 0x3 | kLeastW | kDepthByW | kNoViewport;  // the first two: which side is culled
 // What a vertex has, beside its place and texture coordinates: a bit for each plane that it gives its distance to, and
 constexpr std::uint32_t kPlanes = 0xFF, kSize = 0x100, kFog = 0x200, kColour1 = 0x400, kColour0 = 0x800;
+constexpr std::uint32_t kTilesAtTheEnd = 0x2000;  // a block of its own, for the tiler: what the end of a scene covers
 constexpr std::uint32_t kNoOutputs =
     0x00FF'E0F0;  // no vertex has these; bits 7:4 are planes that are not known well enough
 // The first of a vertex's values after its place and its colours. Those are held as bytes at each corner.
@@ -72,6 +76,7 @@ constexpr unsigned kDivided = 143, kPrimitiveControl = 7, kTilerControl = 147, k
 constexpr std::uint32_t kPrimitives = 0x0400'0000, kTilerKnown = 0x02C8'0000, kCutting = 0xA2,
                         kTileSamples = 0x3586'37BD;
 constexpr unsigned kTiles = 7;               // of the details:
+constexpr std::uint32_t kWaits = 0x4'0000;   // of a command of a stream that starts a program: until that says so
 constexpr std::uint32_t kEveryTile = 0x100;  // those that nothing was drawn in are gone through too
 // The words of the details that have one value in all that the library sends.
 constexpr struct {
@@ -103,9 +108,39 @@ unsigned samples_of(std::uint32_t word) {
 // Its texture coordinates as a background has them given: two floats, and no texture
 constexpr std::uint32_t kPlaceInPicture = 0x0240'000F;
 
-void only_vertices_have_numbers(const PdsProgram& program) {
-    if (!program.numbers.empty())
-        throw GpuUnknown("the number of a vertex where there is none");
+// Registers that a PDS program fills, for one that then runs once. Where they end, be that further than there are any.
+unsigned fill(GpuView& memory, const PdsProgram& program, std::span<std::uint32_t> all) {
+    const auto registers = all.first(UsseMachine::kRegisters);
+    unsigned end = 0;
+    for (const PdsLoad& load : program.loads) {
+        const auto to = registers.subspan(std::min<std::size_t>(load.reg, registers.size()));
+        asking(kAsksLoads,
+               [&] { memory.read(load.at.known(), to.data(), std::min<std::size_t>(load.words, to.size()) * 4); });
+        end = std::max(end, load.reg + load.words);
+    }
+    for (const PdsGiven& given : program.given) {
+        if (given.reg < registers.size())
+            registers[given.reg] = given.value.known();
+        end = std::max(end, given.reg + 1);
+    }
+    return end;
+}
+
+// The registers that a vertex is given
+std::bitset<UsseMachine::kRegisters> given_registers(const PdsProgram& program) {
+    std::bitset<UsseMachine::kRegisters> out;
+    for (const PdsLoad& load : program.loads) {
+        if (load.reg + load.words > out.size())
+            throw GpuUnknown("a vertex with too many registers");
+        for (unsigned n = 0; n < load.words; n++)
+            out.set(load.reg + n);
+    }
+    for (const PdsGiven& given : program.given) {
+        if (given.reg >= out.size())
+            throw GpuUnknown("a vertex with too many registers");
+        out.set(given.reg);
+    }
+    return out;
 }
 
 // What a program leaves in memory
@@ -460,22 +495,23 @@ struct Renderer::Hand {
 };
 
 struct Renderer::Vertices {
-    struct Number {
-        std::uint32_t vertex, copy;
-    };
     Draw draw;
     bool begun = false;  // whether there is a draw at all, if its command is wrong
     std::array<std::uint32_t, 6> words{};
-    std::vector<Number> numbers;
+    std::vector<PdsNumbers> numbers;
     PdsProgram fetch;
+    bool together = false;  // whether that is for all vertices, or for the first one
     std::shared_ptr<const UsseProgram> program;
     std::vector<const Texture*> textures;
     std::shared_ptr<Same> same;
     std::vector<unsigned> halves;  // the values that are kept as 16-bit floats
-    std::array<bool, UsseMachine::kRegisters> loaded{};
+    std::bitset<UsseMachine::kRegisters> given;
     GeometryTime::Draw work;
     std::uint32_t shapes_before = 0;  // when the first of those began that are worked out together with it
     std::size_t groups() const { return (numbers.size() + kLanes - 1) / kLanes; }
+    // The program that fetches for a vertex, and its rows of data
+    std::uint32_t starts() const { return (words[4] & 0x0FFF'FFFF) << 4; }
+    unsigned rows() const { return words[5] & 0xFF; }
 
     // Of the line that it is in
     std::vector<InPicture> shapes;
@@ -696,14 +732,16 @@ void Renderer::reset() {
     looks_.clear();
 }
 
-void Renderer::state_block(GpuView& memory, State& state, std::uint32_t at, unsigned count) {
+void Renderer::state_block(GpuView& memory, State& state, const PdsProgram& from) {
     // A word that says what follows, then those words.
     constexpr unsigned kMost = 25;
+    std::array<std::uint32_t, UsseMachine::kRegisters> words{};
+    const unsigned count = fill(memory, from, words);
     if (!count || count > kMost)
         throw GpuUnknown("a state block of " + std::to_string(count) + " words");
-    std::array<std::uint32_t, kMost> words{};
-    asking(kAsksLoads, [&] { memory.read(at, words.data(), count * 4); });
     const std::uint32_t what = words[0];
+    if (what == kTilesAtTheEnd)
+        return;
     unsigned n = 1;
     const auto next = [&] { return n < count ? words[n++] : throw GpuUnknown("a state block that is too short"); };
     const auto take = [&](unsigned bit, std::uint32_t& to) {
@@ -876,18 +914,22 @@ std::uint64_t Renderer::geometry(Addr directory, const Command& command, const C
         case 0x4:
         case 0x6: {  // run a program that sets something up
             const std::uint32_t how = commands<1>(memory, at + 4)[0];
-            const PdsProgram program = read_pds(memory, (word & 0x0FFF'FFFF) << 4, how >> 27);
-            only_vertices_have_numbers(program);
+            const std::uint32_t starts = (word & 0x0FFF'FFFF) << 4;
+            if (how & kWaits) {
+                line.catch_up();
+                line.time.fence(run_on_every_pipe(memory, bases, starts, how >> 27));
+                shapes_before = target.size.shapes();
+                textures_.next_scene();  // what later vertices read may have changed
+                at += 8;
+                break;
+            }
+            const PdsProgram program = run_pds(memory, starts, how >> 27);
             if ((how & 0xF000) == 0x2000) {
-                for (const PdsLoad& load : program.loads)
-                    state_block(memory, target.state, load.at, load.words);
+                state_block(memory, target.state, program);
             } else if ((how & 0xF000) == 0xE000) {
-                for (const PdsLoad& load : program.loads) {
-                    const unsigned count = std::min(load.words, UsseMachine::kRegisters - load.reg);
-                    asking(kAsksLoads, [&] { memory.read(load.at, &target.uniforms[load.reg], count * 4); });
-                    for (UsseMachine::Uniforms& there : target.elsewhere)
-                        std::copy_n(&target.uniforms[load.reg], count, &there[load.reg]);
-                }
+                fill(memory, program, target.uniforms);
+                for (UsseMachine::Uniforms& there : target.elsewhere)
+                    fill(memory, program, there);
                 if (program.has_shader)
                     run_once(memory, bases, program.shader, target.uniforms, target.elsewhere);
             } else {
@@ -985,7 +1027,20 @@ void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, con
         for (std::uint32_t done = 0; done < size; done += GpuView::kPage - (words[1] + done) % GpuView::kPage)
             memory.page(words[1] + done);
     });
-    of.fetch = read_pds(memory, (words[4] & 0x0FFF'FFFF) << 4, words[5] & 0xFF);
+    // What a vertex is given: by one run for all of them, whose numbers are left open, or by one for each.
+    std::optional<PdsProgram> together =
+        PdsProgram::together_by_default ? run_pds_for_vertices(memory, of.starts(), of.rows()) : std::nullopt;
+    of.together = together.has_value();
+    if (together) {
+        of.fetch = std::move(*together);
+    } else {
+        PdsNumbers first{};
+        if (size) {
+            asking(kAsksIndices, [&] { memory.read(words[1], first.data(), size / std::min(count, each)); });
+            first[0] &= 0xFF'FFFF;
+        }
+        of.fetch = run_pds_for_vertex(memory, of.starts(), of.rows(), first);
+    }
     const PdsProgram& fetch = of.fetch;
     if (!fetch.has_shader || !fetch.inputs.empty())
         throw GpuUnknown("a vertex program that does not start one");
@@ -1003,16 +1058,7 @@ void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, con
     if (!of.same)
         of.same = std::make_shared<Same>(Same{target.uniforms, target.elsewhere});
     // Registers that nothing is loaded into are 0, whoever had the machine before.
-    for (const PdsLoad& load : fetch.loads) {
-        if (load.reg + load.words > UsseMachine::kRegisters)
-            throw GpuUnknown("a vertex with too many registers");
-        std::fill_n(of.loaded.begin() + load.reg, load.words, true);
-    }
-    for (const PdsNumber& number : fetch.numbers) {
-        if (number.reg >= UsseMachine::kRegisters)
-            throw GpuUnknown("a vertex with too many registers");
-        of.loaded[number.reg] = true;
-    }
+    of.given = given_registers(fetch);
 
     of.work.instructions = static_cast<std::uint32_t>(program.instructions.size() - program.added);
 }
@@ -1031,7 +1077,6 @@ void Renderer::number(Vertices& of, unsigned worker, Addr directory) {
     std::vector<std::uint8_t>& raw = scratch.raw;
     raw.resize(std::size_t{std::min(count, each)} * (wide ? 4 : 2));
     asking(kAsksIndices, [&] { scratch.view->read(words[1], raw.data(), raw.size()); });
-    using Number = Vertices::Number;
     const unsigned once = std::min(count, each);  // what one copy has
     std::vector<std::uint32_t>& own = scratch.own;
     std::vector<std::uint32_t>& known = scratch.known;
@@ -1067,7 +1112,7 @@ void Renderer::number(Vertices& of, unsigned worker, Addr directory) {
         most = std::max(most, one);
     known.assign(corners ? std::size_t{most} + 1 : 0, 0);
     order.resize(corners);
-    std::vector<Number>& numbers = of.numbers;
+    std::vector<PdsNumbers>& numbers = of.numbers;
     std::uint32_t found = 0;  // so many vertices
     for (unsigned first = 0, copy = 0; first < corners; first += corners_each, copy++) {
         const unsigned many = std::min(corners_each, corners - first);
@@ -1122,42 +1167,53 @@ void Renderer::work_out(Vertices& of, unsigned worker, std::size_t number, Addr 
     const std::size_t first = number * kLanes;
     const unsigned lanes = static_cast<unsigned>(std::min<std::size_t>(kLanes, of.numbers.size() - first));
     for (std::size_t r = 0; r < program.primaries; r++) {
-        if (!of.loaded[r])
+        if (!of.given[r])
             machine.primary[r].fill(0);
     }
     for (unsigned v = 0; v < draw.stride; v++)
         machine.output[v].fill(0);
-    for (const PdsLoad& load : of.fetch.loads) {
-        // Mostly the next vertex is in the same page as the last one.
-        std::array<std::uint32_t, UsseMachine::kRegisters> words{};
-        std::uint8_t* page = nullptr;
-        std::uint8_t* steady = nullptr;
-        std::uint32_t page_at = 0;
-        const std::uint32_t size = load.words * 4;
-        for (unsigned lane = 0; lane < lanes; lane++) {
-            const Vertices::Number& one = of.numbers[first + lane];
-            const std::uint32_t at = load.at + (load.by_copy ? one.copy : one.vertex) * load.stride;
-            const std::uint32_t inside = at % GpuView::kPage;
-            const std::uint8_t* from = nullptr;
-            if (inside + size <= GpuView::kPage) {
-                if (!page || at - inside != page_at) {
-                    page_at = at - inside;
-                    page = asking(kAsksLoads, [&] { return view.page(at); });
-                    steady = ram_gate::steady(page, GpuView::kPage);
+    const std::span<const PdsNumbers> numbers = std::span(of.numbers).subspan(first, lanes);
+    // What so many vertices from a lane on are given by one run
+    const auto give = [&](const PdsProgram& run, std::size_t from_lane, std::size_t many) {
+        for (const PdsLoad& load : run.loads) {
+            // Mostly the next vertex is in the same page as the last one.
+            std::array<std::uint32_t, UsseMachine::kRegisters> words{};
+            std::uint8_t* page = nullptr;
+            std::uint8_t* steady = nullptr;
+            std::uint32_t page_at = 0;
+            const std::uint32_t size = load.words * 4;
+            for (std::size_t lane = from_lane; lane < from_lane + many; lane++) {
+                const std::uint32_t at = load.at.with(numbers[lane]);
+                const std::uint32_t inside = at % GpuView::kPage;
+                const std::uint8_t* from = nullptr;
+                if (inside + size <= GpuView::kPage) {
+                    if (!page || at - inside != page_at) {
+                        page_at = at - inside;
+                        page = asking(kAsksLoads, [&] { return view.page(at); });
+                        steady = ram_gate::steady(page, GpuView::kPage);
+                    }
+                    from = steady ? steady + inside : ram_gate::readable(page + inside, size);
+                } else {
+                    asking(kAsksLoads, [&] { view.read(at, words.data(), size); });
+                    from = reinterpret_cast<const std::uint8_t*>(words.data());
                 }
-                from = steady ? steady + inside : ram_gate::readable(page + inside, size);
-            } else {
-                asking(kAsksLoads, [&] { view.read(at, words.data(), size); });
-                from = reinterpret_cast<const std::uint8_t*>(words.data());
+                for (unsigned w = 0; w < load.words; w++)
+                    std::memcpy(&machine.primary[load.reg + w][lane], from + 4 * w, 4);
             }
-            for (unsigned w = 0; w < load.words; w++)
-                std::memcpy(&machine.primary[load.reg + w][lane], from + 4 * w, 4);
         }
-    }
-    for (const PdsNumber& own : of.fetch.numbers) {
-        for (unsigned lane = 0; lane < lanes; lane++) {
-            machine.primary[own.reg][lane] =
-                own.by_copy ? of.numbers[first + lane].copy : of.numbers[first + lane].vertex;
+        for (const PdsGiven& given : run.given) {
+            for (std::size_t lane = from_lane; lane < from_lane + many; lane++)
+                machine.primary[given.reg][lane] = given.value.with(numbers[lane]);
+        }
+    };
+    if (of.together) {
+        give(of.fetch, 0, lanes);
+    } else {
+        for (std::size_t lane = 0; lane < lanes; lane++) {
+            const PdsProgram own = run_pds_for_vertex(view, of.starts(), of.rows(), numbers[lane]);
+            if (own.shader != of.fetch.shader || given_registers(own) != of.given)
+                throw GpuUnknown("vertices of one draw with different programs or registers");
+            give(own, lane, 1);
         }
     }
     // The cores take turns after so many shapes, counted here as if each vertex began one, and in a core the
@@ -1363,20 +1419,15 @@ Renderer::Shading Renderer::shading(GpuView& memory, const CodeBases& bases, con
     const auto place = [&](unsigned word, std::uint32_t top) {
         return (words[word] & 0x07FF'FFFF) << 4 | (words[1] & top ? 0x8000'0000 : 0);
     };
-    const PdsProgram once = read_pds(memory, place(0, 0x4000), words[0] >> 27);
-    only_vertices_have_numbers(once);
-    for (const PdsLoad& load : once.loads) {
-        const unsigned count = std::min(load.words, UsseMachine::kRegisters - load.reg);
-        asking(kAsksLoads, [&] { memory.read(load.at, &out.uniforms[load.reg], count * 4); });
-    }
+    const PdsProgram once = run_pds(memory, place(0, 0x4000), words[0] >> 27);
+    fill(memory, once, out.uniforms);
     Elsewhere elsewhere;
     out.before = out.uniforms;
     if (once.has_shader)
         run_once(memory, bases, once.shader, out.uniforms, elsewhere, &out.each_tile);
 
-    const PdsProgram fetch = read_pds(memory, place(2, 0x2000), words[2] >> 27);
-    only_vertices_have_numbers(fetch);
-    if (!fetch.has_shader || !fetch.loads.empty())
+    const PdsProgram fetch = run_pds(memory, place(2, 0x2000), words[2] >> 27);
+    if (!fetch.has_shader || !fetch.loads.empty() || !fetch.given.empty())
         throw GpuUnknown("a pixel program that does not start one");
     const ProgramCache::Known read = programs_.get(memory, bases, fetch.shader, false);
     if (read.program->asks_sample && read.program->asks_where)

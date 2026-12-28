@@ -147,7 +147,7 @@ private:
     struct Job;
     struct Hand;  // what a thread that draws pictures has for itself
 
-    static void state_block(GpuView& memory, State& state, std::uint32_t at, unsigned count);
+    static void state_block(GpuView& memory, State& state, const PdsProgram& from);
     // The vertices of a draw that are still to be worked out, with all that is needed for it.
     struct Vertices;
     struct Same {  // for all vertices of the draws between two changes
