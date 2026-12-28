@@ -226,7 +226,8 @@ void ColourSurface::set_up(GpuView& memory, const std::array<std::uint32_t, 6>& 
         return std::size_t{width_} * height_;  // swizzled
     };
     const std::size_t pixels = reach();
-    for (std::uint32_t page = at_ / GpuView::kPage; page <= (at_ + pixels * bytes_ - 1) / GpuView::kPage; page++)
+    size_ = static_cast<std::uint32_t>(pixels * bytes_);
+    for (std::uint32_t page = at_ / GpuView::kPage; page <= (at_ + size_ - 1) / GpuView::kPage; page++)
         pages_.push_back(memory.page(page * GpuView::kPage));
 }
 

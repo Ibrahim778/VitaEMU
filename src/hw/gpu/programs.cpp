@@ -16,7 +16,7 @@ bool same(GpuView& memory, std::uint32_t at, const std::vector<std::uint32_t>& w
         const std::uint32_t here = at + static_cast<std::uint32_t>(done);
         const std::uint32_t inside = here % GpuView::kPage;
         const std::size_t length = std::min<std::size_t>(size - done, GpuView::kPage - inside);
-        if (std::memcmp(ram_gate::readable(memory.page(here) + inside), bytes + done, length) != 0)
+        if (std::memcmp(ram_gate::readable(memory.page(here) + inside, length), bytes + done, length) != 0)
             return false;
         done += length;
     }

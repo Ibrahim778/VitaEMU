@@ -778,7 +778,9 @@ goes on (`src/hw/gpu/renderer.cpp`), and nobody can tell:
   programs in groups of 64, and measure the shapes; what depends on the draws before is done in their order
   (`Renderer::Line`). A draw whose program writes memory is done alone. The threads that draw pictures give way
   between two tiles meanwhile: without that the others came 1 to 2 ms late to scenes that take 2 or 3 in all.
-- Another thread sets up the triangles and shares the tiles out among up to 24 workers. A third one
+- Another thread shares a picture out among up to 24 workers: first its shapes, in portions of at least 256 that each
+  worker makes triangles of and sorts by tile (`Renderer::Portion`), then the tiles, each of which goes through the
+  portions in their order. A third one
   does that with up to 4 workers for pictures of up to four tiles, so that they need not wait for a large
   one: the home screen makes shapes from what a picture of 64 x 64 holds. Each takes its pictures in the order
   in which they were asked for, but a picture waits for every earlier one that writes what it reads
@@ -786,10 +788,13 @@ goes on (`src/hw/gpu/renderer.cpp`), and nobody can tell:
   (`gpu_picture_apart_small`).
 - The pages that a picture is drawn to are closed until it is drawn (`src/core/ram_gate.h`):
   whoever touches one, emulated processor or device, waits. Where the host's pages are larger (16 KiB
-  on a Mac with Apple silicon) that goes for the ones beside it as well, except for what the GPU reads
-  on the thread that runs the console, which looks up whether the page itself is closed.
+  on a Mac with Apple silicon) that goes for the ones beside it as well. The GPU itself, when it reads for the next
+  commands, looks up what may change: neither other pages nor what lies in the first or the last page of a
+  surface but outside of it hold it up. The home screen has vertices right before a surface of 64 x 64 that
+  is only drawn after the whole picture.
 - A texture with closed pages, because it is still being drawn, is left to the drawing thread,
-  which finds it finished when its turn comes. Of its open pages that thread gets a copy.
+  which finds it finished when its turn comes. Of its open pages that thread gets a copy. Once it has them, which
+  is before it begins to draw, those pages are open again, and whoever needs the same texture for vertices goes on.
 - What fails there is thrown when the frame after the next begins, always the same one.
 
 ## How a program runs

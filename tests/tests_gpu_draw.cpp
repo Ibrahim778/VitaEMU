@@ -305,6 +305,46 @@ TEST(gpu_picture_many_vertices) {
     CHECK(throws<GpuFault>([&] { other.render(); }));
 }
 
+// So many triangles that several threads share them out: the later ones still lie over those before, also of other
+// draws.
+TEST(gpu_picture_in_portions) {
+    for (const unsigned workers : {1u, 2u, 6u}) {
+        Scene s(workers);
+        constexpr unsigned kAcross = 20, kCells = kAcross * 12;  // of 4 x 4 pixels
+        std::vector<std::uint32_t> last(kCells, 0xFF00'0000);
+        unsigned number = 0;
+        const auto draw = [&](unsigned shapes, bool seen) {
+            Words vertices, indices;
+            for (unsigned n = 0; n < shapes; n++, number++) {
+                const unsigned cell = number * 77 % (kCells - 1), red = number % 256,
+                               green = number / 256;  // one is never drawn to
+                const float x = static_cast<float>(cell % kAcross) / 10.0f - 1.0f,
+                            y = 1.0f - static_cast<float>(cell / kAcross) / 6.0f;
+                const Words one = sheet(x, y - 1.0f / 6, x + 1.0f / 10, y, 0, static_cast<float>(red) / 255.0f,
+                                        static_cast<float>(green) / 255.0f, 0, 1);
+                vertices.insert(vertices.end(), one.begin(), one.end());
+                for (const unsigned corner : {0u, 1u, 2u, 2u, 1u, 3u})
+                    indices.push_back(4 * n + corner);
+                if (seen)
+                    last[cell] = 0xFF00'0000 | green << 8 | red;
+            }
+            s.clip[0] = seen ? 0 : 1u << 30;
+            s.draw(vertices, indices);
+        };
+        for (const unsigned shapes : {1u, 700u, 3u, 1u, 900u, 130u})
+            draw(shapes, shapes != 130);  // the last one not at all
+        draw(40, true);
+        for (unsigned again = 0; again < 2;
+             again++) {  // with fewer the second time, where the lists of the first are still there
+            s.render();
+            for (unsigned cell = 0; cell < kCells; cell++)
+                CHECK(s.at(cell % kAcross * 4 + 1, cell / kAcross * 4 + 2) == last[cell]);
+            std::fill(last.begin(), last.end(), 0xFF00'0000);
+            draw(300, true);
+        }
+    }
+}
+
 // A texture that the vertices read, which changes from one picture to the next
 TEST(gpu_picture_vertex_texture) {
     Scene s;
@@ -454,10 +494,10 @@ TEST(ram_gate_waits) {
     ram_gate::close(three);
     ram_gate::close(one);
     at[3 * page] = 7;  // between them
-    CHECK(ram_gate::closed(three) == std::vector<bool>(3, true) && ram_gate::readable(at + page) == at + page);
+    CHECK(ram_gate::closed(three) == std::vector<bool>(3, true) && ram_gate::readable(at + page, 4) == at + page);
     if (page > ram_gate::kPage) {  // one that shares the host's with a closed one
         std::uint8_t* const beside[] = {at + 2 * page - ram_gate::kPage};
-        CHECK(!ram_gate::closed(beside)[0] && ram_gate::readable(beside[0]) == ram_gate::inside(beside[0]));
+        CHECK(!ram_gate::closed(beside)[0] && ram_gate::readable(beside[0], 4) == ram_gate::inside(beside[0]));
     }
     std::thread other([&] {
         std::this_thread::sleep_for(std::chrono::milliseconds(30));
@@ -472,6 +512,55 @@ TEST(ram_gate_waits) {
     at[page + 0x234] = 11;
     CHECK(ram_gate::inside(at + page + 0x234)[0] == 11 && ram_gate::inside(at + 3 * page)[0] == 7);
     other.join();
+
+    // Of a page that is closed only in part the GPU may read the rest, and all of one that is only to stay as it is.
+    std::uint8_t *const there = at + page, *const by_the_other = ram_gate::inside(there);
+    const ram_gate::Part parts[] = {{there, 0x400, ram_gate::kPage}, {there, 0, 0x100}};
+    ram_gate::close(parts);
+    CHECK(ram_gate::closed(one)[0] && ram_gate::readable(there + 0x100, 0x300) == by_the_other + 0x100);
+    CHECK(ram_gate::readable(there + 0x100, 0x301) == there + 0x100 &&
+          ram_gate::readable(there + 0xFF, 4) == there + 0xFF);
+    CHECK(!ram_gate::steady(there, ram_gate::kPage) && ram_gate::steady(there + 0x3FC, 4) == by_the_other + 0x3FC);
+    ram_gate::close(one, ram_gate::Changes::None);
+    ram_gate::open({parts, 1});
+    CHECK(ram_gate::readable(there + 0x100, 0x301) == by_the_other + 0x100 && !ram_gate::steady(there + 0xFF, 4));
+    ram_gate::open({parts + 1, 1});
+    CHECK(ram_gate::closed(one)[0] && ram_gate::steady(there, ram_gate::kPage) == by_the_other);
+    ram_gate::close(one);
+    CHECK(!ram_gate::steady(there, 1));
+    ram_gate::open(one);
+    ram_gate::open(one, ram_gate::Changes::None);
+    CHECK(!ram_gate::closed(one)[0] && ram_gate::steady(there, 1) == there);
+    there[0] = 1;  // nobody waits
+}
+
+// Vertices in the page where the surface begins that a picture is still drawn to: they are not waited for.
+TEST(gpu_picture_apart_beside) {
+    Scene s;
+    s.renderer.apart(true);
+    s.free = ((s.free + 0x3FFF) & ~0x3FFFu) + 0x800;
+    const std::uint32_t before = s.free;
+    s.free += 0x400;  // up to 0xC00 for the vertices
+    s.picture = s.put(Words(Scene::kWidth * Scene::kHeight, 0), 256);
+    std::uint8_t* const page = s.ram->bytes().data() + (kData - kDram) + ((before & ~0xFFFu) - kGpu);
+    if (!ram_gate::inside(page))
+        return;  // a host without gates
+    const std::uint32_t after = s.free;
+    s.free = before;
+    s.draw(sheet(-1, -1, 1, 1, 0, 1, 0, 0, 1), {0, 1, 2, 3}, 3);
+    CHECK(s.free <= before + 0x400);
+    s.free = after;
+    const Renderer::Command c = s.command();
+    const ram_gate::Part part[] = {{page, s.picture % 0x1000, 0x1000}};
+    ram_gate::close(part);
+    auto asked = std::async(std::launch::async, [&] { s.renderer.geometry(kDirectory, c, s.bases); });
+    const bool at_once = asked.wait_for(std::chrono::seconds(5)) == std::future_status::ready;
+    ram_gate::open(part);
+    asked.get();
+    CHECK(at_once);
+    s.renderer.scene(kDirectory, c, s.bases);
+    s.renderer.finish();
+    CHECK(s.at(5, 5) == 0xFF00'00FF);
 }
 
 // Triangles of all sizes and kinds, over and through each other: the same bits however many
@@ -717,7 +806,7 @@ TEST(gpu_picture_again) {
             r.start = 0x301;
         },
     };
-    const auto places = [](Scene& s, std::uint32_t(&textures)[2]) {
+    const auto places = [](Scene& s, std::uint32_t (&textures)[2]) {
         for (unsigned n = 0; n < 2; n++) {
             Words texels(16 * 16);
             for (std::uint32_t t = 0; t < 256; t++)

@@ -211,11 +211,34 @@ struct Renderer::Triangle {
         const int* const at = kind == Standing ? y : x;
         return {(at[0] - sample + kFine - 1) >> 4, (at[1] - sample - 1) >> 4};
     }
-    Between between;     // the corners that these have their values at:
-    float w[3];          // 1 / w
-    std::size_t values;  // in the picture's: the same three for whatever is interpolated, over w
-    unsigned held;       // how many those are in all; the last six of a point tell the place in it, if anything asks
+    Between between;        // the corners that these have their values at:
+    float w[3];             // 1 / w
+    std::size_t values_at;  // in the portion's
+    const float* values;    // the same three for whatever is interpolated, over w
+    unsigned held;          // how many those are in all; the last six of a point tell the place in it, if anything asks
     DepthPlane depth;
+};
+
+// Some shapes of a picture that follow each other, for one thread to make triangles of. Its lists keep the room that
+// they have.
+struct Renderer::Portion {
+    std::size_t draw = 0, shapes = 0;  // the first one's draw, and how many there are
+    unsigned first = 0;                // and its number in that
+    std::vector<Triangle> triangles;
+    std::vector<float> values;
+    // Those of each tile, in order: of tile n from starts[n] up to starts[n + 1]
+    std::vector<const Triangle*> binned;
+    std::vector<std::uint32_t> starts;
+    std::vector<std::pair<std::uint32_t, const Triangle*>> in_tiles;  // the same by triangle: tiles
+    bool masked = false;                                              // some pixel may be
+    std::vector<std::pair<std::uint32_t, bool>> sets;  // visibility counters, and whether they are only set
+    // Of set_up: the values of corners, and where those that are left and kept start; which sides
+    // of the triangle each corner lies on (bit n is the one across from corner n); and a
+    // triangle's corners, when its sides or corners are drawn.
+    std::vector<float> corners;
+    std::vector<std::size_t> corners_left, corners_kept;
+    std::vector<std::uint8_t> sides_of;
+    std::vector<float> values_from;
 };
 
 struct Renderer::Picture {
@@ -257,10 +280,8 @@ struct Renderer::Picture {
     }
     Shading background;
     std::vector<Shading> shadings;
-    std::vector<Triangle> triangles;
-    std::vector<float> values;
-    // The triangles of each tile, in order: those of tile n from starts[n] up to starts[n + 1]
-    std::vector<std::uint32_t> binned, starts;
+    std::span<const Portion> portions;  // its triangles, those of one before those of the next
+    std::size_t tiles() const { return std::size_t{(width + kTile - 1) / kTile} * ((height + kTile - 1) / kTile); }
     std::uint64_t number = 0;  // greater from one to the next
     std::uint64_t look = 0;    // the same for pictures that are alike but for their background and triangles
     bool repeats = false;      // a tile can be told by what it is drawn from, and leaves nothing but colours
@@ -292,8 +313,12 @@ struct Renderer::Job {
     std::uint64_t number = 0;
     bool quick = false, begun = false, done = false;
     std::vector<std::uint8_t*> places, closed;  // pages that it changes, and with those that it reads
-    std::vector<const Texture*> loads;          // textures that it changes
-    std::vector<std::uint64_t> after;           // the pictures that have to be drawn first
+    // The latter by what is closed: all of a page, a part, or nothing but that it has to stay as it is until it is read
+    std::vector<std::uint8_t*> whole, kept;
+    std::vector<ram_gate::Part> parts;
+    bool loaded = false;                // so that the last ones are open again
+    std::vector<const Texture*> loads;  // textures that it changes
+    std::vector<std::uint64_t> after;   // the pictures that have to be drawn first
 
     bool follows(const Job& other) const {
         const auto share = [](const std::vector<std::uint8_t*>& a, const std::vector<std::uint8_t*>& b) {
@@ -355,10 +380,10 @@ struct Renderer::Tile {
     Covered parted{};                                  // where not one shape alone gave all the samples what is there
     std::uint32_t inside[kSamples][kTile]{};           // of the triangle at hand, line by line
     float texels[4][kLanes]{};
-    unsigned words = 1;             // of a pixel
-    unsigned samples = 1;           // that are used
-    const float* values = nullptr;  // of the picture's triangles
-    TilePlane w{};                  // of the triangle at hand in this tile, and all of its values
+    unsigned words = 1;                      // of a pixel
+    unsigned samples = 1;                    // that are used
+    std::vector<const Triangle*> triangles;  // of this tile, in order
+    TilePlane w{};                           // of the triangle at hand in this tile, and all of its values
     std::vector<TilePlane> planes;
     const ColourSurface* surface = nullptr;
     unsigned wide = kTile, high = kTile;        // pixels of the chip's tiles, of which up to four are in this one
@@ -407,7 +432,7 @@ struct Renderer::Tile {
 
     // All that the colours of a tile follow from, once its background is there. False if it is
     // too much to be worth it, or if more than colours comes of it.
-    bool describe(const Picture& picture, std::size_t tile);
+    bool describe(const Picture& picture);
     std::vector<std::uint32_t> key;
 };
 
@@ -431,17 +456,7 @@ struct Renderer::Hand {
     }
     Workers workers;
     std::vector<std::unique_ptr<Tile>> tiles;  // one for each worker
-    // Room for the lists of the next picture
-    std::vector<Triangle> triangles;
-    std::vector<float> values;
-    std::vector<std::uint32_t> binned, starts;
-    // Of set_up: the values of corners, and where those that are left and kept start; which sides
-    // of the triangle each corner lies on (bit n is the one across from corner n); and a
-    // triangle's corners, when its sides or corners are drawn.
-    std::vector<float> corners;
-    std::vector<std::size_t> corners_left, corners_kept;
-    std::vector<std::uint8_t> sides_of;
-    std::vector<float> values_from;
+    std::vector<Portion> portions;             // of the picture at hand
 };
 
 struct Renderer::Vertices {
@@ -642,7 +657,7 @@ Renderer::Renderer(Bus& bus, unsigned workers) : bus_(bus) {
     line_ = std::make_unique<Line>(*this);
     for (const auto& hand : hands_)
         hand->workers.give_way(urgent_);
-    textures_.wait = [this](std::uint64_t picture) { wait_for_one(std::min(picture, handed_)); };
+    textures_.wait = [this](std::uint64_t picture) { wait_for_loads(std::min(picture, handed_)); };
 }
 Renderer::~Renderer() {
     {
@@ -1087,7 +1102,8 @@ void Renderer::work_out(Vertices& of, unsigned worker, std::size_t number, Addr 
     for (const PdsLoad& load : of.fetch.loads) {
         // Mostly the next vertex is in the same page as the last one.
         std::array<std::uint32_t, UsseMachine::kRegisters> words{};
-        const std::uint8_t* page = nullptr;
+        std::uint8_t* page = nullptr;
+        std::uint8_t* steady = nullptr;
         std::uint32_t page_at = 0;
         const std::uint32_t size = load.words * 4;
         for (unsigned lane = 0; lane < lanes; lane++) {
@@ -1098,9 +1114,10 @@ void Renderer::work_out(Vertices& of, unsigned worker, std::size_t number, Addr 
             if (inside + size <= GpuView::kPage) {
                 if (!page || at - inside != page_at) {
                     page_at = at - inside;
-                    page = ram_gate::readable(view.page(at));
+                    page = view.page(at);
+                    steady = ram_gate::steady(page, GpuView::kPage);
                 }
-                from = page + inside;
+                from = steady ? steady + inside : ram_gate::readable(page + inside, size);
             } else {
                 view.read(at, words.data(), size);
                 from = reinterpret_cast<const std::uint8_t*>(words.data());
@@ -1559,13 +1576,13 @@ Renderer::Shading Renderer::shading(GpuView& memory, const CodeBases& bases, con
     return out;
 }
 
-void Renderer::set_up(const Draw& draw, unsigned number, Picture& picture, Hand& hand) {
+void Renderer::set_up(const Draw& draw, unsigned number, const Picture& picture, Portion& portion) {
     // What lies behind the eye or far outside is cut off before the corners get their places.
     const State& state = draw.state;
     const unsigned stride = draw.stride;
     const auto& vp = state.viewport;
-    std::vector<float>& places = hand.corners;  // where all the corners are that there have been
-    std::vector<std::size_t>& corners = hand.corners_left;
+    std::vector<float>& places = portion.corners;  // where all the corners are that there have been
+    std::vector<std::size_t>& corners = portion.corners_left;
     places.resize(std::size_t{stride} * draw.ends);
     const bool placed = state.cull & kNoViewport;
     for (unsigned n = 0; n < draw.ends; n++) {
@@ -1586,7 +1603,7 @@ void Renderer::set_up(const Draw& draw, unsigned number, Picture& picture, Hand&
     const auto cut_if = [&](auto&& inside) {
         if (std::none_of(corners.begin(), corners.end(), [&](std::size_t c) { return inside(&places[c]) < 0; }))
             return;
-        std::vector<std::size_t>& left = hand.corners_kept;
+        std::vector<std::size_t>& left = portion.corners_kept;
         left.clear();
         for (std::size_t n = 0; n < corners.size(); n++) {
             const std::size_t a = corners[n];
@@ -1599,8 +1616,8 @@ void Renderer::set_up(const Draw& draw, unsigned number, Picture& picture, Hand&
                 const std::size_t c = places.size();
                 left.push_back(c);
                 places.resize(c + stride);
-                const std::uint8_t side = hand.sides_of[a / stride] & hand.sides_of[b / stride];
-                hand.sides_of.push_back(side);
+                const std::uint8_t side = portion.sides_of[a / stride] & portion.sides_of[b / stride];
+                portion.sides_of.push_back(side);
                 std::size_t from = a;
                 std::size_t to = b;
                 double df = da;
@@ -1636,8 +1653,8 @@ void Renderer::set_up(const Draw& draw, unsigned number, Picture& picture, Hand&
         if (placed)  // without the viewport nothing is clipped
             return;
         places.resize(std::size_t{stride} * draw.ends);
-        hand.sides_of.assign({6, 5, 3});
-        hand.sides_of.resize(draw.ends);
+        portion.sides_of.assign({6, 5, 3});
+        portion.sides_of.resize(draw.ends);
         const auto key = [&](std::size_t c) {
             return std::tuple(std::abs(places[c + 1]), places[c + 1] < 0, std::abs(places[c]), places[c] < 0);
         };
@@ -1729,10 +1746,10 @@ void Renderer::set_up(const Draw& draw, unsigned number, Picture& picture, Hand&
             t.depth.start += slopes * (std::abs(t.depth.across) + std::abs(t.depth.down));
         int up = 0;
         t.flat = c[0][3] == c[1][3] && c[0][3] == c[2][3] && std::frexp(c[0][3], &up) == 0.5f;
-        t.values = picture.values.size();
+        t.values_at = portion.values.size();
         t.held = draw.values * 3 + (draw.sprites ? 6 : 0);
-        picture.values.resize(t.values + t.held);
-        float* const values = picture.values.data() + t.values;
+        portion.values.resize(t.values_at + t.held);
+        float* const values = portion.values.data() + t.values_at;
         for (unsigned k = 4; k < 4 + draw.values; k++) {
             for (unsigned n = 0; n < 3; n++)
                 values[(k - 4) * 3 + n] = t.flat ? c[n][k] : c[n][k] * t.w[n];
@@ -1748,11 +1765,13 @@ void Renderer::set_up(const Draw& draw, unsigned number, Picture& picture, Hand&
             t.y[n] = y[n];
         }
         // (not with a list: for three values the library's vector code takes far longer)
-        t.left = std::max(std::min({x[0], x[1], x[2]}) >> 4, 0);
-        t.top = std::max(std::min({y[0], y[1], y[2]}) >> 4, 0);
-        t.right = std::max({x[0], x[1], x[2]}) >> 4;
-        t.bottom = std::max({y[0], y[1], y[2]}) >> 4;
-        picture.triangles.push_back(t);
+        // NOLINTBEGIN(modernize-min-max-use-initializer-list)
+        t.left = std::max(std::min(std::min(x[0], x[1]), x[2]) >> 4, 0);
+        t.top = std::max(std::min(std::min(y[0], y[1]), y[2]) >> 4, 0);
+        t.right = std::max(std::max(x[0], x[1]), x[2]) >> 4;
+        t.bottom = std::max(std::max(y[0], y[1]), y[2]) >> 4;
+        // NOLINTEND(modernize-min-max-use-initializer-list)
+        portion.triangles.push_back(t);
     };
     // A line: across the longer of its ways so many pixels as it is wide, with the same values.
     const auto line = [&](const Face& face, const Corner& from, const Corner& to, const Three* values) {
@@ -1821,7 +1840,7 @@ void Renderer::set_up(const Draw& draw, unsigned number, Picture& picture, Hand&
         (along ? t.bottom : t.right) = high[along] >> 4;
         (along ? t.left : t.top) = std::max((std::min(low[across], high[across]) - half) >> 4, 0);
         (along ? t.right : t.bottom) = (std::max(low[across], high[across]) + half) >> 4;
-        picture.triangles.push_back(t);
+        portion.triangles.push_back(t);
     };
     // A square round a corner
     const auto point = [&](const Face& face, const Corner& c, float size, const Three* values) {
@@ -1836,11 +1855,11 @@ void Renderer::set_up(const Draw& draw, unsigned number, Picture& picture, Hand&
         fill(face, {{c, c, c}, {left, right, left}, {top, top, bottom}}, values);
         fill(face, {{c, c, c}, {right, right, left}, {top, bottom, bottom}}, values);
         const std::uint32_t mode = face.front & kLines;
-        for (std::size_t k = picture.triangles.size() - 2; k < picture.triangles.size() && draw.sprites; k++) {
+        for (std::size_t k = portion.triangles.size() - 2; k < portion.triangles.size() && draw.sprites; k++) {
             // From 0 at the left to 1 at the right side, and from 0 at the upper one to 1 or back.
             // At a triangle's corner it is 0, or no number if that has no area.
-            const Triangle& t = picture.triangles[k];
-            float* const place = picture.values.data() + t.values + t.held - 6;
+            const Triangle& t = portion.triangles[k];
+            float* const place = portion.values.data() + t.values_at + t.held - 6;
             for (unsigned n = 0; n < 3; n++) {
                 place[n] = (mode == kPlaceUp || mode == kPlaceDown) && t.x[n] == right ? 1.0f : 0.0f;
                 place[n + 3] =
@@ -1888,7 +1907,7 @@ void Renderer::set_up(const Draw& draw, unsigned number, Picture& picture, Hand&
             const auto same = [&](unsigned m, unsigned n) { return x[m] == x[n] && y[m] == y[n]; };
             if (same(0, 1) || same(1, 2) || same(2, 0))
                 continue;
-            std::vector<float>& held = hand.values_from;
+            std::vector<float>& held = portion.values_from;
             held.assign(a.at, a.at + stride);
             held.insert(held.end(), b.at, b.at + stride);
             held.insert(held.end(), c.at, c.at + stride);
@@ -2133,25 +2152,62 @@ std::vector<Renderer::Draw> Renderer::first_draws(Target& target, const Part& pa
 
 void Renderer::prepare(Job& job, Hand& hand) {
     Picture& picture = job.picture;
-    const unsigned across = (picture.width + kTile - 1) / kTile;
-    const unsigned down = (picture.height + kTile - 1) / kTile;
-    for (std::size_t d = 0; d < job.draws.size(); d++) {
+    const auto shapes_of = [](const Draw& draw) {
+        // The rectangle of tiles: not looked at, nothing is drawn at all, nothing outside of it, or nothing inside
+        return draw.state.clip[0] >> 30 == 1 ? 0 : draw.corners.size() / draw.ends;
+    };
+    std::size_t shapes = 0;
+    for (const Draw& draw : job.draws)
+        shapes += shapes_of(draw);
+    constexpr std::size_t kLeast = 256;  // fewer are not worth another thread
+    const std::size_t count = std::clamp<std::size_t>(shapes / kLeast, 1, std::size_t{hand.workers.count()} * 3);
+    if (hand.portions.size() < count)
+        hand.portions.resize(count);
+    std::size_t draw = 0, first = 0;
+    for (std::size_t n = 0; n < count; n++) {
+        while (draw < job.draws.size() && first >= shapes_of(job.draws[draw]))
+            first -= shapes_of(job.draws[draw++]);
+        hand.portions[n].draw = draw;
+        hand.portions[n].first = static_cast<unsigned>(first);
+        hand.portions[n].shapes = shapes * (n + 1) / count - shapes * n / count;
+        first += hand.portions[n].shapes;
+    }
+    if (count == 1)
+        prepare(job, hand.portions[0]);
+    else
+        hand.workers.run(count, [&](unsigned, std::size_t n) { prepare(job, hand.portions[n]); });
+    picture.portions = {hand.portions.data(), count};
+    for (const Portion& portion : picture.portions) {
+        picture.masked |= portion.masked;
+        for (const auto& [counter, set] : portion.sets)
+            job.counters.at(counter).set = set;
+    }
+}
+
+void Renderer::prepare(Job& job, Portion& portion) {
+    const Picture& picture = job.picture;
+    portion.triangles.clear();
+    portion.values.clear();
+    portion.sets.clear();
+    portion.masked = false;
+    std::size_t left = portion.shapes;
+    unsigned n = portion.first;
+    for (std::size_t d = portion.draw; left; d++, n = 0) {
         const Draw& draw = job.draws[d];
         const State& state = draw.state;
-        // The rectangle of tiles: not looked at, nothing is drawn at all, nothing outside of it, or nothing inside
         const std::uint32_t clip = state.clip[0] >> 30;
         if (clip == 1)
             continue;
-        for (unsigned n = 0; n < draw.corners.size() / draw.ends; n++) {
-            const std::size_t first = picture.triangles.size();
-            set_up(draw, n, picture, hand);
-            for (std::size_t k = first; k < picture.triangles.size(); k++) {
-                Triangle& t = picture.triangles[k];
+        for (; n < draw.corners.size() / draw.ends && left; n++, left--) {
+            const std::size_t first = portion.triangles.size();
+            set_up(draw, n, picture, portion);
+            for (std::size_t k = first; k < portion.triangles.size(); k++) {
+                Triangle& t = portion.triangles[k];
                 const std::uint32_t pass = t.front >> 25 & 7;
                 if (pass > kMaskUpdate && pass != kDepthReplace)
                     throw GpuUnknown("a primitive with " + hex_number(t.front));
                 if (pass == kMaskUpdate) {
-                    picture.masked = true;
+                    portion.masked = true;
                     t.shading = &job.none;
                 } else if (t.front & kNoShader) {
                     t.shading = &job.none;
@@ -2161,7 +2217,9 @@ void Renderer::prepare(Job& job, Hand& hand) {
                     t.shading = t.behind && job.shaded[d].behind ? job.shaded[d].behind : job.shaded[d].shading;
                 }
                 if (t.front & kVisibility)
-                    job.counters.at(counter_of(t.front, t.index)).set = (t.front & kSetVisible) != 0;
+                    if (const std::pair now{counter_of(t.front, t.index), (t.front & kSetVisible) != 0};
+                        portion.sets.empty() || portion.sets.back() != now)
+                        portion.sets.push_back(now);
                 t.right = std::min(t.right, static_cast<int>(picture.width) - 1);
                 t.bottom = std::min(t.bottom, static_cast<int>(picture.height) - 1);
                 t.kept_out = clip == 3 ? &state : nullptr;
@@ -2174,8 +2232,12 @@ void Renderer::prepare(Job& job, Hand& hand) {
             }
         }
     }
-    // Counted, then put in place
-    const auto tiles_of = [&](const Triangle& t, auto&& work) {
+    // The lists have their places now. The tiles are counted, then the triangles put in place.
+    const unsigned across = (picture.width + kTile - 1) / kTile;
+    portion.in_tiles.clear();
+    portion.starts.assign(picture.tiles() + 1, 0);
+    for (Triangle& t : portion.triangles) {
+        t.values = portion.values.data() + t.values_at;
         const auto kept_out = [&](unsigned x, unsigned y) {
             const auto in = [](std::uint32_t range, unsigned v) {
                 return v >= (range >> 16 & 0xFF) && v <= (range & 0xFF);
@@ -2184,21 +2246,21 @@ void Renderer::prepare(Job& job, Hand& hand) {
         };
         for (int y = t.top / 32; y <= t.bottom / 32 && t.top <= t.bottom; y++) {
             for (int x = t.left / 32; x <= t.right / 32 && t.left <= t.right; x++) {
-                if (!t.kept_out || !kept_out(static_cast<unsigned>(x), static_cast<unsigned>(y)))
-                    work(static_cast<std::size_t>(y) * across + static_cast<std::size_t>(x));
+                if (!t.kept_out || !kept_out(static_cast<unsigned>(x), static_cast<unsigned>(y))) {
+                    const std::uint32_t tile = static_cast<unsigned>(y) * across + static_cast<unsigned>(x);
+                    portion.starts[tile + 1]++;
+                    portion.in_tiles.emplace_back(tile, &t);
+                }
             }
         }
-    };
-    picture.starts.assign(std::size_t{across} * down + 1, 0);
-    for (const Triangle& t : picture.triangles)
-        tiles_of(t, [&](std::size_t tile) { picture.starts[tile + 1]++; });
-    std::partial_sum(picture.starts.begin(), picture.starts.end(), picture.starts.begin());
-    picture.binned.resize(picture.starts.back());
-    std::vector<std::uint32_t> next = picture.starts;
-    for (std::size_t k = 0; k < picture.triangles.size(); k++) {
-        tiles_of(picture.triangles[k],
-                 [&](std::size_t tile) { picture.binned[next[tile]++] = static_cast<std::uint32_t>(k); });
     }
+    std::partial_sum(portion.starts.begin(), portion.starts.end(), portion.starts.begin());
+    portion.binned.resize(portion.in_tiles.size());
+    // Each start moves on to the next one's place, and all of them back at the end
+    for (const auto& [tile, triangle] : portion.in_tiles)
+        portion.binned[portion.starts[tile]++] = triangle;
+    std::copy_backward(portion.starts.begin(), portion.starts.end() - 1, portion.starts.end());
+    portion.starts[0] = 0;
 }
 
 // Numbers for what the tiles share, so that the words of a tile are few.
@@ -2243,16 +2305,14 @@ void Renderer::number_looks(Job& job) {
 
 void Renderer::draw_picture(Job& job, Hand& hand) {
     job.later.load();
-    // The lists have the room that the pictures before needed.
-    const auto swap_lists = [&] {
-        job.picture.triangles.swap(hand.triangles);
-        job.picture.values.swap(hand.values);
-        job.picture.binned.swap(hand.binned);
-        job.picture.starts.swap(hand.starts);
-    };
-    swap_lists();
-    job.picture.triangles.clear();
-    job.picture.values.clear();
+    if (job.number) {  // drawn apart
+        ram_gate::open(job.kept, ram_gate::Changes::None);
+        {
+            const std::lock_guard lock(mutex_);
+            job.loaded = true;
+        }
+        drawn_.notify_all();
+    }
     prepare(job, hand);
     const auto looks_around = [](Shading& s) {
         using Operation = UsseInstruction::Operation;
@@ -2285,10 +2345,10 @@ void Renderer::draw_picture(Job& job, Hand& hand) {
         draw_tile(picture, x, y, *hand.tiles[worker], picture.repeats ? &kept_tiles_[kept_at(x, y)] : nullptr);
     };
     if (picture.writes_memory) {
-        for (std::size_t n = 0; n + 1 < picture.starts.size(); n++)  // what they leave goes there in their order
+        for (std::size_t n = 0; n < picture.tiles(); n++)  // what they leave goes there in their order
             draw_one(0, n);
     } else {
-        hand.workers.run(picture.starts.size() - 1, draw_one);
+        hand.workers.run(picture.tiles(), draw_one);
     }
     for (const auto& [number, counter] : job.counters) {
         for (unsigned core = 0; core < UsseMachine::kCores; core++) {
@@ -2307,7 +2367,6 @@ void Renderer::draw_picture(Job& job, Hand& hand) {
             std::memcpy(counter.at[core], &value, 4);
         }
     }
-    swap_lists();
 }
 
 void Renderer::hand_over(std::unique_ptr<Job> job) {
@@ -2340,10 +2399,33 @@ void Renderer::hand_over(std::unique_ptr<Job> job) {
         const auto repeated = std::ranges::unique(pages);
         pages.erase(repeated.begin(), repeated.end());
     };
+    // Vertices may lie in the same page as the beginning or the end of the surface: whoever works them out need not
+    // wait.
+    const std::vector<std::uint8_t*> each = job->places;
     in_order(job->places);
+    if (std::vector<std::uint8_t*> pages; picture.colour.written()) {
+        picture.colour.for_pages([&](std::uint8_t*&) { pages.push_back(each[pages.size()]); });  // which come first
+        const auto add = [&](std::size_t n) {
+            const ram_gate::Part part{
+                pages[n], n ? 0 : picture.colour.before(),
+                n + 1 == pages.size() ? picture.colour.end() : static_cast<std::uint32_t>(ram_gate::kPage)};
+            if (part.to - part.from < ram_gate::kPage && std::count(each.begin(), each.end(), part.page) == 1)
+                job->parts.push_back(part);
+        };
+        if (!pages.empty())
+            add(0);
+        if (pages.size() > 1)
+            add(pages.size() - 1);
+    }
+    std::copy_if(job->places.begin(), job->places.end(), std::back_inserter(job->whole), [&](const std::uint8_t* page) {
+        return std::none_of(job->parts.begin(), job->parts.end(),
+                            [&](const ram_gate::Part& part) { return part.page == page; });
+    });
     job->closed = job->places;
     job->closed.insert(job->closed.end(), job->later.pages.begin(), job->later.pages.end());
     in_order(job->closed);
+    std::set_difference(job->closed.begin(), job->closed.end(), job->places.begin(), job->places.end(),
+                        std::back_inserter(job->kept));
     job->textures = textures_.used();
     job->loads = job->later.loads();
     constexpr unsigned kSmall = 4;  // tiles
@@ -2351,7 +2433,9 @@ void Renderer::hand_over(std::unique_ptr<Job> job) {
     constexpr std::uint64_t kWaiting = 16;  // pictures, each with its triangles
     if (handed_ >= kWaiting)
         wait_for(handed_ + 1 - kWaiting);
-    ram_gate::close(job->closed);
+    ram_gate::close(job->whole);
+    ram_gate::close(job->parts);
+    ram_gate::close(job->kept, ram_gate::Changes::None);
     job->number = ++handed_;
     std::vector<std::shared_ptr<const Texture>> released;
     {
@@ -2387,7 +2471,10 @@ void Renderer::draw_jobs(bool quick) {
         } catch (...) {
             failure = std::current_exception();
         }
-        ram_gate::open(job->closed);
+        ram_gate::open(job->whole);
+        ram_gate::open(job->parts);
+        if (!job->loaded)  // it failed
+            ram_gate::open(job->kept, ram_gate::Changes::None);
         lock.lock();
         job->done = true;
         urgent_ -= job->quick;
@@ -2418,12 +2505,13 @@ void Renderer::wait_for(std::uint64_t picture) {
     drawn_.wait(lock, [&] { return finished_ >= picture; });
 }
 
-// Those before it may be large ones that have nothing to do with it.
-void Renderer::wait_for_one(std::uint64_t picture) {
+// Until it has loaded its textures and does not need them from the cache any more. Those before it may be large ones
+// that have nothing to do with it.
+void Renderer::wait_for_loads(std::uint64_t picture) {
     std::unique_lock lock(mutex_);
     drawn_.wait(lock, [&] {
         return finished_ >= picture || std::any_of(jobs_.begin(), jobs_.end(), [&](const auto& job) {
-                   return job->number == picture && job->done;
+                   return job->number == picture && (job->loaded || job->done);
                });
     });
 }
@@ -2470,7 +2558,7 @@ bool Renderer::Tile::same_in_all(unsigned line) const {
     return true;
 }
 
-bool Renderer::Tile::describe(const Picture& picture, std::size_t tile) {
+bool Renderer::Tile::describe(const Picture& picture) {
     constexpr std::size_t kMost = 4096;  // words
     key.clear();
     const auto add = [&](const auto&... value) { (key.push_back(static_cast<std::uint32_t>(value)), ...); };
@@ -2484,8 +2572,8 @@ bool Renderer::Tile::describe(const Picture& picture, std::size_t tile) {
         key.insert(key.end(), words_of.begin(), words_of.end());
     };
     add(picture.look, picture.look >> 32);
-    for (std::uint32_t at = picture.starts[tile]; at < picture.starts[tile + 1]; at++) {
-        const Triangle& t = picture.triangles[picture.binned[at]];
+    for (const Triangle* const triangle : triangles) {
+        const Triangle& t = *triangle;
         if ((t.front & kVisibility) || key.size() > kMost)
             return false;
         add(t.shading->look, t.shading->look >> 32, t.front, t.stencil, t.x[0], t.y[0], t.x[1], t.y[1], t.x[2], t.y[2],
@@ -2495,7 +2583,7 @@ bool Renderer::Tile::describe(const Picture& picture, std::size_t tile) {
         add_all(t.depth);
         if (!t.flat)
             add_floats(t.w, 3);
-        add_floats(picture.values.data() + t.values, t.held);
+        add_floats(t.values, t.held);
     }
     // The background has given all the samples of a pixel the same.
     const auto all = static_cast<std::ptrdiff_t>(std::size_t{words} * kTile * kTile);
@@ -2607,7 +2695,7 @@ void Renderer::Tile::shade(Shading& shading, const Triangle* t, unsigned tile_x,
             w = t->between.value(t->w, left, top);
         planes.resize(t->held / 3);
         for (std::size_t n = 0; n < planes.size(); n++)
-            planes[n] = t->between.value(values + t->values + 3 * n, left, top);
+            planes[n] = t->between.value(t->values + 3 * n, left, top);
     }
     program = shading.program.get();
     uniforms = &shading.uniforms;
@@ -3000,8 +3088,12 @@ void Renderer::draw_tile(Picture& picture, unsigned tile_x, unsigned tile_y, Til
     // What of the samples is looked at at all. The background gives every pixel its colour.
     bool depths = loaded || picture.surface.stores();
     bool marks = depths;
-    for (std::uint32_t at = picture.starts[here]; at < picture.starts[here + 1] && !(depths && marks); at++) {
-        const Triangle& t = picture.triangles[picture.binned[at]];
+    tile.triangles.clear();
+    for (const Portion& portion : picture.portions)
+        tile.triangles.insert(tile.triangles.end(), portion.binned.begin() + portion.starts[here],
+                              portion.binned.begin() + portion.starts[here + 1]);
+    for (std::size_t n = 0; n < tile.triangles.size() && !(depths && marks); n++) {
+        const Triangle& t = *tile.triangles[n];
         const std::uint32_t front = t.front;
         depths |= (front >> 22 & 7) != 7 || !(front & kDepthStays) || (front & (kStencilTest | kVisibility)) ||
                   t.shading->late;
@@ -3072,7 +3164,7 @@ void Renderer::draw_tile(Picture& picture, unsigned tile_x, unsigned tile_y, Til
     tile.parted.fill(picture.background.per_sample.empty() ? 0 : ~0u);
 
     // The same background under the same triangles was drawn before: then the colours are known.
-    if (kept && picture.starts[here] != picture.starts[here + 1] && tile.describe(picture, here)) {
+    if (kept && !tile.triangles.empty() && tile.describe(picture)) {
         if (const std::uint32_t* const colours = kept->find(tile.key, picture.number)) {
             picture.colour.store(colours, tile_x, tile_y);
             tiles_copied_.fetch_add(1, std::memory_order_relaxed);
@@ -3086,7 +3178,6 @@ void Renderer::draw_tile(Picture& picture, unsigned tile_x, unsigned tile_y, Til
 
     const int left = static_cast<int>(tile_x * kTile);
     const int top = static_cast<int>(tile_y * kTile);
-    tile.values = picture.values.data();
     // Of each part for the depth, whether some shape is in it, if only at its edge and whether or not a pixel is
     unsigned touched = picture.every_tile ? (1u << parts) - 1 : 0;
     const auto touch = [&](const Triangle& t, const std::int64_t (&at_corner)[3], const std::int64_t (&across)[3],
@@ -3105,9 +3196,8 @@ void Renderer::draw_tile(Picture& picture, unsigned tile_x, unsigned tile_y, Til
             touched |= unsigned{in} << p;
         }
     };
-    for (std::uint32_t at = picture.starts[here]; at < picture.starts[here + 1]; at++) {
-        const std::uint32_t number = picture.binned[at];
-        const Triangle& t = picture.triangles[number];
+    for (const Triangle* const triangle : tile.triangles) {
+        const Triangle& t = *triangle;
         // Each side: its value at the samples of the tile's first pixel, and per pixel across and down.
         std::int64_t start[Tile::kSamples][3];
         std::int64_t at_corner[3];

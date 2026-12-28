@@ -21,15 +21,28 @@ std::size_t host_page();
 // Ram::Gated, or this host has no gates.
 std::uint8_t* inside(std::uint8_t* p);
 
-// The same byte, for the thread that closes pages to read or write at once: by the other name if its page is open and
-// only shares the host's with a closed one.
-std::uint8_t* readable(std::uint8_t* p);
+// The same byte, for the thread that closes pages, to read at once so many from there on, all of one page: by the other
+// name if the host has them closed but nobody changes them before that is over.
+std::uint8_t* readable(std::uint8_t* p, std::size_t size);
+// The same, but nullptr if whoever reads them has to wait
+std::uint8_t* steady(std::uint8_t* p, std::size_t size);
 
 // Of pages of kPage, each by its first byte in Ram::bytes(). A page that was closed twice has
 // to be opened twice. The thread that closes a page must not touch it from outside before
 // another one is to open it.
-void close(std::span<std::uint8_t* const> pages);
-void open(std::span<std::uint8_t* const> pages);
+enum class Changes {
+    All,
+    None
+};  // what may become of such a page meanwhile; None: it is closed so that it stays as it is
+void close(std::span<std::uint8_t* const> pages, Changes changes = Changes::All);
+void open(std::span<std::uint8_t* const> pages, Changes changes = Changes::All);
+struct Part {  // the only bytes of a closed page that may change
+    std::uint8_t* page;
+    std::uint32_t from, to;
+    bool operator==(const Part&) const = default;
+};
+void close(std::span<const Part> parts);
+void open(std::span<const Part> parts);
 std::vector<bool> closed(std::span<std::uint8_t* const> pages);  // each of them; one without a gate never is
 
 }  // namespace vitaemu::ram_gate

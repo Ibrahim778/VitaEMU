@@ -141,6 +141,7 @@ private:
     };
     struct Shading;
     struct Triangle;
+    struct Portion;
     struct Picture;
     struct Tile;
     struct Job;
@@ -185,12 +186,13 @@ private:
                     TextureCache::Later& later, const Picture* own = nullptr, const Background* background = nullptr,
                     bool behind = false, unsigned samples = 1);
     // depth_step: the unit of a depth bias
-    static void set_up(const Draw& draw, unsigned number, Picture& picture, Hand& hand);
-    static void prepare(Job& job, Hand& hand);  // its triangles, from the vertices
+    static void set_up(const Draw& draw, unsigned number, const Picture& picture, Portion& portion);
+    void prepare(Job& job, Hand& hand);  // its triangles, from the vertices
+    static void prepare(Job& job, Portion& portion);
     void draw_picture(Job& job, Hand& hand);
     void hand_over(std::unique_ptr<Job> job);
     void wait_for(std::uint64_t picture);  // and all before it
-    void wait_for_one(std::uint64_t picture);
+    void wait_for_loads(std::uint64_t picture);
     void draw_jobs(bool quick);  // what the other threads do
     void number_looks(Job& job);
     void draw_tile(Picture& picture, unsigned x, unsigned y, Tile& tile, KeptTiles* kept) const;

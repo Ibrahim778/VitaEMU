@@ -213,7 +213,7 @@ public:
     };
     // With later, the pixels may come only then; all else about the texture is there at once.
     const Texture& get(GpuView& memory, const TextureWords& words, Later* later = nullptr);
-    std::function<void(std::uint64_t)> wait;   // until that picture is drawn
+    std::function<void(std::uint64_t)> wait;   // until that picture has what was left to it
     std::array<ColourWords, 2> conversions{};  // of the scene
     void next_scene();
     void clear() { kept_.clear(); }
