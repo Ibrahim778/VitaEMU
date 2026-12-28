@@ -3626,6 +3626,26 @@ TEST(vita_machine_records) {
     CHECK(record(0xE0430100) == Words{} && !m.cmep.diag.stopped());
 }
 
+TEST(vita_machine_retail_handheld) {
+    MachineOptions options;
+    options.have_retail_handheld();
+    VitaMachine m(options);
+    std::uint32_t v = 0;
+    CHECK(m.arm_bus.write(0x5FFFFFFC, 4, 17));
+    CHECK(!m.arm_bus.read(0x60000000, 4, v));
+    CHECK(!m.arm_bus.read(armmap::dram2, 4, v));
+    CHECK(!m.arm_bus.read(armmap::ddrc1, 4, v));
+    for (Addr at : {armmap::debug_sdio0, armmap::debug_sdio1}) {
+        CHECK(!m.arm_bus.read(at, 4, v));
+        CHECK(!m.arm_bus.write(at, 4, 1));
+    }
+    // The controller that is not there stays in its reset, which the kernel looks at as it panics or sleeps.
+    CHECK(m.cmep.pervasive().peek(0x1164) == 1 && m.cmep.pervasive().peek(0x1160) == 0);
+    m.cmep.pervasive().reset();  // as a loader that is put in place does
+    CHECK(m.cmep.pervasive().peek(0x1164) == 1 && m.cmep.pervasive().peek(0x1160) == 0);
+    CHECK(VitaMachine(small()).cmep.pervasive().peek(0x1164) == 0);
+}
+
 // The debug SDIO's functions in the machine: the CP answers on its own time, each channel
 // has its interrupt, DMA controller 6 reaches function 1, and the windows are not traced.
 TEST(vita_machine_debug_sdio) {

@@ -568,6 +568,30 @@ TEST(k0r_interrupt_holds) {
     CHECK(rig.cpu.pc() == 0x02002 && rig.cpu.instructions() == 1);
 }
 
+TEST(k0r_stop) {
+    InterruptRig alone;  // nobody says what the clock drives
+    alone.code(0x02000, hex("61FD"));
+    alone.cpu.run(1000);
+    CHECK(!alone.cpu.sleeping() && alone.diag.report().kind == "unsupported instruction" &&
+          alone.diag.report().pc == 0x02000);
+
+    InterruptRig rig;
+    const char* user = nullptr;
+    rig.cpu.set_clock_users([&] { return user; });
+    rig.code(0x02000, hex("61FD61FD"));
+    RunResult r = rig.cpu.run(1000);
+    CHECK(r.reason == StopReason::Sleep && r.cycles == 3 && rig.cpu.sleeping() && rig.cpu.pc() == 0x02002);
+    rig.requests.waiting = {{0x0008, 0, false}};
+    r = rig.cpu.run(1);
+    CHECK(r.cycles == 9 && !rig.cpu.sleeping() && rig.cpu.pc() == 0x03000);
+
+    InterruptRig busy;
+    busy.cpu.set_clock_users([] { return "a timer"; });
+    busy.code(0x02000, hex("61FD"));
+    busy.cpu.run(1000);
+    CHECK(!busy.cpu.sleeping() && busy.diag.report().detail == "STOP: it would stop a timer");
+}
+
 TEST(k0r_halt) {
     InterruptRig rig;
     rig.code(0x02000, hex("61ED"));

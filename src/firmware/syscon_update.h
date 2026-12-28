@@ -13,6 +13,8 @@ namespace vitaemu {
 inline constexpr std::size_t kSysconBlockSize = 0x400;
 inline constexpr std::size_t kSysconFlashSize = 0x40000;   // 256 KiB: the 78K0R boards
 inline constexpr std::uint32_t kSysconBoard = 0x00416000;  // the board VitaEMU emulates
+// The first handhelds' board. Same chip, same keys: an update for shop consoles has this one and not the kit's.
+inline constexpr std::uint32_t kRetailSysconBoard = 0x00406000;
 
 struct SysconUpdateHeader {
     std::uint32_t version = 0;        // e.g. 0x0100060D

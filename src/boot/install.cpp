@@ -103,6 +103,22 @@ std::string describe(const Partition& p) {
 
 }  // namespace
 
+void add_system_data(PupImages& pup, PupImages data) {
+    bool any = false;
+    // The partition, and its package's type.
+    for (const auto& [name, type] : {std::pair{"sa0", 0x17u}, std::pair{"pd0", 0x18u}}) {
+        const Bytes* image = image_of(data, name);
+        if (!image)
+            continue;
+        any = true;
+        pup.images[name] = std::move(data.images[name]);
+        if (const auto it = data.package_versions.find(type); it != data.package_versions.end())
+            pup.package_versions[type] = it->second;
+    }
+    if (!any)
+        throw FormatError("the system data has neither sa0 nor pd0");
+}
+
 std::uint32_t required_sectors(const PupImages& pup) {
     const std::uint64_t sectors = layout_sectors(layout_requests(pup));
     if (sectors > 0xFFFFFFFFull)
@@ -114,10 +130,16 @@ void adopt_firmware(Console& console, const PupImages& pup, const SmiKeys& keys,
                     const LoaderKeys& loader) {
     console.set_installed_version(pup.version, keys);
     std::map<std::uint32_t, std::uint32_t> versions = pup.package_versions;
-    for (const Bytes& package : pup.syscon_updates) {
-        if (const SysconUpdateHeader header = syscon_update_header(package); header.hardware_info == kSysconBoard) {
-            console.syscon_update() = package;
-            versions[kSysconPackage] = header.version;
+    // The kit's board if the update has it, else the first handhelds'.
+    bool have_syscon = false;
+    for (const std::uint32_t board : {kSysconBoard, kRetailSysconBoard}) {
+        for (const Bytes& package : pup.syscon_updates) {
+            if (const SysconUpdateHeader header = syscon_update_header(package);
+                !have_syscon && header.hardware_info == board) {
+                console.syscon_update() = package;
+                versions[kSysconPackage] = header.version;
+                have_syscon = true;
+            }
         }
     }
     if (const auto it = pup.motion_updates.find(kMotionBoardType); it != pup.motion_updates.end()) {
@@ -234,7 +256,7 @@ InstallResult write_firmware(const PupImages& pup, const Console& console, const
     for (const auto& part : system) {
         const Bytes* image = image_of(pup, part.name);
         if (!image) {
-            if (part.code != PartCode::Pd0)
+            if (part.code != PartCode::Pd0 && part.code != PartCode::Sa0)
                 result.log.push_back(std::string(part.name) + ": not in this update, left blank");
             continue;
         }
@@ -252,6 +274,8 @@ InstallResult write_firmware(const PupImages& pup, const Console& console, const
     };
     for (const PartCode code : {PartCode::Vd0, PartCode::Tm0, PartCode::Ur0, PartCode::Ux0, PartCode::Ud0})
         format(code);
+    if (!image_of(pup, "sa0"))
+        format(PartCode::Sa0);  // an update for shop consoles has no fonts: see add_system_data
     if (!image_of(pup, "pd0"))
         format(PartCode::Pd0);
     put(0, mb.serialise());

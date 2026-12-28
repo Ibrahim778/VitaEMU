@@ -1643,7 +1643,8 @@ TEST(install_synthetic) {
     CHECK(os.size == 0x3000 && mb.find(PartCode::Vs0, false)->size == 0x20000);
     CHECK(mb.find(PartCode::Ux0, false)->type == PartType::ExFat && mb.find(PartCode::Pd0, false)->size == 0x98000);
     // What a factory formats is formatted: small ones as FAT16, those with large files as exFAT.
-    for (const PartCode code : {PartCode::Vd0, PartCode::Tm0, PartCode::Ud0}) {
+    for (const PartCode code :
+         {PartCode::Vd0, PartCode::Tm0, PartCode::Ud0, PartCode::Sa0}) {  // sa0 is not in this update
         const Bytes volume = partition_bytes(dev, *mb.find(code, false), 512);
         CHECK(mb.find(code, false)->type == PartType::Fat16 && rd32(volume, 0x1C) == mb.find(code, false)->offset);
         CHECK(std::string(volume.begin() + 0x36, volume.begin() + 0x3E) == "FAT16   ");
@@ -1662,7 +1663,6 @@ TEST(install_synthetic) {
         return padded;
     }());
     CHECK(partition_bytes(dev, *mb.find(PartCode::Vs0, false), fw.vs0.size()) == fw.vs0);
-    CHECK(partition_bytes(dev, *mb.find(PartCode::Sa0, false), 4096) == Bytes(4096, 0));  // not in this update
 
     // The boot partition, as the updater leaves it: the .enc files personalised where they were
     // and now called .enp, the update's own .enp files kept as .enp_, the other files the same.
@@ -1699,6 +1699,71 @@ TEST(install_synthetic) {
     const MasterBlock mb2 = MasterBlock::parse(dev.read_bytes(0, 512));
     CHECK(run_stage0(dev, console, k).body == next.second_loader);
     CHECK(partition_bytes(dev, *mb2.find(PartCode::IdStorage, false), kIdStorageSize) == console.idstorage().bytes());
+}
+
+// The fonts and pd0 of Sony's separate packages go where an update has nothing.
+TEST(install_system_data) {
+    SyntheticFirmware fw = synthetic_firmware();
+    PupImages fonts;
+    PupImages factory;
+    fonts.images["sa0"] = Bytes(0x3000, 0x5A);
+    fonts.images["os0"] = Bytes(0x200, 0x11);  // not taken
+    fonts.package_versions[0x17] = 0x01000010;
+    factory.images["pd0"] = Bytes(0x2000, 0x7D);
+    const Bytes os0 = fw.pup.images.at("os0");
+    add_system_data(fw.pup, fonts);
+    add_system_data(fw.pup, factory);
+    CHECK(fw.pup.images.at("os0") == os0 && fw.pup.package_versions.at(0x17) == 0x01000010 &&
+          fw.pup.version == 0x03650000);
+    CHECK(throws<FormatError>([&] { add_system_data(fw.pup, PupImages{}); }));
+    Console console = console_a();
+    adopt_firmware(console, fw.pup, fake_smi_keys(), fake_console_seeds(), fake_loader_keys());
+    MemoryBlockDevice dev(required_sectors(fw.pup));
+    const MasterBlock mb = write_firmware(fw.pup, console, fake_loader_keys(), dev).layout;
+    CHECK(partition_bytes(dev, *mb.find(PartCode::Sa0, false), 0x3000) == Bytes(0x3000, 0x5A));
+    CHECK(partition_bytes(dev, *mb.find(PartCode::Pd0, false), 0x2000) == Bytes(0x2000, 0x7D));
+}
+
+// The kit's syscon firmware if an update has it, else the first handhelds'.
+TEST(install_syscon_board) {
+    const auto package = [](std::uint32_t board) {
+        Bytes p(0x20);
+        p[0] = 0x01;
+        p[1] = 0x10;
+        p[0x10] = 0x02;
+        p[0x11] = 0x10;
+        wr32(p, 4, 0x0100060D);
+        wr32(p, 8, board);
+        wr32(p, 0x18, 1);
+        return p;
+    };
+    const auto installed = [&](std::vector<Bytes> packages) {
+        SyntheticFirmware fw = synthetic_firmware();
+        fw.pup.syscon_updates = std::move(packages);
+        Console console = console_a();
+        adopt_firmware(console, fw.pup, fake_smi_keys(), fake_console_seeds(), fake_loader_keys());
+        return console.syscon_update();
+    };
+    const Bytes kit = package(0x00416000);
+    const Bytes handheld = package(0x00406000);
+    const Bytes other = package(0x00601000);
+    CHECK(installed({other, handheld}) == handheld);
+    CHECK(installed({handheld, kit, other}) == kit);
+    CHECK(installed({other}).empty());
+}
+
+TEST(console_handheld) {
+    const fs::path dir = scratch_dir("console_handheld");
+    Console c = console_a();
+    CHECK(!c.handheld() && c.ps_code()[5] == 0x01);
+    c.make_handheld();
+    const Bytes code = c.ps_code();
+    CHECK(c.handheld() && code[3] == 1 && code[4] == 0x01 && code[5] == 0x05 && code[7] == 0x10);
+    CHECK(c.scratchpad() == Bytes(c.scratchpad().size(), 0) && !c.plays_ps_tv());
+    const Bytes product = *c.idstorage().leaf(0x115);
+    CHECK(std::string(product.begin(), product.begin() + 8) == "PCH01004");
+    c.save(dir / "c");
+    CHECK(Console::load(dir / "c").handheld());
 }
 
 // A failed installation leaves the image that was there, and a console's keys are

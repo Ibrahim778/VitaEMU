@@ -103,6 +103,20 @@ Console Console::create(Random& random) {
     return c;
 }
 
+void Console::make_handheld() {
+    Bytes leaf44 = *idstorage_.leaf(kPsCodeLeaf);
+    leaf44[kPsCodeOffset + 5] = 0x05;
+    idstorage_.set_leaf(kPsCodeLeaf, leaf44);
+    static const char product[] = "PCH01004ZA010000";  // docs/boot/idstorage.md, leaf 0x115
+    idstorage_.set_leaf(0x115, ByteSpan(reinterpret_cast<const std::uint8_t*>(product), 16));
+    std::ranges::fill(scratchpad_, std::uint8_t{0});
+}
+
+bool Console::handheld() const {
+    const Bytes code = ps_code();
+    return code[4] != 0x01 || code[5] != 0x01;
+}
+
 Console Console::create_from(Random& random, const ConsoleBackup& backup) {
     Console c = create(random);
     c.imported_ = true;
@@ -233,7 +247,9 @@ void Console::save_state(const std::filesystem::path& dir) const {
     const std::string version = std::format("0x{:08X}", installed_version_);
     const std::string json = std::string("{\n") + "  \"format\": " + std::to_string(kFormat) +
                              ",\n"
-                             "  \"profile\": \"dev\",\n"
+                             "  \"profile\": \"" +
+                             (handheld() ? "handheld" : "dev") +
+                             "\",\n"
                              "  \"identity\": \"" +
                              (imported_ ? "imported" : "generated") +
                              "\",\n"

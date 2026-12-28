@@ -278,4 +278,4 @@ K0R(After61, 0xF3, 1, 1, "SKNH", kNone, 2, 1, 0, false, c.skip(carry(c) || zero(
 K0R(After61, 0xCF, 16, 4, "SEL RB%", kBit, 2, 1, 0, false, c.set_psw(static_cast<u8>((c.psw_ & ~0x28) | (row(c) & 1) << 3 | (row(c) & 2) << 4));)
 K0R(First, 0x00, 1, 1, "NOP", kNone, 1, 1, 0, false, ;)
 K0R(After61, 0xED, 1, 1, "HALT", kNone, 2, 3, 0, false, c.sleeping_ = true;)
-K0R(After61, 0xFD, 1, 1, "STOP", kNone, 2, 3, 0, false, c.fail("unsupported instruction", "STOP: the clocks it stops are not modelled");)
+K0R(After61, 0xFD, 1, 1, "STOP", kNone, 2, 3, 0, false, c.stop_clocks();)

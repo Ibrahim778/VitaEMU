@@ -22,6 +22,7 @@
 #include "common/numbers.h"
 #include "console/backup.h"
 #include "console/console.h"
+#include "console/registry.h"
 #include "firmware/installer.h"
 #include "firmware/keys.h"
 #include "firmware/keys_page.h"
@@ -30,6 +31,7 @@
 #include "firmware/sce.h"
 #include "firmware/syscon_update.h"
 #include "storage/exfat_volume.h"
+#include "storage/fat16_volume.h"
 
 namespace vitaemu {
 namespace {
@@ -41,16 +43,19 @@ void usage(std::FILE* to) {
         "  vitaemu-fw unpack  <PSP2UPDAT.PUP> <out-dir> [--keys <dir>]\n"
         "  vitaemu-fw slb2    <slb2-image>    <out-dir> [--keys <dir>]\n"
         "  vitaemu-fw syscon  <PSP2UPDAT.PUP> [--keys <dir>]\n"
-        "  vitaemu-fw console new <console-dir> [--seed <text>] [--release] [--dip <n>]...\n"
+        "  vitaemu-fw console new <console-dir> [--seed <text>] [--release | --retail] [--dip <n>]...\n"
         "  vitaemu-fw console import <console-dir> <backup-dir> [--release] [--dip <n>]...\n"
         "  vitaemu-fw console card <console-dir> on|off\n"
         "  vitaemu-fw console mode <console-dir> development|release\n"
         "  vitaemu-fw console motion <console-dir> <PSP2UPDAT.PUP> [--keys <dir>]\n"
         "  vitaemu-fw install <PSP2UPDAT.PUP> --console <dir> (--image <file> | --overlay <file>) [--keys <dir>]\n"
+        "                     [--system-data <PUP>] [--preinst <PUP>]\n"
         "  vitaemu-fw patch   <PSP2UPDAT.PUP> --console <dir> (--image <file> | --overlay <file>) [--keys <dir>]\n"
         "  vitaemu-fw stage0  --console <dir> (--image <file> | --pup <PUP> --overlay <file>)\n"
         "                     [--loader second_loader|secure_kernel] [--out <file>] [--keys <dir>]\n"
         "  vitaemu-fw put     <file> <path> (--image <file> | --console <dir> --pup <PUP> --overlay <file>)\n"
+        "                     [--keys <dir>]\n"
+        "  vitaemu-fw wired   on|off (--image <file> | --console <dir> --pup <PUP> --overlay <file>)\n"
         "                     [--keys <dir>]\n"
         "\n"
         "syscon       lists the syscon firmware the update has for each board and checks it\n"
@@ -60,6 +65,8 @@ void usage(std::FILE* to) {
         "             It is a development kit in development mode. --release makes one in\n"
         "             release mode, whose loaders print next to nothing and which starts none of\n"
         "             the kit's debug modules.\n"
+        "             --retail makes one from a shop, a PCH-1004, for Sony's update for those and\n"
+        "             vitaemu run --retail-handheld.\n"
         "             --dip <n> turns DIP switch n (128-255) on, and may be given several times.\n"
         "             The kit's communication processor writes 0-95 itself as the console is\n"
         "             switched on, and 96-127 are drawn by second_loader.\n"
@@ -77,6 +84,8 @@ void usage(std::FILE* to) {
         "             --overlay writes only a file for later changes; the storage itself is\n"
         "             rebuilt from the PUP on each run, and the file starts with the few files the\n"
         "             updater adds to vs0 afterwards.\n"
+        "             An update for shop consoles has no fonts (sa0) and no pd0. --system-data and\n"
+        "             --preinst take them from Sony's separate packages. With --image only.\n"
         "patch        adds those files, as the update lists them, to a console installed\n"
         "             before install did. Nothing else is touched; the console must not be running.\n"
         "stage0       reads the loader from that storage and checks it as the console's boot\n"
@@ -85,6 +94,9 @@ void usage(std::FILE* to) {
         "             goes, as video/holiday.mp4, music/song.mp3 or picture/beach.jpg. The\n"
         "             console must not be running. Videos lists only what Content Manager brought,\n"
         "             so a video copied this way does not appear in it.\n"
+        "wired        saves the connection over a USB network adapter among the console's own, or\n"
+        "             deletes it, for a console whose Settings do not offer it: one from a shop. It\n"
+        "             has to have been started once, and must not be running.\n"
         "\n"
         "--keys names a directory holding the sceutils key files (keys_external.py and so on)\n"
         "and, for syscon, install and stage0, keys_page.txt: the wikitext of\n"
@@ -212,8 +224,8 @@ struct UsageError : std::runtime_error {
 };
 
 // With `backup_dir`, the identity comes from the backup in it.
-int console_new(const std::string& dir, const Options& options, bool release, const std::vector<std::string>& dips,
-                const std::string& backup_dir = "") {
+int console_new(const std::string& dir, const Options& options, bool release, bool retail,
+                const std::vector<std::string>& dips, const std::string& backup_dir = "") {
     // The switches first: a console is not made, nor its keys generated, for a bad one.
     std::vector<unsigned> switches;
     for (const std::string& text : dips) {
@@ -244,6 +256,8 @@ int console_new(const std::string& dir, const Options& options, bool release, co
         std::printf("note: a seeded console is reproducible by anyone who knows the seed\n");
     std::printf("generating keys...\n");
     Console console = backup ? Console::create_from(random, *backup) : Console::create(random);
+    if (retail)
+        console.make_handheld();
     if (release)
         console.set_development_mode(false);
     for (unsigned n : switches)
@@ -293,6 +307,8 @@ int console_mode(const std::string& dir, const std::string& what) {
         throw UsageError("console mode takes development or release; \"" + what + "\" is neither");
     const HeldFile ours(std::filesystem::path(dir) / "keyring.bin");  // a run would write its own switches over these
     Console console = Console::load(dir);
+    if (console.handheld())
+        throw UsageError("console mode is for development kits: a console from a shop has no other mode");
     console.set_development_mode(what == "development");
     console.save_state(dir);
     std::printf("%s is in %s mode from the next time it is switched on\n", dir.c_str(), what.c_str());
@@ -321,7 +337,15 @@ int install(const std::string& pup_path, const Options& options, const std::stri
     Console console = Console::load(dir);
     const KeysPage page = load_keys_page(keys_option);
     const LoaderKeys keys = loader_keys_from(page);
-    const PupImages pup = unpack_for_install(pup_path, keys_option);
+    if ((options.contains("system-data") || options.contains("preinst")) && !to_image) {
+        throw std::runtime_error(
+            "--system-data and --preinst go with --image: an overlay is rebuilt from one update alone");
+    }
+    PupImages pup = unpack_for_install(pup_path, keys_option);
+    for (const char* extra : {"system-data", "preinst"}) {
+        if (const auto it = options.find(extra); it != options.end())
+            add_system_data(pup, unpack_for_install(it->second, keys_option));
+    }
     std::printf("firmware 0x%08X\n", pup.version);
 
     // The console in memory takes the new firmware; its directory is updated only once
@@ -418,6 +442,36 @@ int put_file(const std::string& file, const std::string& path, const Options& op
     return 0;
 }
 
+int wired(const std::string& what, const Options& options, const std::string& keys_option) {
+    static constexpr const char* kIndex = "registry/system.ireg";
+    static constexpr const char* kData = "registry/system.dreg";
+    if (what != "on" && what != "off")
+        throw UsageError("wired takes on or off; \"" + what + "\" is neither");
+    const std::shared_ptr<BlockDevice> dev = open_storage(options, keys_option, true);
+    const Partition* settings = nullptr;
+    const MasterBlock layout = MasterBlock::parse(dev->read_bytes(0, kSectorSize));
+    for (const bool active : {false, true})
+        if (!settings)
+            settings = layout.find(PartCode::Vd0, active);
+    if (!settings)
+        throw std::runtime_error("this storage has no vd0, where the settings are");
+    Fat16Volume volume(*dev, settings->offset, settings->size);
+    const std::optional<Bytes> index = volume.read_file(kIndex);
+    std::optional<Bytes> data = volume.read_file(kData);
+    if (!index || !data)
+        throw std::runtime_error("this console has no settings yet: start it once, with --keep-writes");
+    Registry registry(*index, std::move(*data));
+    if (what == "on" ? save_wired_connection(registry) : forget_wired_connection(registry)) {
+        const std::time_t now = std::time(nullptr);
+        const std::tm t = *std::localtime(&now);
+        volume.write_file(kData, registry.data(), 0750,
+                          exfat_time(t.tm_year + 1900, t.tm_mon + 1, t.tm_mday, t.tm_hour, t.tm_min, t.tm_sec));
+    }
+    std::printf("the connection over a USB network adapter is %s\n",
+                what == "on" ? "saved" : "not among the saved ones");
+    return 0;
+}
+
 int stage0(const Options& options, const std::string& keys_option) {
     const Console console = Console::load(need(options, "console"));
     const LoaderKeys keys = loader_keys_from(load_keys_page(keys_option));
@@ -464,6 +518,7 @@ int program(int argc, char** argv) {
     Options options;
     std::vector<std::string> dips;  // --dip may be given several times
     bool release = false;
+    bool retail = false;
     for (int i = 1; i < argc; i++) {
         const std::string_view argument = argv[i];
         if (argument == "--help" || argument == "-h") {
@@ -472,6 +527,8 @@ int program(int argc, char** argv) {
         }
         if (argument == "--release") {
             release = true;
+        } else if (argument == "--retail") {
+            retail = true;
         } else if (argument.starts_with("--") && argument != "--") {
             if (i + 1 >= argc) {
                 std::fprintf(stderr, "error: %s needs a value\n", argv[i]);
@@ -500,6 +557,10 @@ int program(int argc, char** argv) {
         throw UsageError(
             "--dip and --release go with console new and console import: they are set when a console is made");
     }
+    if (retail && (release || !(command == "console" && positional.size() == 3 && positional[1] == "new"))) {
+        throw UsageError(
+            "--retail goes with console new, and without --release: a console from a shop has no other mode");
+    }
     if (command == "info" && positional.size() == 2) {
         const Bytes file = read_file(positional[1]);
         const Pup pup = parse_pup(file);
@@ -519,9 +580,9 @@ int program(int argc, char** argv) {
     if (command == "syscon" && positional.size() == 2)
         return syscon(positional[1], keys_dir);
     if (command == "console" && positional.size() == 3 && positional[1] == "new")
-        return console_new(positional[2], options, release, dips);
+        return console_new(positional[2], options, release, retail, dips);
     if (command == "console" && positional.size() == 4 && positional[1] == "import")
-        return console_new(positional[2], options, release, dips, positional[3]);
+        return console_new(positional[2], options, release, false, dips, positional[3]);
     if (command == "console" && positional.size() == 4 && positional[1] == "card")
         return console_card(positional[2], positional[3]);
     if (command == "console" && positional.size() == 4 && positional[1] == "mode")
@@ -534,6 +595,8 @@ int program(int argc, char** argv) {
         return patch(positional[1], options, keys_dir);
     if (command == "put" && positional.size() == 3)
         return put_file(positional[1], positional[2], options, keys_dir);
+    if (command == "wired" && positional.size() == 2)
+        return wired(positional[1], options, keys_dir);
     if (command == "stage0" && positional.size() == 1)
         return stage0(options, keys_dir);
     usage(stderr);

@@ -23,6 +23,7 @@
 #include "machine/adapter_driver.h"
 #include "machine/audio_path.h"
 #include "machine/card_check.h"
+#include "machine/network_drivers.h"
 
 namespace vitaemu {
 
@@ -432,7 +433,7 @@ void VitaMachine::map_lowio() {
             for (const auto& mixer : sound->mixers)
                 mixer->before_change = catch_up;
         }
-        if (n == 6) {
+        if (n == 6 && options_.kit_debug_links) {
             dmac->on_fifo_write = [this](Addr at, ByteSpan data) {
                 if (at != armmap::debug_sdio1)  // the FIFO of function 1, at offset 0
                     return false;
@@ -440,7 +441,7 @@ void VitaMachine::map_lowio() {
                 return true;
             };
         }
-        if (n == 6) {
+        if (n == 6 && options_.kit_debug_links) {
             dmac->on_fifo_read = [this](Addr at, std::size_t size) {
                 return at == armmap::debug_sdio1 ? debug_sdio_[1]->fifo_read(size) : std::nullopt;
             };
@@ -642,8 +643,14 @@ void VitaMachine::map_gpu() {
 // A development kit's communication processor at the other end of the two
 // debug SDIO functions: a channel for each core, and two.
 void VitaMachine::map_devkit() {
+    // Nothing takes a second memory controller that is not there out of its reset: the kernel looks before it uses it.
+    if (!options_.dram2_bytes)
+        cmep.pervasive().hold_from_reset(0x1164);
     static constexpr Addr kAt[2] = {armmap::debug_sdio0, armmap::debug_sdio1};
     cp_ = std::make_unique<Cp>(options_.cp_clock, scheduler, cmep.diag, [this] { return now(); }, options_.cp_firmware);
+    // Keep clock bookkeeping across resets without exposing the kit's SDIO links.
+    if (!options_.kit_debug_links)
+        return;
     cp_->send = [this](unsigned link, unsigned channel, Bytes packet) {
         debug_sdio_[link]->send(channel, std::move(packet));
     };
@@ -705,6 +712,11 @@ void VitaMachine::map_usb() {
     p.on_usb_host = [this](unsigned port, bool held) {
         if (held)
             usb_ports_[port]->reset();
+        if (held || port != kUsbPort || !network_drivers_)
+            return;
+        // The kernel's USB driver starts before those of the adapters.
+        scheduler.schedule(now() - scheduler.now(), [this] { let_network_in(); });  // when no core is running
+        wake_ends_slice();
     };
     p.on_usb_device = [this](unsigned port, bool held, bool) {
         if (port == kUsbPort && held)
@@ -960,6 +972,14 @@ void VitaMachine::put_driver_in() {
             in ? "its driver is in the place of the firmware's memory card driver"
                : "this firmware's memory card driver is not like the one of 3.65: the adapter's cannot take its place");
     }
+}
+
+void VitaMachine::let_network_in() {
+    if (let_network_drivers_stay(cmep.dram()->bytes()).empty())
+        return;
+    for (const auto& core : cores_)
+        core->apply({ArmMaintenance::What::Code, std::nullopt});
+    cmep.event("network", "the firmware's drivers for the adapters stay on this shop console");
 }
 
 void VitaMachine::set_memory_stick(bool in) {

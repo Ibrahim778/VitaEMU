@@ -122,6 +122,34 @@ TEST(nvs_journal_reads_back) {
     CHECK(throws<FormatError>([] { (void)read_nvs_journal(Bytes(0x3FFF)); }));
 }
 
+// The first handhelds' board has three data blocks, and its changes begin earlier.
+TEST(nvs_journal_handheld) {
+    const Bytes nvs = ramp(0xB60, 7);
+    const Bytes own = ramp(0x40, 99);
+    Bytes j = make_nvs_journal(nvs, own, kHandheldNvs);
+    CHECK(j.size() == 0x4000);
+    for (std::size_t block = 0; block < 16; ++block) {
+        CHECK(rd32(j, block * 0x400) == (block == 0  ? 0x55555500
+                                         : block < 3 ? 0x55555555
+                                         : block < 6 ? 0xFFFFFFFF
+                                                     : 0xAAAAAAAA));
+    }
+    Bytes want = nvs;
+    want.insert(want.end(), own.begin(), own.end());
+    CHECK(want.size() == kHandheldNvs.store_size && read_nvs_journal(j, kHandheldNvs) == want);
+    wr16(j, 6 * 0x400 + 8, 0x5B);  // the syscon's own first record
+    std::fill_n(j.begin() + 6 * 0x400 + 12, 32, std::uint8_t{0x33});
+    wr32(j, 6 * 0x400 + 8 + 36, 0xFF00FFFF);
+    std::fill_n(want.begin() + 0xB60, 32, std::uint8_t{0x33});
+    CHECK(read_nvs_journal(j, kHandheldNvs) == want);
+    CHECK(throws<FormatError>([&] { static_cast<void>(read_nvs_journal(j)); }));  // it is not a kit's
+    Bytes flash(0x40000, 0xFF);
+    wr32(flash, 0xF00, 0x00406000);
+    CHECK(&nvs_layout_of(flash) == &kHandheldNvs);
+    wr32(flash, 0xF00, 0x00416000);
+    CHECK(&nvs_layout_of(flash) == &kKitNvs);
+}
+
 TEST(kept_ram_layout) {
     const Bytes pad = ramp(0x100, 3);
     const Bytes kept = make_kept_ram(pad);
@@ -544,6 +572,16 @@ TEST(power_chips) {
     CHECK(throws<UnmappedOffset>([&] { write(controller, {0xD0, 0, 0}); }));
     CHECK(throws<UnmappedOffset>([&] { write(controller, {0xA0, 0}); }));
     CHECK(throws<UnmappedOffset>([&] { (void)read(controller, 0x33); }));
+
+    // A handheld's board: the charger's registers from 0 at one address, the gauge at another.
+    BatteryChip parted;
+    BatteryChipPart charger(parted, 0xA0);
+    BatteryChipPart gauge(parted, 0);
+    CHECK(read(charger, 0) == std::make_pair(0x80u, 0x31u) && read(charger, 0) == read(parted, 0xA0));
+    write(charger, {5, 0xC0, 0x12});  // only the number is moved
+    CHECK(read(charger, 5) == std::make_pair(0xC0u, 0x12u) && read(parted, 0xA5) == std::make_pair(0xC0u, 0x12u));
+    CHECK(read(gauge, 0x2C) == std::make_pair(80u, 0u));
+    CHECK(throws<UnmappedOffset>([&] { static_cast<void>(read(charger, 9)); }));
 
     BatteryChip chip;
     write(chip, {0xA5, 0xC0, 0x00});
@@ -1217,6 +1255,29 @@ TEST(ernie_tick_wakes_halt) {
     CHECK(!rig.diag.stopped() && rig.ram(0xFFE20) == 249 && rig.board.instructions() < 5'000);
 }
 
+TEST(ernie_stop_waits_for_the_button) {
+    // A chip whose clock was kept, asleep with STOP: the button goes down after 1.2 s, and INTP1 wakes it.
+    ErnieConfig config = program(kStack + "CE3902" + mov("E4", "F7") + "717AFA" + "61FDEFFC", {{0x0A, 0x2000}}, true);
+    put(config.flash, 0x2000, hex("A42061FC"));  // INC 0FFE20H, RETI
+    config.clock = 77;
+    config.scratchpad = ramp(0x100);
+    BoardRig rig(std::move(config));
+    CHECK(rig.board.run_until(1199 * kMs) && rig.board.sleeping() && rig.ram(0xFFE20) == 0);
+    CHECK(rig.board.run_until(1201 * kMs) && rig.board.sleeping() && rig.ram(0xFFE20) == 1);
+
+    // A timer stands still meanwhile, and counts on after it: STOP, then HALT for ever.
+    config =
+        program("CE3902" + mov("E4", "F7") + timer("007D") + "61FD61EDEFFC", {{0x0A, 0x2000}, {0x56, 0x2010}}, true);
+    put(config.flash, 0x2000, hex("A42061FC"));
+    put(config.flash, 0x2010, hex("A42161FC"));  // INC 0FFE21H, RETI
+    config.clock = 77;
+    config.scratchpad = ramp(0x100);
+    BoardRig ticks(std::move(config));
+    CHECK(ticks.board.run_until(1199 * kMs) && ticks.ram(0xFFE20) == 0 && ticks.ram(0xFFE21) == 0);
+    CHECK(ticks.board.run_until(1203 * kMs) && ticks.ram(0xFFE20) == 1 && ticks.ram(0xFFE21) == 0);
+    CHECK(ticks.board.run_until(1242 * kMs) && ticks.ram(0xFFE21) == 10);
+}
+
 TEST(ernie_event_at_the_edge_of_halt) {
     // One interrupt of TM03, due at each clock around the HALT.
     for (unsigned count = 0; count < 24; ++count) {
@@ -1551,6 +1612,18 @@ TEST(ernie_bad_input) {
     std::fill_n(blank.flash.begin() + kNvsJournalBase, kNvsJournalSize, std::uint8_t{0xFF});
     BoardRig rig(std::move(blank));
     CHECK(rig.board.step());
+}
+
+// MOV A, #n; MOV !0FFABH, A: 0xAC is what a program tells its watchdog, and anything else resets the chip.
+TEST(ernie_watchdog) {
+    BoardRig fed(program("51AC9FABFFEFFE"));
+    for (int n = 0; n < 4; n++)
+        CHECK(fed.board.step());
+    CHECK(!fed.diag.stopped());
+    BoardRig reset(program("51009FABFFEFFE"));
+    for (int n = 0; n < 4 && reset.board.step(); n++) {
+    }
+    CHECK(reset.diag.stopped() && reset.diag.report().detail.rfind("WDTE: ", 0) == 0);
 }
 
 TEST(ernie_kept_ram) {

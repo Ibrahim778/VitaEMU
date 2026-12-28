@@ -101,7 +101,8 @@ struct RunRequest {  // NOLINT(bugprone-exception-escape): MSVC's std::map alloc
     bool internet = false;
     bool imported_online = false;
     NetAdapter::Kind network_adapter = NetAdapter::Kind::Smsc;  // the chip in that adapter
-    bool usb_hub = false;  // the adapter is behind a USB 1.1 hub: full speed, over the OHCI controller
+    bool usb_hub = false;         // the adapter is behind a USB 1.1 hub: full speed, over the OHCI controller
+    bool retail_network = false;  // a shop console's own drivers for the adapter are made to stay
     // The cable of the kit's communication processor to a PC; none: nothing is plugged in. With
     // it the kit is told to keep its files and programs on that way (console.h, kKitPortSwitch).
     std::shared_ptr<CpNetwork> kit;

@@ -22,6 +22,7 @@ public:
     // acknowledges its address and every byte: one it does not know stops the run.
     void attach(std::uint8_t address, I2cDevice& device);
 
+    bool busy() const { return event_ != 0; }
     void state(State& s);  // between two transfers
 
 private:

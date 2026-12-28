@@ -25,6 +25,8 @@ constexpr std::uint32_t bus_status_bit(Addr o) { return 2u << (o - kBusOperation
 void Pervasive::reset() {
     regs_.clear();
     regs_[kPspReset] = 1;  // the PSP is held until somebody lets it go
+    for (const Addr word : held_)
+        regs_[word] = 1;
     bus_status_ = kStatusAtReset;
     vbus_events_ = 0;  // the cable stays where it is
     tell_vbus();
@@ -225,6 +227,11 @@ bool Pervasive::is_storage(Addr o) {
            || (o >= 0x2120 && o <= 0x213C)   // UART gates
            || (o >= 0x3100 && o <= 0x31C8)   // the pixel clocks of the two displays
            || (o >= 0x5000 && o <= 0x501C);  // UART clock generators
+}
+
+void Pervasive::hold_from_reset(Addr word) {
+    held_.push_back(word);
+    regs_[word] = 1;
 }
 
 bool Pervasive::poke(Addr offset, std::uint32_t value) {

@@ -1,5 +1,7 @@
 # VitaEMU
 
+[A retail handheld (3.74) and the build for Apple Silicon](docs/retail-handheld.md)
+
 A hardware-level PS Vita emulator: it runs Sony's firmware on emulated chips instead of
 reimplementing the operating system. Target firmware is 3.65.
 
@@ -201,8 +203,15 @@ tools/mac-build.sh
 
 It needs the command line tools of a recent Xcode (the code uses `std::format` and `std::atomic_ref`), CMake, Ninja and Git, and
 says at the end where the programs are. They are for the Mac's own processor. `VITAEMU_ARCH=x86_64 tools/mac-build.sh` makes ones for Intel's, which Apple silicon runs with Rosetta 2, several times
-more slowly. There is no sound on a Mac yet, its window
-knows no game controllers, and only the emulated ARM processors are translated: the others are interpreted.
+more slowly.
+
+As on Windows there can be a faster `vitaemu` once a console starts:
+
+```sh
+tools/mac-fast-build.sh --console ~/vita/console1 --image ~/vita/emmc.img
+```
+
+The result is `build-mac-arm64-fast/vitaemu`. A shop console's firmware (3.74) runs as well: [how](docs/retail-handheld.md).
 This build is a contributor's, and changes are only tried on Windows before they go in: tell us if one breaks it.
 
 ## vitaemu-fw
@@ -220,6 +229,7 @@ vitaemu-fw console motion <console-dir> <PSP2UPDAT.PUP> [--keys <dir>]
 vitaemu-fw install <PSP2UPDAT.PUP> --console <dir> (--image <file> | --overlay <file>) [--keys <dir>]
 vitaemu-fw patch   <PSP2UPDAT.PUP> --console <dir> (--image <file> | --overlay <file>) [--keys <dir>]
 vitaemu-fw put     <file> <path> (--image <file> | --console <dir> --pup <PUP> --overlay <file>)
+vitaemu-fw wired   on|off (--image <file> | --console <dir> --pup <PUP> --overlay <file>)
 vitaemu-fw stage0  --console <dir> (--image <file> | --pup <PUP> --overlay <file>)
                    [--loader second_loader|secure_kernel] [--out <file>] [--keys <dir>]
 ```
@@ -242,7 +252,7 @@ vitaemu run --console <dir> (--image <file> | --pup <PUP> --overlay <file>)
             [--interpreter <processors>]
             [--kit-port <n>] [--usb qcma|<folder>]
             [--network test|internet|<recording> [--network-lan] [--network-imported] [--network-record <file>]
-             [--network-adapter smsc|realtek] [--usb-hub]]
+             [--network-adapter smsc|realtek] [--usb-hub] [--retail-network]]
             [--battery <percent>] [--hdmi [<file>] [--pretend-hdcp]] [--scene room]
             [--sd-card <file> | --memory-stick <file> [--memory-card <file>] |
              --sd-adapter <file> [--sd-driver] [--sd-wiring <wires>]]
@@ -352,6 +362,7 @@ does not come back can also be the PC's own: Windows notes hardware errors in it
 - `--network-record <file>` keeps all that passes over the network in a new file, and `--network <file>` plays it back: the same run
   again, without the network. The file holds what you did there; do not give it away.
 - `--network-adapter smsc|realtek` chooses the chip in the network adapter; SMSC is the default. A recording needs the adapter it was made with. `realtek` does not go with `--usb-hub`.
+- `--retail-network` is for a shop console with `--network`: its own drivers for the adapter, which would leave there, stay. `vitaemu-fw wired on` saves the connection ([how](docs/retail-handheld.md#a-network)).
 - `--usb-hub` puts a USB 1.1 hub between the console and the network adapter, which then runs at full speed instead of high speed.
   USB keyboards, mice and storage sticks are not offered: a kit's firmware has no driver for them.
 - `--sound <file>` writes what the machine plays to a WAV file, each sound at its place on the
@@ -460,13 +471,13 @@ converted. Every folder inside shows up in the top list, however deep it lies, a
 like the kind. To copy a whole folder, open it and use "Select All". Games, saved data and accounts are not handled.
 While a PC is connected the console stays awake.
 
-**Network.** This needs a console in development mode, as `console new` makes them without `--release`: the others do not offer the
+**Network.** This needs a kit in development mode, as `console new` makes them without `--release`: the others do not offer the
 adapter. `vitaemu-fw console mode D:\vita\console1 development` puts one of them into it, among them those made before 2026-12-24 with
 `--dip 32`; the console must not be running, nor sleep in a file of `--resume`, which is to be deleted first. Start it with `--window --network internet --keep-writes`. Once: open Settings, Network, Wi-Fi Settings, scroll to the
 end, "Save Access Point Manually", choose "USB Ethernet", and tick "Wi-Fi" on the page behind. "Connect" there stays grey, because the
 console has no Wi-Fi chip; open the Browser instead, and it connects. From then on the console connects by itself as it
 starts, and shows the sign of a wired network in the bar at the top. Pages have to be ones a browser of its age can show.
-More in [network.md](docs/hardware/network.md).
+More in [network.md](docs/hardware/network.md). A console from a shop has [its own way](docs/retail-handheld.md#a-network).
 
 `console new` writes a directory (it never overwrites one; on Windows, do not name it
 `con`):

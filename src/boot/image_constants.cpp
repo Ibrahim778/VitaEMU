@@ -28,6 +28,12 @@ const std::vector<KnownImage>& known_second_loaders() {
     // Offsets found by comparing psp2's source tables with the user's decrypted image
     // (a development script outside the repository); see docs/boot/key-material.md.
     static const std::vector<KnownImage> table = {
+        // Retail 3.74 (build 571880). The 3.74 loader moved the IdStorage seed
+        // and SNVS material relative to the 3.65 layout; the primary and
+        // fallback SNVS seed tables share the same first 0x60 bytes here.
+        {"4ed1fe994f501171012704343ae64a1118aa52bf171e911116b752cd3a9e06b9",
+         "3.74 retail",
+         {{"slot204_seed", 0xC24C, 16}, {"snvs_seeds", 0xC9C0, 0x60}, {"snvs_iv", 0xCA40, 16}}},
         {"d76d163e05dfdbf48024b6bd52a474949da3a06a166864cc40d49cb98dcf275b",
          "3.65 TOOL",
          // The 0x60-byte seed table also appears, byte for byte, at 0xC990; either copy serves.

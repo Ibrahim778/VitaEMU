@@ -231,9 +231,9 @@ ErnieConfig ernie_config_for(const Console& console, const KeysPage& page) {
             "or run with --syscon model");
     }
     ErnieConfig config;
-    config.flash =
-        syscon_flash_image(decrypt_syscon_update(console.syscon_update(), page.syscon_update_key(kSysconBoard)));
-    const Bytes journal = make_nvs_journal(console.nvs(), factory_own_nvs());
+    const std::uint32_t board = syscon_update_header(console.syscon_update()).hardware_info;
+    config.flash = syscon_flash_image(decrypt_syscon_update(console.syscon_update(), page.syscon_update_key(board)));
+    const Bytes journal = make_nvs_journal(console.nvs(), factory_own_nvs(), nvs_layout_of(config.flash));
     std::ranges::copy(journal, config.flash.begin() + kNvsJournalBase);
     config.scratchpad = console.scratchpad();
     return config;
@@ -465,13 +465,15 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         } else if (request.syscon) {
             ErnieConfig config = *request.syscon;
             config.device_times = request.device_times;
-            Console::give_cp_words(config.scratchpad, told_time, cp_clock.seconds);
+            if (!console.handheld())
+                Console::give_cp_words(config.scratchpad, told_time, cp_clock.seconds);
             if (kit)
                 Console::set_switch(config.scratchpad, kKitPortSwitch, true);
             on->attach_ernie(std::move(config));
         } else {
             SysconInputs inputs = syscon_inputs_for(console, keys);
-            Console::give_cp_words(inputs.scratchpad, told_time, cp_clock.seconds);
+            if (!console.handheld())
+                Console::give_cp_words(inputs.scratchpad, told_time, cp_clock.seconds);
             if (kit)
                 Console::set_switch(inputs.scratchpad, kKitPortSwitch, true);
             on->cmep.attach_syscon(std::move(inputs));
@@ -521,6 +523,8 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
             }
             on->set_memory_stick(user.memory_stick);
         }
+        if (request.retail_network)
+            on->let_network_drivers_in();
         if (network) {
             on->attach_network(*network, mac, request.usb_hub, request.network_adapter);
             on->set_controls(user);  // and so does the adapter

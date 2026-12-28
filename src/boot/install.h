@@ -25,6 +25,10 @@ struct InstallResult {
     Bytes content_digest;  // SHA-256 over what was written (a formatted partition by its table entry)
 };
 
+// Takes sa0 and pd0, whichever `data` holds, into an update without them. Sony has the fonts ("systemdata") and what
+// a factory puts on a shop console ("preinst") in packages of their own. Throws FormatError when it has neither.
+void add_system_data(PupImages& pup, PupImages data);
+
 // The size of device this firmware needs, in sectors.
 std::uint32_t required_sectors(const PupImages& pup);
 

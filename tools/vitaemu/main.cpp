@@ -58,7 +58,7 @@ void usage(std::FILE* to) {
         "              [--seconds <n>] [--input <file>] [--usb qcma|<folder>]\n"
         "              [--network test|internet|<recording> [--network-lan] [--network-imported]\n"
         "               [--network-record <file>]\n"
-        "               [--network-adapter smsc|realtek] [--usb-hub]]\n"
+        "               [--network-adapter smsc|realtek] [--usb-hub] [--retail-network]]\n"
         "              [--hdmi [<file>] [--pretend-hdcp]]\n"
         "              [--sd-card <file> | --memory-stick <file> [--memory-card <file>] |\n"
         "               --sd-adapter <file> [--sd-driver] [--sd-wiring <wires>]]\n"
@@ -66,7 +66,7 @@ void usage(std::FILE* to) {
         "              [--cp-time <seconds>] [--kit-port <n>] [--battery <percent>]\n"
         "              [--gpu-model] [--mixer-model] [--arm-caches] [--arm-watch] [--bus-errors] [--device-times] "
         "[--media-times] [--psp-times] [--psp-exact] [--accurate]\n"
-        "              [--retail-memory] [--interpreter <processors>] [--measure]\n"
+        "              [--retail-memory | --retail-handheld] [--interpreter <processors>] [--measure]\n"
         "\n"
         "run    starts the security processor where its boot ROM would hand over to\n"
         "       second_loader, goes on into the four ARM cores when second_loader releases them, and\n"
@@ -125,6 +125,8 @@ void usage(std::FILE* to) {
         "--usb-hub puts a USB 1.1 hub between the console and the network adapter, which then runs\n"
         "       at full speed, 12 Mbit/s, over the console's other host controller. Not with realtek,\n"
         "       which the console's own drivers cannot use at that speed.\n"
+        "--retail-network has a shop console's own drivers for the adapter stay, which leave there\n"
+        "       otherwise. They are changed in the machine's memory; the storage stays as it is.\n"
         "--sound writes what the machine plays to a WAV file, on the machine's own clock.\n"
         "--microphone is what the console's own microphone and a headset's hear: a WAV file of 16 bits, from the\n"
         "       start of the run on the machine's clock, and silence after it. Without it the\n"
@@ -205,6 +207,8 @@ void usage(std::FILE* to) {
         "       the bit where they are known. That is slower.\n"
         "--accurate is --arm-caches, --arm-watch, --device-times, --media-times, --psp-times and\n"
         "       --psp-exact together.\n"
+        "--retail-handheld is for a console from a shop (vitaemu-fw console new --retail): its 512 MiB,\n"
+        "       and nobody at the kit's debug links.\n"
         "--pretend-hdcp has the monitor on the HDMI socket pass for one with HDCP, which a PS TV wants\n"
         "       before it shows a picture. Only the answer is made up: there is no key, and nothing is\n"
         "       encrypted. Without it the console is told that nobody answers.\n"
@@ -268,6 +272,7 @@ const std::map<std::string, bool> kOptions = {{"console", true},
                                               {"psp-exact", false},
                                               {"accurate", false},
                                               {"retail-memory", false},
+                                              {"retail-handheld", false},
                                               {"interpreter", true},
                                               {"usb", true},
                                               {"cp-time", true},
@@ -277,6 +282,7 @@ const std::map<std::string, bool> kOptions = {{"console", true},
                                               {"network-imported", false},
                                               {"network-record", true},
                                               {"usb-hub", false},
+                                              {"retail-network", false},
                                               {"network-adapter", true},
                                               {"battery", true},
                                               {"hdmi", true},
@@ -302,6 +308,8 @@ const std::string& need(const Options& options, const char* name) {
 // file is known by its size and the time it was last written, down to the clock's tick.
 SleepsOver sleeps_over(const Options& options, const Console& console) {
     Bytes all = console.fingerprint();
+    if (options.contains("retail-handheld"))
+        all.push_back(1);  // distinct from snapshots with kit links
     const auto number = [&all](std::uint64_t v) {
         const std::size_t at = all.size();
         all.resize(at + 8);
@@ -361,6 +369,13 @@ std::uint64_t instruction_count(const std::string& option, const std::string& te
 // anything is read or written.
 RunRequest request_from(const Options& options) {
     RunRequest request;
+    if (options.contains("retail-handheld")) {
+        for (const char* name : {"kit-port", "hdmi", "cp-time", "retail-memory"}) {
+            if (options.contains(name))
+                throw UsageError(std::string("--retail-handheld cannot be combined with --") + name);
+        }
+        request.machine.have_retail_handheld();
+    }
     if (const auto it = options.find("trace"); it != options.end()) {
         try {
             request.trace = parse_trace_channels(it->second);
@@ -426,6 +441,9 @@ RunRequest request_from(const Options& options) {
             };
         }
         request.usb_hub = options.contains("usb-hub");
+        request.retail_network = options.contains("retail-network");
+        if (request.retail_network && !options.contains("retail-handheld"))
+            throw UsageError("--retail-network is for --retail-handheld: a kit's drivers need no help");
         if (const auto adapter = options.find("network-adapter"); adapter != options.end()) {
             if (adapter->second == "realtek") {
                 request.network_adapter = NetAdapter::Kind::Realtek;
@@ -442,9 +460,10 @@ RunRequest request_from(const Options& options) {
         }
     } else if (options.contains("network-lan") || options.contains("network-imported") ||
                options.contains("network-record") || options.contains("network-adapter") ||
-               options.contains("usb-hub")) {
+               options.contains("usb-hub") || options.contains("retail-network")) {
         throw UsageError(
-            "--network-lan, --network-imported, --network-record, --network-adapter and --usb-hub need --network");
+            "--network-lan, --network-imported, --network-record, --network-adapter, --usb-hub and --retail-network "
+            "need --network");
     }
     if (const auto it = options.find("input"); it != options.end()) {
         Controls start;
@@ -608,6 +627,10 @@ int run(const Options& options) {
     if (options.contains("memory-card") && !options.contains("memory-stick"))
         throw UsageError("--memory-card needs --memory-stick, the file with what is on the card");
     Console console = Console::load(need(options, "console"));
+    if (console.handheld() && !options.contains("retail-handheld"))
+        throw UsageError("this console is one from a shop: run it with --retail-handheld");
+    if (options.contains("retail-handheld") && !console.handheld())
+        console.set_development_mode(false);
     const std::filesystem::path keys_at = key_dir(options);
     const KeysPage page = KeysPage::load(keys_at / "keys_page.txt");
     const MachineKeys keys = machine_keys_from(page);

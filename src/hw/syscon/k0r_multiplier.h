@@ -20,6 +20,7 @@ public:
 
     // A division takes 16 clocks from now on, and is not done at once.
     void take_time() { timed_ = true; }
+    bool busy() const { return busy_; }
     void state(State& s) const;  // NotAtRest during a division
 
 private:

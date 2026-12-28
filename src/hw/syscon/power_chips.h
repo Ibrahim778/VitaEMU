@@ -68,4 +68,23 @@ private:
     unsigned written_ = 0, read_ = 0;
 };
 
+// The first handhelds' board has the charger and the gauge at addresses of their own, and the charger's registers
+// count from 0 there, not from 0xA0. Each is a way into the same chip: the bus has one transfer at a time.
+class BatteryChipPart : public I2cDevice {
+public:
+    BatteryChipPart(BatteryChip& chip, std::uint8_t first_register) : chip_(chip), first_register_(first_register) {}
+    void start(bool read) override { number_next_ = !read, chip_.start(read); }
+    void write(std::uint8_t byte) override {
+        chip_.write(static_cast<std::uint8_t>(byte + (number_next_ ? first_register_ : 0)));
+        number_next_ = false;
+    }
+    std::uint8_t read() override { return chip_.read(); }
+    void stop() override { chip_.stop(); }
+
+private:
+    BatteryChip& chip_;
+    std::uint8_t first_register_;
+    bool number_next_ = false;
+};
+
 }  // namespace vitaemu

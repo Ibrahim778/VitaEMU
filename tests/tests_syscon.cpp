@@ -224,18 +224,58 @@ TEST(syscon_bad_requests) {
 
 TEST(syscon_unknown_command) {
     SysconRig rig;
-    const SysconModel::Reply r = rig.send(0x0104);
+    const SysconModel::Reply r = rig.send(0x0114);
     CHECK(r.result == sysconresult::unknown_command && r.data.empty());
     CHECK(rig.events.size() == 1 && rig.events[0].first == "syscon");
-    CHECK(rig.events[0].second.find("0104") != std::string::npos);
+    CHECK(rig.events[0].second.find("0114") != std::string::npos);
     // The payload is not echoed anywhere.
-    const SysconModel::Reply w = rig.send(0x0091, Bytes{0xA5, 0x5A, 0xC3, 0x3C});
+    const SysconModel::Reply w = rig.send(0x0092, Bytes{0xA5, 0x5A, 0xC3, 0x3C});
     CHECK(w.result == sysconresult::unknown_command);
     for (const char* piece : {"a5", "A5", "5a", "5A", "c3", "C3", "3c", "3C"})
         CHECK(rig.events[1].second.find(piece) == std::string::npos);
-    CHECK(rig.events[1].second.find("0091") != std::string::npos &&
+    CHECK(rig.events[1].second.find("0092") != std::string::npos &&
           rig.events[1].second.find("4") != std::string::npos);
     CHECK(!rig.diag.stopped());
+}
+
+TEST(syscon_kernel_internal_commands) {
+    SysconProfile profile;
+    profile.multi_connector_info = 0x12345678;
+    SysconRig rig(profile);
+    // The kernel's command-completion probe must return four bytes, even when
+    // there is no completion list to report.
+    CHECK(rig.send(0x0004).result == sysconresult::ok && rig.send(0x0004).data == Bytes(4, 0));
+    CHECK(rig.send(0x0103).data == (Bytes{0x78, 0x56, 0x34, 0x12}));
+    // HDMI CEC power is a two-phase write whose protocol payload is one byte
+    // (the packet's length field includes the length byte itself).
+    CHECK(rig.two_phase(0x0886, Bytes{0x00}).result == sysconresult::ok);
+    CHECK(rig.two_phase(0x0886, Bytes{0x00, 0x00}).result == sysconresult::bad_argument);
+    CHECK(rig.send(0x0900).result == sysconresult::ok && rig.send(0x0900, Bytes(32, 0)).result == sysconresult::ok);
+    CHECK(rig.send(0x0011).data == Bytes(4, 0));
+    CHECK(rig.send(0x0012).data == Bytes(4, 0));
+    CHECK(rig.send(0x0104).data == Bytes(8, 0));
+    CHECK(rig.two_phase(0x0380).data == Bytes(8, 0));
+    CHECK(rig.two_phase(0x0387, Bytes(8, 0)).result == sysconresult::ok);
+    CHECK(rig.two_phase(0x0381, Bytes(4, 0)).result == sysconresult::ok);
+    CHECK(rig.send(0x0301).result == sysconresult::ok);
+    CHECK(rig.two_phase(0x0081, Bytes(4, 0)).result == sysconresult::ok);
+    CHECK(rig.two_phase(0x0082, Bytes(5, 0)).result == sysconresult::ok);
+    CHECK(rig.two_phase(0x0091, Bytes{0x04, 0x00, 0x02, 0xAA, 0x55}).result == sysconresult::ok);
+    CHECK(rig.two_phase(0x0090, Bytes{0x04, 0x00, 0x02}).data == (Bytes{0xAA, 0x55}));
+    CHECK(rig.two_phase(0x0093, Bytes(27, 0)).result == sysconresult::ok);
+    CHECK(rig.two_phase(0x0887, Bytes{0}).result == sysconresult::ok);
+    CHECK(rig.two_phase(0x088F, Bytes{0, 0}).result == sysconresult::ok);
+    CHECK(rig.two_phase(0x1080, Bytes{0}).result == sysconresult::ok);
+    CHECK(rig.two_phase(0x1083, Bytes{0x08, 0x00, 0x04, 1, 2, 3, 4}).result == sysconresult::ok);
+    CHECK(rig.two_phase(0x1082, Bytes{0x08, 0x00, 0x04}).data == (Bytes{1, 2, 3, 4}));
+    CHECK(rig.two_phase(0x00D3, Bytes(48, 0)).result == sysconresult::ok);
+    CHECK(rig.two_phase(0x0980).data == Bytes(6, 0));
+    CHECK(rig.two_phase(0x03A7).data == Bytes(2, 0));
+    CHECK(rig.two_phase(0x03B7).data == Bytes(2, 0));
+    CHECK(rig.two_phase(0x088A, Bytes{0}).result == sysconresult::ok);
+    CHECK(rig.two_phase(0x0893, Bytes{0, 0}).result == sysconresult::ok);
+    CHECK(rig.two_phase(0x0180, Bytes{0}).result == sysconresult::ok);
+    CHECK(rig.events.empty() && !rig.diag.stopped());
 }
 
 TEST(syscon_power_off_ends_run) {
