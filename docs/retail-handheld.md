@@ -85,8 +85,19 @@ Tried with 3.74: a wake from the dark panel, two whole sleeps in one run with th
 `--network test|internet` with `--retail-network` puts a kit's USB network adapter into the connector and has the console use it. 3.74 has the
 drivers for both adapters and starts them, but on a shop console they leave at once: SMSC's unless the board's number has bit
 `0x80`, Realtek's if the console is no PS TV. The option takes that one jump out of each, in memory and before they start; the
-storage stays as it is. Seen so far with both: the driver stays, and the kernel has its interface, `eth0`. Not yet: a
-connection. That takes a profile, and Settings does not offer one for the adapter on a console in release mode ([network.md](hardware/network.md)).
+storage stays as it is. The kernel then has its interface, `eth0`.
+
+An address is asked for only with a saved connection, and Settings offers none for the adapter here. The tool saves it. The console has to have
+been started once before and must not be running, nor sleep in a file of `--resume`, which is to be deleted first:
+
+```sh
+vitaemu-fw wired on --image <dir>/emmc.img
+vitaemu run --console <dir>/console --image <dir>/emmc.img --retail-handheld --window --keep-writes --network internet --retail-network
+```
+
+From then on the console connects by itself as it starts, and shows the sign of a wired network at the top. `wired off` deletes the connection.
+What it writes is in [network.md](hardware/network.md#a-saved-connection). Seen with 3.74 and both adapters: an address, and in the Browser
+the test host's page and `http://info.cern.ch/`; with SMSC's also a second start. "Internet Connection Test" in Settings stays grey, as on a kit.
 
 ## What does not work
 

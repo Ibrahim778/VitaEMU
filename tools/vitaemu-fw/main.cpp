@@ -22,6 +22,7 @@
 #include "common/numbers.h"
 #include "console/backup.h"
 #include "console/console.h"
+#include "console/registry.h"
 #include "firmware/installer.h"
 #include "firmware/keys.h"
 #include "firmware/keys_page.h"
@@ -30,6 +31,7 @@
 #include "firmware/sce.h"
 #include "firmware/syscon_update.h"
 #include "storage/exfat_volume.h"
+#include "storage/fat16_volume.h"
 
 namespace vitaemu {
 namespace {
@@ -52,6 +54,8 @@ void usage(std::FILE* to) {
         "  vitaemu-fw stage0  --console <dir> (--image <file> | --pup <PUP> --overlay <file>)\n"
         "                     [--loader second_loader|secure_kernel] [--out <file>] [--keys <dir>]\n"
         "  vitaemu-fw put     <file> <path> (--image <file> | --console <dir> --pup <PUP> --overlay <file>)\n"
+        "                     [--keys <dir>]\n"
+        "  vitaemu-fw wired   on|off (--image <file> | --console <dir> --pup <PUP> --overlay <file>)\n"
         "                     [--keys <dir>]\n"
         "\n"
         "syscon       lists the syscon firmware the update has for each board and checks it\n"
@@ -90,6 +94,9 @@ void usage(std::FILE* to) {
         "             goes, as video/holiday.mp4, music/song.mp3 or picture/beach.jpg. The\n"
         "             console must not be running. Videos lists only what Content Manager brought,\n"
         "             so a video copied this way does not appear in it.\n"
+        "wired        saves the connection over a USB network adapter among the console's own, or\n"
+        "             deletes it, for a console whose Settings do not offer it: one from a shop. It\n"
+        "             has to have been started once, and must not be running.\n"
         "\n"
         "--keys names a directory holding the sceutils key files (keys_external.py and so on)\n"
         "and, for syscon, install and stage0, keys_page.txt: the wikitext of\n"
@@ -435,6 +442,36 @@ int put_file(const std::string& file, const std::string& path, const Options& op
     return 0;
 }
 
+int wired(const std::string& what, const Options& options, const std::string& keys_option) {
+    static constexpr const char* kIndex = "registry/system.ireg";
+    static constexpr const char* kData = "registry/system.dreg";
+    if (what != "on" && what != "off")
+        throw UsageError("wired takes on or off; \"" + what + "\" is neither");
+    const std::shared_ptr<BlockDevice> dev = open_storage(options, keys_option, true);
+    const Partition* settings = nullptr;
+    const MasterBlock layout = MasterBlock::parse(dev->read_bytes(0, kSectorSize));
+    for (const bool active : {false, true})
+        if (!settings)
+            settings = layout.find(PartCode::Vd0, active);
+    if (!settings)
+        throw std::runtime_error("this storage has no vd0, where the settings are");
+    Fat16Volume volume(*dev, settings->offset, settings->size);
+    const std::optional<Bytes> index = volume.read_file(kIndex);
+    std::optional<Bytes> data = volume.read_file(kData);
+    if (!index || !data)
+        throw std::runtime_error("this console has no settings yet: start it once, with --keep-writes");
+    Registry registry(*index, std::move(*data));
+    if (what == "on" ? save_wired_connection(registry) : forget_wired_connection(registry)) {
+        const std::time_t now = std::time(nullptr);
+        const std::tm t = *std::localtime(&now);
+        volume.write_file(kData, registry.data(), 0750,
+                          exfat_time(t.tm_year + 1900, t.tm_mon + 1, t.tm_mday, t.tm_hour, t.tm_min, t.tm_sec));
+    }
+    std::printf("the connection over a USB network adapter is %s\n",
+                what == "on" ? "saved" : "not among the saved ones");
+    return 0;
+}
+
 int stage0(const Options& options, const std::string& keys_option) {
     const Console console = Console::load(need(options, "console"));
     const LoaderKeys keys = loader_keys_from(load_keys_page(keys_option));
@@ -558,6 +595,8 @@ int program(int argc, char** argv) {
         return patch(positional[1], options, keys_dir);
     if (command == "put" && positional.size() == 3)
         return put_file(positional[1], positional[2], options, keys_dir);
+    if (command == "wired" && positional.size() == 2)
+        return wired(positional[1], options, keys_dir);
     if (command == "stage0" && positional.size() == 1)
         return stage0(options, keys_dir);
     usage(stderr);

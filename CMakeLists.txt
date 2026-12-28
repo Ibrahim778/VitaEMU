@@ -139,7 +139,8 @@ add_library(vitaemu_console STATIC
     src/console/backup.cpp
     src/console/console.cpp
     src/console/console_data.cpp
-    src/console/idstorage.cpp)
+    src/console/idstorage.cpp
+    src/console/registry.cpp)
 target_link_libraries(vitaemu_console PUBLIC vitaemu_common vitaemu_crypto)
 
 add_library(vitaemu_boot STATIC
@@ -645,6 +646,7 @@ add_executable(vitaemu_tests
     tests/tests_rtl8152.cpp
     tests/tests_sd_adapter.cpp
     tests/tests_network_drivers.cpp
+    tests/tests_registry.cpp
     tests/tests_secure.cpp
     tests/tests_skbl.cpp
     tests/tests_sound.cpp

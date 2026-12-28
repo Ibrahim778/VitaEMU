@@ -41,6 +41,23 @@ kernel's driver - EHCI lists - adapter - NetLink - router - the test host
 - An adapter that is pulled out and put back while the console is awake gets no address by itself. The kernel starts it, and
   the next application that wants the network, such as the Browser, has it ask.
 
+## A saved connection
+
+Settings keeps connections in vd0's registry, whose format is the PSP's but for the check sum. `src/console/registry.cpp` reads it, and
+`vitaemu-fw wired on` saves the adapter's connection there, for a console whose Settings do not offer it.
+
+| `system.ireg` | |
+|---|---|
+| `0x08`, 20 bytes | SHA-1 of the file, with zeros here |
+| from `0xBC` | 1024 records of 60 bytes, one for each category: `0x020CF2B8`, its parent's record (2), its own (2), 2 bytes, keys (2), blocks (2), its name (28), and from byte 44 its blocks (2 each) |
+
+`system.dreg` has blocks of 512 bytes in lines of 32. The first line of a category is its header. Its check sum, 4 bytes at 14, is made of the SHA-1 of all
+its blocks, with zeros in the sum's place: each byte is the exclusive or of five of the hash's that follow each other. A key's line
+has its kind (1 category, 2 number, 3 text, 4 bytes), its name (27), and the number, or the size (2), the lines and the first line of a text.
+
+Connections are `/CONFIG/NET/01` to `30`. In `COMMON`, `conf_flag` 1 says that there is one, and `device` 1 that it is Ethernet's; with
+0, 2 or 3 the console asks for no address. `/CONFIG/NET/ETH` is another one, probably PS TV's; nothing here uses it.
+
 ## SMSC's adapter: LAN9500
 
 Registers go over vendor requests (`0xA0` writes, `0xA1` reads, 4 bytes, the register in the index). Frames go over bulk
