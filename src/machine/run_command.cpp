@@ -682,13 +682,17 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         go_dark();
         say(on->kept_memory().dram ? "the console sleeps: the syscon put the SoC into reset, its memory keeps its power"
                                    : "the syscon put the SoC into reset");
-        for (Picoseconds off = 0;;) {
+        for (Picoseconds off = 0, idle = 0;;) {
+            const std::size_t step_before = step;
             take_input();
+            if (step != step_before)
+                idle = 0;
             const Picoseconds start = on->ernie()->now();
             const bool back = on->stay_off(kEach);
             const Picoseconds passed = on->ernie()->now() - start;
             before += passed;
             off += passed;
+            idle += passed;
             if (diag.stopped())
                 return false;
             if (back) {
@@ -701,7 +705,7 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
             }
             if (request.quit && request.quit())
                 return false;
-            if (!request.controls && step == request.input.size() && off >= kPatience)
+            if (!request.controls && step == request.input.size() && idle >= kPatience)
                 return false;  // there is nobody who could switch it on
             if (request.pace && !leaving) {
                 request.pace(before);

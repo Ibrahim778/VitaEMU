@@ -820,7 +820,7 @@ TEST(console_sleeps_between_runs) {
     Picoseconds now = 0;
     Picture last;  // of those that are given as a whole
     // Closed after so long; whether it sleeps then.
-    const auto run = [&](Picoseconds closed_at, const std::string& input = "") {
+    const auto run = [&](Picoseconds closed_at, const std::string& input = "", bool somebody_there = true) {
         lines.clear();
         pictures = 0;
         now = 0;
@@ -845,7 +845,8 @@ TEST(console_sleeps_between_runs) {
             };
         request.quit = [&] { return now >= closed_at; };
         request.input = parse_input_script(input);
-        request.controls = [] { return Controls{}; };  // there is somebody who could switch it on again
+        if (somebody_there)
+            request.controls = [] { return Controls{}; };  // who could switch it on again
         request.time_limit = closed_at + 30 * kSecond;
         request.sleeping = asleep;
         request.keep_sleeping = [&](const SleepingConsole& console) {
@@ -878,6 +879,9 @@ TEST(console_sleeps_between_runs) {
           said("sleeps until the next run"));
     CHECK(last.width == 960 && last.height == 544 &&  // and its screen is dark
           std::ranges::all_of(last.pixels, [](std::uint32_t pixel) { return pixel == 0xFF00'0000; }));
+    // The last thing that the input does wakes it: the run does not end while its syscon is about to.
+    CHECK(run(27 * kSecond, "3000 push power\n25000 press power\n25010 release power", false) &&
+          said("the syscon let the SoC go again"));
     // One that cannot wake is given up, and the console starts.
     asleep->memory.video_ram.reset();
     CHECK(!run(kSecond) && said("does not wake, and the console starts") && said("still starting"));
