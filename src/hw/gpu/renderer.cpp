@@ -148,6 +148,7 @@ struct Renderer::Shading {
     std::uint64_t number = 0;  // of the program with these uniforms
     bool sprites = false;      // one of the inputs is the place in a point
     bool inside = false;       // one of them is not to be taken outside of the triangle
+    bool asks_again = false;   // two of them have a value between the corners in common
     bool own = false;          // one of the inputs is
     bool as_it_was = false;    // and is all that comes out: the program changes nothing
     bool pieces = false;       // its pixels look at their neighbours (after the textures are there)
@@ -1491,6 +1492,17 @@ Renderer::Shading Renderer::shading(GpuView& memory, const CodeBases& bases, con
     }
     const auto& results = out.program->results;
     out.needs_there = results[0].needs_there || results[1].needs_there;
+    std::vector<int> taken;
+    for (const Shading::Input& i : out.inputs) {
+        for (int c = 0; c < static_cast<int>(i.given) && i.value >= 0; c++)
+            taken.push_back(i.value + c);
+        for (int c = 0; c < (i.cube ? 3 : 2) && i.texture && i.place >= 0; c++)
+            taken.push_back(i.place + c);
+        if (i.texture && i.place >= 0 && i.divisor)
+            taken.push_back(i.place + static_cast<int>(i.divisor));
+    }
+    std::sort(taken.begin(), taken.end());
+    out.asks_again = std::adjacent_find(taken.begin(), taken.end()) != taken.end();
     out.plain = out.inputs.empty() && out.program->direct && out.program->steps.empty() &&
                 (results[0].same || results[0].untouched) && (results[1].same || results[1].untouched);
     const UsseMachine& machine = corner_machines_[0]->machine;
@@ -2746,16 +2758,31 @@ void Renderer::Tile::run(const Shading& s, const Triangle* t, unsigned tile_x, u
         }
         find_w(insides);
     }
+    // Several textures often have the same coordinates. The first ones are kept for whatever asks again.
+    constexpr unsigned kKept = 8;
+    alignas(32) float kept[kKept][kLanes];
+    std::array<int, kKept> kept_of;
+    unsigned keeps = 0;
     const auto interpolate = [&](int from, float* to, bool inside) {
         inside = inside && apart;
         const Places& at = inside ? insides : middles_of;
         if (from >= 4 && from < kInPicture) {
             const bool in_point = from >= kInPoint;
+            const int name = from * 2 + inside;
+            if (const auto known = std::find(kept_of.begin(), kept_of.begin() + keeps, name) - kept_of.begin();
+                known < std::ptrdiff_t{keeps}) {
+                std::copy_n(kept[known], lanes, to);
+                return;
+            }
             vitaemu::interpolate(planes[static_cast<std::size_t>(in_point ? from - kInPoint : from - 4) +
                                         (in_point ? planes.size() - 2 : 0)],
                                  at.x, at.y, to, lanes);
             if (!t->flat && !in_point)
                 divide(to, at.over_w, lanes);
+            if (s.asks_again && keeps < kKept) {
+                std::copy_n(to, lanes, kept[keeps]);
+                kept_of[keeps++] = name;
+            }
             return;
         }
         alignas(32) float x[kLanes];

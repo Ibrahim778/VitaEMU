@@ -59,6 +59,153 @@ VITAEMU_AVX2 inline __m256 short_eights(__m256 v) {
     return _mm256_blendv_ps(_mm256_and_ps(v, kept), none, _mm256_cmp_ps(v, v, _CMP_UNORD_Q));
 }
 
+#ifdef __aarch64__
+// With ARM's own instructions, for the three together take a quarter of a picture's time.
+void interpolate_eights(const TilePlane& value, const float* x, const float* y, float* out, unsigned lanes) {
+    const float64x2_t start = vdupq_n_f64(value.start);
+    const uint64x2_t kept = vdupq_n_u64(~((1ull << 37) - 1));
+    const uint32x4_t whole = vdupq_n_u32(~0xFFu);
+    // Only such planes give what is no number, which has all bits.
+    const bool odd = !std::isfinite(value.start) || !std::isfinite(value.across) || !std::isfinite(value.down);
+    for (unsigned n = 0; n < lanes; n += 4) {
+        const float32x4_t across = vld1q_f32(x + n), down = vld1q_f32(y + n);
+        const auto two = [&](float64x2_t at_x, float64x2_t at_y) {
+            const float64x2_t v =
+                vaddq_f64(vaddq_f64(start, vmulq_n_f64(at_x, value.across)), vmulq_n_f64(at_y, value.down));
+            return vreinterpretq_f64_u64(vandq_u64(vreinterpretq_u64_f64(v), kept));
+        };
+        const float64x2_t first = two(vcvt_f64_f32(vget_low_f32(across)), vcvt_f64_f32(vget_low_f32(down))),
+                          second = two(vcvt_high_f64_f32(across), vcvt_high_f64_f32(down));
+        const float32x4_t v = vcvt_high_f32_f64(vcvt_f32_f64(first), second);
+        uint32x4_t bits = vandq_u32(vreinterpretq_u32_f32(v), whole);
+        if (odd)
+            bits = vbslq_u32(vceqq_f32(v, v), bits, vdupq_n_u32(0x7FFF'FF00));
+        vst1q_u32(reinterpret_cast<std::uint32_t*>(out) + n, bits);
+    }
+}
+
+void divisors_eights(const float* w, Divisors& out, unsigned lanes) {
+    static const auto tables = [] {  // each table's 16 numbers as 64 bytes
+        std::array<uint8x16x4_t, 3> all;
+        for (unsigned k = 0; k < 3; k++)
+            all[k] = vld1q_u8_x4(reinterpret_cast<const std::uint8_t*>(kReciprocal[k]));
+        return all;
+    }();
+    const uint8x16x4_t t0 = tables[0], t1 = tables[1], t2 = tables[2];
+    for (unsigned n = 0; n < lanes; n += 8) {
+        uint32x4_t by[2];
+        int32x4_t up[2];
+        for (unsigned half = 0; half < 2; half++) {
+            const float32x4_t v = vld1q_f32(w + n + 4 * half);
+            const uint32x4_t bits = vreinterpretq_u32_f32(v),
+                             exponent = vandq_u32(vshrq_n_u32(bits, 23), vdupq_n_u32(255)),
+                             rest = vandq_u32(vshrq_n_u32(bits, 8), vdupq_n_u32(0x7FFF));
+            const int32x4_t t = vsubq_s32(vreinterpretq_s32_u32(vandq_u32(rest, vdupq_n_u32(2047))), vdupq_n_s32(1024));
+            const uint8x16_t bytes =
+                vreinterpretq_u8_u32(vmlaq_n_u32(vdupq_n_u32(0x0302'0100), vshrq_n_u32(rest, 11), 0x0404'0404));
+            const auto coefficient = [&](const uint8x16x4_t& table) {
+                return vreinterpretq_s32_u8(vqtbl4q_u8(table, bytes));
+            };
+            const int32x4_t first = vshrq_n_s32(vmulq_s32(coefficient(t1), t), 6),
+                            second = vshrq_n_s32(vmulq_s32(coefficient(t2), vmulq_s32(t, t)), 12);
+            const uint32x4_t sum =
+                vreinterpretq_u32_s32(vshrq_n_s32(vaddq_s32(coefficient(t0), vaddq_s32(first, second)), 12));
+            const uint32x4_t one = vceqzq_u32(rest),
+                             odd = vorrq_u32(vceqzq_u32(exponent), vceqq_u32(exponent, vdupq_n_u32(255)));
+            by[half] = vbslq_u32(one, vdupq_n_u32(0x8000), sum);
+            up[half] = vbslq_s32(odd, vdupq_n_s32(kNoDivisor),
+                                 vreinterpretq_s32_u32(vsubq_u32(vsubq_u32(vdupq_n_u32(126), exponent), one)));
+            const float32x4_t plain = vdivq_f32(vdupq_n_f32(1.0f), v);
+            vst1q_u32(out.by + n + 4 * half, by[half]);
+            vst1q_s32(out.up + n + 4 * half, up[half]);
+            vst1q_f32(out.plain + n + 4 * half, plain);
+            vst1_u16(out.sign + n + 4 * half, vshrn_n_u32(vreinterpretq_u32_f32(plain), 16));
+        }
+        const uint16x8_t both = vcombine_u16(vmovn_u32(by[0]), vmovn_u32(by[1]));
+        vst1q_u16(out.short_by + n, both);
+        vst1q_u16(out.short_up + n, vreinterpretq_u16_s16(vcombine_s16(vmovn_s32(up[0]), vmovn_s32(up[1]))));
+        vst1_u8(out.low + n, vmovn_u16(both));
+        vst1_u8(out.high + n, vshrn_n_u16(both, 8));
+    }
+}
+
+// What the product of a and b leaves out is the sum of a's bit i times b's bit k in place i + k, as far as that is
+// below 11. By fours of their bits, the lowest two pairs are all there. Of the three from place 8 on only what is
+// below place 3 of theirs counts, for which there is this table: a's three bits, and b's times 8.
+constexpr auto kCorner = [] {
+    std::array<std::uint8_t, 64> all{};
+    for (unsigned n = 0; n < 64; n++)
+        for (unsigned i = 0; i < 3; i++)
+            for (unsigned k = 0; i + k < 3; k++)
+                all[n] = static_cast<std::uint8_t>(all[n] + ((n >> i & n >> (3 + k) & 1) << (i + k)));
+    return all;
+}();
+
+void divide_eights(float* v, const Divisors& by, unsigned lanes) {
+    const uint8x16x4_t corner = vld1q_u8_x4(kCorner.data());
+    for (unsigned n = 0; n < lanes; n += 16) {
+        const unsigned halves = lanes - n > 8 ? 2 : 1;  // the last may be eight, which are worked out twice then
+        const auto at = [&](unsigned half) { return n + 8 * (half % halves); };
+        uint32x4x2_t bits[2];
+        uint16x8_t a[2];
+        for (unsigned half = 0; half < 2; half++) {
+            bits[half] = vld1q_u32_x2(reinterpret_cast<const std::uint32_t*>(v) + at(half));
+            a[half] = vorrq_u16(vshrn_high_n_u32(vshrn_n_u32(bits[half].val[0], 8), bits[half].val[1], 8),
+                                vdupq_n_u16(0x8000));
+        }
+        const uint8x16_t a_low = vuzp1q_u8(vreinterpretq_u8_u16(a[0]), vreinterpretq_u8_u16(a[1])),
+                         a_high = vuzp2q_u8(vreinterpretq_u8_u16(a[0]), vreinterpretq_u8_u16(a[1]));
+        const uint8x16_t b_low = vcombine_u8(vld1_u8(by.low + at(0)), vld1_u8(by.low + at(1))),
+                         b_high = vcombine_u8(vld1_u8(by.high + at(0)), vld1_u8(by.high + at(1)));
+        const uint8x16_t a_next = vshrq_n_u8(a_low, 4), b_next = vshrq_n_u8(b_low, 4);
+        const auto of = [&](uint8x16_t x, uint8x16_t y) {
+            return vqtbl4q_u8(corner, vandq_u8(vsliq_n_u8(x, y, 3), vdupq_n_u8(63)));
+        };
+        const uint8x16_t above =
+            vmlsq_u8(vaddq_u8(vaddq_u8(of(a_low, b_high), of(a_next, b_next)), of(a_high, b_low)), a_next, b_next);
+        const uint16x8_t dropped[2] = {
+            vaddq_u16(vmull_u8(vget_low_u8(a_low), vget_low_u8(b_low)), vshll_n_u8(vget_low_u8(above), 8)),
+            vaddq_u16(vmull_high_u8(a_low, b_low), vshll_high_n_u8(above, 8))};
+        for (unsigned half = 0; half < halves; half++) {
+            const unsigned from = at(half);
+            const uint16x8_t b = vld1q_u16(by.short_by + from),
+                             rounding = vsubq_u16(vdupq_n_u16(0x7000), dropped[half]);  // never below 0
+            const uint16x8_t first = vreinterpretq_u16_u32(
+                vmlal_u16(vmovl_u16(vget_low_u16(rounding)), vget_low_u16(a[half]), vget_low_u16(b)));
+            const uint16x8_t second = vreinterpretq_u16_u32(vmlal_high_u16(vmovl_high_u16(rounding), a[half], b));
+            const uint16x8_t upper = vuzp2q_u16(first, second), lower = vuzp1q_u16(first, second);
+            const uint16x8_t large = vcltzq_s16(vreinterpretq_s16_u16(upper));
+            const uint16x8_t rest =
+                vbicq_u16(vbslq_u16(large, upper, vsriq_n_u16(vshlq_n_u16(upper, 1), lower, 15)), vdupq_n_u16(0x8000));
+            const uint16x8_t top =
+                vuzp2q_u16(vreinterpretq_u16_u32(bits[half].val[0]), vreinterpretq_u16_u32(bits[half].val[1]));
+            const uint16x8_t up = vshrq_n_u16(vshlq_n_u16(top, 1), 8),
+                             now = vaddq_u16(vsubq_u16(up, large), vld1q_u16(by.short_up + from));
+            const uint16x8_t outcome = vbslq_u16(vdupq_n_u16(0x8000), veorq_u16(top, vld1q_u16(by.sign + from)),
+                                                 vsraq_n_u16(vshlq_n_u16(now, 7), rest, 8));
+            const uint16x8_t end = vshlq_n_u16(rest, 8);
+            const auto unusual = [](uint16x8_t e) {
+                return vcgtq_u16(vsubq_u16(e, vdupq_n_u16(1)), vdupq_n_u16(253));
+            };  // below 1 or above 254
+            const uint16x8_t odd = vorrq_u16(unusual(up), unusual(now));
+            uint32x4_t out[2] = {vreinterpretq_u32_u16(vzip1q_u16(end, outcome)),
+                                 vreinterpretq_u32_u16(vzip2q_u16(end, outcome))};
+            if (vmaxvq_u16(odd)) {
+                const __m256 plain =
+                    short_eights(_mm256_mul_ps(_mm256_loadu_ps(v + from), _mm256_load_ps(by.plain + from)));
+                out[0] =
+                    vbslq_u32(vreinterpretq_u32_s32(vmovl_s16(vget_low_s16(vreinterpretq_s16_u16(odd)))),
+                              vreinterpretq_u32_f32(simde__m128_to_neon_f32(_mm256_castps256_ps128(plain))), out[0]);
+                out[1] =
+                    vbslq_u32(vreinterpretq_u32_s32(vmovl_high_s16(vreinterpretq_s16_u16(odd))),
+                              vreinterpretq_u32_f32(simde__m128_to_neon_f32(_mm256_extractf128_ps(plain, 1))), out[1]);
+            }
+            vst1q_u32(reinterpret_cast<std::uint32_t*>(v) + from, out[0]);
+            vst1q_u32(reinterpret_cast<std::uint32_t*>(v) + from + 4, out[1]);
+        }
+    }
+}
+#else
 VITAEMU_AVX2 void interpolate_eights(const TilePlane& value, const float* x, const float* y, float* out,
                                      unsigned lanes) {
     const __m256d start = _mm256_set1_pd(value.start);
@@ -110,66 +257,16 @@ VITAEMU_AVX2 void divisors_eights(const float* w, Divisors& out, unsigned lanes)
                                _mm256_blendv_epi8(more, _mm256_set1_epi32(kNoDivisor), odd));
             _mm256_store_ps(out.plain + n + 8 * half, _mm256_div_ps(_mm256_set1_ps(1.0f), v));
         }
-#ifndef __aarch64__  // which has no use for them
         const __m256i both = _mm256_packus_epi32(by[0], by[1]);
         for (int k = 0; k < 11; k++) {
             _mm256_store_si256(
                 reinterpret_cast<__m256i*>(out.parts[k] + n),
                 _mm256_and_si256(_mm256_sll_epi16(both, _mm_cvtsi32_si128(k)), _mm256_set1_epi16(0x7FF)));
         }
-#endif
     }
     _mm256_zeroupper();
 }
 
-#ifdef __aarch64__
-// The same with ARM's own instructions, for this takes a quarter of a picture's time. What the partial products leave
-// out is a sum of bits of the one times those bits of the other that stay below bit 11 with it.
-void divide_eights(float* v, const Divisors& by, unsigned lanes) {
-    const uint32x4_t none = vdupq_n_u32(0), ones = vdupq_n_u32(255), sign_bit = vdupq_n_u32(0x8000'0000);
-    for (unsigned n = 0; n < lanes; n += 8) {
-        uint32x4_t bits[2], times[2], products[2], usual[2], odd[2];
-        for (unsigned half = 0; half < 2; half++) {
-            bits[half] = vreinterpretq_u32_f32(vld1q_f32(v + n + 4 * half));
-            times[half] = vld1q_u32(by.by + n + 4 * half);
-        }
-        const uint16x8_t a =
-            vorrq_u16(vcombine_u16(vshrn_n_u32(bits[0], 8), vshrn_n_u32(bits[1], 8)), vdupq_n_u16(0x8000));
-        const uint16x8_t b = vcombine_u16(vmovn_u32(times[0]), vmovn_u32(times[1]));
-        uint16x8_t dropped[2] = {vdupq_n_u16(0), vdupq_n_u16(0)};
-        [&]<unsigned... k>(std::integer_sequence<unsigned, k...>) {
-            ((dropped[k % 2] =
-                  vmlaq_u16(dropped[k % 2], vandq_u16(a, vdupq_n_u16(1 << k)), vandq_u16(b, vdupq_n_u16(0x7FF >> k)))),
-             ...);
-        }(std::make_integer_sequence<unsigned, 11>{});
-        const uint16x8_t less = vaddq_u16(dropped[0], dropped[1]);
-        products[0] = vsubw_u16(vmull_u16(vget_low_u16(a), vget_low_u16(b)), vget_low_u16(less));
-        products[1] = vsubw_high_u16(vmull_high_u16(a, b), less);
-        for (unsigned half = 0; half < 2; half++) {
-            const uint32x4_t product = vaddq_u32(products[half], vdupq_n_u32(0x7000)), large = vshrq_n_u32(product, 31),
-                             up = vandq_u32(vshrq_n_u32(bits[half], 23), ones);
-            const uint32x4_t rest = vandq_u32(
-                vshlq_u32(product, vsubq_s32(vdupq_n_s32(-15), vreinterpretq_s32_u32(large))), vdupq_n_u32(0x7FFF));
-            const uint32x4_t now =
-                vaddq_u32(vaddq_u32(up, large), vreinterpretq_u32_s32(vld1q_s32(by.up + n + 4 * half)));
-            const uint32x4_t sign =
-                vandq_u32(veorq_u32(bits[half], vreinterpretq_u32_f32(vld1q_f32(by.plain + n + 4 * half))), sign_bit);
-            usual[half] = vorrq_u32(sign, vorrq_u32(vshlq_n_u32(now, 23), vshlq_n_u32(rest, 8)));
-            odd[half] = vorrq_u32(vorrq_u32(vceqq_u32(up, none), vceqq_u32(up, ones)),
-                                  vcgtq_u32(vsubq_u32(now, vdupq_n_u32(1)), vdupq_n_u32(253)));  // below 1 or above 254
-        }
-        if (vmaxvq_u32(vorrq_u32(odd[0], odd[1]))) {
-            const __m256 plain = short_eights(_mm256_mul_ps(_mm256_loadu_ps(v + n), _mm256_load_ps(by.plain + n)));
-            usual[0] = vbslq_u32(odd[0], vreinterpretq_u32_f32(simde__m128_to_neon_f32(_mm256_castps256_ps128(plain))),
-                                 usual[0]);
-            usual[1] = vbslq_u32(
-                odd[1], vreinterpretq_u32_f32(simde__m128_to_neon_f32(_mm256_extractf128_ps(plain, 1))), usual[1]);
-        }
-        for (unsigned half = 0; half < 2; half++)
-            vst1q_f32(v + n + 4 * half, vreinterpretq_f32_u32(usual[half]));
-    }
-}
-#else
 VITAEMU_AVX2 void divide_eights(float* v, const Divisors& by, unsigned lanes) {
     const __m256i byte = _mm256_set1_epi32(255);
     const __m256i zero = _mm256_setzero_si256();
