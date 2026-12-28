@@ -296,9 +296,12 @@ struct RouterTcp::State {
 
         const State state = c.stream->state();
         const bool idle = now - std::min(now, c.active) >= kIdle;
-        // Refused or reset outside, or nothing for too long: a reset inside. What was still on the way in
-        // either direction is lost.
-        if (state == State::Refused || (state == State::Lost && c.stage != Stage::Connecting) || idle ||
+        // Reset outside, with something here that came before it: the console, slower than the outside, gets that
+        // first, unless it has more to say, which nobody would hear.
+        const bool lost = state == State::Lost && c.stage != Stage::Connecting;
+        const bool rest = lost && c.stage == Stage::Open && !c.in.empty() && c.out.empty() && !c.console_fin;
+        // Refused or reset outside, or nothing for too long: a reset inside. What was still on the way out is lost.
+        if (state == State::Refused || (lost && !rest) || idle ||
             (c.deadline && now >= c.deadline && c.tries >= kTries)) {
             if (!budget)
                 return true;
@@ -331,7 +334,7 @@ struct RouterTcp::State {
                 c.stream->finish_sending();
                 c.finished = true;
             }
-            if (!c.ended) {
+            if (!c.ended && !lost) {
                 const std::size_t room = kBuffer - c.in.size();
                 if (room && c.stream->receive(c.in, room))
                     c.active = now;
