@@ -1543,16 +1543,19 @@ const Texture& TextureCache::get(GpuView& memory, const TextureWords& words, Lat
     if (known && !kept->unused)
         return *kept->texture;  // already used by this scene, whose memory does not change
     const Parts parts(s);
-    const auto pieces = [&](std::uint32_t at, std::size_t size) {
+    const auto pieces = [&](const GpuAsker& asker, std::uint32_t at, std::size_t size) {
         Pieces out;
         out.start = at % GpuView::kPage;
         out.size = size;
-        for (std::size_t done = 0; done < size; done += GpuView::kPage - (at + done) % GpuView::kPage)
-            out.pages.push_back(ram_gate::readable(memory.page(at + static_cast<std::uint32_t>(done)), GpuView::kPage));
+        asking(asker, [&] {
+            for (std::size_t done = 0; done < size; done += GpuView::kPage - (at + done) % GpuView::kPage)
+                out.pages.push_back(
+                    ram_gate::readable(memory.page(at + static_cast<std::uint32_t>(done)), GpuView::kPage));
+        });
         return out;
     };
-    Pieces stored = pieces(s.at, parts.size);
-    Pieces palette = pieces(s.palette, parts.palette);
+    Pieces stored = pieces(kAsksTextures, s.at, parts.size);
+    Pieces palette = pieces(kAsksPalettes, s.palette, parts.palette);
     const bool taken = known && kept->picture > (later ? later->drawn : 0);
     const std::vector<bool> closed = ram_gate::closed(stored.pages);
     const std::vector<bool> palette_closed = ram_gate::closed(palette.pages);

@@ -1121,7 +1121,7 @@ UsseProgram read_usse(GpuView& memory, const CodeBases& bases, std::uint32_t pro
     };
     for (unsigned n = 0; n < kLongest; n++, at += 8) {
         number_of.emplace(at, static_cast<std::uint32_t>(out.instructions.size()));
-        const auto words = memory.words<2>(at);
+        const auto words = asking(kAsksCode, [&] { return memory.words<2>(at); });
         if (code) {
             if (code->empty() || code->back().at + code->back().words.size() * 4 != at)
                 code->push_back({at, {}});

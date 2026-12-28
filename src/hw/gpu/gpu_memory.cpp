@@ -14,23 +14,27 @@ std::uint32_t little(const std::uint8_t* b) {
 }
 }  // namespace
 
-Addr GpuMemory::entry(Addr at) const {
+Addr GpuMemory::entry(Addr at, std::uint32_t of) const {
     std::uint8_t bytes[4];
-    if (!bus_.read_block(at, bytes)) {
-        throw GpuFault(std::format("its page tables are not in memory: 0x{:08x}", at));
-    }
+    if (!bus_.read_block(at, bytes))
+        throw GpuFault(std::format("its page tables are not in memory: 0x{:08x}", at), directory_, of, true);
     return little(bytes);
+}
+
+GpuFault GpuMemory::fault(const char* what, std::uint32_t at) const {
+    return {std::format("it {} 0x{:08x}, which {}", what, at, physical(at) ? "is no memory" : "has no page"),
+            directory_, at, !(entry(directory_ + 4 * (at >> 22), at) & 1)};
 }
 
 std::optional<Addr> GpuMemory::physical(std::uint32_t at) const {
     // An entry of the directory: valid, the size of the pages, and where the table is, which
     // is as long as it has pages and lies on a multiple of its length.
     static constexpr unsigned kShifts[8] = {12, 14, 16, 18, 20, 22, 0, 0};
-    const Addr table = entry(directory_ + 4 * (at >> 22));
+    const Addr table = entry(directory_ + 4 * (at >> 22), at);
     const unsigned shift = kShifts[table >> 1 & 7];
     if (!(table & 1) || !shift)
         return std::nullopt;
-    const Addr page = entry((table & ~15u) + 4 * ((at & 0x3FFFFF) >> shift));
+    const Addr page = entry((table & ~15u) + 4 * ((at & 0x3FFFFF) >> shift), at);
     if (!(page & 1))
         return std::nullopt;
     const Addr inside = (1u << shift) - 1;
@@ -43,9 +47,8 @@ void GpuMemory::pieces(std::uint32_t at, std::size_t size, const char* what, con
         const std::uint32_t here = at + static_cast<std::uint32_t>(done);
         const std::size_t length = std::min<std::size_t>(size - done, 0x1000 - (here & 0xFFF));
         const std::optional<Addr> where = physical(here);
-        if (!where || !piece(*where, done, length)) {
-            throw GpuFault(std::format("it {} 0x{:08x}, which {}", what, here, where ? "is no memory" : "has no page"));
-        }
+        if (!where || !piece(*where, done, length))
+            throw fault(what, here);
         done += length;
     }
 }
@@ -82,9 +85,8 @@ std::uint8_t* GpuView::page(std::uint32_t at) {
     if (!page) {
         const std::optional<Addr> where = memory_.physical(at & ~(kPage - 1));
         page = where ? bus_.ram(*where, kPage) : nullptr;
-        if (!page) {
-            throw GpuFault(std::format("it needs 0x{:08x}, which {}", at, where ? "is no memory" : "has no page"));
-        }
+        if (!page)
+            throw memory_.fault("needs", at);
     }
     return page;
 }
