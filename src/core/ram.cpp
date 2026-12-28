@@ -185,9 +185,13 @@ void protect(std::span<std::uint8_t* const> pages, bool open) {
             g = all.of(page);
         if (!g)
             throw std::logic_error("a gate for a page that has none");
-        g->closed_at(page) += open ? -1 : 1;
-        std::uint32_t& times = g->host_closed_at(page);
-        if (open ? --times != 0 : times++ != 0)
+        // readable() looks at both without the lock
+        const auto count = [&](auto& times) {
+            return std::atomic_ref(times).fetch_add(
+                static_cast<std::remove_reference_t<decltype(times)>>(open ? -1 : 1), std::memory_order_acq_rel);
+        };
+        count(g->closed_at(page));
+        if (count(g->host_closed_at(page)) != (open ? 1u : 0u))
             continue;
         g->pages += open ? -1 : 1;
         page = g->outside + g->place(page) / whole * whole;
@@ -220,9 +224,14 @@ std::uint8_t* ram_gate::inside(std::uint8_t* p) {
 std::uint8_t* ram_gate::readable(std::uint8_t* p) {
     if (host_page() == kPage)
         return p;
-    const std::lock_guard lock(gates().mutex);
-    Gated* g = gates().of(p);
-    return g && g->host_closed_at(p) && !g->closed_at(p) ? g->inside + (p - g->outside) : p;
+    // Without the lock, for every word that the GPU reads comes through here. Only this thread closes pages and makes
+    // or ends a Ram, and it waits for those that help it. Another may open the page meanwhile: then either name will
+    // do, and if the host does not have it open yet, on_fault waits for that.
+    Gated* const g = gates().of(p);
+    if (!g || !std::atomic_ref(g->host_closed_at(p)).load(std::memory_order_acquire) ||
+        std::atomic_ref(g->closed_at(p)).load(std::memory_order_acquire))
+        return p;
+    return g->inside + (p - g->outside);
 }
 
 void ram_gate::close(std::span<std::uint8_t* const> pages) {
