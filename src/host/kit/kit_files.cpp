@@ -1,7 +1,9 @@
 #include "host/kit/kit_files.h"
 
 #include <algorithm>
+#include <bit>
 #include <chrono>
+#include <string_view>
 #include <system_error>
 #include <utility>
 
@@ -86,6 +88,29 @@ std::string utf8(const fs::path& path) {
     return {s.begin(), s.end()};
 }
 
+// Each PC says something else of a name that is none: Windows does not convert it, a Mac finds no such file, and
+// Linux takes it.
+bool is_utf8(std::string_view s) {
+    while (!s.empty()) {
+        const auto first = static_cast<unsigned char>(s.front());
+        const auto more = static_cast<std::size_t>(std::countl_one(first));  // bytes in all, but 0 for a single one
+        if (more == 1 || more > 4 || more > s.size())
+            return false;
+        std::uint32_t code = first & (0x7F >> more);
+        for (std::size_t n = 1; n < more; n++) {
+            const auto next = static_cast<unsigned char>(s[n]);
+            if ((next & 0xC0) != 0x80)
+                return false;
+            code = code << 6 | (next & 0x3F);
+        }
+        constexpr std::uint32_t kLeast[] = {0, 0, 0x80, 0x800, 0x1'0000};
+        if (code < kLeast[more] || code > 0x10'FFFF || (code >= 0xD800 && code < 0xE000))
+            return false;
+        s.remove_prefix(std::max<std::size_t>(more, 1));
+    }
+    return true;
+}
+
 // Names that Windows does not take as they are written, or takes for a device.
 bool plain(const std::string& part) {
     if (part.back() == '.' || part.back() == ' ')
@@ -156,6 +181,8 @@ std::uint32_t KitFiles::find(const std::string& name, fs::path& path) const {
                 continue;
             if (!plain(part))  // two dots are not, either
                 return kNotAllowed;
+            if (!is_utf8(part))
+                return kInvalid;
             path /= fs::path(std::u8string(part.begin(), part.end()));
         }
         // Where that is once all links are followed.
@@ -165,7 +192,7 @@ std::uint32_t KitFiles::find(const std::string& name, fs::path& path) const {
     } catch (const fs::filesystem_error& e) {
         return code_of(e.code());
     } catch (const std::exception&) {
-        return kInvalid;  // no UTF-8
+        return kInvalid;
     }
     return 0;
 }
