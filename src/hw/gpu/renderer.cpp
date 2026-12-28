@@ -475,7 +475,7 @@ struct Renderer::Corners {
     std::optional<GpuView> view;  // of the geometry at hand
     // Of number()
     std::vector<std::uint8_t> raw;
-    std::vector<std::uint32_t> known, order;
+    std::vector<std::uint32_t> own, known, order;
 };
 
 // The draws of a geometry command. While the thread that runs the console still reads the later ones, others work on
@@ -995,56 +995,77 @@ void Renderer::number(Vertices& of, unsigned worker, Addr directory) {
     raw.resize(std::size_t{std::min(count, each)} * (wide ? 4 : 2));
     scratch.view->read(words[1], raw.data(), raw.size());
     using Number = Vertices::Number;
+    const unsigned once = std::min(count, each);  // what one copy has
+    std::vector<std::uint32_t>&own = scratch.own, &known = scratch.known, &order = scratch.order;
+    own.resize(once);
+    if (wide)
+        for (unsigned n = 0; n < once; n++)
+            own[n] = raw[4 * n] | raw[4 * n + 1] << 8 | raw[4 * n + 2] << 16;
+    else
+        for (unsigned n = 0; n < once; n++)
+            own[n] = raw[2 * n] | raw[2 * n + 1] << 8;
+    if (shape == Marked) {  // each fourth is no vertex, but which sides are there
+        for (unsigned all = 3; all < count; all += 4) {
+            const std::uint32_t sides = own[all % each];
+            if (sides & ~0x700u)
+                throw GpuUnknown("a triangle whose sides are marked by " + hex_number(sides));
+            draw.sides.push_back(static_cast<std::uint8_t>(sides >> 8));
+        }
+        unsigned kept = 0;
+        for (unsigned n = 0; n < once; n++)
+            if (n % 4 != 3)
+                own[kept++] = own[n];
+        own.resize(kept);
+    }
+    const unsigned corners_each = shape == Marked ? each / 4 * 3 : each,
+                   corners = shape == Marked ? count / 4 * 3 : count;
     // For each number one more than the place of its vertex, or 0. Those of the copies before are
     // not above where the copy at hand began.
-    std::vector<std::uint32_t>&known = scratch.known, &order = scratch.order;
-    known.clear();
-    order.clear();
+    std::uint32_t most = 0;
+    for (const std::uint32_t one : own)
+        most = std::max(most, one);
+    known.assign(corners ? std::size_t{most} + 1 : 0, 0);
+    order.resize(corners);
     std::vector<Number>& numbers = of.numbers;
-    order.reserve(count);
-    std::uint32_t began = 0;
-    for (unsigned all = 0; all < count; all++) {
-        const unsigned n = all % each;
-        const Number number{wide ? static_cast<std::uint32_t>(raw[4 * n]) | raw[4 * n + 1] << 8 | raw[4 * n + 2] << 16
-                                 : static_cast<std::uint32_t>(raw[2 * n] | raw[2 * n + 1] << 8),
-                            all / each};
-        if (n == 0)
-            began = static_cast<std::uint32_t>(numbers.size());
-        if (shape == Marked && n % 4 == 3) {  // no vertex, but which sides are there
-            if (number.vertex & ~0x700u)
-                throw GpuUnknown("a triangle whose sides are marked by " + hex_number(number.vertex));
-            draw.sides.push_back(static_cast<std::uint8_t>(number.vertex >> 8));
-            continue;
+    std::uint32_t found = 0;  // so many vertices
+    for (unsigned first = 0, copy = 0; first < corners; first += corners_each, copy++) {
+        const unsigned many = std::min(corners_each, corners - first);
+        const std::uint32_t began = found;
+        numbers.resize(std::size_t{began} + many);  // as many as there can be
+        // Without branches, which would follow no pattern
+        for (unsigned n = 0; n < many; n++) {
+            const std::uint32_t vertex = own[n], place = known[vertex];
+            const bool is_new = place <= began;
+            numbers[found] = {vertex, copy};
+            found += is_new;
+            const std::uint32_t now = is_new ? found : place;
+            known[vertex] = now;
+            order[first + n] = now - 1;
         }
-        if (number.vertex >= known.size())
-            known.resize(number.vertex + 1);
-        std::uint32_t& found = known[number.vertex];  // one more than its place
-        if (found <= began) {
-            numbers.push_back(number);
-            found = static_cast<std::uint32_t>(numbers.size());
-        }
-        order.push_back(found - 1);
     }
-    const unsigned corners = static_cast<unsigned>(order.size()), corners_each = shape == Marked ? each / 4 * 3 : each;
+    numbers.resize(found);
     draw.vertices.resize(numbers.size() * draw.stride);
     draw.places.resize(numbers.size());
     for (unsigned first = 0; first < corners; first += corners_each) {  // each copy is a shape of its own
-        if (const unsigned many = std::min(corners_each, corners - first); shape == Points) {
-            draw.corners.insert(draw.corners.end(), order.begin() + first, order.begin() + first + many);
-        } else if (shape == Lines) {
-            for (unsigned n = 0; n + 1 < many; n += 2)
-                draw.corners.insert(draw.corners.end(), {order[first + n], order[first + n + 1]});
-        } else {
-            for (unsigned n = 0; n + 2 < many; n += shape == Triangles || shape == Marked ? 3 : 1) {
+        const unsigned many = std::min(corners_each, corners - first), whole = many - many % draw.ends;
+        const auto from = order.begin() + first;
+        if (shape != Strip && shape != Fan) {
+            draw.corners.insert(draw.corners.end(), from, from + whole);
+        } else if (many > 2) {
+            const std::size_t so_far = draw.corners.size();
+            draw.corners.resize(so_far + std::size_t{many - 2} * 3);
+            std::uint32_t* to = draw.corners.data() + so_far;
+            for (unsigned n = 0; n + 2 < many; n++, to += 3) {
                 const unsigned turned = shape == Strip && (n & 1);  // every second one of a strip runs the other way
-                draw.corners.push_back(order[first + (shape == Fan ? 0 : n + turned)]);
-                draw.corners.push_back(order[first + (shape == Fan ? n + 1 : n + 1 - turned)]);
-                draw.corners.push_back(order[first + n + 2]);
+                to[0] = from[shape == Fan ? 0 : n + turned];
+                to[1] = from[n + 1 - turned];
+                to[2] = from[n + 2];
             }
         }
     }
     of.work.shapes = static_cast<std::uint32_t>(draw.corners.size() / draw.ends);
-    of.work.vertices = vertices_fetched(order);
+    known.assign(found, 0);  // now for when each came
+    of.work.vertices = vertices_fetched(order, known);
 }
 
 void Renderer::work_out(Vertices& of, unsigned worker, std::size_t number, Addr directory) {
