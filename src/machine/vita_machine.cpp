@@ -1648,9 +1648,10 @@ void VitaMachine::advance_clock() {
     const std::uint32_t can_run = runnable_ones();
     for (const unsigned p : Ones{can_run & ~asleep_ones_})
         awake = std::min(awake, time_[p]);
-    if (awake == UINT64_MAX)
+    if (awake == UINT64_MAX) {
         for (const unsigned p : Ones{can_run})
             latest = std::max(latest, time_[p]);
+    }
     const Picoseconds target = awake != UINT64_MAX ? awake : latest;
     if (target > scheduler.now())
         scheduler.advance(target - scheduler.now());

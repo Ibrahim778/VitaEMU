@@ -523,7 +523,10 @@ TEST(arm_float_flags_told) {
 // Singles give the same numbers and flags whether "inexact" was there before, when the host's own instructions may do
 // them, or not.
 TEST(arm_singles_alike) {
-    constexpr std::uint32_t kIn = 0x4000, kOut = 0x8000, kCases = 256, kInexact = 0x10;
+    constexpr std::uint32_t kIn = 0x4000;
+    constexpr std::uint32_t kOut = 0x8000;
+    constexpr std::uint32_t kCases = 256;
+    constexpr std::uint32_t kInexact = 0x10;
     constexpr std::uint32_t kSpecial[] = {0,           0x8000'0000, 0x3F80'0000, 0xBF80'0000, 0x0080'0000, 0x8080'0000,
                                           0x7F7F'FFFF, 0xFF7F'FFFF, 0x0000'0001, 0x807F'FFFF, 0x7F80'0000, 0xFF80'0000,
                                           0x7FC0'0000, 0xFFC1'2345, 0x7F80'0001, 0x4000'0000, 0x4040'0000, 0x7E00'0000,
@@ -570,17 +573,20 @@ TEST(arm_singles_alike) {
                                0xF302'6D14u, 0xF202'6D14u, 0xF3A2'6964u, 0xF3A2'6145u, 0xF3A2'6544u, 0xF2A2'6964u,
                                0xF2A2'6164u, 0xF2A2'6565u, 0xF202'6F54u, 0xF222'6F54u, 0xF202'6F14u, 0xF3BB'6542u,
                                0xF3BB'65C2u, 0xF3BB'6502u, 0xF3BB'6582u, 0xEE32'6A04u, 0xEE32'6A44u, 0xEE22'6A04u,
-                               0xEE22'6A44u, 0xEE02'6A04u, 0xEE02'6A44u, 0xEE12'6A44u, 0xEE12'6A04u})
+                               0xEE22'6A44u, 0xEE02'6A04u, 0xEE02'6A44u, 0xEE12'6A44u, 0xEE12'6A04u}) {
         for (std::uint32_t mode :
              {0u, 0x0100'0000u /* flush to zero */, 0x0200'0000u /* default NaN */, 0x00C0'0000u /* towards 0 */}) {
-            const std::vector<std::uint32_t> slow = results(code, mode), fast = results(code, mode | kInexact);
-            for (std::size_t i = 0; i < slow.size(); i++)
+            const std::vector<std::uint32_t> slow = results(code, mode);
+            const std::vector<std::uint32_t> fast = results(code, mode | kInexact);
+            for (std::size_t i = 0; i < slow.size(); i++) {
                 if (slow[i] != fast[i]) {
                     std::printf("%08X mode %08X case %zu.%zu: %08X, not %08X\n", code, mode, i / 5, i % 5, fast[i],
                                 slow[i]);
                     CHECK(false);
                 }
+            }
         }
+    }
 }
 
 // Clocks an instruction, as programs of our own took on a dev kit.
