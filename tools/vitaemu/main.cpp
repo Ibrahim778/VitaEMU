@@ -59,7 +59,8 @@ void usage(std::FILE* to) {
         "              [--network test|internet|<recording> [--network-lan] [--network-imported]\n"
         "               [--network-record <file>]\n"
         "               [--network-adapter smsc|realtek] [--usb-hub]]\n"
-        "              [--hdmi [<file>]] [--sd-card <file> | --memory-stick <file> [--memory-card <file>] |\n"
+        "              [--hdmi [<file>] [--pretend-hdcp]]\n"
+        "              [--sd-card <file> | --memory-stick <file> [--memory-card <file>] |\n"
         "               --sd-adapter <file> [--sd-driver] [--sd-wiring <wires>]]\n"
         "              [--scene room] [--keep-writes] [--resume <file>]\n"
         "              [--cp-time <seconds>] [--kit-port <n>] [--battery <percent>]\n"
@@ -204,6 +205,9 @@ void usage(std::FILE* to) {
         "       the bit where they are known. That is slower.\n"
         "--accurate is --arm-caches, --arm-watch, --device-times, --media-times, --psp-times and\n"
         "       --psp-exact together.\n"
+        "--pretend-hdcp has the monitor on the HDMI socket pass for one with HDCP, which a PS TV wants\n"
+        "       before it shows a picture. Only the answer is made up: there is no key, and nothing is\n"
+        "       encrypted. Without it the console is told that nobody answers.\n"
         "--retail-memory gives the console the 512 MiB of one from a shop instead of the gigabyte of\n"
         "       a development kit. The consumer firmware needs a console made with --release for it.\n"
         "--interpreter has these processors interpreted instead of translated into the PC's own code,\n"
@@ -276,6 +280,7 @@ const std::map<std::string, bool> kOptions = {{"console", true},
                                               {"network-adapter", true},
                                               {"battery", true},
                                               {"hdmi", true},
+                                              {"pretend-hdcp", false},
                                               {"memory-stick", true},
                                               {"sd-card", true},
                                               {"sd-adapter", true},
@@ -549,6 +554,9 @@ int run(const Options& options) {
     const std::uint64_t percent = battery == options.end() ? 0 : instruction_count("--battery", battery->second, false);
     if (percent > 100)
         throw UsageError("--battery takes a percentage, from 1 to 100");
+    request.pretend_hdcp = options.contains("pretend-hdcp");
+    if (request.pretend_hdcp && !options.contains("hdmi"))
+        throw UsageError("--pretend-hdcp needs --hdmi");
     if (!syscon_firmware && options.contains("hdmi"))
         throw UsageError("--hdmi needs --syscon firmware");
     if (!syscon_firmware && options.contains("memory-stick"))

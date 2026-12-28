@@ -202,7 +202,8 @@ public:
 
     // The HDMI transmitter on I2C 1, with its line on GPIO 0's pin 13, and a monitor for its cable.
     // Before the first `run`; without it nobody answers there, and the firmware does without HDMI.
-    void attach_hdmi();
+    // `pretend_hdcp` is HdmiTransmitter::pretends_hdcp.
+    void attach_hdmi(bool pretend_hdcp = false);
     // The cable, which set_controls moves too. std::logic_error if it goes in without attach_hdmi.
     void set_hdmi_cable(bool in);
     // The codec's side of the headphones' socket; set_controls does both sides.

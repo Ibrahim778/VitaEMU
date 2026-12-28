@@ -43,8 +43,8 @@ What has an effect, in the main map:
 | `0x4B` | bit 6: tell the monitor to stay dark |
 | `0x57`, `0x58` | two bytes of the packet about the picture: which numbers are black and white (bits 2 and 3), and the number of the timing |
 | `0x92`, `0x94`, `0x95` | interrupts on, for `0x93`, `0x96` and `0x97` |
-| `0x96` | bit 7 plug, bit 6 monitor felt, bit 2 the EDID has been read; 1 clears |
-| `0x97` | bit 7 HDCP has failed; 1 clears |
+| `0x96` | bit 7 plug, bit 6 monitor felt, bit 2 the EDID has been read, bit 1 HDCP is done; 1 clears |
+| `0x97` | bit 7 HDCP has failed, bit 6 the receiver's number is in `0xBF`-`0xC3`; 1 clears |
 | `0x9E` | bit 4: a picture comes over DSI |
 | `0xA1` | bits 2-5: outputs off |
 | `0xAF` | bit 7: begin HDCP; bit 2 is always 1 |
@@ -65,6 +65,11 @@ sound, and says it is HDMI. A picture in fields is written as the last two of th
 (`STANDINS.md`, 237). The kit's firmware does not ask for HDCP: in a run it never sets `0xAF` bit 7, and it
 lets the picture through. A retail PlayStation TV always asks, by the wiki, and its transmitter
 shows nothing without it; such a console would stay dark here.
+
+`--pretend-hdcp` has the transmitter say that the monitor has HDCP and took it (`STANDINS.md`, 403). Only the answer is made up: there
+is no key, nothing is encrypted, and the receiver's number is nobody's. Seen with a PS TV's 3.74:
+without this it asks every 0.52 s; with it, it waits for two interrupts, `0x97` bit 6, after which it reads the number and `0xBE`, and
+`0x96` bit 1, after which it writes `0x80` to `0x4B` and the picture comes. If the second does not come it begins again after 5.1 s.
 
 The firmware sends television colours, black at 16 and white at 235; the monitor makes the full range of
 them again (`STANDINS.md`, 238).
@@ -97,6 +102,6 @@ With a monitor there the firmware sends all sound by DMA to S/PDIF's port at `0x
 gets silence. `--sound` and `--window` have both, so nothing is lost when the cable goes in
 ([audio.md](audio.md); `STANDINS.md`, 239).
 
-Tested by `hdmi_registers`, `hdmi_hot_plug`, `hdmi_interrupt_enables`, `hdmi_without_hdcp`, `hdmi_shows`,
+Tested by `hdmi_registers`, `hdmi_hot_plug`, `hdmi_interrupt_enables`, `hdmi_without_hdcp`, `hdmi_pretends_hdcp`, `hdmi_shows`,
 `hdmi_range`, `hdmi_monitor`, `hdmi_in_the_machine`, `hdmi_fields`, `hdmi_script`, `pixel_clocks`, `dsi_clock_of_the_mode`,
 `sound_over_hdmi` and `gpio_level_interrupts`.

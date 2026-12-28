@@ -11,6 +11,7 @@ namespace {
 constexpr Picoseconds kMillisecond = 1'000'000'000;
 // docs/STANDINS.md, 234: the EDID's is measured, the others are not.
 constexpr Picoseconds kSense = kMillisecond, kEdidTime = 70 * kMillisecond, kDdcTime = 10 * kMillisecond;
+constexpr Picoseconds kAuthenticationTime = 100 * kMillisecond;  // with pretends_hdcp, after the receiver's number
 
 // Registers of the main map.
 constexpr std::uint8_t kPower = 0x41, kPlug = 0x42, kAvMute = 0x4B, kCecEnable = 0x92, kCecStatus = 0x93,
@@ -20,9 +21,13 @@ constexpr std::uint8_t kPower = 0x41, kPlug = 0x42, kAvMute = 0x4B, kCecEnable =
 // the one with the range and the one with the number of the timing.
 constexpr std::uint8_t kColours = 0x16, kConverter = 0x18, kPacketColours = 0x55, kPacketRange = 0x57,
                        kPacketTiming = 0x58;
-constexpr std::uint8_t kPlugged = 0x40, kSensed = 0x20;                               // of kPlug
-constexpr std::uint8_t kPlugChanged = 0x80, kSenseChanged = 0x40, kEdidReady = 0x04;  // of kStatus1
-constexpr std::uint8_t kDdcFailed = 0x80;                                             // of kStatus2
+constexpr std::uint8_t kPlugged = 0x40, kSensed = 0x20;                                                 // of kPlug
+constexpr std::uint8_t kPlugChanged = 0x80, kSenseChanged = 0x40, kEdidReady = 0x04, kHdcpDone = 0x02;  // of kStatus1
+constexpr std::uint8_t kDdcFailed = 0x80, kReceiverKnown = 0x40;                                        // of kStatus2
+// With pretends_hdcp: the receiver's number, 20 bits of 40 as each has, and nobody's; and where it is said that all is
+// well.
+constexpr std::uint8_t kReceiver = 0xBF, kHdcpState = 0xB8, kEncrypted = 0x40, kAuthenticated = 0x04;
+constexpr std::array<std::uint8_t, 5> kNobodysNumber = {0x0F, 0x0F, 0x0F, 0x0F, 0x0F};
 constexpr std::uint8_t kHdcpOn = 0x80;
 constexpr std::uint8_t kOutputsOff = 0x3C;
 // And of the map for CEC and DSI.
@@ -150,7 +155,6 @@ void HdmiTransmitter::unplug() {
         return;
     monitor_.reset();
     main_[kPower] |= 0x40;  // it switches itself off
-    main_[kDdc] = 0;
     raise(kStatus1, kPlugChanged);
     sense();
 }
@@ -167,8 +171,9 @@ void HdmiTransmitter::sense() {
         read_edid();
         return;
     }
-    for (std::uint64_t* event : {&sensing_, &reading_, &authenticating_})
-        forget(*event);
+    forget(sensing_);
+    forget(reading_);
+    forget_hdcp();
     edid_.fill(0);
     if (std::exchange(sensed_, false))
         raise(kStatus1, kSenseChanged);
@@ -186,14 +191,30 @@ void HdmiTransmitter::read_edid() {
     });
 }
 
-// The monitor has no HDCP: nobody answers at that address of the cable's bus.
+// The monitor has no HDCP: nobody answers at that address of the cable's bus. Unless it is to be pretended.
 void HdmiTransmitter::authenticate() {
     if (!monitor_ || !powered())
         return;
     later(authenticating_, kDdcTime, [this] {
+        if (pretends_hdcp) {
+            std::ranges::copy(kNobodysNumber, main_.begin() + kReceiver);
+            raise(kStatus2, kReceiverKnown);
+            later(authenticating_, kAuthenticationTime, [this] {
+                main_[kHdcpState] = kEncrypted;
+                main_[kDdc] = kAuthenticated;
+                raise(kStatus1, kHdcpDone);
+            });
+            return;
+        }
         main_[kDdc] = 0x42;  // an error on the bus; idle
         raise(kStatus2, kDdcFailed);
     });
+}
+
+void HdmiTransmitter::forget_hdcp() {
+    forget(authenticating_);
+    main_[kDdc] = main_[kHdcpState] = 0;
+    std::fill_n(main_.begin() + kReceiver, kNobodysNumber.size(), std::uint8_t{0});
 }
 
 const char* HdmiTransmitter::dark() const {
@@ -351,8 +372,7 @@ void HdmiTransmitter::write_main(std::uint8_t at, std::uint8_t value) {
         if (rose & kHdcpOn) {
             authenticate();
         } else if (!(value & kHdcpOn)) {
-            forget(authenticating_);
-            main_[kDdc] = 0;
+            forget_hdcp();
         }
     }
 }

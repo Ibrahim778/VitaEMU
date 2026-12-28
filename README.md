@@ -243,7 +243,7 @@ vitaemu run --console <dir> (--image <file> | --pup <PUP> --overlay <file>)
             [--kit-port <n>] [--usb qcma|<folder>]
             [--network test|internet|<recording> [--network-lan] [--network-imported] [--network-record <file>]
              [--network-adapter smsc|realtek] [--usb-hub]]
-            [--battery <percent>] [--hdmi [<file>]] [--scene room]
+            [--battery <percent>] [--hdmi [<file>] [--pretend-hdcp]] [--scene room]
             [--sd-card <file> | --memory-stick <file> [--memory-card <file>] |
              --sd-adapter <file> [--sd-driver] [--sd-wiring <wires>]]
 ```
@@ -365,7 +365,8 @@ does not come back can also be the PC's own: Windows notes hardware errors in it
 - `--hdmi` connects a monitor to the kit's HDMI socket. With `--window`, `M` shows its picture in place of the panel's, and the
   panel's again; the mouse is no finger there. `--hdmi <file>` also writes what it shows at the end of the run to a PNG file.
   The firmware switches HDMI on by itself, at 720p, and sends its sound there. As a PlayStation TV it also has 1080i and
-  480p, in Settings under Sound & Display. There is no HDCP.
+  480p, in Settings under Sound & Display. There is no HDCP; `--pretend-hdcp` has the monitor pass for
+  one that has it, for firmware that shows nothing without. Nothing is encrypted.
 - `--sd-card <file>` puts an ordinary SD card into the memory card slot; see "A memory card" below. `sd card out` and
   `sd card in` in an `--input` file move it.
 - `--sd-adapter <file>` puts an SD card there on a passive adapter, which is wires, resistors and a diode. The console's own
