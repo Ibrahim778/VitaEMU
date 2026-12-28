@@ -534,3 +534,18 @@ Work in a clone of Unicorn at the pinned commit, apply the patches, edit, and wr
 any of them changed or one was added (`CMakeLists.txt` puts a hash of them in the patch
 command). The patch files must keep LF line ends
 (`.gitattributes` here says so), so that `git apply` sees them as they were written.
+
+### 0039-slow-paths-apart.patch
+
+More of the same, for ARM64: a block took 390 bytes of code memory, and a third of that hardly ever ran.
+
+- What a load or a store does when the page is not in the table (`tcg_out_ldst_finalize()`) no longer follows each block. The
+  code comes in stretches of 512 KB, each with 192 KB behind it for that, near enough for a conditional branch (1 MB).
+  A block that does not fit begins the next stretch. `tb->tc.size` counts the first part only: the slow paths hand the address
+  in the block itself to whoever looks a block up by it.
+- The data of the blocks, which come from the other end of the buffer, never enter the stretch in use. Checked with a buffer of
+  24 MB, which is emptied about once a second: the same memory and picture. With one of 3 MB, emptied hundreds of times a
+  second, the picture is the same but the memory is not. That is no news: without 0038 and this one it is another one as well.
+  Why is not known. The machine's buffer has 1 GB and was never seen full.
+- A C function too far for `BL` was called with its address from a constant after each block (16 bytes). There are now 256
+  shared places near the prologue that jump there (`vita_via()`).
