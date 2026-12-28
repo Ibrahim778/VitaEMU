@@ -1,7 +1,7 @@
 // Work on eight lanes of 32 bits at a time that is noted down first, then written as machine code
-// (AVX2). What is noted is a list of values, each made of others by one instruction. On the way in
-// the same value is made only once, what follows from constants alone is worked out, and of what is
-// left in a register or in memory only the last one counts.
+// (AVX2, or NEON: eight_neon.h). What is noted is a list of values, each made of others by one instruction. On the way
+// in the same value is made only once, what follows from constants alone is worked out, and of what is left in a
+// register or in memory only the last one counts.
 //
 // The code goes over all lanes, 32 bytes at a time: memory is counted in bytes from what rbx points to.
 #pragma once
@@ -69,6 +69,8 @@ enum class EightOp : std::uint8_t {
     // One or the other, as the highest bit of each byte or word of the third says
     ChooseBytes,
     ChooseWords,
+    // Of two values and TurnLow of the second one: a product as the chip has it (chip_eights.inc). For ARM64 only
+    Columns,
     // Of one value
     Abs32,
     ToFloats,
@@ -77,6 +79,7 @@ enum class EightOp : std::uint8_t {
     Root,
     FromHalves,
     Widen16,
+    TurnLow,  // the low 18 bits, the last one first; for ARM64 only
     // Of one value and a number
     Round,
     Permute64,

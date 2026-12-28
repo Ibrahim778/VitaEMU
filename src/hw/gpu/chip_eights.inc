@@ -40,7 +40,9 @@ VITAEMU_AVX2 VITAEMU_ALWAYS __m256i cut(__m256i size) {
 // row is rounded to a multiple of 2^18 by itself. That is the whole product without its low part,
 // less what the rows' low parts would have carried over; and how much that is follows from how
 // many bits meet in the four columns below.
-#ifdef __aarch64__
+#if defined(VITAEMU_COLUMNS)  // it is noted down as one instruction
+VITAEMU_COLUMNS
+#elif defined(__aarch64__)
 VITAEMU_ALWAYS uint32x4_t columns(uint32x4_t a, uint32x4_t b) {  // ARM counts and turns bits by itself
     const uint32x4_t high =
         vshrn_high_n_u64(vshrn_n_u64(vmull_u32(vget_low_u32(a), vget_low_u32(b)), 18), vmull_high_u32(a, b), 18);

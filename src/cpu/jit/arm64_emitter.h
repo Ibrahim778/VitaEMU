@@ -469,6 +469,11 @@ public:
             trap();
     }
 
+    // ---- what thinks in ARM64's instructions itself; the flags are its own business
+    void code(std::uint32_t one) { insn(one); }
+    void word(std::uint32_t v) { insn(v); }
+    void jump_with(std::uint32_t one, Label& l) { distance(one, l); }  // a branch that has 0 where the distance goes
+
 private:
     static constexpr unsigned kNumber = 11, kResult = 12, kOperand = 13, kSmall = 14, kUnlike = 15, kValue = 16,
                               kPlace = 17, kStack = 27, kZero = 31;
