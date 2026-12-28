@@ -1,12 +1,18 @@
 // The window on a Mac. AppKit wants the program's first thread for itself, so the program runs beside it, on another
-// (beside_the_window). The keys are those of window.cpp; there are no game controllers here yet.
+// (beside_the_window). The keys are those of window.cpp. The game controllers are those that macOS knows.
 #import <Cocoa/Cocoa.h>
+#import <GameController/GameController.h>
+#import <IOSurface/IOSurface.h>
+#import <QuartzCore/QuartzCore.h>
 #include <pthread.h>
+#include <pthread/qos.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdint>
 #include <mutex>
 #include <optional>
 #include <stdexcept>
@@ -15,6 +21,7 @@
 #include <vector>
 
 #include "button_bar.h"
+#include "gamepads.h"
 #include "motion_keys.h"
 #include "mouse_fingers.h"
 #include "run_rates.h"
@@ -59,6 +66,37 @@ struct Place {
     double x, y, width, height;
 };
 
+// What the controller in use holds. The console has one button on each shoulder: the triggers are the same ones.
+std::optional<gamepads::Pad> look_at_pad() {
+    GCExtendedGamepad* const from = GCController.current.extendedGamepad;
+    if (!from)
+        return std::nullopt;
+    gamepads::Pad pad;
+    const auto take = [&](GCControllerButtonInput* input, std::uint32_t as) {
+        if (input.isPressed)
+            pad.buttons |= as;
+    };
+    take(from.dpad.up, button::up);
+    take(from.dpad.right, button::right);
+    take(from.dpad.down, button::down);
+    take(from.dpad.left, button::left);
+    take(from.buttonA, button::cross);
+    take(from.buttonB, button::circle);
+    take(from.buttonX, button::square);
+    take(from.buttonY, button::triangle);
+    take(from.leftShoulder, button::l);
+    take(from.leftTrigger, button::l);
+    take(from.rightShoulder, button::r);
+    take(from.rightTrigger, button::r);
+    take(from.buttonMenu, button::start);
+    take(from.buttonOptions, button::select);
+    take(from.buttonHome, button::ps);
+    const auto whole = [](float v) { return static_cast<int>(std::clamp(v, -1.0f, 1.0f) * 32767); };
+    pad.sticks = {whole(from.leftThumbstick.xAxis.value), whole(-from.leftThumbstick.yAxis.value),
+                  whole(from.rightThumbstick.xAxis.value), whole(-from.rightThumbstick.yAxis.value)};
+    return pad;
+}
+
 // What the window and the program share. The window's thread may still have it when the program is done with it.
 struct Shared {
     std::atomic<bool> closed = false;
@@ -69,6 +107,7 @@ struct Shared {
     unsigned width = 960, height = 544;
     std::vector<std::uint32_t> pixels;
     std::optional<std::pair<int, int>> dragged;  // the right button's last place, in points of the picture
+    std::optional<gamepads::Pad> pad;            // what a controller holds, while the window is in front
     MouseFingers mouse;
     unsigned mouse_x = 0, mouse_y = 0;
     double wheeled = 0;
@@ -144,21 +183,60 @@ struct Shared {
     }
 };
 
-// The picture as an image, which the caller releases; null if there is none.
-CGImageRef image_of(NSData* data, unsigned width, unsigned height) {
-    if (!data || !width || !height || data.length < std::size_t{width} * height * 4)
-        return nullptr;
-    const CGDataProviderRef from = CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
-    const CGColorSpaceRef colours = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    // Red is the low byte; the fourth one is not looked at.
-    const CGImageRef image =
-        CGImageCreate(width, height, 8, 32, std::size_t{width} * 4, colours,
-                      static_cast<CGBitmapInfo>(kCGImageAlphaNoneSkipLast) | kCGBitmapByteOrder32Big, from, nullptr,
-                      true, kCGRenderingIntentDefault);
-    CGColorSpaceRelease(colours);
-    CGDataProviderRelease(from);
-    return image;
-}
+// What the Mac's GPU shows of the pictures: it turns their colours into the screen's and makes them as large as the
+// window.
+class Surfaces {
+public:
+    // nullptr if there is no picture. The caller does not release it.
+    IOSurfaceRef take(const std::vector<std::uint32_t>& pixels, unsigned width, unsigned height) {
+        if (!width || !height || pixels.size() < std::size_t{width} * height)
+            return nullptr;
+        // Not the one on the screen
+        IOSurfaceRef& to = *std::find_if(all_.begin(), all_.end() - 1, [&](IOSurfaceRef one) {
+            return one != last_ && (!one || !IOSurfaceIsInUse(one));
+        });
+        if (!to || IOSurfaceGetWidth(to) != width || IOSurfaceGetHeight(to) != height) {
+            if (to)
+                CFRelease(to);
+            to = IOSurfaceCreate((__bridge CFDictionaryRef) @{
+                (__bridge id)kIOSurfaceWidth : @(width),
+                (__bridge id)kIOSurfaceHeight : @(height),
+                (__bridge id)kIOSurfaceBytesPerElement : @4,
+                (__bridge id)kIOSurfacePixelFormat : @(std::uint32_t{'BGRA'})
+            });
+            if (!to)
+                return nullptr;
+            const CGColorSpaceRef colours = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+            const CFPropertyListRef named = CGColorSpaceCopyPropertyList(colours);
+            IOSurfaceSetValue(to, kIOSurfaceColorSpace, named);
+            CFRelease(named);
+            CGColorSpaceRelease(colours);
+        }
+        IOSurfaceLock(to, 0, nullptr);
+        for (unsigned y = 0; y < height; y++) {
+            const std::uint32_t* const from = pixels.data() + std::size_t{y} * width;
+            auto* const line = reinterpret_cast<std::uint32_t*>(
+                static_cast<std::uint8_t*>(IOSurfaceGetBaseAddress(to)) + y * IOSurfaceGetBytesPerRow(to));
+            for (unsigned x = 0; x < width; x++)  // red is the picture's low byte; the fourth one is not looked at
+                line[x] = 0xFF00'0000 | (from[x] & 0xFF00) | (from[x] >> 16 & 0xFF) | (from[x] & 0xFF) << 16;
+        }
+        IOSurfaceUnlock(to, 0, nullptr);
+        return last_ = to;
+    }
+    Surfaces() = default;
+    Surfaces(const Surfaces&) = delete;
+    Surfaces& operator=(const Surfaces&) = delete;
+    ~Surfaces() {
+        for (IOSurfaceRef one : all_) {
+            if (one)
+                CFRelease(one);
+        }
+    }
+
+private:
+    std::array<IOSurfaceRef, 4> all_{};
+    IOSurfaceRef last_ = nullptr;
+};
 
 // The key an event is about, as kKeys has it; 0 for one that means nothing here.
 int key_of(NSEvent* event) {
@@ -218,10 +296,16 @@ int key_of(NSEvent* event) {
 
 @implementation VitaScreen {
     std::shared_ptr<Shared> _shared;
+    Surfaces _surfaces;
 }
 - (instancetype)initWithFrame:(NSRect)frame shared:(std::shared_ptr<Shared>)shared {
-    if ((self = [super initWithFrame:frame]))
+    if ((self = [super initWithFrame:frame])) {
         _shared = std::move(shared);
+        self.wantsLayer = YES;
+        self.layerContentsRedrawPolicy = NSViewLayerContentsRedrawOnSetNeedsDisplay;
+        self.layer.contentsGravity = kCAGravityResizeAspect;
+        self.layer.backgroundColor = CGColorGetConstantColor(kCGColorBlack);
+    }
     return self;
 }
 - (BOOL)isFlipped {
@@ -237,32 +321,20 @@ int key_of(NSEvent* event) {
     return YES;
 }
 
-- (void)drawRect:(NSRect)dirty {
-    [NSColor.blackColor setFill];
-    NSRectFill(self.bounds);
-    NSData* data = nil;
-    unsigned width, height;
-    Place at;
+- (BOOL)wantsUpdateLayer {
+    return YES;
+}
+- (void)updateLayer {
+    IOSurfaceRef surface;
     {
         const std::lock_guard hold(_shared->lock);
-        width = _shared->width;
-        height = _shared->height;
-        at = _shared->place(self.bounds.size);
-        if (!_shared->pixels.empty())
-            data = [NSData dataWithBytes:_shared->pixels.data() length:_shared->pixels.size() * 4];
+        surface = _surfaces.take(_shared->pixels, _shared->width, _shared->height);
     }
-    const CGImageRef image = image_of(data, width, height);
-    if (image) {
-        const CGContextRef to = NSGraphicsContext.currentContext.CGContext;
-        CGContextSaveGState(to);
-        CGContextTranslateCTM(to, at.x, at.y + at.height);
-        CGContextScaleCTM(to, 1, -1);
-        CGContextDrawImage(to, CGRectMake(0, 0, at.width, at.height), image);
-        CGContextRestoreGState(to);
-        CGImageRelease(image);
-    }
+    [CATransaction begin];
+    CATransaction.disableActions = YES;  // at once, not faded in
+    self.layer.contents = (__bridge id)surface;
+    [CATransaction commit];
 }
-
 - (void)retitle {
     std::string text;
     {
@@ -426,7 +498,8 @@ struct Window::State {
     std::shared_ptr<Shared> shared = std::make_shared<Shared>();
     NSWindow* window = nil;
     VitaScreen* screen = nil;
-    std::mutex lock;  // for what is below
+    dispatch_source_t looks = nil;  // at the controller, every few milliseconds
+    std::mutex lock;                // for what is below
     Clock::time_point shown{};
     std::function<void(vitaemu::Picture&)> next;  // for `artist`
     bool drawing = false, ending = false;
@@ -496,6 +569,17 @@ Window::Window(bool has_monitor, bool monitor_first) : state_(std::make_unique<S
         [s->window center];
         [s->window makeKeyAndOrderFront:nil];
         [NSApp activateIgnoringOtherApps:YES];
+        constexpr std::int64_t kEvery = 8 * NSEC_PER_MSEC;
+        s->looks = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+        dispatch_source_set_timer(s->looks, DISPATCH_TIME_NOW, kEvery, kEvery / 8);
+        NSWindow* const window = s->window;
+        const std::shared_ptr<Shared> shared = s->shared;
+        dispatch_source_set_event_handler(s->looks, ^{
+            const auto pad = window.keyWindow ? look_at_pad() : std::nullopt;
+            const std::lock_guard hold(shared->lock);
+            shared->pad = pad;
+        });
+        dispatch_resume(s->looks);
     });
 }
 
@@ -509,7 +593,9 @@ Window::~Window() {
         state_->artist.join();
     }
     NSWindow* const window = state_->window;
+    const dispatch_source_t looks = state_->looks;
     dispatch_sync(dispatch_get_main_queue(), ^{
+        dispatch_source_cancel(looks);
         window.delegate = nil;
         [window close];
     });
@@ -547,7 +633,8 @@ void Window::tell_time(vitaemu::Picoseconds machine) {
 
 vitaemu::Controls Window::controls() const {
     const std::lock_guard hold(state_->shared->lock);
-    return state_->shared->controls;
+    return state_->shared->pad ? gamepads::with(state_->shared->controls, *state_->shared->pad)
+                               : state_->shared->controls;
 }
 bool Window::wants_more() const {
     const std::lock_guard hold(state_->lock);
@@ -571,6 +658,7 @@ int beside_the_window(bool wanted, const std::function<int()>& program) {
         pthread_attr_t kind;
         pthread_attr_init(&kind);
         pthread_attr_setstacksize(&kind, 8 << 20);  // what a first thread has; others get 512 KiB
+        pthread_attr_set_qos_class_np(&kind, QOS_CLASS_USER_INTERACTIVE, 0);  // and so it is not put behind others
         pthread_t thread;
         const int failed = pthread_create(
             &thread, &kind,
