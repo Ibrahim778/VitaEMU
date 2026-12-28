@@ -354,7 +354,7 @@ void VitaMachine::map_lowio() {
     cmep.pervasive().venezia = venezia_;
     cmep.pervasive().on_venezia_reset = [this](bool held) {
         venezia_->hold(held);
-        asleep_[kVenezia] = false;
+        set_asleep(kVenezia, false);
         time_[kVenezia] = now();
     };
     map_vip();
@@ -502,7 +502,7 @@ void VitaMachine::map_vip() {
     p.vip_locks = vip_->locks();
     p.on_vip_reset = [this](bool held) {
         vip_->hold(held);
-        asleep_[kVip] = false;
+        set_asleep(kVip, false);
         time_[kVip] = now();
     };
     p.on_arm_clock = [this](unsigned hz) {
@@ -805,7 +805,7 @@ void VitaMachine::map_psp() {
     kermit_->on_work = [this] { wake_ends_slice(); };
     kermit_->on_let_go = [this] {
         psp_started_ = true;
-        asleep_[kPsp] = false;  // it may have slept when it was switched off
+        set_asleep(kPsp, false);  // it may have slept when it was switched off
         time_[kPsp] = std::max(time_[kPsp], now());
     };
     cmep.pervasive().on_psp = [this] { on_psp_words(); };
@@ -1333,8 +1333,8 @@ std::uint64_t VitaMachine::spent(unsigned processor) {
 
 // Whether an ARM core that is awake has not looked yet what the last event was about.
 bool VitaMachine::stays_close() const {
-    for (unsigned p = kArm0; p < kArmEnd; p++) {
-        if (unlooked_[p - kArm0] && !asleep_[p])
+    for (const unsigned p : Ones{kArms & ~asleep_ones_}) {
+        if (unlooked_[p - kArm0])
             return true;
     }
     return false;
@@ -1343,10 +1343,8 @@ bool VitaMachine::stays_close() const {
 // Not much further than the one that is behind.
 std::uint64_t VitaMachine::close(unsigned processor) const {
     Picoseconds first = UINT64_MAX;
-    for (unsigned p = kArm0; p < kArmEnd; p++) {
-        if (p != processor && !asleep_[p])
-            first = std::min(first, time_[p]);
-    }
+    for (const unsigned p : Ones{kArms & ~asleep_ones_ & ~(1u << processor)})
+        first = std::min(first, time_[p]);
     const std::uint64_t behind = first > time_[processor] ? (first - time_[processor]) / arm_instruction_ : 0;
     return std::min(std::min(behind, options_.arm_together) + kClose, std::max(options_.arm_together, kClose));
 }
@@ -1358,10 +1356,8 @@ std::uint64_t VitaMachine::slice(unsigned processor) const {
         return kVeneziaSlice;
     if (processor == kPsp)
         return kPspSlice;
-    for (unsigned p = kArm0; p < kArmEnd; p++) {
-        if (p != processor && !asleep_[p])
-            return stays_close() ? close(processor) : options_.arm_together;
-    }
+    if (kArms & ~asleep_ones_ & ~(1u << processor))
+        return stays_close() ? close(processor) : options_.arm_together;
     return awake(kCmep) || awake(kVenezia) || awake(kVip) || awake(kPsp) || frame_open_ ? kSharedSlice
                                                                                         : options_.arm_slice;
 }
@@ -1411,7 +1407,7 @@ std::uint64_t VitaMachine::turns_alone(unsigned processor) const {
 // are set, and the sender runs on.
 void VitaMachine::on_sev(unsigned sender) {
     for (unsigned p = kArm0; p < kArmEnd; p++) {
-        if (p != sender && (!asleep_[p] || cores_[p - kArm0]->awaits_event())) {
+        if (p != sender && (!asleep(p) || cores_[p - kArm0]->awaits_event())) {
             sev_ = true;
             return;
         }
@@ -1431,11 +1427,11 @@ void VitaMachine::deliver_event() {
     for (unsigned p = kArm0; p < kArmEnd; p++) {
         if (p == sender)
             continue;
-        if (cores_[p - kArm0]->signal_event() && asleep_[p]) {
-            asleep_[p] = false;
+        if (cores_[p - kArm0]->signal_event() && asleep(p)) {
+            set_asleep(p, false);
             time_[p] = std::max(time_[p], time_[sender]);
         }
-        unlooked_[p - kArm0] = asleep_[p] ? 0 : kLook;
+        unlooked_[p - kArm0] = asleep(p) ? 0 : kLook;
     }
 }
 
@@ -1465,7 +1461,7 @@ void VitaMachine::on_cmep_reset(bool held) {
         if (!verdict_)
             verdict_ = Verdict{cmep.mailbox().wrote_release(), cmep.mailbox().wrote_hold()};
         cmep_state_ = CmepState::Held;
-        asleep_[kCmep] = false;
+        set_asleep(kCmep, false);
         cmep.cmep_reset();
         return;
     }
@@ -1477,7 +1473,7 @@ void VitaMachine::on_cmep_reset(bool held) {
 // The ARM has written one of its mailbox words, or let the Cmep go.
 void VitaMachine::on_arm_post() {
     if (cmep_state_ == CmepState::Running) {
-        if (asleep_[kCmep])
+        if (asleep(kCmep))
             wake_ends_slice();
         return;
     }
@@ -1507,7 +1503,7 @@ void VitaMachine::on_arm_post() {
     }
     cmep.event("first loader", "loaded the image the ARM posted");
     cmep_state_ = CmepState::Running;
-    asleep_[kCmep] = false;
+    set_asleep(kCmep, false);
     time_[kCmep] = std::max(time_[kCmep], now());
     wake_ends_slice();
 }
@@ -1587,7 +1583,7 @@ void VitaMachine::apply_reset_write(Picoseconds at) {
     if (Device* const global = arm_bus.device(armmap::global_timer))
         global->reset();
     for (unsigned p = kArm0; p < kArmEnd; p++) {
-        asleep_[p] = false;
+        set_asleep(p, false);
         cores_[p - kArm0]->reset();
         core_watch_[p - kArm0]->reset();
         if (released_)
@@ -1603,10 +1599,8 @@ RunResult VitaMachine::run_slice(unsigned processor, std::uint64_t count, std::u
     sev_ = false;
     slice_start_ = spent(processor);
     cmep.diag.select_processor(diagnostics_number(processor));
-    std::uint32_t up = 0;  // of the Cmep and the four ARM cores
-    for (unsigned p = 0; p < kArmEnd; p++)
-        up |= static_cast<std::uint32_t>(!asleep_[p]) << p;
-    cmep.diag.set_processors_running((1u << kArmEnd) - 1, up & runnable_ones());
+    constexpr std::uint32_t kFirst = (1u << kArmEnd) - 1;  // the Cmep and the four ARM cores
+    cmep.diag.set_processors_running(kFirst, kFirst & ~asleep_ones_ & runnable_ones());
     if (psp_started_)
         cmep.diag.set_processor_running(kPsp0, awake(kPsp));
     RunResult result;
@@ -1652,12 +1646,11 @@ void VitaMachine::advance_clock() {
     Picoseconds awake = UINT64_MAX;
     Picoseconds latest = 0;
     const std::uint32_t can_run = runnable_ones();
-    for (unsigned p = 0; p < kProcessors; p++) {
-        if (!(can_run >> p & 1))
-            continue;
-        latest = std::max(latest, time_[p]);
-        if (!asleep_[p])
-            awake = std::min(awake, time_[p]);
+    for (const unsigned p : Ones{can_run & ~asleep_ones_})
+        awake = std::min(awake, time_[p]);
+    if (awake == UINT64_MAX) {
+        for (const unsigned p : Ones{can_run})
+            latest = std::max(latest, time_[p]);
     }
     const Picoseconds target = awake != UINT64_MAX ? awake : latest;
     if (target > scheduler.now())
@@ -1696,12 +1689,10 @@ bool VitaMachine::stays_asleep(unsigned p) const {
 
 void VitaMachine::wake(Picoseconds at, std::uint32_t but) {
     const std::uint32_t can_run = runnable_ones() & ~but;
-    for (unsigned p = 0; p < kProcessors; p++) {
-        if (!asleep_[p])
-            continue;
+    for (const unsigned p : Ones{asleep_ones_}) {
         time_[p] = std::max(time_[p], at);
         if (can_run >> p & 1 && !stays_asleep(p)) {
-            asleep_[p] = false;
+            set_asleep(p, false);
             woken_ |= 1u << p;
         }
     }
@@ -1747,10 +1738,8 @@ VitaMachine::End VitaMachine::run_loop(std::uint64_t max_instructions) {
         while (on) {
             wake(now, asleep_still);
             unsigned p = kNobody;
-            const std::uint32_t can_run = runnable_ones();
-            for (unsigned n = 0; n < kProcessors; n++) {
-                if (can_run >> n & 1 && !asleep_[n] &&
-                    (p == kNobody || time_[n] < time_[p] ||
+            for (const unsigned n : Ones{runnable_ones() & ~asleep_ones_}) {
+                if ((p == kNobody || time_[n] < time_[p] ||
                      (time_[n] == time_[p] && (woken_ >> n & 1) > (woken_ >> p & 1))))
                     p = n;
             }
@@ -1776,14 +1765,14 @@ VitaMachine::End VitaMachine::run_loop(std::uint64_t max_instructions) {
                 run_slice(p, std::min(left, wanted),
                           is_arm(p) && stays_close() ? std::min(wanted + each * kCloseOn, left) : left);
             if (result.reason == StopReason::Sleep && result.cycles == 0) {
-                asleep_[p] = true;  // still asleep: nothing woke it
+                set_asleep(p, true);  // still asleep: nothing woke it
                 asleep_still |= 1u << p;
                 continue;
             }
             if (result.reason == StopReason::Budget && result.cycles == 0 &&
                 time_[p] == before)  // it may have waited for its memory
                 cmep.diag.stop("cpu error", "a processor was run and did nothing");  // or this loop would not end
-            asleep_[p] = result.reason == StopReason::Sleep;
+            set_asleep(p, result.reason == StopReason::Sleep);
             done += result.cycles;
             apply_reset_write(time_[p]);
             ran = true;

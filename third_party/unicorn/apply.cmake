@@ -23,6 +23,7 @@ endfunction()
 
 # HEAD is the commit CMakeLists.txt pins (FetchContent checked it out).
 run_git(reset --hard --quiet HEAD)
+run_git(clean -d --force --quiet qemu)  # the files that a patch adds
 foreach(patch IN LISTS patches)
     message(STATUS "unicorn: applying ${patch}")
     run_git(apply --whitespace=nowarn "${patch}")

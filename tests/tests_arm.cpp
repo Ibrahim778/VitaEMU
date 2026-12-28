@@ -520,6 +520,75 @@ TEST(arm_float_flags_told) {
     CHECK((told == std::vector<std::uint32_t>{0x10, 0x0800'0000}) && !flags.diag.stopped());
 }
 
+// Singles give the same numbers and flags whether "inexact" was there before, when the host's own instructions may do
+// them, or not.
+TEST(arm_singles_alike) {
+    constexpr std::uint32_t kIn = 0x4000;
+    constexpr std::uint32_t kOut = 0x8000;
+    constexpr std::uint32_t kCases = 256;
+    constexpr std::uint32_t kInexact = 0x10;
+    constexpr std::uint32_t kSpecial[] = {0,           0x8000'0000, 0x3F80'0000, 0xBF80'0000, 0x0080'0000, 0x8080'0000,
+                                          0x7F7F'FFFF, 0xFF7F'FFFF, 0x0000'0001, 0x807F'FFFF, 0x7F80'0000, 0xFF80'0000,
+                                          0x7FC0'0000, 0xFFC1'2345, 0x7F80'0001, 0x4000'0000, 0x4040'0000, 0x7E00'0000,
+                                          0x7E80'0000, 0x7F00'0000, 0x0100'0000, 0x2000'0000};
+    std::uint32_t seed = 12345;
+    const auto random = [&seed] {
+        seed = seed * 1664525 + 1013904223;
+        return seed >> 8 ^ seed << 13;
+    };
+    std::vector<std::uint32_t> in;
+    for (std::uint32_t i = 0; i < kCases * 12; i++) {
+        const std::uint32_t ordinary = (random() & 0x807F'FFFF) | (112 + random() % 32) << 23;
+        // A quarter of the cases has ordinary numbers only, one has some of the others, one many, and one any bits at
+        // all.
+        const unsigned kind = i / 12 % 4;
+        in.push_back(kind == 3                 ? random()
+                     : random() % 8 < kind * 2 ? kSpecial[random() % std::size(kSpecial)]
+                                               : ordinary);
+    }
+    const auto results = [&in](std::uint32_t code, std::uint32_t fpscr) {
+        Rig rig;
+        rig.load(0, {0xE3A0'060F, 0xEE01'0F50, 0xE3A0'0101, 0xEEE8'0A10,  // vmsr fpexc, #0x40000000
+                     0xE3A0'0901, 0xE3A0'1902, 0xE3A0'2C01,               // r0 = kIn, r1 = kOut, r2 = kCases
+                     0xEEE1'4A10, 0xEE80'5B10, 0xF300'1D10,  // vmsr fpscr, r4; vdup.32 d0, r5; vmul.f32 d1, d0, d0
+                     0xECB0'2B0C, code, 0xECA1'6B04,
+                     0xEEF1'3A10,  // vldmia r0!, {d2-d7}; the code; vstmia r1!, {d6-d7}; vmrs r3, fpscr
+                     0xE481'3004, 0xE252'2001, 0x1AFF'FFF5, 0xEAFF'FFFE});  // str r3, [r1], #4; subs r2, #1; bne
+        for (std::uint32_t i = 0; i < in.size(); i++)
+            rig.load(kIn + 4 * i, {in[i]});
+        rig.core.set_reg(4, fpscr);
+        rig.core.set_reg(5, fpscr & kInexact
+                                ? 0x3F80'0001
+                                : 0x3F80'0000);  // whose square is inexact, or not: vectors have flags of their own
+        rig.core.run(7 + kCases * 10 + 1);
+        CHECK(rig.core.pc() == 0x44 && !rig.diag.stopped());
+        std::vector<std::uint32_t> out;
+        for (std::uint32_t i = 0; i < kCases * 5; i++)
+            out.push_back(rig.mem32(kOut + 4 * i) | (i % 5 == 4 ? kInexact : 0));
+        return out;
+    };
+    // On q1, q2 and q3, or d2, d4 and d6, or s4, s8 and s12: vadd, vsub, vmul, vmla, vmls; those with a scalar; vrecps,
+    // vrsqrts, vrecpe, vrsqrte; those of the VFP.
+    for (std::uint32_t code : {0xF202'6D44u, 0xF222'6D44u, 0xF302'6D54u, 0xF202'6D54u, 0xF222'6D54u, 0xF202'6D04u,
+                               0xF302'6D14u, 0xF202'6D14u, 0xF3A2'6964u, 0xF3A2'6145u, 0xF3A2'6544u, 0xF2A2'6964u,
+                               0xF2A2'6164u, 0xF2A2'6565u, 0xF202'6F54u, 0xF222'6F54u, 0xF202'6F14u, 0xF3BB'6542u,
+                               0xF3BB'65C2u, 0xF3BB'6502u, 0xF3BB'6582u, 0xEE32'6A04u, 0xEE32'6A44u, 0xEE22'6A04u,
+                               0xEE22'6A44u, 0xEE02'6A04u, 0xEE02'6A44u, 0xEE12'6A44u, 0xEE12'6A04u}) {
+        for (std::uint32_t mode :
+             {0u, 0x0100'0000u /* flush to zero */, 0x0200'0000u /* default NaN */, 0x00C0'0000u /* towards 0 */}) {
+            const std::vector<std::uint32_t> slow = results(code, mode);
+            const std::vector<std::uint32_t> fast = results(code, mode | kInexact);
+            for (std::size_t i = 0; i < slow.size(); i++) {
+                if (slow[i] != fast[i]) {
+                    std::printf("%08X mode %08X case %zu.%zu: %08X, not %08X\n", code, mode, i / 5, i % 5, fast[i],
+                                slow[i]);
+                    CHECK(false);
+                }
+            }
+        }
+    }
+}
+
 // Clocks an instruction, as programs of our own took on a dev kit.
 TEST(arm_costs_as_measured) {
     // The middle of a page full of the same few instructions, which end with a branch back when they are a loop.

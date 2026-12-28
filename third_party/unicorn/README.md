@@ -485,6 +485,40 @@ The thread's state is asked for once, as each call leaves it as it was.
 
 - `qemu/accel/tcg/cpu-exec.c`, `cpu-exec-common.c`, `tcg-runtime.c`, `translate-all.c`, `uc.c`, `include/uc_priv.h`.
 
+### 0037-host-floats-on-arm64.patch
+
+Singles were added and multiplied by a call of a function in C each, four for one instruction of NEON, a seventh of the time
+that Welcome Park takes. On an ARM64 host the translated code now calls routines that do it with the host's own
+instruction and see whether that is what `softfloat.c` gives: operands and result are 0 or normal, the rounding is to
+the nearest, and "inexact" is among the flags already. If not, `softfloat.c` does it as before, flags and all. So are
+NEON's estimates and steps of reciprocals and roots. The look at the flags behind each such instruction, for
+`watch_float()`, no longer ends a block of QEMU's intermediate code, which made it write all registers back.
+Other hosts have what they had. `arm_singles_alike` compares the two ways.
+
+- `qemu/tcg/aarch64/vita-float.inc.c` (new), `tcg-target.inc.c`, `tcg-target.h`, `qemu/tcg/tcg.c`, `qemu/include/tcg/tcg.h`,
+  `tcg-opc.h`, `qemu/target/arm/translate.c`, `translate-vfp.inc.c`.
+
+### 0038-compact-code.patch
+
+On an M1, whose counters say so, the emulator's thread spent two fifths of a heavy scene waiting for instructions to come
+from memory: nothing in translated code is hot, thousands of blocks take their turn. So what a block takes there matters more
+than how many instructions it runs.
+
+- What is known about a block (its `TranslationBlock`, what `encode_search()` made, the source of 0012) lies at the other end of
+  the buffer, and the code of the blocks one after the other. It was half of the 800 bytes that a block took. Before the
+  code of each is a pointer to its `TranslationBlock`.
+- On ARM64 a block begins with 5 instructions instead of 9 (`vita_start`), and one that ends with a jump to an address from a
+  register does so with 2 instead of 4 and a constant (`vita_next`).
+- An instruction that may let interrupts in, such as `cpsie`, ended the chain of blocks for the main loop to look. Now a helper
+  looks whether one waits (`helper_vita_next`), and if not the chain goes on: a third of the ways into translated code were this.
+  Whatever else stops a chain does so where the next block begins.
+- The way out of translated code was a `BL`, after which an ARM64 processor expects this return and those that follow
+  at the wrong places. QEMU had that until version 6.
+
+- `qemu/tcg/tcg.c`, `tcg-op.c`, `qemu/tcg/aarch64/tcg-target.inc.c`, `tcg-target.h`, `qemu/include/tcg/tcg.h`, `tcg-op.h`, `tcg-opc.h`,
+  `qemu/include/exec/exec-all.h`, `gen-icount.h`, `tb-lookup.h`, `qemu/accel/tcg/translate-all.c`, `tcg-runtime.c`, `tcg-runtime.h`,
+  `qemu/target/arm/translate.c`, and the names in `qemu/*.h`.
+
 ### What 0025 to 0027 brought
 
 Measured on the first 7 seconds of a start, side by side on a loaded PC, CPU seconds of the emulator's thread, means of
@@ -500,3 +534,26 @@ Work in a clone of Unicorn at the pinned commit, apply the patches, edit, and wr
 any of them changed or one was added (`CMakeLists.txt` puts a hash of them in the patch
 command). The patch files must keep LF line ends
 (`.gitattributes` here says so), so that `git apply` sees them as they were written.
+
+### 0039-slow-paths-apart.patch
+
+More of the same, for ARM64: a block took 390 bytes of code memory, and a third of that hardly ever ran.
+
+- What a load or a store does when the page is not in the table (`tcg_out_ldst_finalize()`) no longer follows each block. The
+  code comes in stretches of 512 KB, each with 192 KB behind it for that, near enough for a conditional branch (1 MB).
+  A block that does not fit begins the next stretch. `tb->tc.size` counts the first part only: the slow paths hand the address
+  in the block itself to whoever looks a block up by it.
+- The data of the blocks, which come from the other end of the buffer, never enter the stretch in use. Checked with a buffer of
+  24 MB, which is emptied about once a second: the same memory and picture. With one of 3 MB, emptied hundreds of times a
+  second, the picture is the same but the memory is not. That is no news: without 0038 and this one it is another one as well.
+  Why is not known. The machine's buffer has 1 GB and was never seen full.
+- A C function too far for `BL` was called with its address from a constant after each block (16 bytes). There are now 256
+  shared places near the prologue that jump there (`vita_via()`).
+
+### 0040-count-without-leaving.patch
+
+At the end of a turn there is mostly less of the count left than the next block needs, and it gets the rest of the spare
+count (0016). For that the generated code was left and entered again, 1.2 million times a second in a scene with four busy
+cores. On ARM64 a block that has not begun now goes to code near the prologue that calls `vita_more()`, which does the same
+and gives the address of the block again. Whatever is not that simple is still for `vita_exec_tb()`, and until
+`vita_more()` has decided that it changes nothing.
