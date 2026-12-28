@@ -2,7 +2,7 @@
 
 A development kit gets a wired network through its multi connector: a USB Ethernet adapter there makes USB port 2 a host.
 The 3.65 update for kits has drivers for two adapters, SMSC's LAN9500 and Realtek's RTL8152; VitaEMU
-has both. `--network-adapter realtek` takes the second, and SMSC's is the default.
+has both. `--network-adapter realtek` takes the second, and SMSC's is the default except for a PS TV.
 The Wi-Fi chip is not there: it runs firmware that the kernel sends it on top of a ROM nobody has published. The design with
 the ways that were compared is `docs/superpowers/specs/2026-12-24-network-design.md`.
 
@@ -56,7 +56,8 @@ its blocks, with zeros in the sum's place: each byte is the exclusive or of five
 has its kind (1 category, 2 number, 3 text, 4 bytes), its name (27), and the number, or the size (2), the lines and the first line of a text.
 
 Connections are `/CONFIG/NET/01` to `30`. In `COMMON`, `conf_flag` 1 says that there is one, and `device` 1 that it is Ethernet's; with
-0, 2 or 3 the console asks for no address. `/CONFIG/NET/ETH` is another one, probably PS TV's; nothing here uses it.
+0, 2 or 3 the console asks for no address. `/CONFIG/NET/ETH` is another one, probably PS TV's:
+a PS TV asks for an address over Realtek's adapter with no connection saved.
 
 ## SMSC's adapter: LAN9500
 

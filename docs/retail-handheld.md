@@ -108,11 +108,14 @@ vitaemu run --console <dir>/console --image <dir>/emmc.img --retail-tv --pretend
 
 The card and the installation are as above. The keys' page needs the heading `Ernie Update AES128CBC Key 0x70/0x72 (PSTV)`. The same update
 has all that a PS TV needs: its syscon's firmware, additions of its own for vs0, and `os0:psp2config_dolce.skprx`, its own list of what the
-kernel starts. **It starts, and its first setup can be gone through** with [a DualShock 3](hardware/usb.md#a-ps-tvs-controller) that is always in
-its USB socket and has the keys, the PC's own controller and `--input`: tried up to the date and time, in Spanish. The power button puts it to
-sleep. A network's adapter may be in at the same time, but no connection was tried, nor waking up, nor `--keep-writes`. The console asks the monitor for HDCP, which there is none of here, and without it keeps the
-picture off: `--pretend-hdcp` makes the answer up ([hdmi.md](hardware/hdmi.md#the-monitor)).
+kernel starts. **It starts, its first setup can be gone through and is kept, and it comes to its home screen**, with
+[a DualShock 3](hardware/usb.md#a-ps-tvs-controller) that is always in its USB socket and has the keys, the PC's own controller and `--input`. The
+power button puts it to sleep and wakes it, with controller and network. The console asks the monitor for HDCP, which there is none of here, and without it keeps the picture off:
+`--pretend-hdcp` makes the answer up ([hdmi.md](hardware/hdmi.md#the-monitor)).
 
+* **Network.** `--network test|internet` is all it takes: with Realtek's adapter, the default here, the console asks for an address by itself, with
+  no saved connection and its drivers as they are. Seen: the address, the sign of a wired network, and the test host's page in the Browser.
+  `internet` was not tried. SMSC's adapter does nothing: that driver leaves on a PS TV too.
 * **Identity.** The kernel takes a console for a PS TV by bit 9 of the product sub code (`STANDINS.md`, 409), the kernel's loader by the syscon's
   board. If only the second is right, the kernel gets a PS TV's 32 MiB for itself (a handheld has 36) and starts a handheld's modules in it: there is
   no room for them, and it restarts for ever.

@@ -121,8 +121,8 @@ void usage(std::FILE* to) {
         "--network-record keeps all that passes over the network in a new file, to give to --network\n"
         "       later. It holds what the console sent and got: pages, names, passwords typed.\n"
         "--network-adapter is the chip in the adapter, of the two the console has drivers for:\n"
-        "       smsc, a LAN9500 (the default), or realtek, an RTL8152. A recording needs the one it was\n"
-        "       made with.\n"
+        "       smsc, a LAN9500 (the default), or realtek, an RTL8152 (that of a PS TV, whose drivers\n"
+        "       take no other). A recording needs the one it was made with.\n"
         "--usb-hub puts a USB 1.1 hub between the console and the network adapter, which then runs\n"
         "       at full speed, 12 Mbit/s, over the console's other host controller. Not with realtek,\n"
         "       which the console's own drivers cannot use at that speed.\n"
@@ -454,10 +454,14 @@ RunRequest request_from(const Options& options) {
         request.retail_network = options.contains("retail-network");
         if (request.retail_network && !options.contains("retail-handheld"))
             throw UsageError("--retail-network is for --retail-handheld: a kit's drivers and a PS TV's need no help");
+        if (options.contains("retail-tv"))  // the one that its own drivers take
+            request.network_adapter = NetAdapter::Kind::Realtek;
         if (const auto adapter = options.find("network-adapter"); adapter != options.end()) {
             if (adapter->second == "realtek") {
                 request.network_adapter = NetAdapter::Kind::Realtek;
-            } else if (adapter->second != "smsc") {
+            } else if (adapter->second == "smsc") {
+                request.network_adapter = NetAdapter::Kind::Smsc;
+            } else {
                 throw UsageError("--network-adapter takes smsc or realtek");
             }
         }

@@ -361,7 +361,7 @@ does not come back can also be the PC's own: Windows notes hardware errors in it
   in an `--input` file. It shares the connector with the USB cable: with `--usb` too, it begins out. More under "Network" below.
 - `--network-record <file>` keeps all that passes over the network in a new file, and `--network <file>` plays it back: the same run
   again, without the network. The file holds what you did there; do not give it away.
-- `--network-adapter smsc|realtek` chooses the chip in the network adapter; SMSC is the default. A recording needs the adapter it was made with. `realtek` does not go with `--usb-hub`.
+- `--network-adapter smsc|realtek` chooses the chip in the network adapter; SMSC is the default, and Realtek for a PS TV, whose drivers take no other. A recording needs the adapter it was made with. `realtek` does not go with `--usb-hub`.
 - `--retail-network` is for a shop console with `--network`: its own drivers for the adapter, which would leave there, stay. `vitaemu-fw wired on` saves the connection ([how](docs/retail-handheld.md#a-network)).
 - `--usb-hub` puts a USB 1.1 hub between the console and the network adapter, which then runs at full speed instead of high speed.
   USB keyboards, mice and storage sticks are not offered: a kit's firmware has no driver for them.
