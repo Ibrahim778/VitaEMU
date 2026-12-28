@@ -34,6 +34,8 @@ public:
     ~SoundFile();
     SoundFile(const SoundFile&) = delete;
     SoundFile& operator=(const SoundFile&) = delete;
+    SoundFile(SoundFile&&) = delete;
+    SoundFile& operator=(SoundFile&&) = delete;
     void add(const std::vector<std::int16_t>& samples);
 
 private:

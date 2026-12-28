@@ -11,6 +11,12 @@ gauge's commands from their match with TI's bq27520. None of this was measured o
 after nine clocks), a byte received (after eight, then the ninth with or without an
 acknowledge). An address without a chip is not acknowledged.
 
+## A PS TV's thermometer, `0x98`
+
+Board `0x00703030` has the power controller, no charger and no gauge, and a thermometer with an LM90's registers. As it starts the
+firmware reads the maker (`0xFE`, anything but `0xFF`) and the chip (`0xFF`), writes `0x84` to `0x09` and `0x04` to `0x0A`, and
+reads the temperature (`0x00`) once. It was not seen to read it again in 30 s (`STANDINS.md`, 407).
+
 ## Power controller, `0xD0`
 
 Registers of 16 bits, the high byte first; one write may set several.
@@ -85,7 +91,9 @@ firmware put it out at the wake, though the shell then showed the charging icon.
 ## Switching off by hand
 
 The power button held for 3 s brings the shell's page with "Cancel" and "Power Off". "Power Off" makes the kernel
-send `0x00C0` with 0; the button then starts the console from the beginning.
+send `0x00C0` with 0; the button then starts the console from the beginning. Held on for about 4 s (3.6 s is not enough) the
+firmware does that without asking: the kernel's usual commands before a switch-off go to the syscon, which decides nothing itself.
+Seen in whole runs of the 3.65 console, from the home screen and from the lock page after a wake; not compared with a console.
 
 The syscon's commands for it (`0x0800` power status, `0x0900`, `0x0901`, `0x0980`-`0x098C`) answer
 from these.
@@ -122,3 +130,32 @@ builds a new machine around the three memories and the syscon that never stopped
 The 64 ms are the syscon alone in a test. In whole runs of the 3.65 console the SoC starts 2.5 s after the button; why is not
 known. The lock page is back within half a second of that.
 Tested by `ernie_real_sleep` and `ernie_machine_sleep`.
+
+## Between two runs
+
+With `--resume <file>` the emulator can be closed while the console sleeps, and the next run wakes it. The file holds
+what has its power then: DRAM, the second bank of secure RAM, CDRAM (only pages that are not empty; 50 MB for a
+console on its home screen), the whole state of the syscon with the two chips and the battery on its bus, and the time.
+The motion chip has none and begins anew. At the end is a SHA-256 over all of it.
+
+A sleeping system relies on its storage. So the file names the console, the size and time of the storage's and the
+card's files, and what is plugged in; if anything differs, or the file is damaged, the console starts instead. The file
+is deleted before the console wakes. One run at a time can have a console with `--keep-writes`: another waits for its end.
+
+At the start the emulator lets the syscon run for a second, presses its button, and then puts the time that went by on
+its clock. When the window is closed it presses the button for 0.2 s and waits until the console sleeps. The firmware does
+not always hear it, seen with 3.65:
+
+| When the button is pressed | What happens |
+|---|---|
+| in the first 0.4 s after the SoC went into reset | the syscon does not take it, nor a button that is held from then on |
+| less than 3 s after a wake | the shell passes over it |
+| during a start, before the shell is ready (19 s) | the console sleeps, but on waking the drivers for Bluetooth and the cameras report "busy" without end, and it never sleeps again |
+| while it goes to sleep | it wakes |
+
+So the button waits until 5 s after a wake, and a console that started less than 24 s ago is not put to sleep: the run just
+ends. Its next start is a full one.
+
+A wake in a new process and one in the same process write the same lines, and the ARM cores run the same number of
+instructions to 0.03 %. The lock page is there after 3 s of the machine's time, which take about 2 s on a fast PC; a start
+takes 19 s, which take about 25. Tested by `ernie_real_state`, `sleeping_console_file` and `console_sleeps_between_runs`.

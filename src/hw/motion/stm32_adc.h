@@ -13,8 +13,10 @@ namespace vitaemu {
 
 class Stm32Adc : public Stm32Block {  // ADC1, 0x40012400
 public:
-    Stm32Adc(Stm32Wires& wires, Stm32Dma& dma) : Stm32Block(wires, "ADC1"), dma_(dma) {}
+    Stm32Adc(Stm32Wires& wires, Stm32Dma& dma)
+        : Stm32Block(wires, "ADC1"), dma_(dma), calibrated_(wires, [this] { cr2_ &= ~4u; }) {}
 
+    void take_time() { timed_ = true; }  // a calibration is not over at once
     std::function<void()> begin_scan;
     std::function<std::uint16_t(unsigned channel)> convert;  // std::out_of_range: nothing is wired there
 
@@ -30,6 +32,8 @@ private:
     void line();
 
     Stm32Dma& dma_;
+    Stm32Event calibrated_;
+    bool timed_ = false;
     std::uint32_t sr_ = 0, cr1_ = 0, cr2_ = 0, smpr_[2] = {}, sqr_[3] = {}, dr_ = 0;
 };
 
@@ -43,12 +47,13 @@ private:
             missing(offset);
         return 0;
     }
-    void store(Addr offset, std::uint32_t) override { missing(offset); }
+    void store(Addr offset, std::uint32_t /*value*/) override { missing(offset); }
 };
 
 class Stm32Tim1 : public Stm32Block {  // 0x40012C00
 public:
-    Stm32Tim1(Stm32Wires& wires, Stm32Adc& adc) : Stm32Block(wires, "TIM1", true), adc_(adc), event_(wires, [this] { scan(); }) {}
+    Stm32Tim1(Stm32Wires& wires, Stm32Adc& adc)
+        : Stm32Block(wires, "TIM1", true), adc_(adc), event_(wires, [this] { scan(); }) {}
 
     // Around every change of what it counts with; `resume` counts only if it may.
     void halt();
@@ -65,9 +70,9 @@ private:
 
     Stm32Adc& adc_;
     Stm32Event event_;
-    std::uint32_t cr1_ = 0, cr2_ = 0, smcr_ = 0, dier_ = 0, sr_ = 0, ccmr2_ = 0, ccer_ = 0, psc_ = 0, arr_ = 0xFFFF, ccr3_ = 0, rcr_ = 0,
-                  bdtr_ = 0;
-    std::uint32_t count_ = 0;  // at `since_`
+    std::uint32_t cr1_ = 0, cr2_ = 0, smcr_ = 0, dier_ = 0, sr_ = 0, ccmr2_ = 0, ccer_ = 0, psc_ = 0, arr_ = 0xFFFF,
+                  ccr3_ = 0, rcr_ = 0, bdtr_ = 0;
+    std::uint32_t count_ = 0;           // at `since_`
     Picoseconds since_ = 0, next_ = 0;  // next_: the trigger that is waited for
     bool running_ = false;
 };

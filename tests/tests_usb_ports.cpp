@@ -5,7 +5,7 @@
 #include "hw/usb/host_ports.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 
@@ -28,7 +28,7 @@ struct Rig {
     void w(Addr at, std::uint32_t value) { p.write(at, 4, value); }
 };
 
-void ehci_starts() {
+TEST(usb_ports_ehci) {
     Rig g;
     CHECK(g.r(0x00) == 0x01000010 && (g.r(0x04) & 0xF) == 1 && (g.r(0x04) & 0x10));  // one port, with a power switch
     CHECK(g.r(0x14) == 0x1000 && g.r(0x50) == 0 && g.r(0x54) == 0x2000);             // halted; the companion's port
@@ -73,7 +73,7 @@ void ehci_starts() {
     CHECK(!g.diag.stopped());
 }
 
-void ohci_starts() {
+TEST(usb_ports_ohci) {
     Rig g;
     CHECK(g.r(0x200) == 0x10);
     g.w(0x214, 0xFFFFFFFF);
@@ -134,15 +134,15 @@ void ohci_starts() {
     CHECK(g.scheduler.until_next_event() == UINT64_MAX && g.r(0x204) == 0 && g.r(0x210) == 0 && g.r(0x254) == 0);
 }
 
-void unknown_stops() {
+TEST(usb_ports_unknown) {
     const auto stops = [](const std::vector<std::pair<Addr, std::uint32_t>>& writes) {
         Rig g;
         for (const auto& [at, value] : writes)
             g.w(at, value);
-        return g.diag.stopped() && g.diag.report().detail.find("usb host 0") == 0;
+        return g.diag.stopped() && g.diag.report().detail.starts_with("usb host 0");
     };
-    CHECK(stops({{0x54, 0x100}}));               // reset of a port with nobody there
-    CHECK(stops({{0x18, 8}}));                   // rollovers are not told
+    CHECK(stops({{0x54, 0x100}}));  // reset of a port with nobody there
+    CHECK(stops({{0x18, 8}}));      // rollovers are not told
     Rig g;
     for (Addr at : {0x2Cu, 0x58u, 0x100u, 0x258u, 0xFFCu})
         CHECK(throws<UnmappedOffset>([&] { (void)g.r(at); }));
@@ -152,8 +152,4 @@ void unknown_stops() {
 
 }  // namespace
 
-void register_usb_ports_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["usb_ports_ehci"] = ehci_starts;
-    tests["usb_ports_ohci"] = ohci_starts;
-    tests["usb_ports_unknown"] = unknown_stops;
-}
+}  // namespace vitaemu

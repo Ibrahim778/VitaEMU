@@ -24,8 +24,11 @@ public:
     static constexpr std::uint32_t kSlots = 0x800, kSlotSize = 32;
 
     Keyring();
+    ~Keyring() = default;
     Keyring(const Keyring&) = delete;
     Keyring& operator=(const Keyring&) = delete;
+    Keyring(Keyring&&) = delete;
+    Keyring& operator=(Keyring&&) = delete;
 
     // The flags a slot has after a reset, by slot range; 0 for a slot that does not exist.
     static std::uint32_t initial_flags(std::uint32_t slot);

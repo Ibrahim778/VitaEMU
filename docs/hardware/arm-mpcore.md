@@ -22,9 +22,9 @@ the other cores:
 | Offset | Name | What SKBL does | Model |
 |---|---|---|---|
 | `+0x00` | control | writes 0 (off); at the end reads, ORs in `0x61`, writes | storage |
-| `+0x0C` | invalidate all in secure state | writes `0xFFFFFFFF` | storage |
+| `+0x0C` | invalidate all in secure state | writes `0xFFFFFFFF` | takes the write, reads 0 |
 | `+0x30` | diagnostic control | reads, ORs in 1, writes (an erratum workaround) | storage |
-| `+0x50` | access control | reads, ORs in `0xF`, writes: every core may write the SCU | storage |
+| `+0x50` | access control | reads, ORs in `0xF`, writes: every core may write the SCU | storage, `0xF` after a reset |
 | `+0x54` | Non-secure access control | reads, ORs in `0xFFF`, writes | storage |
 
 Storage means the word reads back what was last written and starts at 0; nothing
@@ -36,10 +36,8 @@ erratum 764369, which is what the loader's write of bit 0 is. By the manual, con
 bit 0 enables the unit and bits 5 and 6 (the rest of `0x61`) let the unit and the
 interrupt controller's clocks stop while idle; address filtering is bit 1, which the
 loader leaves clear. Also by the manual, `+0x0C` is write-only and the access control
-word is `0xF` after reset, where the model reads back the last write and starts at 0.
-The loader cannot see either difference: it never reads `+0x0C`, and it only ORs
-`0xF` into `+0x50` (`docs/STANDINS.md`, 56). The manual was not open while this was
-written and no console was asked; the offsets themselves are from the loader's source.
+word is `0xF` after reset. The loader cannot see either: it never reads `+0x0C`, and it only ORs
+`0xF` into `+0x50`. The offsets themselves are from the loader's source.
 
 The configuration word at `+0x04` (number of cores, which are in SMP mode), the power
 status word at `+0x08` and the filtering registers at `+0x40`/`+0x44` are not read by
@@ -84,7 +82,7 @@ there is `0x80 | v >> 1`: SKBL writes its non-secure priorities in that form its
 
 Shared interrupts (32-255) are inputs that count while they are high, or, if the upper of an
 interrupt's two bits at `+0xC00` is set, from a rising edge until a core takes them
-(`docs/STANDINS.md`, 100). Of those private to a core (16-31) only 27 has a device behind it, the global timer: an edge, pending until the core takes it (`gic_private_edge`). A
+(`docs/STANDINS.md`, 100). Of those private to a core (16-31) three have a device behind them, 27 the global timer, 29 the core's own and 30 its watchdog: edges, pending until the core takes them (`gic_private_edge`). A
 line is taken once by whichever of its targets comes first, and is pending again if it
 is still high when that core ends it. An interrupt lets a more urgent one in, as far
 as the binary point tells their priorities apart.
@@ -111,7 +109,8 @@ interrupt is taken up to progress code `0xA9`. After it the kernel's loader enab
 ## Global timer (`GlobalTimer`, `0x1A000200`, size `0x100`)
 
 A 64-bit counter all cores share, and a comparator for each. A development kit's DTrace driver writes the counter to 0, switches it on and takes its time
-from it, at 333 ticks every 2000 ns; nothing in the firmware uses the comparators. By the MPCore manual's chapter 4:
+from it, at 333 ticks every 2000 ns; nothing in the firmware uses the comparators. The cores' reset clears it (the driver keeps
+the count over a sleep and writes it again). By the MPCore manual's chapter 4:
 
 | Offset | | For each core its own |
 |---|---|---|
@@ -124,15 +123,35 @@ from it, at 333 ticks every 2000 ns; nothing in the firmware uses the comparator
 A comparator matches when the counter has reached or passed it, so a status that is cleared without a new value comes back at once
 (`docs/STANDINS.md`, 317). Tested by `global_timer_counts`, `global_timer_comparators`.
 
+## Each core's own timer and watchdog (`PrivateTimers`, `0x1A000600`, size `0x100`)
+
+Two counters of 32 bits that go down, for each core at the same addresses. Nothing in the firmware was seen to use them.
+By chapter 4 of the MPCore manual (r4p1):
+
+| Offset | |
+|---|---|
+| `+0x00` | what it is loaded with. A write sets the counter too |
+| `+0x04` | counter |
+| `+0x08` | control: bit 0 counts, 1 goes round, 2 asks for interrupt 29, bits 15:8 the prescaler |
+| `+0x0C` | bit 0: it has been at 0. Cleared by writing 1 |
+| `+0x20` to `+0x2C` | the same for the watchdog, with interrupt 30, and bit 3 of its control: it guards |
+| `+0x30` | bit 0: the last reset was the watchdog's. Cleared by writing 1; the cores' reset leaves it |
+| `+0x34` | `0x12345678` and then `0x87654321`, with no other write between: it guards no longer |
+
+One that goes round takes a tick more than it is loaded with. They count what the global timer counts, 333 ticks in
+2000 ns. While the watchdog guards, only a write to its load register feeds it, writing 0 to bit 3 does nothing, and at 0 it
+asks for a reset; what the console then does is not known, so the run stops ("arm watchdog"). The rest of what is assumed is in
+`docs/STANDINS.md`, 398. Tested by `private_timer_counts`, `private_timer_rounds`, `private_watchdog` and `vita_machine_private_timers`.
+
 ## Level 2 cache controller (`Pl310`, `0x1A002000`, size `0x1000`)
 
 | Offset | Name | What SKBL does | Model |
 |---|---|---|---|
 | `+0x000` | cache ID | reads it before each set-up | reads `0x410000C7`, a value of the model's (`docs/STANDINS.md`, 56); a write stops the run |
-| `+0x100` | control | every core writes 0 at reset; bit 0 set once the cache is set up | storage |
+| `+0x100` | control | every core writes 0 at reset; bit 0 set once the cache is set up | storage; with `--arm-caches` bit 0 is the cache's switch |
 | `+0x104` | auxiliary control | `0x60090001`; bit 20 added on a console with default DIP switches | storage |
 | `+0x108`, `+0x10C` | tag and data RAM latency | 0 and `0x131` | storage |
-| `+0x200` | event counter control | `ScePamgr`: bit 0 counts, 1 and 2 clear a counter | the two counters stand still (`docs/STANDINS.md`, 320) |
+| `+0x200` | event counter control | `ScePamgr`: bit 0 counts, 1 and 2 clear a counter | the two counters stand still (`docs/STANDINS.md`, 320); with `--arm-caches` they count |
 | `+0x204`, `+0x208` | what counters 1 and 0 count, bits 5:2 | `ScePamgr` | storage; asking for an interrupt stops |
 | `+0x20C`, `+0x210` | the counters | read by `ScePamgr` | what was written while they were off |
 | `+0xF60` | prefetch control | `0x21000000` | storage |
@@ -145,5 +164,6 @@ A comparator matches when the counter has reached or passed it, so a status that
 
 The names are the PL310 technical reference manual's. The model has no level 2 cache:
 every core and device sees memory directly, so there is nothing to clean or invalidate,
-and an operation is over when it is asked for. The other operations and the lockdown
+and an operation is over when it is asked for. With `--arm-caches` there is one that decides how long the cores wait
+([cortex-a9.md](cortex-a9.md#the-caches)): invalidating makes it forget what it has. The other operations and the lockdown
 registers have not been seen in use and stop the run.

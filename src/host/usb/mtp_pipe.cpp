@@ -61,19 +61,18 @@ void UsbControl::start(std::uint8_t type, std::uint8_t request, std::uint16_t va
 
 UsbControl::Step UsbControl::step(UsbLink& device) {
     UsbLink::Answer answer = UsbLink::Answer::Ack;
+    packet_.clear();
     switch (stage_) {
     case Stage::Setup: answer = device.setup(setup_); break;
     case Stage::DataIn:
-    case Stage::StatusIn:
-        packet_.clear();
-        answer = device.in(0, packet_);
-        break;
+    case Stage::StatusIn: answer = device.in(0, packet_); break;
     case Stage::StatusOut: answer = device.out(0, {}); break;
     }
     if (answer == UsbLink::Answer::Nak)
         return Step::Wait;
     if (answer == UsbLink::Answer::Stall)
         return Step::Failed;
+    moved_ = stage_ == Stage::Setup ? setup_.size() : packet_.size();
     switch (stage_) {
     case Stage::Setup: stage_ = length_ ? Stage::DataIn : Stage::StatusIn; break;
     case Stage::DataIn:
@@ -161,18 +160,21 @@ MtpPipe::Step MtpPipe::events() {
         // The console's driver never halts this one on purpose.
         events_stalled_ = true;
         log_("usb: the event endpoint is halted; no more events");
+        moved_ = 0;
         return Step::Moved;
     }
+    moved_ = packet_.size();
     MtpMessage event;
-    if (!message(packet_, kEvent, event))
+    if (!message(packet_, kEvent, event)) {
         fail("a malformed event");
-    else
+    } else {
         program_.event(event);
+    }
     return Step::Moved;
 }
 
 MtpPipe::Step MtpPipe::send() {
-    const std::size_t size = std::min<std::size_t>(ep_.out_size, send_.size() - sent_);
+    const std::size_t size = moved_ = std::min<std::size_t>(ep_.out_size, send_.size() - sent_);
     switch (device_.out(ep_.out, ByteSpan(send_).subspan(sent_, size))) {
     case UsbLink::Answer::Nak:
         // The console may answer without taking all of it, so look at what it says.
@@ -203,18 +205,22 @@ MtpPipe::Step MtpPipe::receive() {
     case UsbLink::Answer::Stall: stalled(0x80 | ep_.in); return Step::Moved;
     case UsbLink::Answer::Ack: break;
     }
-    if (packet_.size() > ep_.in_size)
+    moved_ = packet_.size();
+    if (packet_.size() > ep_.in_size) {
         fail("a packet longer than the endpoint's");
-    else
+    } else {
         took(packet_);
+    }
     return Step::Moved;
 }
 
 void MtpPipe::took(const Bytes& packet) {
     const bool full = packet.size() == ep_.in_size;
     if (phase_ == Phase::DataZlp) {
-        if (!packet.empty())
-            return fail("no empty packet after data that ends on a full one");
+        if (!packet.empty()) {
+            fail("no empty packet after data that ends on a full one");
+            return;
+        }
         phase_ = Phase::Answer;
         return;
     }
@@ -224,12 +230,16 @@ void MtpPipe::took(const Bytes& packet) {
         // The console sends an empty packet to end a transfer it gave up (psp2 usbmtp).
         if (packet.empty())
             return;
-        if (packet.size() < kHeader)
-            return fail("a container shorter than its header");
+        if (packet.size() < kHeader) {
+            fail("a container shorter than its header");
+            return;
+        }
         if (rd16(packet, 4) != kData) {
             MtpMessage response;
-            if (!message(packet, kResponse, response))
-                return fail("a malformed response");
+            if (!message(packet, kResponse, response)) {
+                fail("a malformed response");
+                return;
+            }
             if (response.transaction != command_.transaction) {
                 // The console sends the answer to a transfer it gave up late, with the next one.
                 log_("usb: a late response to transaction " + std::to_string(response.transaction) + " dropped");
@@ -237,14 +247,19 @@ void MtpPipe::took(const Bytes& packet) {
             }
             if (phase_ != Phase::Answer)
                 log_("usb: the console answered before taking all that was sent");
-            if (cut_short_ && response.code == kOk)
-                return fail("data cut short, and then \"OK\"");
-            return finish(std::move(response));
+            if (cut_short_ && response.code == kOk) {
+                fail("data cut short, and then \"OK\"");
+                return;
+            }
+            finish(std::move(response));
+            return;
         }
         const std::uint32_t length = rd32(packet, 0);
         if (phase_ != Phase::Answer || had_data_ || length < kHeader || rd16(packet, 6) != command_.code ||
-            rd32(packet, 8) != command_.transaction)
-            return fail("a data container that does not belong here");
+            rd32(packet, 8) != command_.transaction) {
+            fail("a data container that does not belong here");
+            return;
+        }
         data_length_ = length == kLengthNotSaid ? 0 : length;
         had_data_ = true;
         phase_ = Phase::DataIn;
@@ -257,8 +272,10 @@ void MtpPipe::took(const Bytes& packet) {
             return;
     }
     const std::uint64_t got = kHeader + data_.size();
-    if (data_length_ && got > data_length_)
-        return fail("more data than the container says");
+    if (data_length_ && got > data_length_) {
+        fail("more data than the container says");
+        return;
+    }
     if (!full) {
         cut_short_ = data_length_ && got < data_length_;
         phase_ = Phase::Answer;
@@ -289,7 +306,9 @@ void MtpPipe::stalled(unsigned address) {
 }
 
 MtpPipe::Step MtpPipe::recover() {
-    switch (control_.step(device_)) {
+    const UsbControl::Step step = control_.step(device_);
+    moved_ = control_.moved();
+    switch (step) {
     case UsbControl::Step::Wait: return Step::Idle;
     case UsbControl::Step::Moved: return Step::Moved;
     case UsbControl::Step::Failed: fail("the console refused to recover from a halt"); return Step::Moved;
@@ -336,7 +355,11 @@ MtpPipe::Step MtpPipe::recover() {
         // [G] no response is waited for: the console's driver mostly sends none after a halt.
         // The code is the status it gave.
         MtpMessage response;
-        response.code = status_ == kOk ? (cut_short_ ? kCancelled : kGeneralError) : status_;
+        if (status_ != kOk) {
+            response.code = status_;
+        } else {
+            response.code = cut_short_ ? kCancelled : kGeneralError;
+        }
         response.transaction = command_.transaction;
         data_.clear();
         finish(std::move(response));

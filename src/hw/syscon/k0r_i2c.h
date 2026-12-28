@@ -12,14 +12,21 @@ namespace vitaemu {
 class K0rI2c {
 public:
     K0rI2c(K0rRegisters& registers, K0rInterruptUnit& interrupts, Scheduler& scheduler, Diagnostics& diagnostics);
+    ~K0rI2c() = default;
     K0rI2c(const K0rI2c&) = delete;
+    K0rI2c& operator=(const K0rI2c&) = delete;
+    K0rI2c(K0rI2c&&) = delete;
+    K0rI2c& operator=(K0rI2c&&) = delete;
 
     // `address`: the byte that writes to it (even). The chip must outlive the bus. It
     // acknowledges its address and every byte: one it does not know stops the run.
     void attach(std::uint8_t address, I2cDevice& device);
 
+    bool busy() const { return event_ != 0; }
+    void state(State& s);  // between two transfers
+
 private:
-    enum class State {
+    enum class Transfer {
         Idle,
         Started,    // a start with no address behind it yet
         Sending,    // to the chip that acknowledged
@@ -33,6 +40,7 @@ private:
     void receive(unsigned bits);
     void address(std::uint16_t value);
     void interrupt_after(unsigned bits);
+    void interrupt();
     void cancel();
 
     K0rRegisters& registers_;
@@ -42,7 +50,7 @@ private:
     I2cDevice* devices_[128] = {};
     I2cDevice* device_ = nullptr;  // in the transfer
     std::uint64_t event_ = 0;
-    State state_ = State::Idle;
+    Transfer state_ = Transfer::Idle;
 };
 
 }  // namespace vitaemu

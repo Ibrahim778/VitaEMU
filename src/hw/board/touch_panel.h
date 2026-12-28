@@ -6,6 +6,7 @@
 
 #include "common/bytes.h"
 #include "core/diagnostics.h"
+#include "core/state.h"
 
 namespace vitaemu {
 
@@ -27,17 +28,18 @@ public:
     // What a finger does: `id` 0-7 is that finger for as long as it stays down.
     void down(unsigned id, const Touch& touch);
     void up(unsigned id);
+    void state(State& s);
 
 private:
     void set_up();
-    void written(std::uint32_t address, std::uint8_t value);
+    void written(std::uint32_t at, std::uint8_t value);
 
     const unsigned number_;
     Diagnostics& diag_;
     Bytes memory_;
     bool selected_ = false;
-    unsigned count_ = 0;            // bytes of this exchange
-    std::uint32_t address_ = 0;     // twice the register's; bit 0: a read
+    unsigned count_ = 0;         // bytes of this exchange
+    std::uint32_t address_ = 0;  // twice the register's; bit 0: a read
 };
 
 }  // namespace vitaemu

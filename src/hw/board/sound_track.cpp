@@ -31,7 +31,7 @@ SoundFile::SoundFile(const std::filesystem::path& path) : file_(path, std::ios::
         throw std::runtime_error("cannot write " + path.string());
 }
 
-SoundFile::~SoundFile() {
+SoundFile::~SoundFile() {  // NOLINT(bugprone-exception-escape): a stream throws only if told to, this one is not
     file_.seekp(0);
     header();
 }
@@ -55,10 +55,19 @@ void SoundFile::header() {
         for (int i = 0; i < bytes; i++)
             file_.put(static_cast<char>(value >> (8 * i)));
     };
-    text("RIFF"), number(size + 36, 4), text("WAVE");
-    text("fmt "), number(16, 4), number(1, 2), number(2, 2);
-    number(kSoundRate, 4), number(kSoundRate * 4, 4), number(4, 2), number(16, 2);
-    text("data"), number(size, 4);
+    text("RIFF");
+    number(size + 36, 4);
+    text("WAVE");
+    text("fmt ");
+    number(16, 4);
+    number(1, 2);
+    number(2, 2);
+    number(kSoundRate, 4);
+    number(kSoundRate * 4, 4);
+    number(4, 2);
+    number(16, 2);
+    text("data");
+    number(size, 4);
 }
 
 }  // namespace vitaemu

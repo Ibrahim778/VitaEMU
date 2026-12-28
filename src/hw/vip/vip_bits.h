@@ -29,8 +29,8 @@ private:
     struct NeedData {};  // the next byte is in a half that is not there yet
 
     // The NAL unit's bytes without emulation prevention, taken as they are asked for.
-    bool pull();                        // false at the unit's end (register 7017)
-    bool have(std::size_t byte);        // pulled up to there
+    bool pull();                         // false at the unit's end (register 7017)
+    bool have(std::size_t byte);         // pulled up to there
     std::uint32_t bits(unsigned count);  // zeros past the end, and overrun_
     bool flag() { return bits(1) != 0; }
     std::uint32_t golomb(unsigned& length);
@@ -68,10 +68,10 @@ private:
 
     // the read stream
     std::vector<std::uint8_t> bytes_;
-    std::vector<std::uint32_t> raw_;  // each byte's place in the unit, from the load
+    std::vector<std::uint32_t> raw_;          // each byte's place in the unit, from the load
     std::uint32_t next_raw_ = 0, shift_ = 0;  // a byte's place in the buffer is (place + shift) % 1024
     unsigned zeros_ = 0, read_half_ = 0;
-    std::size_t at_ = 0;  // bit
+    std::size_t at_ = 0;      // bit
     bool streaming_ = false;  // the command asks for halves and waits for them; reads do not
     bool overrun_ = false;
 

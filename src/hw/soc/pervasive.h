@@ -5,6 +5,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <vector>
 
 #include "core/device.h"
 #include "core/diagnostics.h"
@@ -40,6 +41,7 @@ public:
     std::shared_ptr<Device> vip, vip_locks;
     std::function<void(bool held)> on_vip_reset;
     std::function<void(unsigned level)> on_vip_clock;
+    std::function<void(unsigned mhz)> on_gpu_clock, on_venezia_clock;  // 0: it has none
     std::function<void(unsigned hz)> on_arm_clock;
 
     // The USB ports, 0 to 2: a host's 5 V come or go; what the CPU is told of it (a level);
@@ -52,9 +54,14 @@ public:
     void set_memory_card(bool in);
     std::function<void(bool level)> on_memory_card;
     std::function<void(bool held)> on_msif_reset;  // of its controller
+    // Bit 0 of one of the reset words from 0x1000 went up, but for those above.
+    std::function<void(Addr word)> on_block_reset;
     // One of the PSP's words was written, or this device was reset.
     std::function<void()> on_psp;
 
+    // This reset word reads 1 from now on and after every reset(), until somebody writes it: for a block that is not
+    // there.
+    void hold_from_reset(Addr word);
     // Host access (stage 0, tests): no events, no callbacks. False for an unlisted offset.
     bool poke(Addr offset, std::uint32_t value);
     std::uint32_t peek(Addr offset) const;
@@ -65,9 +72,10 @@ private:
     void tell_usb_device(unsigned port);
     Diagnostics& diag_;
     EventSink events_;
-    std::uint32_t bus_status_;  // set by the constructor and reset
+    std::uint32_t bus_status_ = 0;  // set by the constructor and reset
     std::uint32_t revision_, cache_status_;
     std::map<Addr, std::uint32_t> regs_;
+    std::vector<Addr> held_;
     std::uint32_t vbus_ = 0, vbus_events_ = 0;  // a bit a port; bits 4n (it came) and 4n + 1 (it went)
     std::uint32_t vbus_lines_ = 0;
     std::uint32_t card_ = 0, card_events_ = 0;  // bit 0: one is in; bit 0: it went, bit 1: it came

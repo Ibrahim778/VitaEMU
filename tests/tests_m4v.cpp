@@ -1,4 +1,5 @@
 // The macroblock unit's MPEG-4 mode, with streams written code by code (ISO/IEC 14496-2).
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <vector>
@@ -7,7 +8,7 @@
 #include "hw/venezia/video_unit.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 constexpr Addr kAt = 0x1000'0000, kDescriptor = kAt, kData = kAt + 0x100, kTables = kAt + 0x1000;
@@ -29,8 +30,8 @@ struct Unit {
             set(0x43 + 2 * i, 0x800);
         }
     }
-    void set(unsigned index, std::uint32_t value) { unit->write(4 * index, 4, value); }
-    std::uint32_t get(unsigned index) { return unit->read(4 * index, 4); }
+    void set(unsigned index, std::uint32_t value) const { unit->write(4 * index, 4, value); }
+    std::uint32_t get(unsigned index) const { return unit->read(4 * index, 4); }
     void word(Addr at, std::uint32_t value) { CHECK(bus.write(at, 4, value)); }
 
     // Loads the bits (spaces ignored, zeros up to the byte), less `drop` bytes at the end.
@@ -45,7 +46,7 @@ struct Unit {
             bytes.back() |= static_cast<std::uint8_t>((c == '1' ? 1 : 0) << (7 - n++ % 8));
         }
         bytes.resize(bytes.size() - drop);
-        std::copy(bytes.begin(), bytes.end(), bus.ram(kData, bytes.size()));
+        std::ranges::copy(bytes, bus.ram(kData, bytes.size()));
         const std::uint32_t words[4] = {0, 2, kData, static_cast<std::uint32_t>(bytes.size())};
         for (unsigned i = 0; i < 4; i++)
             word(kDescriptor + 4 * i, words[i]);
@@ -53,14 +54,14 @@ struct Unit {
         set(0x07, 6);
     }
     // The registers of a packet that begins the picture: `width` macroblocks in a row.
-    void packet(unsigned width, unsigned quant, std::uint32_t vop, bool short_header = false) {
+    void packet(unsigned width, unsigned quant, std::uint32_t vop, bool short_header = false) const {
         set(0xC0, quant << 16 | (short_header ? 1u : 0u));
         set(0xC1, vop);
         set(0xC2, width);
         set(0xC3, 0);
         set(0x40, width);
     }
-    void run(std::uint32_t count) {
+    void run(std::uint32_t count) const {
         set(0x08, count);
         set(0x07, 16);
     }
@@ -74,9 +75,10 @@ struct Unit {
     }
     // Every value of `count` from `first` is zero but those given.
     bool block(unsigned table, unsigned first, unsigned count, std::map<unsigned, int> given, unsigned row = 0) {
-        for (unsigned i = 0; i < count; i++)
-            if (value(table, first + i, row) != (given.count(i) ? given[i] : 0))
+        for (unsigned i = 0; i < count; i++) {
+            if (value(table, first + i, row) != (given.contains(i) ? given[i] : 0))
                 return false;
+        }
         return true;
     }
 };
@@ -93,10 +95,10 @@ std::string stuffed(const std::string& bits) { return bits + "0" + std::string(7
 
 // Two intra macroblocks of an I-VOP: dquant, a coded block's scan by the DC's prediction, a
 // DC of four, MCBPC stuffing, and the packet's end at the end of the data.
-void m4v_intra() {
+TEST(m4v_intra) {
     Unit u;
-    const std::string first = "0001 1 00010 11  10 11 100 01111  011 011 011 11 11",
-                      second = "000000001 1 0 0011  110 011 011 011 11 11";
+    const std::string first = "0001 1 00010 11  10 11 100 01111  011 011 011 11 11";
+    const std::string second = "000000001 1 0 0011  110 011 011 011 11 11";
     u.load(stuffed(first + second));
     u.packet(2, 6, 0);
     u.run(2);
@@ -115,10 +117,11 @@ void m4v_intra() {
 }
 
 // The DC above decides the scan, one row to the next.
-void m4v_predicts() {
+TEST(m4v_predicts) {
     Unit u;
-    u.load(stuffed("1 1 0011  011 011 1011 011 11 11"
-                   "1 1 00010  011 01110  011 011 011 11 11"));
+    u.load(
+        stuffed("1 1 0011  011 011 1011 011 11 11"
+                "1 1 00010  011 01110  011 011 011 11 11"));
     u.packet(1, 8, 0);
     u.run(2);
     CHECK(u.get(0x0A) == 3 && u.get(0x0B) == 0);
@@ -127,18 +130,19 @@ void m4v_predicts() {
 
     // The row above ended with a DC far from the one below it: that is not to this one's left.
     Unit v;
-    v.load(stuffed("1 1 0011  011 010111 1011 011 11 11"
-                   "1 1 00010  011 01110  011 011 011 11 11"));
+    v.load(
+        stuffed("1 1 0011  011 010111 1011 011 11 11"
+                "1 1 00010  011 01110  011 011 011 11 11"));
     v.packet(1, 8, 0);
     v.run(2);
     CHECK(v.get(0x0A) == 3 && v.get(0x0B) == 0);
     CHECK(v.block(kLuma, 0, 64, {{1, 1}}, 1));
 }
 
-// intra_dc_vlc_thr 13: by the quantiser before dquant, but its own for the picture's first.
-void m4v_dc_as_tcoef() {
+// intra_dc_vlc_thr 13: by the quantiser before dquant, from the picture's first on, as on a dev kit.
+TEST(m4v_dc_as_tcoef) {
     Unit u;
-    u.load(stuffed("0001 0 0011 11   0001 0 00010 01  01110"));
+    u.load(stuffed("0001 0 0011 11  011 011 011 011 11 11   0001 0 00010 01  01110"));
     u.packet(2, 12, 1 << 8);
     u.run(2);
     CHECK(u.get(0x0A) == 3 && u.get(0x0B) == 0);
@@ -148,7 +152,7 @@ void m4v_dc_as_tcoef() {
 
 // A P-VOP: a macroblock not coded, one vector and four (fcode 2), and a resync marker that
 // ends the packet within the run; then the three escapes in the next packet.
-void m4v_inter() {
+TEST(m4v_inter) {
     Unit u;
     const std::string vectors = "1  0 1 11 001 1 1 1  0 010 11 1 1 1 1 1 1 01 0 0 1";
     const std::string escapes = " 0 1 1011 1 1  0000011 0 10 0  0000011 10 10 1  0000011 11 1 000010 1 111011010100 1";
@@ -177,7 +181,7 @@ void m4v_inter() {
 
 // The short video header: DCs of 8 bits, its own escape, and a last byte of zeros that the
 // firmware does not load.
-void m4v_short_header() {
+TEST(m4v_short_header) {
     Unit u;
     u.load("1 00010  11111111 0000011 1 000000 10000001  00010000 00010000 00010000 00010000 00010000", 1);
     u.packet(1, 4, 0, true);
@@ -187,7 +191,7 @@ void m4v_short_header() {
     CHECK(u.block(kCr, 0, 4, {{0, 16}}));
 }
 
-void m4v_stops() {
+TEST(m4v_stops) {
     {  // a code no table has: the unit reports it
         Unit u;
         u.load("000000000 000000000");
@@ -210,13 +214,33 @@ void m4v_stops() {
     u.set(0x08, 1);
     CHECK(stops(0x07, 16));
 }
+
+// After a broken packet the firmware resets the unit and goes on with the next: it sets where the tables are, but
+// neither the mode nor how large they are.
+TEST(m4v_reset) {
+    Unit u;
+    u.load("0000 0000 0000 0000");
+    u.packet(1, 6, 0);
+    u.run(1);
+    CHECK(u.get(0x0A) == 129 && u.get(0x0B) == 1);
+    u.set(0x14, 0);
+    u.set(0x00, 1);
+    CHECK(u.get(0x0A) == 0 && u.get(0x0B) == 0 && u.get(0x0D) == 0);
+    for (unsigned i = 0; i < 5; i++)
+        u.set(0x42 + 2 * i, kTables + i * kTableSize);
+    u.load(stuffed("1 0 0011  011 011 011 011 11 11"));
+    u.packet(1, 6, 0);
+    u.run(1);
+    CHECK(u.get(0x0A) == 3 && (u.record(0, 0) == Record{3, 0, 0, 0, 0, 0, 0, 0}));
+
+    // Looking for the next packet past the end of the data, it names one of -1 bytes: the unit reads on from there.
+    u.load(stuffed("1 0 0011  011 011 011 011 11 11"));
+    u.word(kDescriptor + 12, 0xFFFF'FFFF);
+    u.set(0x07, 6);
+    u.packet(1, 6, 0);
+    u.run(1);
+    CHECK(u.get(0x0A) == 3 && (u.record(0, 0) == Record{3, 0, 0, 0, 0, 0, 0, 0}));
+}
 }  // namespace
 
-void register_m4v_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["m4v_intra"] = m4v_intra;
-    tests["m4v_predicts"] = m4v_predicts;
-    tests["m4v_dc_as_tcoef"] = m4v_dc_as_tcoef;
-    tests["m4v_inter"] = m4v_inter;
-    tests["m4v_short_header"] = m4v_short_header;
-    tests["m4v_stops"] = m4v_stops;
-}
+}  // namespace vitaemu

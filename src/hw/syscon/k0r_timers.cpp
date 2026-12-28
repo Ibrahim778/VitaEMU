@@ -1,23 +1,19 @@
 #include "hw/syscon/k0r_timers.h"
 
+#include <utility>
+
 namespace vitaemu {
 namespace {
 
-constexpr std::uint32_t kTs[2] = {0xF01B2, 0xF01DA}, kTt0 = 0xF01B4, kRtcc0 = 0xFFF9D, kRtcc1 = 0xFFF9E;
+constexpr std::uint32_t kTs[2] = {0xF01B2, 0xF01DA}, kTt[2] = {0xF01B4, 0xF01DC}, kRtcc0 = 0xFFF9D, kRtcc1 = 0xFFF9E;
 constexpr std::uint16_t kSecondDivider = 0x8000, kOneCount = 0x0008;
 constexpr Picoseconds kHalfSecond = 500'000'000'000;
 
 }  // namespace
 
-K0rTimers::K0rTimers(K0rRegisters& registers, K0rInterruptUnit& interrupts, Scheduler& scheduler, Diagnostics&)
-    : registers_(registers),
-      interrupts_(interrupts),
-      scheduler_(scheduler),
-      channels_{{0, 0xF01C0, 0xF01C8, 0xFFF70, 0xF01DE, 0x56},
-                {1, 0xF0182, 0xF0192, 0xFFF1A, 0xF01B6, 0x2E},
-                {2, 0xF0184, 0xF0194, 0xFFF64, 0xF01B6, 0x30},
-                {3, 0xF0186, 0xF0196, 0xFFF66, 0xF01B6, 0x32},
-                {4, 0xF0188, 0xF0198, 0xFFF68, 0xF01B6, 0x42}} {
+K0rTimers::K0rTimers(K0rRegisters& registers, K0rInterruptUnit& interrupts, Scheduler& scheduler,
+                     Diagnostics& /*unused*/)
+    : registers_(registers), interrupts_(interrupts), scheduler_(scheduler) {
     static constexpr const char* kNames[kChannels][3] = {{"TCR10", "TMR10", "TDR10"},
                                                          {"TCR01", "TMR01", "TDR01"},
                                                          {"TCR02", "TMR02", "TDR02"},
@@ -36,13 +32,20 @@ K0rTimers::K0rTimers(K0rRegisters& registers, K0rInterruptUnit& interrupts, Sche
     registers_.add(0xF01B6, {.name = "TPS0", .size = 2});
     registers_.add(0xF01DE, {.name = "TPS1", .size = 2});
     const auto zero = [] { return std::uint16_t{0}; };
-    for (unsigned unit = 0; unit < 2; ++unit)
-        registers_.add(kTs[unit], {.name = unit ? "TS1" : "TS0", .size = 2, .read = zero, .write = [this, unit](std::uint16_t bits, std::uint16_t) {
+    for (unsigned unit = 0; unit < 2; ++unit) {
+        registers_.add(kTs[unit], {.name = unit ? "TS1" : "TS0",
+                                   .size = 2,
+                                   .read = zero,
+                                   .write = [this, unit](std::uint16_t bits, std::uint16_t) {
                                        for_each(kTs[unit], unit, bits, &K0rTimers::start);
                                    }});
-    registers_.add(kTt0, {.name = "TT0", .size = 2, .read = zero, .write = [this](std::uint16_t bits, std::uint16_t) {
-                              for_each(kTt0, 0, bits, &K0rTimers::stop);
-                          }});
+        registers_.add(kTt[unit], {.name = unit ? "TT1" : "TT0",
+                                   .size = 2,
+                                   .read = zero,
+                                   .write = [this, unit](std::uint16_t bits, std::uint16_t) {
+                                       for_each(kTt[unit], unit, bits, &K0rTimers::stop);
+                                   }});
+    }
 }
 
 K0rTimers::Channel* K0rTimers::channel(unsigned unit, unsigned number) {
@@ -55,33 +58,70 @@ void K0rTimers::for_each(std::uint32_t address, unsigned unit, std::uint16_t bit
     for (unsigned n = 0; n < 16; ++n) {
         if (!(bits >> n & 1))
             continue;
-        if (Channel* c = channel(unit, n))
+        if (Channel* c = channel(unit, n)) {
             (this->*what)(*c);
-        else
+        } else {
             registers_.unsupported(address, "channel " + std::to_string(n) + " is not modelled");
+        }
     }
 }
 
 void K0rTimers::start(Channel& c) {
     stop(c);
-    if (registers_.value(c.tmr) & ~(kSecondDivider | kOneCount))
-        return registers_.unsupported(c.tmr, "only a repeating timer and one that counts once are modelled");
+    if (registers_.value(c.tmr) & ~(kSecondDivider | kOneCount)) {
+        registers_.unsupported(c.tmr, "only a repeating timer and one that counts once are modelled");
+        return;
+    }
     load(c);
 }
 
 void K0rTimers::load(Channel& c) {
-    const std::uint16_t tmr = registers_.value(c.tmr), tps = registers_.value(c.tps);
+    const std::uint16_t tmr = registers_.value(c.tmr);
+    const std::uint16_t tps = registers_.value(c.tps);
     c.count = kK0rClock << (tmr & kSecondDivider ? tps >> 4 & 15 : tps & 15);
     const Picoseconds period = (registers_.value(c.tdr) + 1u) * c.count;
     c.due = scheduler_.now() + period;
-    c.event = scheduler_.schedule(period, [this, &c] {
-        c.event = 0;
-        if (registers_.value(c.tmr) & kOneCount)
-            registers_.set(c.tcr, 0xFFFF);
-        else
-            load(c);
-        interrupts_.request(c.vector);
-    });
+    c.event = scheduler_.schedule(period, [this, &c] { over(c); });
+}
+
+void K0rTimers::over(Channel& c) {
+    c.event = 0;
+    if (registers_.value(c.tmr) & kOneCount) {
+        registers_.set(c.tcr, 0xFFFF);
+    } else {
+        load(c);
+    }
+    interrupts_.request(c.vector);
+}
+
+void K0rTimers::stand_still() {
+    for (Channel& c : channels_) {
+        if (c.event) {
+            c.left = c.due - scheduler_.now();
+            scheduler_.cancel(c.event);
+            c.event = 0;
+        }
+    }
+}
+
+void K0rTimers::go_on() {
+    for (Channel& c : channels_) {
+        if (c.left) {
+            c.due = scheduler_.now() + c.left;
+            c.event = scheduler_.schedule(std::exchange(c.left, 0), [this, &c] { over(c); });
+        }
+    }
+}
+
+void K0rTimers::state(State& s) {
+    for (Channel& c : channels_) {
+        s.event(scheduler_, c.event, [this, &c] { over(c); });
+        s.value(c.due);
+        s.value(c.count);
+        s.value(c.left);
+        if ((c.event || c.left) && !c.count)
+            throw FormatError("a kept state has a timer that cannot be");
+    }
 }
 
 void K0rTimers::stop(Channel& c) {
@@ -92,7 +132,7 @@ void K0rTimers::stop(Channel& c) {
     c.event = 0;
 }
 
-K0rRtc::K0rRtc(K0rRegisters& registers, K0rInterruptUnit& interrupts, Scheduler& scheduler, Diagnostics&)
+K0rRtc::K0rRtc(K0rRegisters& registers, K0rInterruptUnit& interrupts, Scheduler& scheduler, Diagnostics& /*unused*/)
     : interrupts_(interrupts), scheduler_(scheduler) {
     static constexpr const char* kCounters[] = {"SEC", "MIN", "HOUR", "WEEK", "DAY", "MONTH", "YEAR"};
     for (unsigned i = 0; i < 7; ++i)
@@ -115,6 +155,10 @@ K0rRtc::K0rRtc(K0rRegisters& registers, K0rInterruptUnit& interrupts, Scheduler&
                                const std::uint16_t v = registers.value(kRtcc1);
                                return static_cast<std::uint16_t>((v & ~2) | (v & 1) << 1);
                            }});
+}
+
+void K0rRtc::state(State& s) {
+    s.event(scheduler_, event_, [this] { tick(); });
 }
 
 void K0rRtc::tick() {

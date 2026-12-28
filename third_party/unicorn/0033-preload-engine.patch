@@ -1,0 +1,386 @@
+diff --git a/include/uc_priv.h b/include/uc_priv.h
+index e0b18f50..a9c3151d 100644
+--- a/include/uc_priv.h
++++ b/include/uc_priv.h
+@@ -310,12 +310,16 @@ struct uc_struct {
+     const uint8_t *vita_code_page; /* of the block that is being translated, or NULL */
+     uc_vita_monitor_t vita_monitor;
+     void *vita_monitor_user;
++    uc_vita_preload_t vita_preload;
++    void *vita_preload_user;
++    bool vita_preloads; /* there is a channel somewhere: to be told of address translations that go */
+     uc_vita_trace_t vita_trace; /* exceptions taken and world changes */
+     void *vita_trace_user;
+     /* VitaEMU: runs that are counted; see uc_vita_run() */
+     void (*vita_run)(struct uc_struct *uc, uint64_t count, uint64_t most);
+     int64_t (*vita_left)(struct uc_struct *uc);
+     uint64_t (*vita_ran)(struct uc_struct *uc);
++    bool (*vita_page)(struct uc_struct *uc, uint32_t address, uint32_t *page); /* uc_vita_physical() */
+     uint64_t vita_beyond; /* how much a run may take after its count */
+     uint64_t vita_spare;  /* that of it that is not in the CPU's counter yet */
+     int64_t vita_debt;    /* what the last instruction of the run cost more than was left */
+diff --git a/include/unicorn/unicorn.h b/include/unicorn/unicorn.h
+index d8c61705..616a93c3 100644
+--- a/include/unicorn/unicorn.h
++++ b/include/unicorn/unicorn.h
+@@ -1299,6 +1299,39 @@ UNICORN_EXPORT
+ uc_err uc_vita_set_monitor(uc_engine *uc, uc_vita_monitor_t callback,
+                            void *user_data);
+ 
++/*
++ VitaEMU: the preload engine of a Cortex-A9 (p15, 0, c11) is the host's too. This is
++ called from inside the run or from uc_vita_sysreg_read(), and may call what
++ uc_vita_monitor_t may, and uc_vita_physical().
++*/
++typedef enum uc_vita_preload {
++    UC_VITA_PRELOAD_STATUS = 0, /* PLEASR: the result is the register */
++    UC_VITA_PRELOAD_PLACES,     /* PLEFSR: the same */
++    UC_VITA_PRELOAD_FLUSH,
++    UC_VITA_PRELOAD_PAUSE,
++    UC_VITA_PRELOAD_RESUME,
++    UC_VITA_PRELOAD_KILL,
++    UC_VITA_PRELOAD_NEW,        /* first: the address; second: the shape, within PLEPCR's limits */
++    UC_VITA_PRELOAD_PACE,       /* first: PLEPCR's wait states, which have changed */
++    UC_VITA_PRELOAD_FORGET,     /* address translations go. first: of an ASID, or 0x100 for all;
++                                   second: 1 for every core. The result is not 0 if any core
++                                   still has a channel: else this is not told until the next one */
++} uc_vita_preload;
++typedef uint32_t (*uc_vita_preload_t)(uc_vita_preload what, uint32_t first,
++                                      uint32_t second, uint32_t asid,
++                                      void *user_data);
++
++UNICORN_EXPORT
++uc_err uc_vita_set_preload(uc_engine *uc, uc_vita_preload_t callback,
++                           void *user_data);
++
++/*
++ VitaEMU: the physical address of the page (4 KiB) of a virtual address, by the page
++ tables as they are for the selected core. UC_ERR_READ_UNMAPPED if there is none.
++*/
++UNICORN_EXPORT
++uc_err uc_vita_physical(uc_engine *uc, uint32_t address, uint32_t *page);
++
+ /* What uc_vita_counts() gives, each from the start of the instance. */
+ typedef enum uc_vita_count {
+     /* Always counted. */
+diff --git a/qemu/target/arm/helper.c b/qemu/target/arm/helper.c
+index a12894a0..e267dfde 100644
+--- a/qemu/target/arm/helper.c
++++ b/qemu/target/arm/helper.c
+@@ -264,10 +264,33 @@ static void vita_enter_space(CPUARMState *env)
+     vita_space_enter(env_cpu(env), key);
+ }
+ 
++uint32_t vita_ple_tell(CPUARMState *env, uc_vita_preload what, uint32_t first, uint32_t second)
++{
++    struct uc_struct *uc = env->uc;
++    const uint32_t asid = env->cp15.contextidr_el[arm_is_secure(env) && !arm_el_is_aa64(env, 3) ? 3 : 1] & 0xff;
++
++    return uc->vita_preload ? uc->vita_preload(what, first, second, asid, uc->vita_preload_user) : 0;
++}
++
++void vita_preload_forget(CPUARMState *env, uint32_t asid, bool everywhere)
++{
++    if (unlikely(env->uc->vita_preloads)) {
++        env->uc->vita_preloads = vita_ple_tell(env, UC_VITA_PRELOAD_FORGET, asid, everywhere);
++    }
++}
++
+ static void dacr_write(CPUARMState *env, const ARMCPRegInfo *ri, uint64_t value)
+ {
+     raw_write(env, ri, value);
+     vita_enter_space(env);
++    vita_preload_forget(env, 0x100, false);
++}
++
++/* VitaEMU: PRRR and NMRR */
++static void vita_remap_write(CPUARMState *env, const ARMCPRegInfo *ri, uint64_t value)
++{
++    raw_write(env, ri, value);
++    vita_preload_forget(env, 0x100, false);
+ }
+ 
+ static void fcse_write(CPUARMState *env, const ARMCPRegInfo *ri, uint64_t value)
+@@ -327,6 +350,7 @@ static void tlbiall_is_write(CPUARMState *env, const ARMCPRegInfo *ri,
+     tlb_flush_all_cpus_synced(cs);
+     vita_note_shared_tlb(env);
+     vita_forget_sections(env, NULL);
++    vita_preload_forget(env, 0x100, true);
+ }
+ 
+ static void tlbiasid_is_write(CPUARMState *env, const ARMCPRegInfo *ri,
+@@ -336,6 +360,7 @@ static void tlbiasid_is_write(CPUARMState *env, const ARMCPRegInfo *ri,
+ 
+     tlb_flush_all_cpus_synced(cs);
+     vita_note_shared_tlb(env);
++    vita_preload_forget(env, value & 0xff, true);
+ }
+ 
+ static void tlbimva_is_write(CPUARMState *env, const ARMCPRegInfo *ri,
+@@ -347,6 +372,7 @@ static void tlbimva_is_write(CPUARMState *env, const ARMCPRegInfo *ri,
+     tlb_flush_page_all_cpus_synced(cs, value & TARGET_PAGE_MASK);
+     vita_note_shared_tlb(env);
+     vita_forget_sections(env, &value);
++    vita_preload_forget(env, value & 0xff, true);
+ }
+ 
+ static void tlbimvaa_is_write(CPUARMState *env, const ARMCPRegInfo *ri,
+@@ -358,6 +384,7 @@ static void tlbimvaa_is_write(CPUARMState *env, const ARMCPRegInfo *ri,
+     tlb_flush_page_all_cpus_synced(cs, value & TARGET_PAGE_MASK);
+     vita_note_shared_tlb(env);
+     vita_forget_sections(env, &value);
++    vita_preload_forget(env, 0x100, true);
+ }
+ 
+ /*
+@@ -383,6 +410,7 @@ static void tlbiall_write(CPUARMState *env, const ARMCPRegInfo *ri,
+         tlb_flush(cs);
+     }
+     vita_forget_sections(env, NULL);
++    vita_preload_forget(env, 0x100, false);
+ }
+ 
+ static void tlbimva_write(CPUARMState *env, const ARMCPRegInfo *ri,
+@@ -392,6 +420,7 @@ static void tlbimva_write(CPUARMState *env, const ARMCPRegInfo *ri,
+     /* Invalidate single TLB entry by MVA and ASID (TLBIMVA) */
+     CPUState *cs = env_cpu(env);
+ 
++    vita_preload_forget(env, value & 0xff, false);
+     value &= TARGET_PAGE_MASK;
+     if (tlb_force_broadcast(env)) {
+         tlb_flush_page_all_cpus_synced(cs, value);
+@@ -407,6 +436,7 @@ static void tlbiasid_write(CPUARMState *env, const ARMCPRegInfo *ri,
+     /* Invalidate by ASID (TLBIASID) */
+     CPUState *cs = env_cpu(env);
+ 
++    vita_preload_forget(env, value & 0xff, false);
+     if (tlb_force_broadcast(env)) {
+         tlb_flush_all_cpus_synced(cs);
+     } else {
+@@ -421,6 +451,7 @@ static void tlbimvaa_write(CPUARMState *env, const ARMCPRegInfo *ri,
+     /* Invalidate single entry by MVA, all ASIDs (TLBIMVAA) */
+     CPUState *cs = env_cpu(env);
+ 
++    vita_preload_forget(env, 0x100, false);
+     value &= TARGET_PAGE_MASK;
+     if (tlb_force_broadcast(env)) {
+         tlb_flush_page_all_cpus_synced(cs, value);
+@@ -2082,13 +2113,13 @@ static const ARMCPRegInfo v7_cp_reginfo[] = {
+       .access = PL1_RW, .accessfn = access_tvm_trvm,
+       .bank_fieldoffsets = { offsetof(CPUARMState, cp15.mair0_s),
+                              offsetof(CPUARMState, cp15.mair0_ns) },
+-      .resetfn = arm_cp_reset_ignore },
++      .writefn = vita_remap_write, .resetfn = arm_cp_reset_ignore },
+     { .name = "MAIR1", .state = ARM_CP_STATE_AA32,
+       .cp = 15, .opc1 = 0, .crn = 10, .crm = 2, .opc2 = 1,
+       .access = PL1_RW, .accessfn = access_tvm_trvm,
+       .bank_fieldoffsets = { offsetof(CPUARMState, cp15.mair1_s),
+                              offsetof(CPUARMState, cp15.mair1_ns) },
+-      .resetfn = arm_cp_reset_ignore },
++      .writefn = vita_remap_write, .resetfn = arm_cp_reset_ignore },
+     { .name = "ISR_EL1", .state = ARM_CP_STATE_BOTH,
+       .opc0 = 3, .opc1 = 0, .crn = 12, .crm = 1, .opc2 = 0,
+       .type = ARM_CP_NO_RAW, .access = PL1_R, .readfn = isr_read },
+@@ -4480,6 +4511,7 @@ static void sctlr_write(CPUARMState *env, const ARMCPRegInfo *ri,
+     }
+ 
+     raw_write(env, ri, value);
++    vita_preload_forget(env, 0x100, false);
+     /* ??? Lots of these bits are not implemented.  */
+     /* This may enable/disable the MMU, so do a TLB flush.  */
+     tlb_flush(CPU(cpu));
+@@ -6669,7 +6701,7 @@ static const ARMCPRegInfo jazelle_regs[] = {
+     { .name = "JIDR",
+       .cp = 14, .crn = 0, .crm = 0, .opc1 = 7, .opc2 = 0,
+       .access = PL1_R, .accessfn = access_jazelle,
+-      .type = ARM_CP_CONST, .resetvalue = 0 },
++      .type = ARM_CP_CONST, .resetvalue = 0 }, /* VitaEMU: on a Cortex-A9 VITA_JIDR */
+     { .name = "JOSCR",
+       .cp = 14, .crn = 1, .crm = 0, .opc1 = 7, .opc2 = 0,
+       .access = PL1_RW, .type = ARM_CP_CONST, .resetvalue = 0 },
+diff --git a/qemu/target/arm/internals.h b/qemu/target/arm/internals.h
+index db57852a..f2645968 100644
+--- a/qemu/target/arm/internals.h
++++ b/qemu/target/arm/internals.h
+@@ -532,6 +532,11 @@ vaddr arm_adjust_watchpoint_address(CPUState *cs, vaddr addr, int len);
+ /* VitaEMU: leaves the block if the host has given the instruction up */
+ void vita_cp_given_up(CPUARMState *env);
+ 
++/* VitaEMU: the core's preload engine, which is the host's; see uc_vita_set_preload() */
++uint32_t vita_ple_tell(CPUARMState *env, uc_vita_preload what, uint32_t first, uint32_t second);
++/* The translations of an ASID go, or with 0x100 all */
++void vita_preload_forget(CPUARMState *env, uint32_t asid, bool everywhere);
++
+ /* Callback function for when a watchpoint or breakpoint triggers. */
+ void arm_debug_excp_handler(CPUState *cs);
+ 
+diff --git a/qemu/target/arm/unicorn_arm.c b/qemu/target/arm/unicorn_arm.c
+index 69c4a6f9..bd6417df 100644
+--- a/qemu/target/arm/unicorn_arm.c
++++ b/qemu/target/arm/unicorn_arm.c
+@@ -876,10 +876,53 @@ static CPAccessResult vita_ple_access(CPUARMState *env, const ARMCPRegInfo *ri,
+     return CP_ACCESS_OK;
+ }
+ 
++static CPAccessResult vita_jidr_access(CPUARMState *env,
++                                       const ARMCPRegInfo *ri, bool isread)
++{
++    return arm_current_el(env) == 0 && (env->vita.joscr & 2) ? CP_ACCESS_TRAP_UNCATEGORIZED : CP_ACCESS_OK;
++}
++
+ static void vita_plepcr_write(CPUARMState *env, const ARMCPRegInfo *ri,
+                               uint64_t value)
+ {
+     env->vita.plepcr = value & 0x3fffffff;
++    vita_ple_tell(env, UC_VITA_PRELOAD_PACE, value & 0xff, 0);
++}
++
++static uint64_t vita_ple_read(CPUARMState *env, const ARMCPRegInfo *ri)
++{
++    return vita_ple_tell(env, ri->opc2 == 2 ? UC_VITA_PRELOAD_STATUS : UC_VITA_PRELOAD_PLACES, 0, 0);
++}
++
++static void vita_ple_write(CPUARMState *env, const ARMCPRegInfo *ri,
++                           uint64_t value)
++{
++    vita_ple_tell(env, ri->crm == 2 ? UC_VITA_PRELOAD_FLUSH : ri->opc2 == 0 ? UC_VITA_PRELOAD_PAUSE :
++                      ri->opc2 == 1 ? UC_VITA_PRELOAD_RESUME : UC_VITA_PRELOAD_KILL, 0, 0);
++}
++
++/*
++ * mcrr: the address in the first register, the shape in the second. PLEPCR's
++ * limits are masks for two of its fields.
++ */
++static void vita_ple_new(CPUARMState *env, const ARMCPRegInfo *ri,
++                         uint64_t value)
++{
++    const uint32_t limits = env->vita.plepcr;
++    const uint32_t mask = (limits >> 16 & 0x3fff) << 18 | 0xff << 10 | (limits >> 8 & 0xff) << 2;
++
++    env->uc->vita_preloads = true;
++    vita_ple_tell(env, UC_VITA_PRELOAD_NEW, (uint32_t)value & ~3u, (uint32_t)(value >> 32) & mask);
++}
++
++/* The host asks where a page is: uc_vita_physical() */
++static bool vita_page(struct uc_struct *uc, uint32_t address, uint32_t *page)
++{
++    MemTxAttrs attrs;
++    const hwaddr at = arm_cpu_get_phys_page_attrs_debug(uc->cpu, address & ~0xfffu, &attrs);
++
++    *page = (uint32_t)at & ~0xfffu;
++    return at != (hwaddr)-1;
+ }
+ 
+ /* A write that would need something that is not there. */
+@@ -944,43 +987,43 @@ static const ARMCPRegInfo vita_a9_cp_reginfo[] = {
+     { .name = "VITA_PLE", .cp = 15, .crn = 11, .crm = CP_ANY, .opc1 = 0,
+       .opc2 = CP_ANY, .access = PL1_RW,
+       .type = ARM_CP_NOP | ARM_CP_OVERRIDE },
+-    /* Preload Engine Activity Status Register: not running */
++    /* Preload Engine Activity Status Register */
+     { .name = "VITA_PLEASR", .cp = 15, .crn = 11, .crm = 0, .opc1 = 0,
+-      .opc2 = 2, .access = PL0_R, .type = ARM_CP_CONST | ARM_CP_OVERRIDE,
+-      .resetvalue = 0 },
+-    /* Preload Engine FIFO flush: there is never anything in the FIFO */
++      .opc2 = 2, .access = PL0_R, .type = ARM_CP_IO | ARM_CP_NO_RAW | ARM_CP_OVERRIDE,
++      .readfn = vita_ple_read },
++    /* Preload Engine FIFO flush */
+     { .name = "VITA_PLEFF", .cp = 15, .crn = 11, .crm = 2, .opc1 = 0,
+       .opc2 = 1, .access = PL0_W, .accessfn = vita_ple_access,
+-      .type = ARM_CP_NOP | ARM_CP_OVERRIDE },
++      .type = ARM_CP_IO | ARM_CP_NO_RAW | ARM_CP_OVERRIDE, .writefn = vita_ple_write },
+     /* Preload Engine ID Register: an engine, with a FIFO of 16 */
+     { .name = "VITA_PLEIDR", .cp = 15, .crn = 11, .crm = 0, .opc1 = 0,
+       .opc2 = 0, .access = PL0_R, .type = ARM_CP_CONST | ARM_CP_OVERRIDE,
+       .resetvalue = 0x00100001 },
+-    /* Preload Engine FIFO Status Register: all 16 free */
++    /* Preload Engine FIFO Status Register: how many are free */
+     { .name = "VITA_PLEFSR", .cp = 15, .crn = 11, .crm = 0, .opc1 = 0,
+       .opc2 = 4, .access = PL0_R, .accessfn = vita_ple_access,
+-      .type = ARM_CP_CONST | ARM_CP_OVERRIDE, .resetvalue = 16 },
+-    /* Preload Engine Parameters Control Register: limits for what is not run */
++      .type = ARM_CP_IO | ARM_CP_NO_RAW | ARM_CP_OVERRIDE, .readfn = vita_ple_read },
++    /* Preload Engine Parameters Control Register */
+     { .name = "VITA_PLEPCR", .cp = 15, .crn = 11, .crm = 1, .opc1 = 0,
+       .opc2 = 1, .access = PL1_RW, .accessfn = vita_ple_access,
+-      .type = ARM_CP_OVERRIDE, .resetvalue = 0,
++      .type = ARM_CP_IO | ARM_CP_OVERRIDE, .resetvalue = 0,
+       .writefn = vita_plepcr_write,
+       .fieldoffset = offsetof(CPUARMState, vita.plepcr) },
+-    /* pause, resume and kill the channel: none runs */
++    /* pause, resume and kill the channel */
+     { .name = "VITA_PLEPC", .cp = 15, .crn = 11, .crm = 3, .opc1 = 0,
+       .opc2 = 0, .access = PL0_W, .accessfn = vita_ple_access,
+-      .type = ARM_CP_NOP | ARM_CP_OVERRIDE },
++      .type = ARM_CP_IO | ARM_CP_NO_RAW | ARM_CP_OVERRIDE, .writefn = vita_ple_write },
+     { .name = "VITA_PLERC", .cp = 15, .crn = 11, .crm = 3, .opc1 = 0,
+       .opc2 = 1, .access = PL0_W, .accessfn = vita_ple_access,
+-      .type = ARM_CP_NOP | ARM_CP_OVERRIDE },
++      .type = ARM_CP_IO | ARM_CP_NO_RAW | ARM_CP_OVERRIDE, .writefn = vita_ple_write },
+     { .name = "VITA_PLEKC", .cp = 15, .crn = 11, .crm = 3, .opc1 = 0,
+       .opc2 = 2, .access = PL0_W, .accessfn = vita_ple_access,
+-      .type = ARM_CP_NOP | ARM_CP_OVERRIDE },
+-    /* mcrr: program a new channel. Not modelled */
++      .type = ARM_CP_IO | ARM_CP_NO_RAW | ARM_CP_OVERRIDE, .writefn = vita_ple_write },
++    /* mcrr: program a new channel */
+     { .name = "VITA_PLENEW", .cp = 15, .crm = 11, .opc1 = 0,
+       .access = PL0_RW, .accessfn = vita_ple_access,
+-      .type = ARM_CP_64BIT | ARM_CP_NO_RAW, .readfn = vita_zero_read,
+-      .writefn = vita_refuse_write },
++      .type = ARM_CP_64BIT | ARM_CP_IO | ARM_CP_NO_RAW, .readfn = vita_zero_read,
++      .writefn = vita_ple_new },
+     /* Auxiliary Control Register: the model has it as a constant 0 */
+     { .name = "VITA_ACTLR", .cp = 15, .crn = 1, .crm = 0, .opc1 = 0, .opc2 = 1,
+       .access = PL1_RW, .type = ARM_CP_OVERRIDE, .resetvalue = 0,
+@@ -1077,6 +1120,13 @@ static const ARMCPRegInfo vita_a9_cp_reginfo[] = {
+     { .name = "VITA_JAPR", .cp = 14, .crn = 3, .crm = 0, .opc1 = 7, .opc2 = 0,
+       .access = PL1_RW, .resetvalue = 0,
+       .fieldoffset = offsetof(CPUARMState, vita.japr) },
++    /*
++     * Jazelle Identity Register: that of the manual. User mode may read it
++     * while JOSCR.CD is clear.
++     */
++    { .name = "VITA_JIDR", .cp = 14, .crn = 0, .crm = 0, .opc1 = 7, .opc2 = 0,
++      .access = PL0_R, .accessfn = vita_jidr_access,
++      .type = ARM_CP_CONST | ARM_CP_OVERRIDE, .resetvalue = 0xf4100168 },
+     /* Jazelle OS Control Register: the model has it as a constant 0 */
+     { .name = "VITA_JOSCR", .cp = 14, .crn = 1, .crm = 0, .opc1 = 7, .opc2 = 0,
+       .access = PL1_RW, .type = ARM_CP_OVERRIDE, .resetvalue = 0,
+@@ -1239,6 +1289,7 @@ void uc_init(struct uc_struct *uc)
+     uc->reg_write = reg_write;
+     uc->reg_reset = reg_reset;
+     uc->set_pc = arm_set_pc;
++    uc->vita_page = vita_page;
+     uc->get_pc = arm_get_pc;
+     uc->stop_interrupt = arm_stop_interrupt;
+     uc->release = arm_release;
+diff --git a/uc.c b/uc.c
+index 01856d27..ce86424c 100644
+--- a/uc.c
++++ b/uc.c
+@@ -3286,6 +3286,25 @@ uc_err uc_vita_set_monitor(uc_engine *uc, uc_vita_monitor_t callback,
+     return UC_ERR_OK;
+ }
+ 
++UNICORN_EXPORT
++uc_err uc_vita_set_preload(uc_engine *uc, uc_vita_preload_t callback,
++                           void *user_data)
++{
++    UC_INIT(uc);
++    uc->vita_preload = callback;
++    uc->vita_preload_user = user_data;
++    return UC_ERR_OK;
++}
++
++UNICORN_EXPORT
++uc_err uc_vita_physical(uc_engine *uc, uint32_t address, uint32_t *page)
++{
++    if (!uc->vita_page || !page) {
++        return UC_ERR_ARG;
++    }
++    return uc->vita_page(uc, address, page) ? UC_ERR_OK : UC_ERR_READ_UNMAPPED;
++}
++
+ UNICORN_EXPORT
+ uc_err uc_vita_counts(uc_engine *uc, uint64_t counts[UC_VITA_COUNTS])
+ {

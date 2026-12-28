@@ -30,8 +30,7 @@ std::uint32_t PspInterrupts::pending(unsigned word) const {
     switch (word) {
     case 0: return static_cast<std::uint32_t>(all);
     case 1: return static_cast<std::uint32_t>((all & ~kThird) >> 32);
-    default:
-        return static_cast<std::uint32_t>((all >> 38 & 3) | (all >> 46 & 3) << 2);
+    default: return static_cast<std::uint32_t>((all >> 38 & 3) | (all >> 46 & 3) << 2);
     }
 }
 
@@ -58,7 +57,8 @@ void PspInterrupts::latch(unsigned source) {
 // 0x00, 0x10, 0x20 are pending, and 0x04, 0x14, 0x24 read the same; 0x08, 0x18, 0x28 enable.
 std::uint32_t PspInterrupts::read(Addr offset, unsigned size) {
     words_only(diag_, *this, offset, size);
-    const unsigned word = offset / 0x10, reg = offset % 0x10;
+    const unsigned word = offset / 0x10;
+    const unsigned reg = offset % 0x10;
     if (word < 3 && (reg == 0 || reg == 4))
         return pending(word);
     if (word < 3 && reg == 8)
@@ -68,7 +68,8 @@ std::uint32_t PspInterrupts::read(Addr offset, unsigned size) {
 
 void PspInterrupts::write(Addr offset, unsigned size, std::uint32_t value) {
     words_only(diag_, *this, offset, size);
-    const unsigned word = offset / 0x10, reg = offset % 0x10;
+    const unsigned word = offset / 0x10;
+    const unsigned reg = offset % 0x10;
     if (word < 3 && reg == 8) {
         mask_[word] = value;
     } else if (offset == 0 && !(value & ~kWrittenOff)) {
@@ -94,7 +95,7 @@ void PspInterrupts::reset() {
 namespace {
 constexpr std::uint32_t kPeriod = 0x3FFFFF, kInterrupt = 1u << 22, kRunning = 1u << 23, kRestart = 1u << 31;
 constexpr std::uint64_t kLargestRatio = 1u << 16;
-}
+}  // namespace
 
 // Ticks happen kHz * num / den times a second.
 void PspTimers::rate(Timer& t, unsigned n) {
@@ -102,7 +103,8 @@ void PspTimers::rate(Timer& t, unsigned n) {
     if (!t.num || !t.den || t.num / shared > kLargestRatio || t.den / shared > kLargestRatio)
         psp_refuse(diag_, "unknown value", name(), n * 0x10 + 8, "a prescaler this model does not count with");
     // 1e12 / 48e6 is 1e6 / 48.
-    std::uint64_t p = std::uint64_t{t.den / shared} * 1'000'000, q = std::uint64_t{t.num / shared} * (kHz / 1'000'000);
+    std::uint64_t p = std::uint64_t{t.den / shared} * 1'000'000;
+    std::uint64_t q = std::uint64_t{t.num / shared} * (kHz / 1'000'000);
     const std::uint64_t g = std::gcd(p, q);
     t.p = p / g;
     t.q = q / g;
@@ -149,13 +151,14 @@ void PspTimers::arm(unsigned n) {
     });
 }
 
-std::uint32_t PspTimers::control(const Timer& t) const {
+std::uint32_t PspTimers::control(const Timer& t) {
     return t.period | (t.interrupt ? kInterrupt : 0) | (t.running ? kRunning : 0) | t.rounds << 24;
 }
 
 std::uint32_t PspTimers::read(Addr offset, unsigned size) {
     words_only(diag_, *this, offset, size);
-    const unsigned n = (offset & 0xFF) / 0x10, reg = offset & 0x0F;
+    const unsigned n = (offset & 0xFF) / 0x10;
+    const unsigned reg = offset & 0x0F;
     if (n < 4 && offset < 0x40) {
         Timer& t = timers_[n];
         sync(t);
@@ -182,7 +185,8 @@ std::uint32_t PspTimers::read(Addr offset, unsigned size) {
 
 void PspTimers::write(Addr offset, unsigned size, std::uint32_t value) {
     words_only(diag_, *this, offset, size);
-    const unsigned n = offset / 0x10, reg = offset & 0x0F;
+    const unsigned n = offset / 0x10;
+    const unsigned reg = offset & 0x0F;
     if (offset >= 0x40 || (reg != 0 && reg != 8 && reg != 0xC))
         psp_refuse(diag_, "unknown register", name(), offset, "write");
     Timer& t = timers_[n];
@@ -231,8 +235,9 @@ void PspTimers::reset() {
 std::uint64_t PspSystemTime::ticks() const {
     if (!counts())
         return 0;
-    const std::uint64_t past = clock_.now() - base_, p = std::uint64_t{den_} * 1'000'000,
-                        q = std::uint64_t{num_} * (PspTimers::kHz / 1'000'000);
+    const std::uint64_t past = clock_.now() - base_;
+    const std::uint64_t p = std::uint64_t{den_} * 1'000'000;
+    const std::uint64_t q = std::uint64_t{num_} * (PspTimers::kHz / 1'000'000);
     return past / p * q + past % p * q / p;
 }
 
@@ -251,8 +256,9 @@ void PspSystemTime::arm() {
     // The next tick at which the two are equal, after now.
     const std::uint64_t so_far = ticks();
     const std::uint32_t away = compare_ - (start_ + static_cast<std::uint32_t>(so_far));
-    const std::uint64_t tick = so_far + (away ? away : std::uint64_t{1} << 32), p = std::uint64_t{den_} * 1'000'000,
-                        q = std::uint64_t{num_} * (PspTimers::kHz / 1'000'000);
+    const std::uint64_t tick = so_far + (away ? away : std::uint64_t{1} << 32);
+    const std::uint64_t p = std::uint64_t{den_} * 1'000'000;
+    const std::uint64_t q = std::uint64_t{num_} * (PspTimers::kHz / 1'000'000);
     event_ = clock_.at(base_ + tick / q * p + (tick % q * p + q - 1) / q, [this] {
         event_ = 0;
         irq_.set(pspirq::system_time, true);
@@ -276,7 +282,8 @@ void PspSystemTime::write(Addr offset, unsigned size, std::uint32_t value) {
     switch (offset) {
     case 0x0: restart(value); break;
     case 0x4: compare_ = value; break;
-    case 0x8: case 0xC:
+    case 0x8:
+    case 0xC:
         if (value > 0xFFFF)
             psp_refuse(diag_, "unknown value", name(), offset, "a prescaler this model does not count with");
         restart(now);
@@ -304,17 +311,23 @@ void PspSystemTime::reset() {
 
 bool PspSysreg::plain(Addr offset) {
     switch (offset) {
-    case 0x50: case 0x54: case 0x58:                                 // clock gates
-    case 0x5C: case 0x60: case 0x64:                                 // clock selects
-    case 0x74: case 0x78: case 0x7C:                                 // power, pins
+    case 0x50:
+    case 0x54:
+    case 0x58:  // clock gates
+    case 0x5C:
+    case 0x60:
+    case 0x64:  // clock selects
+    case 0x74:
+    case 0x78:
+    case 0x7C:  // power, pins
         return true;
-    default:
-        return false;
+    default: return false;
     }
 }
 
 // Of 333 MHz, in the order of the kernel's table: 37, 148, 190.3, 222, 266.4 and 333 MHz.
-constexpr std::array<std::pair<std::uint32_t, std::uint32_t>, 6> kPllSettings = {{{1, 9}, {4, 9}, {4, 7}, {2, 3}, {4, 5}, {1, 1}}};
+constexpr std::array<std::pair<std::uint32_t, std::uint32_t>, 6> kPllSettings = {
+    {{1, 9}, {4, 9}, {4, 7}, {2, 3}, {4, 5}, {1, 1}}};
 constexpr Addr kSemaphore = 0x48, kPll = 0x68;
 
 std::pair<std::uint32_t, std::uint32_t> PspSysreg::pll() const {
@@ -333,8 +346,8 @@ void PspSysreg::reset() {
 
 // Made up, like KIRK's key of this console: nobody has one that says so in its fuses.
 void PspSysreg::set_serial(ByteSpan console_seed) {
-    static constexpr char label[] = "PSP serial number";
-    const auto digest = hmac_sha256(console_seed, ByteSpan(reinterpret_cast<const std::uint8_t*>(label), sizeof label));
+    constexpr std::string_view kLabel("PSP serial number\0", 18);
+    const auto digest = hmac_sha256(console_seed, bytes_in(kLabel));
     std::uint64_t serial = 0;
     for (unsigned i = 0; i < 8; i++)
         serial |= std::uint64_t{digest[i]} << (8 * i);
@@ -348,8 +361,10 @@ std::uint32_t PspSysreg::read(Addr offset, unsigned size) {
     if (offset == 0x98)
         return 0;  // fuses: how much the voltages are off, and here there are none
     if (offset == 0x90 || offset == 0x94) {
-        if (!serial_)
-            psp_refuse(diag_, "missing serial number", name(), offset, "the serial number, and this machine was not told which console it is");
+        if (!serial_) {
+            psp_refuse(diag_, "missing serial number", name(), offset,
+                       "the serial number, and this machine was not told which console it is");
+        }
         return static_cast<std::uint32_t>(offset == 0x90 ? *serial_ : *serial_ >> 32);
     }
     if (offset == 0x40)
@@ -414,7 +429,8 @@ void PspDividers::write(Addr offset, unsigned size, std::uint32_t value) {
     words_only(diag_, *this, offset, size);
     if (offset != 0 && offset != 4)
         psp_refuse(diag_, "unknown register", name(), offset, "write");
-    const std::uint32_t num = value >> 16, den = value & 0xFFFF;
+    const std::uint32_t num = value >> 16;
+    const std::uint32_t den = value & 0xFFFF;
     if (!num || num > den || den > 0x1FF)
         psp_refuse(diag_, "unknown value", name(), offset, "not a ratio");
     (offset == 0 ? cpu_ : bus_) = value;

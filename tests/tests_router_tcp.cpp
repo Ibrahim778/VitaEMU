@@ -12,7 +12,7 @@
 #include "host/net/test_host.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 
@@ -22,8 +22,8 @@ constexpr unsigned kFin = 1, kSyn = 2, kRst = 4, kPsh = 8, kAck = 16;
 
 Bytes b16(unsigned v) { return {static_cast<std::uint8_t>(v >> 8), static_cast<std::uint8_t>(v)}; }
 Bytes b32(std::uint32_t v) {
-    return {static_cast<std::uint8_t>(v >> 24), static_cast<std::uint8_t>(v >> 16),
-        static_cast<std::uint8_t>(v >> 8), static_cast<std::uint8_t>(v)};
+    return {static_cast<std::uint8_t>(v >> 24), static_cast<std::uint8_t>(v >> 16), static_cast<std::uint8_t>(v >> 8),
+            static_cast<std::uint8_t>(v)};
 }
 Bytes join(std::initializer_list<Bytes> parts) {
     Bytes out;
@@ -33,10 +33,10 @@ Bytes join(std::initializer_list<Bytes> parts) {
 }
 std::uint32_t u16(const Bytes& b, std::size_t at) { return b.at(at) << 8 | b.at(at + 1); }
 std::uint32_t u32(const Bytes& b, std::size_t at) { return u16(b, at) << 16 | u16(b, at + 2); }
-Bytes text(const std::string& s) { return Bytes(s.begin(), s.end()); }
+Bytes text(const std::string& s) { return {s.begin(), s.end()}; }
 Bytes slice(const Bytes& b, std::size_t at, std::size_t size) {
     CHECK(at + size <= b.size());
-    return Bytes(b.begin() + at, b.begin() + at + size);
+    return {b.data() + at, b.data() + at + size};
 }
 
 std::uint16_t sum16(const Bytes& data) {
@@ -73,9 +73,10 @@ struct Segment {
 };
 
 Bytes tcp_bytes(const Segment& s, std::uint32_t from, std::uint32_t to) {
-    Bytes t = join({b16(s.from), b16(s.to), b32(s.seq), b32(s.ack),
-                    Bytes{static_cast<std::uint8_t>((5 + s.options.size() / 4) << 4), static_cast<std::uint8_t>(s.flags)},
-                    b16(s.window), b16(0), b16(0), s.options, s.data});
+    Bytes t =
+        join({b16(s.from), b16(s.to), b32(s.seq), b32(s.ack),
+              Bytes{static_cast<std::uint8_t>((5 + s.options.size() / 4) << 4), static_cast<std::uint8_t>(s.flags)},
+              b16(s.window), b16(0), b16(0), s.options, s.data});
     put(t, 16, b16(sum16(join({b32(from), b32(to), b16(6), b16(static_cast<unsigned>(t.size())), t}))));
     return t;
 }
@@ -111,19 +112,25 @@ struct Far {
 class FakeStream : public Outside::Stream {
 public:
     explicit FakeStream(std::shared_ptr<Far> far) : far_(std::move(far)) {}
+    FakeStream(const FakeStream&) = delete;
+    FakeStream& operator=(const FakeStream&) = delete;
+    FakeStream(FakeStream&&) = delete;
+    FakeStream& operator=(FakeStream&&) = delete;
     ~FakeStream() override { far_->gone = true; }
     State state() override { return far_->state; }
     std::size_t send(ByteSpan data) override {
         CHECK(far_->state == State::Open);
         const std::size_t n = std::min(data.size(), far_->room);
         far_->room -= n;
-        far_->got.insert(far_->got.end(), data.begin(), data.begin() + n);
+        const ByteSpan taken = data.first(n);
+        far_->got.insert(far_->got.end(), taken.begin(), taken.end());
         far_->got_after_finish |= far_->finished && n;
         return n;
     }
     std::size_t receive(Bytes& in, std::size_t max) override {
         const std::size_t n = std::min(max, far_->give.size() - far_->given);
-        in.insert(in.end(), far_->give.begin() + far_->given, far_->give.begin() + far_->given + n);
+        const ByteSpan part = ByteSpan(far_->give).subspan(far_->given, n);
+        in.insert(in.end(), part.begin(), part.end());
         far_->given += n;
         return n;
     }
@@ -166,14 +173,15 @@ struct Tcp {
         ip.from = kMe;
         ip.to = to;
         // A buffer of just this size, so that a sanitizer sees a read past its end.
-        const std::unique_ptr<std::uint8_t[]> exact(new std::uint8_t[segment.size()]);
-        std::copy(segment.begin(), segment.end(), exact.get());
+        const auto exact = std::make_unique_for_overwrite<std::uint8_t[]>(segment.size());
+        std::ranges::copy(segment, exact.get());
         ip.payload = ByteSpan(exact.get(), segment.size());
         tcp.packet(ip);
     }
     void send(const Segment& s, std::uint32_t to = kFar) { raw(tcp_bytes(s, kMe, to), to); }
     std::vector<Segment> take() {
         std::vector<Segment> segments;
+        segments.reserve(out.size());
         for (const auto& [from, s] : out)
             segments.push_back(s);
         out.clear();
@@ -204,7 +212,9 @@ struct Peer {
     unsigned window = 65535;
     std::uint32_t isn = 0, far_isn = 0;
 
-    Segment make(unsigned flags, const Bytes& data = {}) const { return {port, to_port, seq, ack, flags, window, data, {}}; }
+    Segment make(unsigned flags, const Bytes& data = {}) const {
+        return {port, to_port, seq, ack, flags, window, data, {}};
+    }
     void send(unsigned flags, const Bytes& data = {}) {
         t.send(make(flags, data));
         seq += static_cast<std::uint32_t>(data.size()) + ((flags & kFin) ? 1 : 0);
@@ -251,7 +261,7 @@ struct Peer {
 
 bool is_reset(const Segment& s) { return (s.flags & kRst) != 0; }
 
-void test_open() {
+TEST(router_tcp_open) {
     Tcp t;
     CHECK(!t.tcp.busy());
     t.next = Outside::Stream::State::Connecting;
@@ -384,7 +394,7 @@ void test_open() {
     CHECK(x.fars[0]->got == text("hello"));
 }
 
-void test_data() {
+TEST(router_tcp_data) {
     Tcp t;
     Peer p{t};
     auto far = p.connect();
@@ -534,7 +544,7 @@ void test_data() {
     CHECK(all == far->give);
 }
 
-void test_receive() {
+TEST(router_tcp_receive) {
     Tcp t;
     Peer p{t};
     auto far = p.connect();
@@ -635,7 +645,7 @@ void test_receive() {
     CHECK(t.out.empty());
 }
 
-void test_zero_window() {
+TEST(router_tcp_zero_window) {
     Tcp t;
     Peer p{t};
     auto far = p.connect();
@@ -755,7 +765,7 @@ void test_close_again() {
     CHECK(far->got == text("abc") && far->finished);
 }
 
-void test_close_outside_first() {
+TEST(router_tcp_close_outside) {
     Tcp t;
     Peer p{t};
     auto far = p.connect(1000);
@@ -842,7 +852,7 @@ void test_close_outside_first() {
     CHECK(v.connect() != far);
 }
 
-void test_reset() {
+TEST(router_tcp_reset) {
     // The console's reset, in each state.
     for (int state = 0; state < 6; state++) {
         Tcp t;
@@ -968,7 +978,7 @@ void test_reset() {
     CHECK(is_reset(u.take().back()) && far->gone);
 }
 
-void test_limits() {
+TEST(router_tcp_limits) {
     Tcp t;
     std::vector<Peer> peers;
     for (int i = 0; i < 256; i++) {
@@ -1011,18 +1021,22 @@ void test_limits() {
 
     // One that always has something to send does not keep another from its turn.
     Tcp v;
-    Peer first{v, 1}, second{v, 2};
-    auto a_far = first.connect(), b_far = second.connect();
+    Peer first{v, 1};
+    Peer second{v, 2};
+    auto a_far = first.connect();
+    auto b_far = second.connect();
     a_far->give = pattern(1'000'000);
     b_far->give = pattern(1'000'000);
-    Bytes a_got, b_got;
+    Bytes a_got;
+    Bytes b_got;
     for (int i = 0; i < 20; i++) {
         v.tick();
         const auto segments = v.take();
         for (Peer* p : {&first, &second}) {
-            for (const Segment& segment : segments)
+            for (const Segment& segment : segments) {
                 if (segment.to == p->port && segment.seq == p->ack)
                     p->ack += static_cast<std::uint32_t>(segment.data.size());
+            }
             p->send(kAck);
         }
     }
@@ -1076,8 +1090,10 @@ void test_limits() {
     CHECK(far->gone && is_reset(w.one()) && !w.tcp.busy());
 
     // Unplugged: every one goes, without a word.
-    Peer a{w, 1}, b{w, 2};
-    auto one = a.connect(), two = b.connect();
+    Peer a{w, 1};
+    Peer b{w, 2};
+    auto one = a.connect();
+    auto two = b.connect();
     two->give = pattern(3000);
     w.tick();
     w.take();
@@ -1096,7 +1112,7 @@ void test_limits() {
 }
 
 // Some hundred KB each way over a link that loses, doubles and reorders, with numbers that wrap.
-void test_soak() {
+TEST(router_tcp_soak) {
     for (std::uint64_t seed = 1; seed <= 6; seed++) {
         Tcp t;
         Random random;
@@ -1109,12 +1125,14 @@ void test_soak() {
         const unsigned mss = seed % 3 == 0 ? 300 : 1460;
         auto far = p.connect(mss);
         CHECK(p.far_isn > 0xFFFF0000);
-        const Bytes up = pattern(300'000, 5), down = pattern(300'000, static_cast<unsigned>(seed));
+        const Bytes up = pattern(300'000, 5);
+        const Bytes down = pattern(300'000, static_cast<unsigned>(seed));
         far->give = down;
         far->end = true;
 
         const std::uint32_t start = p.seq;
-        std::size_t acked = 0, sent = 0;  // of `up`; its FIN is one more
+        std::size_t acked = 0;
+        std::size_t sent = 0;  // of `up`; its FIN is one more
         std::size_t far_window = 65535;
         bool got_fin = false;
         Bytes got;
@@ -1125,7 +1143,7 @@ void test_soak() {
                 return;
             wire.push_back(tcp_bytes(s, kMe, kFar));
             if (random(100) < 5)
-                wire.push_back(Bytes(wire.back()));
+                wire.emplace_back(wire.back());
             if (wire.size() > 1 && random(100) < 10)
                 std::swap(wire[wire.size() - 1], wire[wire.size() - 2]);
         };
@@ -1137,7 +1155,8 @@ void test_soak() {
                 far->room = random(8) == 0 ? 0 : random(20'000);
             // The console sends what the window allows.
             while (sent < up.size() && sent < acked + far_window && random(8)) {
-                const std::size_t size = std::min({up.size() - sent, std::size_t{1 + random(1460)}, acked + far_window - sent});
+                const std::size_t size =
+                    std::min({up.size() - sent, std::size_t{1 + random(1460)}, acked + far_window - sent});
                 Segment s = p.make(kAck, slice(up, sent, size));
                 s.seq = start + static_cast<std::uint32_t>(sent);
                 transmit(s);
@@ -1174,13 +1193,15 @@ void test_soak() {
                     sent = std::max(sent, std::min(acked, up.size()));
                     far_window = s.window;
                 }
-                if (s.data.size() || (s.flags & kFin)) {
+                if (!s.data.empty() || (s.flags & kFin)) {
                     answer = true;
                     if (s.seq == p.ack && !got_fin) {
                         got.insert(got.end(), s.data.begin(), s.data.end());
                         p.ack += static_cast<std::uint32_t>(s.data.size());
-                        if (s.flags & kFin)
-                            p.ack++, got_fin = true;
+                        if (s.flags & kFin) {
+                            p.ack++;
+                            got_fin = true;
+                        }
                     }
                 }
             }
@@ -1206,7 +1227,7 @@ void test_soak() {
     }
 }
 
-void test_garbage() {
+TEST(router_tcp_garbage) {
     Tcp t;
     Random random;
     std::deque<Peer> peers;
@@ -1217,16 +1238,17 @@ void test_garbage() {
             p.syn();
             p.seq++;
             t.tick();
-            for (const Segment& s : t.take())
+            for (const Segment& s : t.take()) {
                 if ((s.flags & kSyn) && s.to == p.port)
                     p.ack = s.seq + 1;
+            }
             p.send(kAck);
             if (peers.size() == 8)
                 peers.pop_front();
             peers.push_back(p);
         }
         Peer& p = peers[random(peers.size())];
-        const unsigned any = static_cast<unsigned>(random(64));
+        const auto any = static_cast<unsigned>(random(64));
         Segment s = p.make(random(8) ? (kAck | any) & ~(kRst | kSyn) : any);
         const std::uint32_t near[] = {0, 1, 0xFFFFFFFF, 1460, 65535, 65536, 0x80000000};
         if (random(4) == 0)
@@ -1246,7 +1268,8 @@ void test_garbage() {
             bytes[random(bytes.size())] = static_cast<std::uint8_t>(random(256));
             if (random(2)) {
                 put(bytes, 16, b16(0));
-                put(bytes, 16, b16(sum16(join({b32(kMe), b32(kFar), b16(6), b16(static_cast<unsigned>(bytes.size())), bytes}))));
+                put(bytes, 16,
+                    b16(sum16(join({b32(kMe), b32(kFar), b16(6), b16(static_cast<unsigned>(bytes.size())), bytes}))));
             }
         }
         if (random(30) == 0)
@@ -1291,7 +1314,7 @@ std::string answer_to(const std::string& request, std::size_t piece = 1000, bool
     }
     if (!out.empty())
         CHECK(host->ended());
-    return std::string(out.begin(), out.end());
+    return {out.begin(), out.end()};
 }
 
 std::string body_of(const std::string& answer) {
@@ -1300,7 +1323,7 @@ std::string body_of(const std::string& answer) {
     return answer.substr(at + 4);
 }
 
-void test_test_host() {
+TEST(router_tcp_test_host) {
     CHECK(net::open_test_host(81) == nullptr);
     CHECK(net::open_test_host(443) == nullptr);
     CHECK(net::open_test_host(0) == nullptr);
@@ -1350,7 +1373,7 @@ void test_test_host() {
 }
 
 // Once through a whole router, from the console's frames to the test host's page.
-void test_page() {
+TEST(router_tcp_page) {
     Scheduler scheduler;
     Router router([](const std::string&) {});
     std::vector<Segment> got;
@@ -1361,11 +1384,12 @@ void test_page() {
         got.push_back(tcp_read(slice(frame, 34, u16(frame, 16) - 20), kHost, kMe));
     };
     router.attached(scheduler, {});
-    std::uint32_t seq = 0x7000, ack = 0;
+    std::uint32_t seq = 0x7000;
+    std::uint32_t ack = 0;
     const auto frame_of = [](const Segment& s) {
         const Bytes t = tcp_bytes(s, kMe, kHost);
-        Bytes ip = join({Bytes{0x45, 0}, b16(static_cast<unsigned>(20 + t.size())), b16(1), b16(0), Bytes{64, 6}, b16(0), b32(kMe),
-                         b32(kHost)});
+        Bytes ip = join({Bytes{0x45, 0}, b16(static_cast<unsigned>(20 + t.size())), b16(1), b16(0), Bytes{64, 6},
+                         b16(0), b32(kMe), b32(kHost)});
         put(ip, 10, b16(sum16(ip)));
         return join({hex("02000a560050"), hex("02aabbccddee"), b16(0x0800), ip, t});
     };
@@ -1388,8 +1412,10 @@ void test_page() {
             continue;
         answer.insert(answer.end(), s.data.begin(), s.data.end());
         ack += static_cast<std::uint32_t>(s.data.size());
-        if (s.flags & kFin)
-            ack++, fin = true;
+        if (s.flags & kFin) {
+            ack++;
+            fin = true;
+        }
     }
     CHECK(fin);
     CHECK(std::string(answer.begin(), answer.end()) == answer_to("GET / HTTP/1.1\r\n\r\n"));
@@ -1412,22 +1438,11 @@ void test_page() {
     CHECK(scheduler.until_next_event() == UINT64_MAX);
 }
 
+TEST(router_tcp_close_console) {
+    test_close_console_first();
+    test_close_again();
+}
+
 }  // namespace
 
-void register_router_tcp_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["router_tcp_open"] = test_open;
-    tests["router_tcp_data"] = test_data;
-    tests["router_tcp_receive"] = test_receive;
-    tests["router_tcp_zero_window"] = test_zero_window;
-    tests["router_tcp_close_console"] = [] {
-        test_close_console_first();
-        test_close_again();
-    };
-    tests["router_tcp_close_outside"] = test_close_outside_first;
-    tests["router_tcp_reset"] = test_reset;
-    tests["router_tcp_limits"] = test_limits;
-    tests["router_tcp_soak"] = test_soak;
-    tests["router_tcp_garbage"] = test_garbage;
-    tests["router_tcp_test_host"] = test_test_host;
-    tests["router_tcp_page"] = test_page;
-}
+}  // namespace vitaemu

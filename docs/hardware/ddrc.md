@@ -23,6 +23,14 @@ with `0x10`, 1 GiB with `0x14`, on both kinds of console), and leaves it in the 
 Param at `+0x64` and in keyring slot 0x513. A state change is immediate. The DRAM itself is mapped from
 power-on whatever the controller's state (`docs/STANDINS.md`).
 
+## A shop console's memory
+
+With `--retail-memory` the revision word is `0x80000042`: bit 31 says that there is no second controller, and with bits 28 and 29 clear the
+loader counts two channels of the part above. That is 512 MiB, and it is what is mapped; nothing answers at `0xE5880000` and `0x80000000`.
+A console made with `--release` and the consumer firmware starts with it to the first setup, and one with the kit's firmware to the home screen. The
+consumer firmware on a console in development mode does not: its kernel starts the kit's debug modules, which expect the kit's upper
+half, and panics after `SceDeci4pSDfMgr`. No loader of a shop console was run: the firmware here is the one for kits.
+
 ## The second controller
 
 SKBL starts a second controller at `0xE5880000` on a console whose DIP switches are the
@@ -31,7 +39,7 @@ touch it). It is driven like the first: the same settings, commands as 32-bit wr
 channels 0 and 1, status `0x11`, then mode register 2 on both. It also writes `0x80A8`,
 which second_loader does not use on the first. The model is the same class, `Ddrc`,
 under the name `ddrc 1`, and only the ARM's bus has it. Its memory is a bank of 16 MiB
-at `0x80000000` (`MachineOptions::dram2_bytes`), there whatever the controller's state
+at `0x80000000` (`MachineOptions::dram2_bytes`), there but with `--retail-memory`, whatever the controller's state
 (`docs/STANDINS.md`, 70 and 71). SKBL never asks which part it is; the model's is the same as the first's.
 
 SKBL also writes the first controller's `0x90` and `0x94`. The 3.65 loader puts

@@ -55,9 +55,9 @@ private:
     unsigned bypass();
     unsigned terminate();
     std::uint32_t exp_golomb(unsigned order);
-    void put_bit(unsigned bit);
+    void put_bit(unsigned value);
     void renormalize();
-    void write_bit(unsigned bit);
+    void write_bit(unsigned value);
     void write_bits(std::uint32_t value, unsigned count);
     void ue(std::uint32_t value);
     void emit(std::uint8_t byte);

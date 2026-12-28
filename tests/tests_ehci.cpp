@@ -9,7 +9,7 @@
 #include "hw/usb/host_ports.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 
@@ -18,8 +18,8 @@ constexpr Addr kMemory = 0x40000000, kFrames = 0x40001000, kHead = 0x40002000, k
                kSecond = 0x400020C0, kTransfers = 0x40003000, kData = 0x40010000;
 constexpr std::uint32_t kEnd = 1, kQueueHead = 2;
 constexpr std::uint32_t kHigh = 0x2000, kDtc = 0x4000, kListHead = 0x8000, kMult = 0x40000000;
-constexpr std::uint32_t kPing = 1, kXact = 8, kHalted = 0x40, kActive = 0x80, kOut = 0, kIn = 0x100, kSetup = 0x200, kThree = 0xC00,
-                        kIoc = 0x8000, kToggle = 0x80000000;
+constexpr std::uint32_t kPing = 1, kXact = 8, kHalted = 0x40, kActive = 0x80, kOut = 0, kIn = 0x100, kSetup = 0x200,
+                        kThree = 0xC00, kIoc = 0x8000, kToggle = 0x80000000;
 
 constexpr std::uint32_t bytes(std::uint32_t n) { return n << 16; }
 constexpr std::uint32_t left(std::uint32_t token) { return token >> 16 & 0x7FFF; }
@@ -34,7 +34,10 @@ struct Toy : UsbLink {
     std::vector<Bytes> from_host;
 
     bool pulled_up() const override { return up; }
-    void begin_bus_reset() override { resets_begun++, address = 0; }
+    void begin_bus_reset() override {
+        resets_begun++;
+        address = 0;
+    }
     void end_bus_reset() override { resets_ended++; }
     bool wants_frames() const override { return frames; }
     void start_of_frame(unsigned number) override { numbers.push_back(number); }
@@ -43,28 +46,35 @@ struct Toy : UsbLink {
             on_change();
     }
     Answer setup(std::span<const std::uint8_t, 8> p) override {
-        std::array<std::uint8_t, 8> packet;
-        std::copy(p.begin(), p.end(), packet.begin());
+        std::array<std::uint8_t, 8> packet{};
+        std::ranges::copy(p, packet.begin());
         setups.push_back(packet);
-        log.push_back("setup");
+        log.emplace_back("setup");
         to_host[0].clear();
-        const unsigned value = packet[2] | packet[3] << 8, length = packet[6] | packet[7] << 8;
+        const unsigned value = packet[2] | packet[3] << 8;
+        const unsigned length = packet[6] | packet[7] << 8;
         Bytes reply;
-        if (packet[1] == 6 && value >> 8 == 1)
+        if (packet[1] == 6 && value >> 8 == 1) {
             reply = {18, 1, 0, 2, 0, 0, 0, 64, 0x24, 0x04, 0x00, 0x95, 0, 1, 0, 0, 0, 1};
-        else if (packet[1] == 6 && value >> 8 == 2) {
+        } else if (packet[1] == 6 && value >> 8 == 2) {
             reply.assign(100, 0x5A);
-            reply[0] = 9, reply[1] = 2, reply[2] = 100, reply[3] = 0;
-        } else if (packet[1] == 5)
+            reply[0] = 9;
+            reply[1] = 2;
+            reply[2] = 100;
+            reply[3] = 0;
+        } else if (packet[1] == 5) {
             address = value;
-        else if (packet[1] == 9)
+        } else if (packet[1] == 9) {
             configured = value;
+        }
         if (reply.size() > length)
             reply.resize(length);
-        for (std::size_t at = 0; at < reply.size(); at += 64)
-            to_host[0].emplace_back(reply.begin() + at, reply.begin() + std::min(at + 64, reply.size()));
+        for (std::size_t at = 0; at < reply.size(); at += 64) {
+            const ByteSpan part = ByteSpan(reply).subspan(at, std::min<std::size_t>(64, reply.size() - at));
+            to_host[0].emplace_back(part.begin(), part.end());
+        }
         if (!(packet[0] & 0x80))
-            to_host[0].push_back({});  // the status stage
+            to_host[0].emplace_back();  // the status stage
         return Answer::Ack;
     }
     Answer in(unsigned endpoint, Bytes& packet) override {
@@ -171,7 +181,7 @@ struct Rig {
         for (unsigned i = 1; i < 5; i++)
             set(at + 12 + 4 * i, data ? (data & ~0xFFFu) + 0x1000 * i : 0);
     }
-    Bytes read(Addr at, std::size_t n) {
+    Bytes read(Addr at, std::size_t n) const {
         Bytes out(n);
         CHECK(bus.read_block(at, out));
         return out;
@@ -186,11 +196,13 @@ Bytes pattern(std::size_t n, unsigned seed = 0) {
 }
 
 void queue_packets(std::deque<Bytes>& into, const Bytes& data, std::size_t largest = 512) {
-    for (std::size_t at = 0; at < data.size(); at += largest)
-        into.emplace_back(data.begin() + at, data.begin() + std::min(at + largest, data.size()));
+    for (std::size_t at = 0; at < data.size(); at += largest) {
+        const ByteSpan part = ByteSpan(data).subspan(at, std::min(largest, data.size() - at));
+        into.emplace_back(part.begin(), part.end());
+    }
 }
 
-void port() {
+TEST(ehci_port) {
     Rig g;
     g.p.plug(&g.toy);
     CHECK(g.r(0x54) == 0x2000 && g.status() == 0 && g.idle());  // the companion's port shows nobody
@@ -272,7 +284,7 @@ void port() {
         Rig h;
         h.attach();
         h.w(0x54, h.r(0x54) | add);
-        return h.diag.stopped() && h.diag.report().detail.find("usb host 2") == 0 &&
+        return h.diag.stopped() && h.diag.report().detail.starts_with("usb host 2") &&
                h.diag.report().detail.find(word) != std::string::npos;
     };
     CHECK(stops(0x80, "suspend"));
@@ -288,7 +300,7 @@ void port() {
     CHECK(h.diag.stopped() && h.toy.resets_begun == 0);
 }
 
-void async() {
+TEST(ehci_async) {
     {  // A ring: halted anchors are passed, the pipe's transfer is done.
         Rig g;
         g.attach();
@@ -311,7 +323,9 @@ void async() {
         for (const bool with_alternate : {true, false}) {
             Rig g;
             g.attach();
-            const Addr a = kTransfers, b = a + 0x40, c = a + 0x80;
+            const Addr a = kTransfers;
+            const Addr b = a + 0x40;
+            const Addr c = a + 0x80;
             g.transfer(a, kActive | kIn | kThree | bytes(1024), kData, b, with_alternate ? c : kEnd);
             g.transfer(b, kActive | kIn | kThree | bytes(512) | kIoc, kData + 0x1000);
             g.transfer(c, kActive | kIn | kThree | bytes(512) | kIoc, kData + 0x2000);
@@ -321,9 +335,11 @@ void async() {
             CHECK(left(g.get(a + 8)) == 924 && !(g.get(a + 8) & kActive) && g.status() == 1);
             g.toy.to_host[1] = {pattern(512, 3)};
             g.run(kMs);
-            const Addr took = with_alternate ? c : b, not_taken = with_alternate ? b : c;
+            const Addr took = with_alternate ? c : b;
+            const Addr not_taken = with_alternate ? b : c;
             CHECK(!(g.get(took + 8) & kActive) && left(g.get(took + 8)) == 0 && g.get(not_taken + 8) & kActive);
-            CHECK(g.read(with_alternate ? kData + 0x2000 : kData + 0x1000, 512) == pattern(512, 3) && !g.diag.stopped());
+            CHECK(g.read(with_alternate ? kData + 0x2000 : kData + 0x1000, 512) == pattern(512, 3) &&
+                  !g.diag.stopped());
         }
         // A whole last packet is not short: no word without IOC.
         Rig g;
@@ -335,7 +351,7 @@ void async() {
         CHECK(!(g.get(kTransfers + 8) & kActive) && g.status() == 0);
     }
     // Page crossings, at every kind of offset, pages in no order.
-    for (const unsigned offset : {0u, 1u, 511u, 512u, 0x800u, 0xE00u, 0xE01u, 0xFFFu})
+    for (const unsigned offset : {0u, 1u, 511u, 512u, 0x800u, 0xE00u, 0xE01u, 0xFFFu}) {
         for (const bool to_host : {true, false}) {
             Rig g;
             g.attach();
@@ -360,10 +376,11 @@ void async() {
                 return out;
             };
             g.pipe(0, 1, 512, 0, kTransfers);
-            if (to_host)
+            if (to_host) {
                 queue_packets(g.toy.to_host[1], data);
-            else
+            } else {
                 memory(true);
+            }
             g.run(4 * kMicroframe);
             CHECK(!(g.get(kTransfers + 8) & kActive) && left(g.get(kTransfers + 8)) == 0 && !g.diag.stopped());
             if (to_host) {
@@ -377,6 +394,7 @@ void async() {
                 CHECK(got == data && g.toy.from_host.size() == (size + 511) / 512);
             }
         }
+    }
     {  // A descriptor can begin at a later page, and an empty one sends an empty packet.
         Rig g;
         g.attach();
@@ -392,13 +410,16 @@ void async() {
     {  // Data toggle: the queue head's own, or the descriptor's.
         Rig g;
         g.attach();
-        const Addr a = kTransfers, b = a + 0x40, c = a + 0x80;
+        const Addr a = kTransfers;
+        const Addr b = a + 0x40;
+        const Addr c = a + 0x80;
         g.transfer(a, kActive | kOut | kThree | bytes(8), kData, b);
         g.transfer(b, kActive | kOut | kThree | bytes(8), kData, c);
         g.transfer(c, kActive | kOut | kThree | bytes(1024), kData);
         g.pipe(0, 2, 512, 0, a);
         g.run(kMicroframe);
-        CHECK(g.get(a + 8) & kToggle && !(g.get(b + 8) & kToggle) && !(g.get(c + 8) & kToggle));  // 1, 0, then 2 packets
+        CHECK(g.get(a + 8) & kToggle && !(g.get(b + 8) & kToggle) &&
+              !(g.get(c + 8) & kToggle));  // 1, 0, then 2 packets
         CHECK(g.get(kPipe + 24) >> 31 == 0);
         g.transfer(a, kActive | kOut | kThree | bytes(8) | kToggle, kData);
         g.pipe(0, 2, 512, kDtc, a);
@@ -419,7 +440,8 @@ void async() {
             g.pipe(0, 2, 512, 0, kTransfers);
             g.toy.stall = true;
             g.run(10 * kMs);
-            CHECK(g.get(kTransfers + 8) == (pid | kThree | bytes(8) | kHalted) && g.get(kPipe + 24) == g.get(kTransfers + 8));
+            CHECK(g.get(kTransfers + 8) == (pid | kThree | bytes(8) | kHalted) &&
+                  g.get(kPipe + 24) == g.get(kTransfers + 8));
             CHECK(g.status() == 2 && g.toy.log.size() == 1 && g.get(kTransfers + 0x48) & kActive);
             g.toy.stall = false;
             g.toy.to_host[2] = {pattern(8)};
@@ -491,7 +513,10 @@ void async() {
     {  // Interrupt queue heads of the periodic list, in their frames only, behind the tree and the dummies.
         Rig g;
         g.attach();
-        const Addr tree = 0x40004000, sitd = 0x40004040, itd = 0x40004080, pipe = 0x400040C0;
+        const Addr tree = 0x40004000;
+        const Addr sitd = 0x40004040;
+        const Addr itd = 0x40004080;
+        const Addr pipe = 0x400040C0;
         g.queue(tree, 0, 0, 0, kHalted);
         g.set(tree, sitd | 4);
         for (Addr at = sitd; at < sitd + 0x80; at += 4)
@@ -545,10 +570,13 @@ struct Control {
     Rig& g;
     static constexpr Addr kSetupAt = kData, kStages = kTransfers + 0x800;
     Bytes operator()(std::uint8_t type, std::uint8_t request, std::uint16_t value, std::uint16_t length) {
-        const Bytes packet{type, request, static_cast<std::uint8_t>(value), static_cast<std::uint8_t>(value >> 8), 0, 0,
-                           static_cast<std::uint8_t>(length), static_cast<std::uint8_t>(length >> 8)};
+        const Bytes packet{type, request, static_cast<std::uint8_t>(value),  static_cast<std::uint8_t>(value >> 8),
+                           0,    0,       static_cast<std::uint8_t>(length), static_cast<std::uint8_t>(length >> 8)};
         CHECK(g.bus.write_block(kSetupAt, packet));
-        const Addr setup = kStages, data = kStages + 0x40, status = kStages + 0x80, to = kData + 0x100;
+        const Addr setup = kStages;
+        const Addr data = kStages + 0x40;
+        const Addr status = kStages + 0x80;
+        const Addr to = kData + 0x100;
         const bool in = type & 0x80;
         g.transfer(setup, kActive | kSetup | kThree | bytes(8), kSetupAt, length ? data : status);
         if (length)
@@ -563,7 +591,7 @@ struct Control {
     }
 };
 
-void enumerate() {
+TEST(ehci_enumerate) {
     Rig g;
     g.attach();
     g.pipe(0, 0, 64, kDtc);
@@ -593,13 +621,14 @@ void enumerate() {
     CHECK(control(0x80, 6, 0x100, 8).size() == 8);
 }
 
-void budget() {
+TEST(ehci_budget) {
     {  // 13 packets a microframe.
         Rig g;
         g.attach();
-        for (unsigned i = 0; i < 2; i++)
+        for (unsigned i = 0; i < 2; i++) {
             g.transfer(kTransfers + 0x40 * i, kActive | kIn | kThree | bytes(0x4000), kData + 0x4000 * i,
                        i ? kEnd : kTransfers + 0x40);
+        }
         g.pipe(0, 1, 512, 0, kTransfers);
         for (unsigned i = 0; i < 64; i++)
             g.toy.to_host[1].push_back(pattern(512, i));
@@ -608,6 +637,18 @@ void budget() {
             CHECK(g.toy.to_host[1].size() == 64 - after);
         }
         CHECK(!(g.get(kTransfers + 0x48) & kActive) && g.read(kData + 0x4000 + 31 * 512, 512) == pattern(512, 63));
+    }
+    // With bytes counted it is 13 of 512 too, but 63 of 64: as the standard's table has it (USB 2.0, 5.8.4).
+    for (const unsigned size : {512u, 64u}) {
+        Rig g;
+        g.p.count_bytes();
+        g.attach();
+        g.transfer(kTransfers, kActive | kIn | kThree | bytes(0x4000), kData);
+        g.pipe(0, 1, size, 0, kTransfers);
+        for (unsigned i = 0; i < 100; i++)
+            g.toy.to_host[1].push_back(pattern(size, i));
+        g.run(kMicroframe);
+        CHECK(g.toy.to_host[1].size() == 100 - (size == 512 ? 13 : 63));
     }
     {  // Queue heads take turns; one that is not answered costs nothing.
         Rig g;
@@ -629,7 +670,7 @@ void budget() {
     }
 }
 
-void unknown() {
+TEST(ehci_unknown) {
     const auto stops = [](const char* word, const std::function<void(Rig&)>& arrange) {
         Rig g;
         g.attach();
@@ -637,10 +678,12 @@ void unknown() {
         g.pipe(0, 1, 512, 0, kTransfers);
         arrange(g);
         g.run(2 * kMs);
-        const bool ok = g.diag.stopped() && g.diag.report().detail.find("usb host 2") == 0 &&
+        const bool ok = g.diag.stopped() && g.diag.report().detail.starts_with("usb host 2") &&
                         g.diag.report().detail.find(word) != std::string::npos;
-        if (!ok)
-            throw TestFailure("no stop with '" + std::string(word) + "': " + (g.diag.stopped() ? g.diag.report().detail : "none"));
+        if (!ok) {
+            throw TestFailure("no stop with '" + std::string(word) +
+                              "': " + (g.diag.stopped() ? g.diag.report().detail : "none"));
+        }
         g.run(10 * kMs);
         return g.idle();
     };
@@ -649,11 +692,22 @@ void unknown() {
             g.set(kFrames + 4 * i, link);
     };
     constexpr Addr kItd = 0x40004000;
-    CHECK(stops("iTD", [&](Rig& g) { g.set(kItd, kEnd), g.set(kItd + 32, 0x80000000), frame(g, kItd); }));
-    CHECK(stops("siTD", [&](Rig& g) { g.set(kItd, kEnd), g.set(kItd + 12, 0x80), frame(g, kItd | 4); }));
+    CHECK(stops("iTD", [&](Rig& g) {
+        g.set(kItd, kEnd);
+        g.set(kItd + 32, 0x80000000);
+        frame(g, kItd);
+    }));
+    CHECK(stops("siTD", [&](Rig& g) {
+        g.set(kItd, kEnd);
+        g.set(kItd + 12, 0x80);
+        frame(g, kItd | 4);
+    }));
     CHECK(stops("FSTN", [&](Rig& g) { frame(g, kItd | 6); }));
     CHECK(stops("periodic", [&](Rig& g) { frame(g, kItd | 0x0A); }));
-    CHECK(stops("does not end", [&](Rig& g) { g.set(kItd, kItd), frame(g, kItd); }));
+    CHECK(stops("does not end", [&](Rig& g) {
+        g.set(kItd, kItd);
+        frame(g, kItd);
+    }));
     CHECK(stops("microframe", [&](Rig& g) {
         g.queue(kItd, 0, 1 << 8 | kHigh | 16 << 16, kTransfers);
         g.set(kItd, kEnd);
@@ -663,15 +717,19 @@ void unknown() {
     CHECK(stops("split", [](Rig& g) { g.set(kPipe + 8, kMult | 0x1C00); }));
     CHECK(stops("PID", [](Rig& g) { g.set(kTransfers + 8, kActive | 0x300 | bytes(8)); }));
     CHECK(stops("SETUP", [](Rig& g) { g.set(kTransfers + 8, kActive | kSetup | bytes(8)); }));
-    CHECK(stops("SETUP", [](Rig& g) { g.pipe(0, 0, 64, 0, kTransfers), g.set(kTransfers + 8, kActive | kSetup | bytes(7)); }));
+    CHECK(stops("SETUP", [](Rig& g) {
+        g.pipe(0, 0, 64, 0, kTransfers);
+        g.set(kTransfers + 8, kActive | kSetup | bytes(7));
+    }));
     CHECK(stops("ring", [](Rig& g) { g.set(kPipe, kHead); }));
     CHECK(stops("ring", [](Rig& g) { g.set(kPipe, kHead | kQueueHead | 8); }));
     CHECK(stops("ring", [](Rig& g) { g.set(kPipe, kEnd | kQueueHead); }));
     CHECK(stops("come round", [](Rig& g) { g.set(kPipe, kAnchor | kQueueHead); }));
     CHECK(stops("no head", [](Rig& g) { g.set(kHead + 4, 0); }));
-    CHECK(stops("memory", [](Rig& g) { g.w(0x28, 0x30000000); }));
-    CHECK(stops("memory", [](Rig& g) { g.set(kPipe + 16, 0x30000000); }));
-    CHECK(stops("outside memory", [](Rig& g) { g.set(kTransfers + 12, 0x30000000), g.toy.to_host[1] = {pattern(8)}; }));
+    CHECK(stops("outside memory", [](Rig& g) {
+        g.set(kTransfers + 12, 0x30000000);
+        g.toy.to_host[1] = {pattern(8)};
+    }));
     CHECK(stops("next pointer", [](Rig& g) { g.set(kPipe + 16, kTransfers | 2); }));
     CHECK(stops("next pointer", [](Rig& g) { g.set(kTransfers, kTransfers | 4); }));
     CHECK(stops("next pointer", [](Rig& g) { g.set(kTransfers + 4, kTransfers | 0x10); }));
@@ -693,7 +751,10 @@ void unknown() {
     CHECK(stops("impossible bits", [](Rig& g) { g.set(kPipe + 4, g.get(kPipe + 4) | 0x08000000); }));
     CHECK(stops("impossible bits", [](Rig& g) { g.set(kPipe + 8, 0); }));
     CHECK(stops("room", [](Rig& g) { g.toy.to_host[1] = {pattern(513)}; }));
-    CHECK(stops("room", [](Rig& g) { g.set(kTransfers + 8, kActive | kIn | bytes(4)), g.toy.to_host[1] = {pattern(8)}; }));
+    CHECK(stops("room", [](Rig& g) {
+        g.set(kTransfers + 8, kActive | kIn | bytes(4));
+        g.toy.to_host[1] = {pattern(8)};
+    }));
     CHECK(stops("frame list", [](Rig& g) { g.w(0x10, g.r(0x10) | 0x0C); }));
     // What is allowed: idle isochronous descriptors, and the other sizes of the frame list.
     Rig g;
@@ -709,7 +770,45 @@ void unknown() {
     CHECK(!g.diag.stopped());
 }
 
-void unplug() {
+// A list that leads where no memory answers is not the end: the controller halts and says so, and begins anew.
+TEST(ehci_host_error) {
+    constexpr std::uint32_t kHostError = 0x10;
+    constexpr std::uint32_t kHasHalted = 0x1000;
+    constexpr std::uint32_t kRun = 1;
+    const auto halts = [](const std::function<void(Rig&)>& break_it) {
+        Rig g;
+        g.attach();
+        g.w(0x18, 0x17);
+        g.transfer(kTransfers, kActive | kIn | kThree | kIoc | bytes(512), kData);
+        g.pipe(0, 1, 512, 0, kTransfers);
+        break_it(g);
+        g.run(2 * kMs);
+        CHECK(!g.diag.stopped() && g.status() == kHostError && g.r(0x14) & kHasHalted && !(g.r(0x10) & kRun));
+        CHECK(g.line == std::vector<bool>{true} && g.idle());
+        const std::uint32_t frame = g.r(0x1C);
+        g.run(5 * kMs);
+        CHECK(g.r(0x1C) == frame);
+        g.w(0x14, kHostError);
+        CHECK((g.line == std::vector<bool>{true, false}));
+        // Reset and with good lists again it does its work.
+        g.w(0x10, 2);
+        g.toy.to_host[1] = {pattern(512)};
+        g.attach();
+        g.transfer(kTransfers, kActive | kIn | kThree | kIoc | bytes(512), kData);
+        g.pipe(0, 1, 512, 0, kTransfers);
+        g.run(2 * kMs);
+        CHECK(g.read(kData, 512) == pattern(512) && !g.diag.stopped() && !(g.r(0x14) & kHasHalted));
+    };
+    halts([](Rig& g) { g.w(0x28, 0x30000000); });          // the ring
+    halts([](Rig& g) { g.set(kPipe + 16, 0x30000000); });  // a transfer descriptor
+    halts([](Rig& g) { g.w(0x24, 0x30000000); });          // the frame list
+    halts([](Rig& g) {                                     // what the lists are in has been wiped
+        for (Addr at = kMemory; at < kMemory + 0x8000; at += 4)
+            g.set(at, 0);
+    });
+}
+
+TEST(ehci_unplug) {
     Rig g;
     g.attach();
     g.transfer(kTransfers, kActive | kIn | kThree | bytes(512) | kIoc, kData);
@@ -793,14 +892,8 @@ void idle() {
         CHECK(h.toy.numbers[i] == h.toy.numbers[i - 1] + 1);
 }
 
+TEST(ehci_idle) { idle(); }
+
 }  // namespace
 
-void register_ehci_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["ehci_port"] = port;
-    tests["ehci_async"] = async;
-    tests["ehci_enumerate"] = enumerate;
-    tests["ehci_budget"] = budget;
-    tests["ehci_unknown"] = unknown;
-    tests["ehci_unplug"] = unplug;
-    tests["ehci_idle"] = idle;
-}
+}  // namespace vitaemu

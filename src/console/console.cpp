@@ -1,11 +1,13 @@
 #include "console/console.h"
 
-#include <cstdio>
+#include <algorithm>
 #include <ctime>
+#include <format>
 #include <stdexcept>
 #include <string>
 
 #include "common/io.h"
+#include "common/numbers.h"
 #include "firmware/motion_update.h"
 
 namespace vitaemu {
@@ -15,7 +17,8 @@ namespace {
 constexpr std::size_t kSlotSize = 32;
 constexpr int kFormat = 2;
 constexpr std::size_t kClockSize = 12;
-constexpr unsigned kMemorySizeSwitch = 128, kDevelopmentSwitch = 159;
+constexpr unsigned kMemorySizeSwitch = 128, kPsTvSwitch = 152, kDevelopmentSwitch = 159;
+constexpr unsigned kLeaveSwitchesSwitch = 203;     // the loader sets none that belong to the mode
 constexpr std::uint32_t kCpVersion = 0x0004'1301;  // board 4, a PDEL-1000, with firmware 1.3.0.1
 
 Bytes read_part(const std::filesystem::path& dir, const char* name, std::size_t expected) {
@@ -25,9 +28,10 @@ Bytes read_part(const std::filesystem::path& dir, const char* name, std::size_t 
     } catch (const std::exception&) {
         throw FormatError("console " + dir.string() + ": cannot read " + name);
     }
-    if (expected != 0 && data.size() != expected)
-        throw FormatError("console " + dir.string() + ": " + name + " is " + std::to_string(data.size()) +
-                          " bytes; " + std::to_string(expected) + " expected");
+    if (expected != 0 && data.size() != expected) {
+        throw FormatError("console " + dir.string() + ": " + name + " is " + std::to_string(data.size()) + " bytes; " +
+                          std::to_string(expected) + " expected");
+    }
     return data;
 }
 
@@ -94,17 +98,48 @@ Console Console::create(Random& random) {
     c.idstorage_.set_leaf(kPsCodeLeaf, leaf44);
     Bytes leaf46(kLeafSize, 0);
     const Bytes psid = random.bytes(16);
-    std::copy(psid.begin(), psid.end(), leaf46.begin() + kOpenPsIdOffset);
+    std::ranges::copy(psid, leaf46.begin() + kOpenPsIdOffset);
     c.idstorage_.set_leaf(kOpenPsIdLeaf, leaf46);
     return c;
+}
+
+void Console::make_handheld() {
+    Bytes leaf44 = *idstorage_.leaf(kPsCodeLeaf);
+    leaf44[kPsCodeOffset + 5] = 0x05;
+    idstorage_.set_leaf(kPsCodeLeaf, leaf44);
+    static const char product[] = "PCH01004ZA010000";  // docs/boot/idstorage.md, leaf 0x115
+    idstorage_.set_leaf(0x115, ByteSpan(reinterpret_cast<const std::uint8_t*>(product), 16));
+    std::ranges::fill(scratchpad_, std::uint8_t{0});
+}
+
+void Console::make_television() {
+    make_handheld();
+    // Product sub code 0x0201. By its bit 9 the kernel knows a PS TV; the rest is not checked against a real one.
+    Bytes leaf44 = *idstorage_.leaf(kPsCodeLeaf);
+    leaf44[kPsCodeOffset + 6] = 0x02;
+    leaf44[kPsCodeOffset + 7] = 0x01;
+    idstorage_.set_leaf(kPsCodeLeaf, leaf44);
+    idstorage_.set_leaf(0x115, bytes_in("VTE01016AB220000"));
+    idstorage_.set_leaf(0x11A, Bytes{0x11});
+}
+
+bool Console::television() const {
+    const std::optional<Bytes> product = idstorage_.leaf(0x115);
+    return from_shop() && product && text_in(*product).starts_with("VTE");
+}
+
+bool Console::from_shop() const {
+    const Bytes code = ps_code();
+    return code[4] != 0x01 || code[5] != 0x01;
 }
 
 Console Console::create_from(Random& random, const ConsoleBackup& backup) {
     Console c = create(random);
     c.imported_ = true;
-    Bytes leaf44(kLeafSize, 0), leaf46(kLeafSize, 0);
-    std::copy(backup.ps_code.begin(), backup.ps_code.end(), leaf44.begin() + kPsCodeOffset);
-    std::copy(backup.open_psid.begin(), backup.open_psid.end(), leaf46.begin() + kOpenPsIdOffset);
+    Bytes leaf44(kLeafSize, 0);
+    Bytes leaf46(kLeafSize, 0);
+    std::ranges::copy(backup.ps_code, leaf44.begin() + kPsCodeOffset);
+    std::ranges::copy(backup.open_psid, leaf46.begin() + kOpenPsIdOffset);
     c.idstorage_.set_leaf(kPsCodeLeaf, leaf44);
     c.idstorage_.set_leaf(kOpenPsIdLeaf, leaf46);
     if (backup.qa) {
@@ -154,10 +189,11 @@ bool Console::dip_switch(unsigned n) const {
 void Console::check_dip_switch_can_be_set(unsigned n) {
     if (n > 255)
         throw std::invalid_argument("DIP switch " + std::to_string(n) + ": they are numbered 0 to 255");
-    if (n >= 96 && n <= 127)
+    if (n >= 96 && n <= 127) {
         throw std::invalid_argument("DIP switch " + std::to_string(n) +
                                     " cannot be set: switches 96-127 are the ASLR seed, which second_loader "
                                     "replaces with a random number on every boot");
+    }
 }
 
 void Console::set_dip_switch(unsigned n, bool on) { set_switch(scratchpad_, n, on); }
@@ -165,33 +201,44 @@ void Console::set_dip_switch(unsigned n, bool on) { set_switch(scratchpad_, n, o
 void Console::set_switch(Bytes& scratchpad, unsigned n, bool on) {
     check_dip_switch_can_be_set(n);
     std::uint8_t& byte = scratchpad[kDipSwitchOffset + n / 8];
-    const std::uint8_t bit = static_cast<std::uint8_t>(1u << (n % 8));
+    const auto bit = static_cast<std::uint8_t>(1u << (n % 8));
     byte = on ? (byte | bit) : (byte & static_cast<std::uint8_t>(~bit));
 }
 
 void Console::give_cp_words(Bytes& scratchpad, std::uint32_t time, std::uint32_t seconds) {
     const auto at = [](unsigned word) { return kDipSwitchOffset + 4 * word; };
-    if (rd32(scratchpad, at(1)) == 0)
-        wr32(scratchpad, at(4), rd32(scratchpad, at(4)) | 1u << (kMemorySizeSwitch & 31) | 1u << (kDevelopmentSwitch & 31));
+    if (rd32(scratchpad, at(1)) == 0) {
+        wr32(scratchpad, at(4),
+             rd32(scratchpad, at(4)) | 1u << (kMemorySizeSwitch & 31) | 1u << (kDevelopmentSwitch & 31));
+    }
     wr32(scratchpad, at(0), time);
     wr32(scratchpad, at(1), kCpVersion);
     wr32(scratchpad, at(2), seconds);
 }
 
-void Console::set_release_mode() {
+void Console::set_development_mode(bool on) {
     wr32(scratchpad_, kDipSwitchOffset + 4, kCpVersion);
     set_dip_switch(kMemorySizeSwitch, true);
-    set_dip_switch(kDevelopmentSwitch, false);
+    set_dip_switch(kDevelopmentSwitch, on);
+    if (on)
+        set_dip_switch(kLeaveSwitchesSwitch, false);
 }
+
+bool Console::development_mode() const {
+    const bool new_one = rd32(scratchpad_, kDipSwitchOffset + 4) == 0;  // it gets the switch as it starts
+    return new_one || dip_switch(kDevelopmentSwitch);
+}
+
+bool Console::plays_ps_tv() const { return dip_switch(kPsTvSwitch) && development_mode(); }
 
 Bytes Console::ps_code() const {
     const Bytes leaf = *idstorage_.leaf(kPsCodeLeaf);
-    return Bytes(leaf.begin() + kPsCodeOffset, leaf.begin() + kPsCodeOffset + 16);
+    return {leaf.begin() + kPsCodeOffset, leaf.begin() + kPsCodeOffset + 16};
 }
 
 Bytes Console::open_psid() const {
     const Bytes leaf = *idstorage_.leaf(kOpenPsIdLeaf);
-    return Bytes(leaf.begin() + kOpenPsIdOffset, leaf.begin() + kOpenPsIdOffset + 16);
+    return {leaf.begin() + kOpenPsIdOffset, leaf.begin() + kOpenPsIdOffset + 16};
 }
 
 void Console::save(const std::filesystem::path& dir) const {
@@ -210,33 +257,52 @@ void Console::save_state(const std::filesystem::path& dir) const {
     if (!syscon_update_.empty())
         write_file_atomic(dir / "syscon_update.bin", syscon_update_);
     save_motion(dir);
+    save_cp(dir);
     if (!qa_record_.empty())
         write_file_atomic(dir / "qa_record.bin", qa_record_);
-    char version[16];
-    std::snprintf(version, sizeof version, "0x%08X", installed_version_);
-    const std::string json = std::string("{\n") +
-        "  \"format\": " + std::to_string(kFormat) + ",\n"
-        "  \"profile\": \"dev\",\n"
-        "  \"identity\": \"" + (imported_ ? "imported" : "generated") + "\",\n"
-        "  \"installed_version\": \"" + version + "\",\n"
-        "  \"generated\": [\"keyring\", \"idstorage\", \"nvs\", \"scratchpad\", \"smi_key\"],\n"
-        "  \"not_generated\": [\n"
-        "    \"idstorage leaves 0x000-0x007 and 0x020-0x027 (PSP certificates)\",\n"
-        "    \"idstorage leaves 0x040-0x04F (PSP2 certificates), except the PsCode and OpenPSID sections the loader checks\",\n"
-        "    \"idstorage leaf 0x07E (certificate signature)\",\n"
-        "    \"idstorage leaves 0x116 and 0x118 (colour and audio parameters, set to zero)\",\n"
-        "    \"SNVS management data magic and version\"\n"
-        "  ],\n"
-        "  \"standins\": [\"SMI leaf signed by smi_key.der, not by SCE\"" +
-        (imported_ ? ", \"the imported identity is sealed with keys made by VitaEMU\"" : "") +
-        (motion_flash_.empty() ? "" : ", \"motion sensor calibration made by VitaEMU\"") + "]\n"
-        "}\n";
-    write_file_atomic(dir / "console.json", ByteSpan(reinterpret_cast<const std::uint8_t*>(json.data()), json.size()));
+    const std::string version = std::format("0x{:08X}", installed_version_);
+    std::string profile = from_shop() ? "handheld" : "dev";
+    if (television())
+        profile = "television";
+    const std::string json = std::string("{\n") + "  \"format\": " + std::to_string(kFormat) +
+                             ",\n"
+                             "  \"profile\": \"" +
+                             profile +
+                             "\",\n"
+                             "  \"identity\": \"" +
+                             (imported_ ? "imported" : "generated") +
+                             "\",\n"
+                             "  \"installed_version\": \"" +
+                             version +
+                             "\",\n"
+                             "  \"generated\": [\"keyring\", \"idstorage\", \"nvs\", \"scratchpad\", \"smi_key\"],\n"
+                             "  \"not_generated\": [\n"
+                             "    \"idstorage leaves 0x000-0x007 and 0x020-0x027 (PSP certificates)\",\n"
+                             "    \"idstorage leaves 0x040-0x04F (PSP2 certificates), except the PsCode and OpenPSID "
+                             "sections the loader checks\",\n"
+                             "    \"idstorage leaf 0x07E (certificate signature)\",\n"
+                             "    \"idstorage leaves 0x116 and 0x118 (colour and audio parameters, set to zero)\",\n"
+                             "    \"SNVS management data magic and version\"\n"
+                             "  ],\n"
+                             "  \"standins\": [\"SMI leaf signed by smi_key.der, not by SCE\"" +
+                             (imported_ ? ", \"the imported identity is sealed with keys made by VitaEMU\"" : "") +
+                             (motion_flash_.empty() ? "" : ", \"motion sensor calibration made by VitaEMU\"") +
+                             "]\n"
+                             "}\n";
+    write_file_atomic(dir / "console.json", bytes_in(json));
 }
 
 void Console::save_motion(const std::filesystem::path& dir) const {
     if (!motion_flash_.empty())
         write_file_atomic(dir / "motion_flash.bin", motion_flash_);
+}
+
+void Console::save_cp(const std::filesystem::path& dir) const {
+    if (!cp_firmware_)
+        return;
+    Bytes bytes(4);
+    wr32(bytes, 0, *cp_firmware_);
+    write_file_atomic(dir / "cp.bin", bytes);
 }
 
 void Console::save_syscon(const std::filesystem::path& dir) const {
@@ -260,27 +326,28 @@ Console Console::load(const std::filesystem::path& dir) {
     const Bytes json_bytes = read_part(dir, "console.json", 0);
     const std::string json(json_bytes.begin(), json_bytes.end());
     const std::string format = json_value(json, "format");
-    if (format == "1")
+    if (format == "1") {
         throw FormatError("console " + dir.string() +
                           " is format 1, from before the loader's checks on console data were supported. "
                           "Create a new one with: vitaemu-fw console new <dir>");
+    }
     if (format != std::to_string(kFormat))
         throw FormatError("console " + dir.string() + ": console.json is not format " + std::to_string(kFormat));
-    try {
-        c.installed_version_ = static_cast<std::uint32_t>(std::stoul(json_value(json, "installed_version"), nullptr, 16));
-    } catch (const std::exception&) {
+    const auto version = read_hex(json_value(json, "installed_version"));
+    if (!version)
         throw FormatError("console " + dir.string() + ": console.json has no usable installed_version");
-    }
+    c.installed_version_ = *version;
     const Bytes keyring = read_part(dir, "keyring.bin", owned_slots().size() * kSlotSize);
     std::size_t at = 0;
     for (std::uint32_t id : owned_slots()) {
-        c.slots_[id].assign(keyring.begin() + at, keyring.begin() + at + kSlotSize);
+        const auto from = keyring.begin() + static_cast<std::ptrdiff_t>(at);
+        c.slots_[id].assign(from, from + kSlotSize);
         at += kSlotSize;
     }
     try {
         c.idstorage_ = IdStorage::from_bytes(read_part(dir, "idstorage.bin", kIdStorageSize));
     } catch (const FormatError& e) {
-        if (std::string(e.what()).rfind("console ", 0) == 0)
+        if (std::string(e.what()).starts_with("console "))
             throw;
         throw FormatError("console " + dir.string() + ": idstorage.bin: " + e.what());
     }
@@ -294,6 +361,8 @@ Console Console::load(const std::filesystem::path& dir) {
         c.qa_record_ = read_part(dir, "qa_record.bin", 32);
     if (std::filesystem::exists(dir / "motion_flash.bin", ec))
         c.motion_flash_ = read_part(dir, "motion_flash.bin", kMotionFlashSize);
+    if (std::filesystem::exists(dir / "cp.bin", ec))
+        c.cp_firmware_ = rd32(read_part(dir, "cp.bin", 4), 0);
     if (std::filesystem::exists(dir / "clock.bin", ec)) {
         const Bytes bytes = read_part(dir, "clock.bin", kClockSize);
         c.clock_ = Clock{rd32(bytes, 0), rd64(bytes, 4)};
@@ -301,7 +370,7 @@ Console Console::load(const std::filesystem::path& dir) {
     try {
         c.smi_key_ = rsa_load_der(read_part(dir, "smi_key.der", 0));
     } catch (const FormatError& e) {
-        if (std::string(e.what()).rfind("console ", 0) == 0)
+        if (std::string(e.what()).starts_with("console "))
             throw;
         throw FormatError("console " + dir.string() + ": smi_key.der is not a usable RSA key");
     }

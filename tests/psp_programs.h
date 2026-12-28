@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdint>
 #include <initializer_list>
+#include <numbers>
 #include <string>
 #include <utility>
 #include <vector>
@@ -20,7 +21,7 @@
 
 namespace vitaemu::pspprograms {
 
-using namespace vitaemu::allegrexasm;
+using namespace allegrexasm;
 namespace gc = vitaemu::ge::cmd;
 
 constexpr std::uint32_t kLoad = 0x88804000;  // cached kernel space; physical 0x08804000
@@ -32,17 +33,37 @@ constexpr std::uint32_t kPicture0 = 0, kPicture1 = 0x88000, kDepth = 0x110000;
 // A plain ELF32 executable of one segment.
 inline Bytes elf_file(const Bytes& segment, std::uint32_t address, std::uint32_t entry, std::uint32_t memory_size = 0) {
     Bytes out(52 + 32, 0);
-    const auto put16 = [&](std::size_t at, std::uint32_t v) { out[at] = v & 0xFF, out[at + 1] = v >> 8 & 0xFF; };
-    const auto put32 = [&](std::size_t at, std::uint32_t v) { put16(at, v & 0xFFFF), put16(at + 2, v >> 16); };
-    out[0] = 0x7F, out[1] = 'E', out[2] = 'L', out[3] = 'F';
-    out[4] = 1, out[5] = 1, out[6] = 1;
-    put16(16, 2), put16(18, 8), put32(20, 1);
-    put32(24, entry), put32(28, 52);
-    put16(40, 52), put16(42, 32), put16(44, 1);
-    put32(52, 1), put32(56, 84), put32(60, address), put32(64, address);
+    const auto put16 = [&](std::size_t at, std::uint32_t v) {
+        out[at] = v & 0xFF;
+        out[at + 1] = v >> 8 & 0xFF;
+    };
+    const auto put32 = [&](std::size_t at, std::uint32_t v) {
+        put16(at, v & 0xFFFF);
+        put16(at + 2, v >> 16);
+    };
+    out[0] = 0x7F;
+    out[1] = 'E';
+    out[2] = 'L';
+    out[3] = 'F';
+    out[4] = 1;
+    out[5] = 1;
+    out[6] = 1;
+    put16(16, 2);
+    put16(18, 8);
+    put32(20, 1);
+    put32(24, entry);
+    put32(28, 52);
+    put16(40, 52);
+    put16(42, 32);
+    put16(44, 1);
+    put32(52, 1);
+    put32(56, 84);
+    put32(60, address);
+    put32(64, address);
     put32(68, static_cast<std::uint32_t>(segment.size()));
     put32(72, memory_size ? memory_size : static_cast<std::uint32_t>(segment.size()));
-    put32(76, 7), put32(80, 16);
+    put32(76, 7);
+    put32(80, 16);
     out.insert(out.end(), segment.begin(), segment.end());
     return out;
 }
@@ -111,7 +132,7 @@ inline Bytes colour_bars() {
 
 // ---------------------------------------------------------------- (b), (c) the cube
 
-constexpr float kPi = 3.14159265358979f;
+constexpr float kPi = std::numbers::pi_v<float>;
 constexpr float kYaw = 30, kPitch = 25, kYawStep = 2, kPitchStep = 1.2f;  // degrees; a step a frame
 constexpr float kDistance = 4.5f;
 constexpr unsigned kCubeVertices = 36, kVertexWords = 6;  // u v colour x y z
@@ -121,7 +142,7 @@ inline std::uint32_t bits(float f) { return std::bit_cast<std::uint32_t>(f); }
 // 64 x 64: a checkerboard, a dark frame, and an F, which shows if a face is mirrored.
 inline std::vector<std::uint32_t> cube_texture() {
     std::vector<std::uint32_t> t(64 * 64);
-    for (int y = 0; y < 64; y++)
+    for (int y = 0; y < 64; y++) {
         for (int x = 0; x < 64; x++) {
             std::uint32_t c = (x / 8 + y / 8) & 1 ? 0xFFA8A8A8 : 0xFFFFFFFF;
             const bool frame = x < 3 || y < 3 || x >= 61 || y >= 61;
@@ -131,6 +152,7 @@ inline std::vector<std::uint32_t> cube_texture() {
                 c = 0xFF101010;
             t[y * 64 + x] = c;
         }
+    }
     return t;
 }
 
@@ -171,7 +193,9 @@ struct CubeList {
 
 inline CubeList cube_list(std::uint32_t vertices, std::uint32_t texture, std::uint32_t clear) {
     CubeList l;
-    const auto cmd = [&](unsigned command, std::uint32_t arg = 0) { l.words.push_back(command << 24 | (arg & 0xFFFFFF)); };
+    const auto cmd = [&](unsigned command, std::uint32_t arg = 0) {
+        l.words.push_back(command << 24 | (arg & 0xFFFFFF));
+    };
     const auto f = [&](unsigned command, float v) { cmd(command, bits(v) >> 8); };
     const auto matrix = [&](unsigned number, unsigned data, std::initializer_list<float> values) {
         cmd(number, 0);
@@ -205,15 +229,21 @@ inline CubeList cube_list(std::uint32_t vertices, std::uint32_t texture, std::ui
     cmd(gc::cle, 1);
     cmd(gc::offsetx, (2048 - 240) * 16);
     cmd(gc::offsety, (2048 - 136) * 16);
-    f(gc::sx, 240), f(gc::sy, -136), f(gc::sz, -32767);
-    f(gc::tx, 2048), f(gc::ty, 2048), f(gc::tz, 32767);
+    f(gc::sx, 240);
+    f(gc::sy, -136);
+    f(gc::sz, -32767);
+    f(gc::tx, 2048);
+    f(gc::ty, 2048);
+    f(gc::tz, 32767);
     cmd(gc::worldn, 0);
     l.world = l.words.size();
     for (int i = 0; i < 12; i++)
         f(gc::worldd, i == 0 || i == 4 || i == 8 ? 1.0f : 0.0f);
     matrix(gc::viewn, gc::viewd, {1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0});
     // 60 degrees from top to bottom, from 1 to 10 away. Column by column.
-    const float focal = 1 / std::tan(kPi / 6), near_at = 1, far_at = 10;
+    const float focal = 1 / std::tan(kPi / 6);
+    const float near_at = 1;
+    const float far_at = 10;
     matrix(gc::projn, gc::projd,
            {focal * 272 / 480, 0, 0, 0, 0, focal, 0, 0, 0, 0, (near_at + far_at) / (near_at - far_at), -1, 0, 0,
             2 * near_at * far_at / (near_at - far_at), 0});
@@ -223,11 +253,14 @@ inline CubeList cube_list(std::uint32_t vertices, std::uint32_t texture, std::ui
     cmd(gc::tsize0, 6 | 6 << 8);
     cmd(gc::tpf, 3);
     cmd(gc::tmode, 0);
-    cmd(gc::tfunc, 0 | 1 << 8);      // modulate, with the alpha
-    cmd(gc::tfilter, 1 | 1 << 8);    // linear
-    cmd(gc::twrap, 1 | 1 << 8);      // clamp
+    cmd(gc::tfunc, 0 | 1 << 8);    // modulate, with the alpha
+    cmd(gc::tfilter, 1 | 1 << 8);  // linear
+    cmd(gc::twrap, 1 | 1 << 8);    // clamp
     cmd(gc::tmap, 0);
-    f(gc::su, 1), f(gc::sv, 1), f(gc::tu, 0), f(gc::tv, 0);
+    f(gc::su, 1);
+    f(gc::sv, 1);
+    f(gc::tu, 0);
+    f(gc::tv, 0);
     cmd(gc::vtype, 3u | 7u << 2 | 3u << 7);
     cmd(gc::vadr, vertices);
     cmd(gc::prim, 3u << 16 | kCubeVertices);
@@ -260,13 +293,13 @@ inline Bytes cube(bool by_vector_unit) {
     for (const float x : {0.0f, 480.0f}) {
         a.word(0x00402010);
         a.word(bits(x));
-        a.word(bits(x ? 272.0f : 0.0f));
+        a.word(bits(x != 0.0f ? 272.0f : 0.0f));
         a.word(bits(0));
     }
     a.label("blanks");
     a.word(0);
-    const CubeList list = cube_list(a.address_of(by_vector_unit ? "placed" : "cube") & kPhys, a.address_of("texture") & kPhys,
-                                    a.address_of("clear") & kPhys);
+    const CubeList list = cube_list(a.address_of(by_vector_unit ? "placed" : "cube") & kPhys,
+                                    a.address_of("texture") & kPhys, a.address_of("clear") & kPhys);
     a.label("list");
     for (const std::uint32_t w : list.words)
         a.word(w);
@@ -286,7 +319,7 @@ inline Bytes cube(bool by_vector_unit) {
             a.mtc1(t0, 20 + i);
         }
         // How far it is away stays in the view matrix: its twelfth number.
-        const std::uint32_t view_z = static_cast<std::uint32_t>(list.world + 12 + 1 + 11);
+        const auto view_z = static_cast<std::uint32_t>(list.world + 12 + 1 + 11);
         set(a, (a.address_of("list") & kPhys) + 4 * view_z, gc::viewd << 24 | bits(-kDistance) >> 8);
         set(a, pspmap::interrupts + 0x08, 1u << pspirq::vblank);
         a.li(t0, 0x70000400);  // IP2 ends a halt
@@ -298,7 +331,7 @@ inline Bytes cube(bool by_vector_unit) {
             a.li(t0, bits(turns[i]));
             a.mtc1(t0, 20 + i);
         }
-        const std::uint32_t view_z = static_cast<std::uint32_t>(list.world + 12 + 1 + 11);
+        const auto view_z = static_cast<std::uint32_t>(list.world + 12 + 1 + 11);
         set(a, (a.address_of("list") & kPhys) + 4 * view_z, gc::viewd << 24);  // the move is in the vertices
         // The interrupt of the vertical blank.
         a.la(t0, "handler");
@@ -341,7 +374,9 @@ inline Bytes cube(bool by_vector_unit) {
         out(1, 8);
         // Both angles on by their steps.
         for (const auto& [c, s] : {std::pair{20, 24}, std::pair{22, 26}}) {
-            const int sine = c + 1, step_cos = s, step_sin = s + 1;
+            const int sine = c + 1;
+            const int step_cos = s;
+            const int step_sin = s + 1;
             a.mul_s(2, c, step_cos);
             a.mul_s(3, sine, step_sin);
             a.sub_s(2, 2, 3);
@@ -351,8 +386,12 @@ inline Bytes cube(bool by_vector_unit) {
             a.mov_s(c, 2);
         }
     } else {
-        constexpr std::uint32_t vmidt = 0xF3830000, vrot = 0xF3A00000, vmmul = 0xF0000000, vtfm4 = 0xF1800000;
-        const int yaw = Asm::S(0, 0, 0), pitch = Asm::S(0, 1, 0);
+        constexpr std::uint32_t vmidt = 0xF3830000;
+        constexpr std::uint32_t vrot = 0xF3A00000;
+        constexpr std::uint32_t vmmul = 0xF0000000;
+        constexpr std::uint32_t vtfm4 = 0xF1800000;
+        const int yaw = Asm::S(0, 0, 0);
+        const int pitch = Asm::S(0, 1, 0);
         a.mfc1(t0, 20);
         a.mtv(t0, yaw);
         a.mfc1(t0, 21);
@@ -525,7 +564,8 @@ inline Bytes call_arm() {
 // with the colour of the answer at 0x840 and switches the display on; and raises line 4
 // again once a picture has gone out. s1: interrupts taken.
 inline Bytes console_boot() {
-    constexpr std::uint32_t kBoot = 0xBFC00000, kHandler = kBoot + 0x400;
+    constexpr std::uint32_t kBoot = 0xBFC00000;
+    constexpr std::uint32_t kHandler = kBoot + 0x400;
     Asm a(kBoot);
     const auto line4 = [&] {
         set(a, pspmap::lines + 0x20, 1u << 4);
@@ -599,7 +639,8 @@ inline Bytes sleeper() {
 // ways); two interrupts of the ARM's (line 17), whose word at 0x8C8 it clears; and then it
 // writes to main memory for ever, so that it is busy when it is switched off. At 0x08000104: the lines seen.
 inline Bytes driver_partner() {
-    constexpr std::uint32_t kBoot = 0xBFC00000, kHandler = kBoot + 0x500;
+    constexpr std::uint32_t kBoot = 0xBFC00000;
+    constexpr std::uint32_t kHandler = kBoot + 0x500;
     Asm a(kBoot);
     unsigned waits = 0;
     const auto raise = [&](unsigned line) {
@@ -612,10 +653,11 @@ inline Bytes driver_partner() {
         a.li(t2, mask);
         a.label("wait" + n);
         a.mtic(zero);
-        if (whole)
+        if (whole) {
             a.move(t1, reg);
-        else
+        } else {
             a.and_(t1, reg, t2);
+        }
         a.beq(t1, t2, "over" + n);
         a.nop();
         a.halt();

@@ -22,6 +22,8 @@ public:
     ~GlobalTimer() override { scheduler_.cancel(event_); }
     GlobalTimer(const GlobalTimer&) = delete;
     GlobalTimer& operator=(const GlobalTimer&) = delete;
+    GlobalTimer(GlobalTimer&&) = delete;
+    GlobalTimer& operator=(GlobalTimer&&) = delete;
 
     std::function<unsigned()> core;               // who makes the access; core 0 if not set
     std::function<void(unsigned core)> on_match;  // a core's request went up
@@ -50,7 +52,7 @@ private:
     std::uint64_t counted_ = 0;  // what it held when it was last switched on or off
     Picoseconds since_ = 0;      // when that was
     std::array<Comparator, kCores> comparators_;
-    std::uint64_t event_ = 0;    // in the scheduler; 0: none
+    std::uint64_t event_ = 0;  // in the scheduler; 0: none
 };
 
 }  // namespace vitaemu

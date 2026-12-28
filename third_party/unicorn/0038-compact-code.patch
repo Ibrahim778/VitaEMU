@@ -1,0 +1,691 @@
+diff --git a/qemu/aarch64.h b/qemu/aarch64.h
+index 06b0fea..cbd709e 100644
+--- a/qemu/aarch64.h
++++ b/qemu/aarch64.h
+@@ -1125,6 +1125,9 @@
+ #define helper_ctpop_i32 helper_ctpop_i32_aarch64
+ #define helper_ctpop_i64 helper_ctpop_i64_aarch64
+ #define helper_lookup_tb_ptr helper_lookup_tb_ptr_aarch64
++#define helper_vita_next helper_vita_next_aarch64
++#define vita_set_data_ptr vita_set_data_ptr_aarch64
++#define tcg_gen_vita_next tcg_gen_vita_next_aarch64
+ #define helper_exit_atomic helper_exit_atomic_aarch64
+ #define helper_gvec_add8 helper_gvec_add8_aarch64
+ #define helper_gvec_add16 helper_gvec_add16_aarch64
+diff --git a/qemu/accel/tcg/tcg-runtime.c b/qemu/accel/tcg/tcg-runtime.c
+index b6a07db..6e7a3fa 100644
+--- a/qemu/accel/tcg/tcg-runtime.c
++++ b/qemu/accel/tcg/tcg-runtime.c
+@@ -166,6 +166,17 @@ void *HELPER(lookup_tb_ptr)(CPUArchState *env)
+     return tb->tc.ptr;
+ }
+ 
++/* VitaEMU: see tcg_gen_vita_next() */
++void *HELPER(vita_next)(CPUArchState *env)
++{
++    CPUState *cpu = env_cpu(env);
++
++    if (unlikely(cpu->interrupt_request || cpu->exit_request)) {
++        return ((struct uc_struct *)cpu->uc)->tcg_ctx->code_gen_epilogue;
++    }
++    return HELPER(lookup_tb_ptr)(env);
++}
++
+ void HELPER(exit_atomic)(CPUArchState *env)
+ {
+     cpu_loop_exit_atomic(env_cpu(env), GETPC());
+diff --git a/qemu/accel/tcg/tcg-runtime.h b/qemu/accel/tcg/tcg-runtime.h
+index 8ba10e1..21b80c9 100644
+--- a/qemu/accel/tcg/tcg-runtime.h
++++ b/qemu/accel/tcg/tcg-runtime.h
+@@ -25,6 +25,7 @@ DEF_HELPER_FLAGS_1(ctpop_i32, TCG_CALL_NO_RWG_SE, i32, i32)
+ DEF_HELPER_FLAGS_1(ctpop_i64, TCG_CALL_NO_RWG_SE, i64, i64)
+ 
+ DEF_HELPER_FLAGS_1(lookup_tb_ptr, TCG_CALL_NO_WG_SE, ptr, env)
++DEF_HELPER_FLAGS_1(vita_next, TCG_CALL_NO_WG_SE, ptr, env)
+ 
+ DEF_HELPER_FLAGS_1(exit_atomic, TCG_CALL_NO_WG, noreturn, env)
+ 
+diff --git a/qemu/accel/tcg/translate-all.c b/qemu/accel/tcg/translate-all.c
+index cb50308..aae8256 100644
+--- a/qemu/accel/tcg/translate-all.c
++++ b/qemu/accel/tcg/translate-all.c
+@@ -300,7 +300,7 @@ static inline uint32_t vita_cost_before(const target_ulong *data)
+ uint32_t vita_instructions_for(TranslationBlock *tb, int64_t cost)
+ {
+     target_ulong data[TARGET_INSN_START_WORDS] = { tb->pc };
+-    uint8_t *p = (uint8_t *)tb->tc.ptr + tb->tc.size;
++    uint8_t *p = tb->vita_search;
+     int i, j;
+ 
+     for (i = 0; i < tb->icount; ++i) {
+@@ -326,7 +326,7 @@ static int cpu_restore_state_from_tb(CPUState *cpu, TranslationBlock *tb,
+     target_ulong data_after[TARGET_INSN_START_WORDS];
+     uintptr_t host_pc = (uintptr_t)tb->tc.ptr;
+     CPUArchState *env = cpu->env_ptr;
+-    uint8_t *p = (uint8_t *)tb->tc.ptr + tb->tc.size;
++    uint8_t *p = tb->vita_search;
+     int i, j, num_insns = tb->icount;
+ 
+     searched_pc -= GETPC_ADJ;
+@@ -392,7 +392,7 @@ uint32_t vita_pc_of(CPUState *cpu, uintptr_t host_pc)
+         return (uint32_t)pc;
+     }
+     at = tb->pc;
+-    p = (uint8_t *)tb->tc.ptr + tb->tc.size;
++    p = tb->vita_search;
+     host = (uintptr_t)tb->tc.ptr;
+     for (i = 0; i < tb->icount; i++) {
+         at += decode_sleb128(&p);
+@@ -1884,6 +1884,8 @@ TranslationBlock *tb_gen_code(CPUState *cpu,
+     tcg_insn_unit *gen_code_buf;
+     int gen_code_size, search_size, max_insns;
+     void *host_pc = NULL, *host_page2 = NULL;
++    void *code_before, *data_before;
++    uint8_t *data;
+ 
+     assert_memory_lock();
+ #ifdef HAVE_PTHREAD_JIT_PROTECT
+@@ -1915,6 +1917,8 @@ TranslationBlock *tb_gen_code(CPUState *cpu,
+     }
+ 
+  buffer_overflow:
++    code_before = tcg_ctx->code_gen_ptr;
++    data_before = tcg_ctx->vita_data_ptr;
+     tb = tcg_tb_alloc(tcg_ctx);
+     if (unlikely(!tb)) {
+         /* flush must be done */
+@@ -1996,20 +2000,16 @@ TranslationBlock *tb_gen_code(CPUState *cpu,
+     }
+     tb->tc.size = gen_code_size;
+ 
+-    /* VitaEMU: the source goes behind the block, for vita_drop_changed. */
+-    tb->vita_source = NULL;
+-    if (phys_pc != -1) {
+-        uint8_t *source = (uint8_t *)gen_code_buf + gen_code_size + search_size;
+-        if ((void *)(source + tb->size) > tcg_ctx->code_gen_highwater) {
+-            goto buffer_overflow;
+-        }
+-        tb->vita_source = source;
+-        search_size += tb->size;
++    /* VitaEMU: that goes to the other data, and with it the source, for vita_drop_changed. */
++    data = (uint8_t *)tcg_ctx->vita_data_ptr - search_size - (phys_pc != -1 ? tb->size : 0);
++    if (data < (uint8_t *)gen_code_buf + gen_code_size + search_size) {
++        goto buffer_overflow;
+     }
++    tb->vita_search = memcpy(data, (uint8_t *)gen_code_buf + gen_code_size, search_size);
++    tb->vita_source = phys_pc != -1 ? data + search_size : NULL;
++    vita_set_data_ptr(tcg_ctx, data);
+ 
+-    tcg_ctx->code_gen_ptr = (void *)
+-        ROUND_UP((uintptr_t)gen_code_buf + gen_code_size + search_size,
+-                 CODE_GEN_ALIGN);
++    tcg_ctx->code_gen_ptr = (uint8_t *)gen_code_buf + gen_code_size;
+ 
+     /* init jump list */
+     tb->jmp_list_head = (uintptr_t)NULL;
+@@ -2059,10 +2059,8 @@ TranslationBlock *tb_gen_code(CPUState *cpu,
+     existing_tb = tb_link_page(cpu->uc, tb, phys_pc, phys_page2);
+     /* if the TB already exists, discard what we just translated */
+     if (unlikely(existing_tb != tb)) {
+-        uintptr_t orig_aligned = (uintptr_t)gen_code_buf;
+-
+-        orig_aligned -= ROUND_UP(sizeof(*tb), tcg_ctx->uc->qemu_icache_linesize);
+-        tcg_ctx->code_gen_ptr = (void *)orig_aligned;
++        tcg_ctx->code_gen_ptr = code_before;
++        vita_set_data_ptr(tcg_ctx, data_before);
+         return existing_tb;
+     }
+     tcg_tb_insert(tcg_ctx, tb);
+diff --git a/qemu/arm.h b/qemu/arm.h
+index 27b5bf0..1aa54e5 100644
+--- a/qemu/arm.h
++++ b/qemu/arm.h
+@@ -1125,6 +1125,9 @@
+ #define helper_ctpop_i32 helper_ctpop_i32_arm
+ #define helper_ctpop_i64 helper_ctpop_i64_arm
+ #define helper_lookup_tb_ptr helper_lookup_tb_ptr_arm
++#define helper_vita_next helper_vita_next_arm
++#define vita_set_data_ptr vita_set_data_ptr_arm
++#define tcg_gen_vita_next tcg_gen_vita_next_arm
+ #define helper_exit_atomic helper_exit_atomic_arm
+ #define helper_gvec_add8 helper_gvec_add8_arm
+ #define helper_gvec_add16 helper_gvec_add16_arm
+diff --git a/qemu/include/exec/exec-all.h b/qemu/include/exec/exec-all.h
+index 442b2f6..f9df9ea 100644
+--- a/qemu/include/exec/exec-all.h
++++ b/qemu/include/exec/exec-all.h
+@@ -368,6 +368,7 @@ struct TranslationBlock {
+     /* VitaEMU: a copy of the size guest bytes this was translated from, NULL if they
+      * are not in RAM; and where they are on the host, in the first page and the second. */
+     uint8_t *vita_source;
++    uint8_t *vita_search; /* what encode_search() made of it */
+     const uint8_t *vita_host[2];
+ };
+ 
+diff --git a/qemu/include/exec/gen-icount.h b/qemu/include/exec/gen-icount.h
+index 95dea62..abb622c 100644
+--- a/qemu/include/exec/gen-icount.h
++++ b/qemu/include/exec/gen-icount.h
+@@ -64,6 +64,13 @@ static inline void gen_vita_start(TCGContext *tcg_ctx)
+     TCGv_i64 count, change;
+ 
+     tcg_ctx->vita_exit_label = gen_new_label(tcg_ctx);
++    if (TCG_TARGET_HAS_vita_start && !((struct uc_struct *)tcg_ctx->uc)->vita_touches) {
++        tcg_ctx->vita_exit_label->refs++;
++        tcg_gen_op4(tcg_ctx, INDEX_op_vita_start, label_arg(tcg_ctx->vita_exit_label), 0, 0, VITA_COUNT_AT);
++        tcg_ctx->vita_count_insn[0] = tcg_last_op(tcg_ctx);
++        tcg_ctx->vita_count_insn[1] = NULL;
++        return;
++    }
+     tcg_gen_ld_i32(tcg_ctx, left, tcg_ctx->cpu_env, VITA_COUNT_AT + 4);
+     /* The numbers are put in by gen_tb_end */
+     tcg_gen_movi_i32(tcg_ctx, cost, 0x7eadbeef);
+@@ -116,8 +123,12 @@ static inline void gen_tb_end(TCGContext *tcg_ctx, TranslationBlock *tb, int num
+     if (tb_cflags(tb) & CF_USE_ICOUNT) {
+         /* Now that they are known */
+         tcg_set_insn_param(tcg_ctx->vita_count_insn[0], 1, cost);
+-        tcg_set_insn_param(tcg_ctx->vita_count_insn[1], 1,
+-                           num_insns - ((uint64_t)cost << 32));
++        if (tcg_ctx->vita_count_insn[1]) {
++            tcg_set_insn_param(tcg_ctx->vita_count_insn[1], 1,
++                               num_insns - ((uint64_t)cost << 32));
++        } else {
++            tcg_set_insn_param(tcg_ctx->vita_count_insn[0], 2, num_insns);
++        }
+         gen_set_label(tcg_ctx, tcg_ctx->vita_exit_label);
+     }
+ 
+diff --git a/qemu/include/exec/tb-lookup.h b/qemu/include/exec/tb-lookup.h
+index a38dd27..0b31263 100644
+--- a/qemu/include/exec/tb-lookup.h
++++ b/qemu/include/exec/tb-lookup.h
+@@ -22,11 +22,11 @@
+  */
+ static inline TranslationBlock *vita_block_at(struct uc_struct *uc, void *code)
+ {
+-    return (TranslationBlock *)((uintptr_t)code - ROUND_UP(sizeof(TranslationBlock), uc->qemu_icache_linesize));
++    return ((TranslationBlock **)code)[-1]; /* see tcg_tb_alloc() */
+ }
+ static inline uint8_t *vita_code_of(struct uc_struct *uc, TranslationBlock *tb)
+ {
+-    return (uint8_t *)tb + ROUND_UP(sizeof(TranslationBlock), uc->qemu_icache_linesize);
++    return tb->tc.ptr;
+ }
+ 
+ static inline uint64_t vita_jump_memory(uintptr_t addend, uint32_t flags)
+diff --git a/qemu/include/tcg/tcg-op.h b/qemu/include/tcg/tcg-op.h
+index 93026d1..65cf6e1 100644
+--- a/qemu/include/tcg/tcg-op.h
++++ b/qemu/include/tcg/tcg-op.h
+@@ -922,6 +922,7 @@ void tcg_gen_goto_tb(TCGContext *tcg_ctx, unsigned idx);
+  * this op is equivalent to calling tcg_gen_exit_tb() with 0 as the argument.
+  */
+ void tcg_gen_lookup_and_goto_ptr(TCGContext *tcg_ctx);
++void tcg_gen_vita_next(TCGContext *tcg_ctx);
+ 
+ #if TARGET_LONG_BITS == 32
+ #define tcg_temp_new tcg_temp_new_i32
+diff --git a/qemu/include/tcg/tcg-opc.h b/qemu/include/tcg/tcg-opc.h
+index 8f19ea3..6ffa699 100644
+--- a/qemu/include/tcg/tcg-opc.h
++++ b/qemu/include/tcg/tcg-opc.h
+@@ -52,6 +52,8 @@ DEF(mb, 0, 0, 1, 0)
+ DEF(vita_vfp, 0, 0, 4, TCG_OPF_SIDE_EFFECTS | IMPL(TCG_TARGET_HAS_vita_vfp))
+ DEF(vita_neon, 0, 0, 4, TCG_OPF_SIDE_EFFECTS | IMPL(TCG_TARGET_HAS_vita_vfp))
+ DEF(vita_look, 0, 0, 1, TCG_OPF_SIDE_EFFECTS | IMPL(TCG_TARGET_HAS_vita_vfp))
++DEF(vita_start, 0, 0, 4, TCG_OPF_BB_END | IMPL(TCG_TARGET_HAS_vita_start))
++DEF(vita_next, 0, 0, 1, TCG_OPF_BB_EXIT | TCG_OPF_BB_END | IMPL(TCG_TARGET_HAS_vita_next))
+ 
+ DEF(mov_i32, 1, 1, 0, TCG_OPF_NOT_PRESENT)
+ DEF(movi_i32, 1, 0, 1, TCG_OPF_NOT_PRESENT)
+diff --git a/qemu/include/tcg/tcg.h b/qemu/include/tcg/tcg.h
+index e893389..7b24ede 100644
+--- a/qemu/include/tcg/tcg.h
++++ b/qemu/include/tcg/tcg.h
+@@ -148,7 +148,16 @@ typedef uint64_t TCGRegSet;
+  * to D, LESS takes it from D.
+  * vita_look OFFSET calls helper_vita_float if the word there is not 0.
+  * No other register changes and no block ends, so what the translator has in registers stays there.
++ *
++ * vita_start LABEL, COST, COUNT, OFFSET is what gen_vita_start() says. vita_next 0 goes on where
++ * helper_lookup_tb_ptr says, and vita_next 1 where helper_vita_next does.
+  */
++#ifndef TCG_TARGET_HAS_vita_start
++#define TCG_TARGET_HAS_vita_start 0
++#endif
++#ifndef TCG_TARGET_HAS_vita_next
++#define TCG_TARGET_HAS_vita_next 0
++#endif
+ #ifndef TCG_TARGET_HAS_vita_vfp
+ #define TCG_TARGET_HAS_vita_vfp 0
+ #endif
+@@ -685,6 +694,8 @@ struct TCGContext {
+ 
+     /* Threshold to flush the translated code buffer.  */
+     void *code_gen_highwater;
++    /* VitaEMU: from here to the end of the buffer is what is known about the blocks, see tcg_tb_alloc() */
++    void *vita_data_ptr;
+ 
+     size_t tb_phys_invalidate_count;
+ 
+@@ -749,6 +760,7 @@ struct TCGContext {
+     void *tb_ret_addr;
+     void *vita_vfp[4]; /* VitaEMU: the code that vita_vfp calls, and [0] vita_look */
+     void *vita_neon[8];
++    void *vita_next[2];
+ 
+     /* target/riscv/translate.c */
+     TCGv cpu_gpr[32], cpu_pc; // also target/mips/translate.c
+@@ -998,6 +1010,7 @@ void tcg_tb_insert(TCGContext *tcg_ctx, TranslationBlock *tb);
+ void tcg_tb_remove(TCGContext *tcg_ctx, TranslationBlock *tb);
+ size_t tcg_tb_phys_invalidate_count(TCGContext *tcg_ctx);
+ TranslationBlock *tcg_tb_lookup(TCGContext *tcg_ctx, uintptr_t tc_ptr);
++void vita_set_data_ptr(TCGContext *s, void *data);
+ /* glib gtree:
+  * gboolean (*GTraverseFunc)  (gpointer key, gpointer value, gpointer data);
+ */
+diff --git a/qemu/m68k.h b/qemu/m68k.h
+index 67f9436..01d2e32 100644
+--- a/qemu/m68k.h
++++ b/qemu/m68k.h
+@@ -1125,6 +1125,9 @@
+ #define helper_ctpop_i32 helper_ctpop_i32_m68k
+ #define helper_ctpop_i64 helper_ctpop_i64_m68k
+ #define helper_lookup_tb_ptr helper_lookup_tb_ptr_m68k
++#define helper_vita_next helper_vita_next_m68k
++#define vita_set_data_ptr vita_set_data_ptr_m68k
++#define tcg_gen_vita_next tcg_gen_vita_next_m68k
+ #define helper_exit_atomic helper_exit_atomic_m68k
+ #define helper_gvec_add8 helper_gvec_add8_m68k
+ #define helper_gvec_add16 helper_gvec_add16_m68k
+diff --git a/qemu/mips.h b/qemu/mips.h
+index 9b0fa37..2da0e7c 100644
+--- a/qemu/mips.h
++++ b/qemu/mips.h
+@@ -1125,6 +1125,9 @@
+ #define helper_ctpop_i32 helper_ctpop_i32_mips
+ #define helper_ctpop_i64 helper_ctpop_i64_mips
+ #define helper_lookup_tb_ptr helper_lookup_tb_ptr_mips
++#define helper_vita_next helper_vita_next_mips
++#define vita_set_data_ptr vita_set_data_ptr_mips
++#define tcg_gen_vita_next tcg_gen_vita_next_mips
+ #define helper_exit_atomic helper_exit_atomic_mips
+ #define helper_gvec_add8 helper_gvec_add8_mips
+ #define helper_gvec_add16 helper_gvec_add16_mips
+diff --git a/qemu/mips64.h b/qemu/mips64.h
+index ec030ff..8dc6044 100644
+--- a/qemu/mips64.h
++++ b/qemu/mips64.h
+@@ -1125,6 +1125,9 @@
+ #define helper_ctpop_i32 helper_ctpop_i32_mips64
+ #define helper_ctpop_i64 helper_ctpop_i64_mips64
+ #define helper_lookup_tb_ptr helper_lookup_tb_ptr_mips64
++#define helper_vita_next helper_vita_next_mips64
++#define vita_set_data_ptr vita_set_data_ptr_mips64
++#define tcg_gen_vita_next tcg_gen_vita_next_mips64
+ #define helper_exit_atomic helper_exit_atomic_mips64
+ #define helper_gvec_add8 helper_gvec_add8_mips64
+ #define helper_gvec_add16 helper_gvec_add16_mips64
+diff --git a/qemu/mips64el.h b/qemu/mips64el.h
+index ea8c927..6182091 100644
+--- a/qemu/mips64el.h
++++ b/qemu/mips64el.h
+@@ -1125,6 +1125,9 @@
+ #define helper_ctpop_i32 helper_ctpop_i32_mips64el
+ #define helper_ctpop_i64 helper_ctpop_i64_mips64el
+ #define helper_lookup_tb_ptr helper_lookup_tb_ptr_mips64el
++#define helper_vita_next helper_vita_next_mips64el
++#define vita_set_data_ptr vita_set_data_ptr_mips64el
++#define tcg_gen_vita_next tcg_gen_vita_next_mips64el
+ #define helper_exit_atomic helper_exit_atomic_mips64el
+ #define helper_gvec_add8 helper_gvec_add8_mips64el
+ #define helper_gvec_add16 helper_gvec_add16_mips64el
+diff --git a/qemu/mipsel.h b/qemu/mipsel.h
+index 1b30cbc..25f5acd 100644
+--- a/qemu/mipsel.h
++++ b/qemu/mipsel.h
+@@ -1125,6 +1125,9 @@
+ #define helper_ctpop_i32 helper_ctpop_i32_mipsel
+ #define helper_ctpop_i64 helper_ctpop_i64_mipsel
+ #define helper_lookup_tb_ptr helper_lookup_tb_ptr_mipsel
++#define helper_vita_next helper_vita_next_mipsel
++#define vita_set_data_ptr vita_set_data_ptr_mipsel
++#define tcg_gen_vita_next tcg_gen_vita_next_mipsel
+ #define helper_exit_atomic helper_exit_atomic_mipsel
+ #define helper_gvec_add8 helper_gvec_add8_mipsel
+ #define helper_gvec_add16 helper_gvec_add16_mipsel
+diff --git a/qemu/ppc.h b/qemu/ppc.h
+index 9648fd2..fc42af5 100644
+--- a/qemu/ppc.h
++++ b/qemu/ppc.h
+@@ -1125,6 +1125,9 @@
+ #define helper_ctpop_i32 helper_ctpop_i32_ppc
+ #define helper_ctpop_i64 helper_ctpop_i64_ppc
+ #define helper_lookup_tb_ptr helper_lookup_tb_ptr_ppc
++#define helper_vita_next helper_vita_next_ppc
++#define vita_set_data_ptr vita_set_data_ptr_ppc
++#define tcg_gen_vita_next tcg_gen_vita_next_ppc
+ #define helper_exit_atomic helper_exit_atomic_ppc
+ #define helper_gvec_add8 helper_gvec_add8_ppc
+ #define helper_gvec_add16 helper_gvec_add16_ppc
+diff --git a/qemu/ppc64.h b/qemu/ppc64.h
+index 2d995d5..3d2265a 100644
+--- a/qemu/ppc64.h
++++ b/qemu/ppc64.h
+@@ -1125,6 +1125,9 @@
+ #define helper_ctpop_i32 helper_ctpop_i32_ppc64
+ #define helper_ctpop_i64 helper_ctpop_i64_ppc64
+ #define helper_lookup_tb_ptr helper_lookup_tb_ptr_ppc64
++#define helper_vita_next helper_vita_next_ppc64
++#define vita_set_data_ptr vita_set_data_ptr_ppc64
++#define tcg_gen_vita_next tcg_gen_vita_next_ppc64
+ #define helper_exit_atomic helper_exit_atomic_ppc64
+ #define helper_gvec_add8 helper_gvec_add8_ppc64
+ #define helper_gvec_add16 helper_gvec_add16_ppc64
+diff --git a/qemu/riscv32.h b/qemu/riscv32.h
+index 26c798b..8fd4233 100644
+--- a/qemu/riscv32.h
++++ b/qemu/riscv32.h
+@@ -1125,6 +1125,9 @@
+ #define helper_ctpop_i32 helper_ctpop_i32_riscv32
+ #define helper_ctpop_i64 helper_ctpop_i64_riscv32
+ #define helper_lookup_tb_ptr helper_lookup_tb_ptr_riscv32
++#define helper_vita_next helper_vita_next_riscv32
++#define vita_set_data_ptr vita_set_data_ptr_riscv32
++#define tcg_gen_vita_next tcg_gen_vita_next_riscv32
+ #define helper_exit_atomic helper_exit_atomic_riscv32
+ #define helper_gvec_add8 helper_gvec_add8_riscv32
+ #define helper_gvec_add16 helper_gvec_add16_riscv32
+diff --git a/qemu/riscv64.h b/qemu/riscv64.h
+index 8332ce6..ee54a97 100644
+--- a/qemu/riscv64.h
++++ b/qemu/riscv64.h
+@@ -1125,6 +1125,9 @@
+ #define helper_ctpop_i32 helper_ctpop_i32_riscv64
+ #define helper_ctpop_i64 helper_ctpop_i64_riscv64
+ #define helper_lookup_tb_ptr helper_lookup_tb_ptr_riscv64
++#define helper_vita_next helper_vita_next_riscv64
++#define vita_set_data_ptr vita_set_data_ptr_riscv64
++#define tcg_gen_vita_next tcg_gen_vita_next_riscv64
+ #define helper_exit_atomic helper_exit_atomic_riscv64
+ #define helper_gvec_add8 helper_gvec_add8_riscv64
+ #define helper_gvec_add16 helper_gvec_add16_riscv64
+diff --git a/qemu/s390x.h b/qemu/s390x.h
+index 5daa819..e21177d 100644
+--- a/qemu/s390x.h
++++ b/qemu/s390x.h
+@@ -1125,6 +1125,9 @@
+ #define helper_ctpop_i32 helper_ctpop_i32_s390x
+ #define helper_ctpop_i64 helper_ctpop_i64_s390x
+ #define helper_lookup_tb_ptr helper_lookup_tb_ptr_s390x
++#define helper_vita_next helper_vita_next_s390x
++#define vita_set_data_ptr vita_set_data_ptr_s390x
++#define tcg_gen_vita_next tcg_gen_vita_next_s390x
+ #define helper_exit_atomic helper_exit_atomic_s390x
+ #define helper_gvec_add8 helper_gvec_add8_s390x
+ #define helper_gvec_add16 helper_gvec_add16_s390x
+diff --git a/qemu/sparc.h b/qemu/sparc.h
+index 5f7c468..0ea3b34 100644
+--- a/qemu/sparc.h
++++ b/qemu/sparc.h
+@@ -1125,6 +1125,9 @@
+ #define helper_ctpop_i32 helper_ctpop_i32_sparc
+ #define helper_ctpop_i64 helper_ctpop_i64_sparc
+ #define helper_lookup_tb_ptr helper_lookup_tb_ptr_sparc
++#define helper_vita_next helper_vita_next_sparc
++#define vita_set_data_ptr vita_set_data_ptr_sparc
++#define tcg_gen_vita_next tcg_gen_vita_next_sparc
+ #define helper_exit_atomic helper_exit_atomic_sparc
+ #define helper_gvec_add8 helper_gvec_add8_sparc
+ #define helper_gvec_add16 helper_gvec_add16_sparc
+diff --git a/qemu/sparc64.h b/qemu/sparc64.h
+index 3300349..58c6db2 100644
+--- a/qemu/sparc64.h
++++ b/qemu/sparc64.h
+@@ -1125,6 +1125,9 @@
+ #define helper_ctpop_i32 helper_ctpop_i32_sparc64
+ #define helper_ctpop_i64 helper_ctpop_i64_sparc64
+ #define helper_lookup_tb_ptr helper_lookup_tb_ptr_sparc64
++#define helper_vita_next helper_vita_next_sparc64
++#define vita_set_data_ptr vita_set_data_ptr_sparc64
++#define tcg_gen_vita_next tcg_gen_vita_next_sparc64
+ #define helper_exit_atomic helper_exit_atomic_sparc64
+ #define helper_gvec_add8 helper_gvec_add8_sparc64
+ #define helper_gvec_add16 helper_gvec_add16_sparc64
+diff --git a/qemu/target/arm/translate.c b/qemu/target/arm/translate.c
+index 0d048be..1c9ec4f 100644
+--- a/qemu/target/arm/translate.c
++++ b/qemu/target/arm/translate.c
+@@ -12156,7 +12156,11 @@ static void arm_tr_tb_stop(DisasContextBase *dcbase, CPUState *cpu)
+             /* fall through */
+         default:
+             /* indicate that the hash table must be used to find the next TB */
+-            tcg_gen_exit_tb(tcg_ctx, NULL, 0);
++            if (uc->vita_system) {
++                tcg_gen_vita_next(tcg_ctx);
++            } else {
++                tcg_gen_exit_tb(tcg_ctx, NULL, 0);
++            }
+             break;
+         case DISAS_NORETURN:
+             /* nothing more to generate */
+diff --git a/qemu/tcg/aarch64/tcg-target.h b/qemu/tcg/aarch64/tcg-target.h
+index 43f7fd6..83bad5d 100644
+--- a/qemu/tcg/aarch64/tcg-target.h
++++ b/qemu/tcg/aarch64/tcg-target.h
+@@ -93,6 +93,8 @@ typedef enum {
+ #define TCG_TARGET_HAS_extrh_i64_i32    0
+ #define TCG_TARGET_HAS_goto_ptr         1
+ #define TCG_TARGET_HAS_vita_vfp         1 /* VitaEMU */
++#define TCG_TARGET_HAS_vita_start       1
++#define TCG_TARGET_HAS_vita_next        1
+ 
+ #define TCG_TARGET_HAS_div_i64          1
+ #define TCG_TARGET_HAS_rem_i64          1
+diff --git a/qemu/tcg/aarch64/tcg-target.inc.c b/qemu/tcg/aarch64/tcg-target.inc.c
+index e1d06cf..6de20c5 100644
+--- a/qemu/tcg/aarch64/tcg-target.inc.c
++++ b/qemu/tcg/aarch64/tcg-target.inc.c
+@@ -1335,7 +1335,8 @@ static inline void tcg_out_goto_long(TCGContext *s, tcg_insn_unit *target)
+ {
+     ptrdiff_t offset = target - s->code_ptr;
+     if (offset == sextract64(offset, 0, 26)) {
+-        tcg_out_insn(s, 3206, BL, offset);
++        /* VitaEMU: not BL, after which the processor expects every return at another place */
++        tcg_out_insn(s, 3206, B, offset);
+     } else {
+         tcg_out_movi(s, TCG_TYPE_I64, TCG_REG_TMP, (intptr_t)target);
+         tcg_out_insn(s, 3207, BR, TCG_REG_TMP);
+@@ -2284,7 +2285,25 @@ static void tcg_out_op(TCGContext *s, TCGOpcode opc,
+         tcg_out_mb(s, a0);
+         break;
+ 
+-    case INDEX_op_vita_vfp: /* VitaEMU */
++    case INDEX_op_vita_start: /* VitaEMU */
++        tcg_out32(s, 0x29400000 | (args[3] >> 2 & 0x7f) << 15 | TCG_REG_X1 << 10 | TCG_AREG0 << 5 | TCG_REG_X0); /* ldp w0, w1 */
++        if (a1 < 0x1000) {
++            tcg_out_insn(s, 3401, SUBSI, TCG_TYPE_I32, TCG_REG_X1, TCG_REG_X1, a1);
++        } else {
++            tcg_out_movi(s, TCG_TYPE_I32, TCG_REG_X2, a1);
++            tcg_out_insn(s, 3502, SUBS, TCG_TYPE_I32, TCG_REG_X1, TCG_REG_X1, TCG_REG_X2);
++        }
++        tcg_out_reloc(s, s->code_ptr, R_AARCH64_CONDBR19, arg_label(a0), 0);
++        tcg_out_insn(s, 3202, B_C, TCG_COND_NE, 0);
++        s->code_ptr[-1] = (s->code_ptr[-1] & ~15u) | 4; /* b.mi */
++        tcg_out_insn(s, 3401, ADDI, TCG_TYPE_I32, TCG_REG_X0, TCG_REG_X0, a2);
++        tcg_out32(s, 0x29000000 | (args[3] >> 2 & 0x7f) << 15 | TCG_REG_X1 << 10 | TCG_AREG0 << 5 | TCG_REG_X0); /* stp */
++        break;
++    case INDEX_op_vita_next:
++        tcg_out_call(s, s->vita_next[a0]);
++        tcg_out_insn(s, 3207, BR, TCG_REG_X0);
++        break;
++    case INDEX_op_vita_vfp:
+         vita_out_vfp_op(s, a0, a1, a2, args[3]);
+         break;
+     case INDEX_op_vita_neon:
+@@ -2918,6 +2937,14 @@ static void tcg_target_qemu_prologue(TCGContext *s)
+                  TCG_REG_SP, PUSH_SIZE, 0, 1);
+     tcg_out_insn(s, 3207, RET, TCG_REG_LR);
+ 
++    /* VitaEMU: what vita_next calls, with which every block that ends so is a good deal shorter */
++    for (r = 0; r < 2; r++) {
++        s->vita_next[r] = s->code_ptr;
++        tcg_out_mov(s, TCG_TYPE_PTR, TCG_REG_X0, TCG_AREG0);
++        tcg_out_movi(s, TCG_TYPE_PTR, TCG_REG_X1, (uintptr_t)(r ? helper_vita_next : helper_lookup_tb_ptr));
++        tcg_out_insn(s, 3207, BR, TCG_REG_X1);
++    }
++
+     vita_out_vfp(s);
+ }
+ 
+diff --git a/qemu/tcg/tcg-op.c b/qemu/tcg/tcg-op.c
+index 82d84ba..3b40d00 100644
+--- a/qemu/tcg/tcg-op.c
++++ b/qemu/tcg/tcg-op.c
+@@ -2770,11 +2770,37 @@ void tcg_gen_goto_tb(TCGContext *tcg_ctx, unsigned idx)
+     tcg_gen_op1i(tcg_ctx, INDEX_op_goto_tb, idx);
+ }
+ 
++/*
++ * VitaEMU: after an instruction that may have let interrupts in. If none is waiting there is nothing
++ * that the main loop has to do, and what else it would see to stops the next block as it begins.
++ */
++void tcg_gen_vita_next(TCGContext *tcg_ctx)
++{
++#if TCG_TARGET_HAS_goto_ptr
++        TCGv_ptr ptr;
++
++        if (TCG_TARGET_HAS_vita_next) {
++            tcg_gen_op1(tcg_ctx, INDEX_op_vita_next, 1);
++            return;
++        }
++        ptr = tcg_temp_new_ptr(tcg_ctx);
++        gen_helper_vita_next(tcg_ctx, ptr, tcg_ctx->cpu_env);
++        tcg_gen_op1i(tcg_ctx, INDEX_op_goto_ptr, tcgv_ptr_arg(tcg_ctx, ptr));
++        tcg_temp_free_ptr(tcg_ctx, ptr);
++#else
++        tcg_gen_exit_tb(tcg_ctx, NULL, 0);
++#endif
++}
++
+ void tcg_gen_lookup_and_goto_ptr(TCGContext *tcg_ctx)
+ {
+ #if TCG_TARGET_HAS_goto_ptr
+         TCGv_ptr ptr;
+ 
++        if (TCG_TARGET_HAS_vita_next) {
++            tcg_gen_op1(tcg_ctx, INDEX_op_vita_next, 0);
++            return;
++        }
+         ptr = tcg_temp_new_ptr(tcg_ctx);
+         gen_helper_lookup_tb_ptr(tcg_ctx, ptr, tcg_ctx->cpu_env);
+         tcg_gen_op1i(tcg_ctx, INDEX_op_goto_ptr, tcgv_ptr_arg(tcg_ctx, ptr));
+diff --git a/qemu/tcg/tcg.c b/qemu/tcg/tcg.c
+index d298ed1..c65565c 100644
+--- a/qemu/tcg/tcg.c
++++ b/qemu/tcg/tcg.c
+@@ -397,6 +397,13 @@ static void tcg_region_bounds(TCGContext *tcg_ctx, size_t curr_region, void **ps
+     *pend = end;
+ }
+ 
++/* VitaEMU: the code may come as close to the data as this */
++void vita_set_data_ptr(TCGContext *s, void *data)
++{
++    s->vita_data_ptr = data;
++    s->code_gen_highwater = (char *)data - TCG_HIGHWATER;
++}
++
+ static void tcg_region_assign(TCGContext *s, size_t curr_region)
+ {
+     void *start, *end;
+@@ -408,7 +415,7 @@ static void tcg_region_assign(TCGContext *s, size_t curr_region)
+     s->code_gen_buffer_size = (char *)end - (char *)start;
+ 
+     // memset(s->code_gen_buffer, 0x00, s->code_gen_buffer_size); // Outdated Unicorn hacks
+-    s->code_gen_highwater = (char *)end - TCG_HIGHWATER;
++    vita_set_data_ptr(s, end);
+ }
+ 
+ static bool tcg_region_alloc__locked(TCGContext *s)
+@@ -803,22 +810,28 @@ void tcg_context_init(TCGContext *s)
+  */
+ TranslationBlock *tcg_tb_alloc(TCGContext *s)
+ {
+-    uintptr_t align = s->uc->qemu_icache_linesize;
+     TranslationBlock *tb;
+     void *next;
+ 
++    /*
++     * VitaEMU: the code of the blocks comes one after the other, with nothing between but where each
++     * one's TranslationBlock is. Those are at the other end of the buffer, with what else is only
++     * looked at now and then: a processor waits for code that is far apart.
++     */
+  retry:
+-    tb = (void *)ROUND_UP((uintptr_t)s->code_gen_ptr, align);
+-    next = (void *)ROUND_UP((uintptr_t)(tb + 1), align);
++    tb = (void *)(((uintptr_t)s->vita_data_ptr - sizeof(TranslationBlock)) & ~(uintptr_t)63);
++    next = (void *)ROUND_UP((uintptr_t)s->code_gen_ptr + sizeof(tb), CODE_GEN_ALIGN);
+ 
+-    if (unlikely(next > s->code_gen_highwater)) {
++    if (unlikely((char *)next + TCG_HIGHWATER > (char *)tb)) {
+         if (tcg_region_alloc(s)) {
+             return NULL;
+         }
+         goto retry;
+     }
++    ((TranslationBlock **)next)[-1] = tb;
+     s->code_gen_ptr = next;
+     s->data_gen_ptr = NULL;
++    vita_set_data_ptr(s, tb);
+     // memset((void*)tb, 0x00, sizeof(TranslationBlock)); // not necessary as both tb and tb->tc.ptr is reused here
+     return tb;
+ }
+@@ -839,7 +852,7 @@ void tcg_prologue_init(TCGContext *s)
+     /* Compute a high-water mark, at which we voluntarily flush the buffer
+        and start over.  The size here is arbitrary, significantly larger
+        than we expect the code generation for any one opcode to require.  */
+-    s->code_gen_highwater = (char *)s->code_gen_buffer + (total_size - TCG_HIGHWATER) - s->uc->qemu_real_host_page_size;
++    vita_set_data_ptr(s, (char *)s->code_gen_buffer + total_size - s->uc->qemu_real_host_page_size);
+ 
+ #ifdef TCG_TARGET_NEED_POOL_LABELS
+     s->pool_labels = NULL;
+@@ -1172,6 +1185,10 @@ bool tcg_op_supported(TCGOpcode op)
+ 
+     case INDEX_op_goto_ptr:
+         return TCG_TARGET_HAS_goto_ptr;
++    case INDEX_op_vita_start:
++        return TCG_TARGET_HAS_vita_start;
++    case INDEX_op_vita_next:
++        return TCG_TARGET_HAS_vita_next;
+     case INDEX_op_vita_vfp:
+     case INDEX_op_vita_neon:
+     case INDEX_op_vita_look:
+diff --git a/qemu/tricore.h b/qemu/tricore.h
+index 937eb5d..eb2f508 100644
+--- a/qemu/tricore.h
++++ b/qemu/tricore.h
+@@ -1125,6 +1125,9 @@
+ #define helper_ctpop_i32 helper_ctpop_i32_tricore
+ #define helper_ctpop_i64 helper_ctpop_i64_tricore
+ #define helper_lookup_tb_ptr helper_lookup_tb_ptr_tricore
++#define helper_vita_next helper_vita_next_tricore
++#define vita_set_data_ptr vita_set_data_ptr_tricore
++#define tcg_gen_vita_next tcg_gen_vita_next_tricore
+ #define helper_exit_atomic helper_exit_atomic_tricore
+ #define helper_gvec_add8 helper_gvec_add8_tricore
+ #define helper_gvec_add16 helper_gvec_add16_tricore
+diff --git a/qemu/x86_64.h b/qemu/x86_64.h
+index 637b885..9b39c2e 100644
+--- a/qemu/x86_64.h
++++ b/qemu/x86_64.h
+@@ -1125,6 +1125,9 @@
+ #define helper_ctpop_i32 helper_ctpop_i32_x86_64
+ #define helper_ctpop_i64 helper_ctpop_i64_x86_64
+ #define helper_lookup_tb_ptr helper_lookup_tb_ptr_x86_64
++#define helper_vita_next helper_vita_next_x86_64
++#define vita_set_data_ptr vita_set_data_ptr_x86_64
++#define tcg_gen_vita_next tcg_gen_vita_next_x86_64
+ #define helper_exit_atomic helper_exit_atomic_x86_64
+ #define helper_gvec_add8 helper_gvec_add8_x86_64
+ #define helper_gvec_add16 helper_gvec_add16_x86_64

@@ -9,9 +9,7 @@
 
 #include "cpu/allegrex/allegrex.h"
 
-#ifdef _MSC_VER
-#pragma fenv_access(on)  // others are told by -frounding-math
-#endif
+#pragma fenv_access(on)
 
 namespace vitaemu {
 namespace {
@@ -21,7 +19,7 @@ constexpr std::uint32_t kFir = 0x3351;  // the FPU's implementation register
 // $fcr31
 constexpr std::uint32_t kRounding = 3, kCondition = 1u << 23, kFlushToZero = 1u << 24, kCauses = 0x3Fu << 12,
                         kUnimplemented = 1u << 17, kUntrapped = 3u << 7,  // inexact and underflow enables
-                        kFcrBits = 0x0183FFFF;
+    kFcrBits = 0x0183FFFF;
 constexpr std::uint32_t kInvalid = 1u << 16, kDivideByZero = 1u << 15, kOverflow = 1u << 14;  // causes
 
 unsigned rs(std::uint32_t op) { return op >> 21 & 31; }
@@ -35,35 +33,57 @@ std::uint32_t field_mask(unsigned size) { return size >= 32 ? 0xFFFFFFFF : (1u <
 
 }  // namespace
 
-#define OP(name) static void name([[maybe_unused]] Allegrex& c, [[maybe_unused]] std::uint32_t op)
-#define RS c.gpr[rs(op)]
-#define RT c.gpr[rt(op)]
-#define RD c.gpr[rd(op)]
-
 struct AllegrexOps {
-    OP(unknown) { c.reserved(op); }
-    OP(nothing) {}
+    // The registers that the instruction names.
+    static std::uint32_t& gpr_s(Allegrex& c, std::uint32_t op) { return c.gpr[rs(op)]; }
+    static std::uint32_t& gpr_t(Allegrex& c, std::uint32_t op) { return c.gpr[rt(op)]; }
+    static std::uint32_t& gpr_d(Allegrex& c, std::uint32_t op) { return c.gpr[rd(op)]; }
+
+    static void unknown(Allegrex& c, std::uint32_t op) { c.reserved(op); }
+    static void nothing(Allegrex& /*c*/, std::uint32_t /*op*/) {}
 
     // ------------------------------------------------------------ integer
-    OP(sll) { RD = RT << sa(op); }
-    OP(srl) { RD = RT >> sa(op); }
-    OP(sra) { RD = static_cast<std::uint32_t>(s32(RT) >> sa(op)); }
-    OP(rotr) { RD = std::rotr(RT, sa(op)); }
-    OP(sllv) { RD = RT << (RS & 31); }
-    OP(srlv) { RD = RT >> (RS & 31); }
-    OP(srav) { RD = static_cast<std::uint32_t>(s32(RT) >> (RS & 31)); }
-    OP(rotrv) { RD = std::rotr(RT, RS & 31); }
+    static void sll(Allegrex& c, std::uint32_t op) { gpr_d(c, op) = gpr_t(c, op) << sa(op); }
+    static void srl(Allegrex& c, std::uint32_t op) { gpr_d(c, op) = gpr_t(c, op) >> sa(op); }
+    static void sra(Allegrex& c, std::uint32_t op) {
+        gpr_d(c, op) = static_cast<std::uint32_t>(s32(gpr_t(c, op)) >> sa(op));
+    }
+    static void rotr(Allegrex& c, std::uint32_t op) {
+        gpr_d(c, op) = std::rotr(gpr_t(c, op), static_cast<int>(sa(op)));
+    }
+    static void sllv(Allegrex& c, std::uint32_t op) { gpr_d(c, op) = gpr_t(c, op) << (gpr_s(c, op) & 31); }
+    static void srlv(Allegrex& c, std::uint32_t op) { gpr_d(c, op) = gpr_t(c, op) >> (gpr_s(c, op) & 31); }
+    static void srav(Allegrex& c, std::uint32_t op) {
+        gpr_d(c, op) = static_cast<std::uint32_t>(s32(gpr_t(c, op)) >> (gpr_s(c, op) & 31));
+    }
+    static void rotrv(Allegrex& c, std::uint32_t op) {
+        gpr_d(c, op) = std::rotr(gpr_t(c, op), static_cast<int>(gpr_s(c, op) & 31));
+    }
 
-    OP(movz) { if (RT == 0) RD = RS; }
-    OP(movn) { if (RT != 0) RD = RS; }
-    OP(mfhi) { RD = c.hi; }
-    OP(mthi) { c.hi = RS; }
-    OP(mflo) { RD = c.lo; }
-    OP(mtlo) { c.lo = RS; }
-    OP(clz) { RD = static_cast<std::uint32_t>(std::countl_zero(RS)); }
-    OP(clo) { RD = static_cast<std::uint32_t>(std::countl_one(RS)); }
-    OP(max) { RD = static_cast<std::uint32_t>(std::max(s32(RS), s32(RT))); }
-    OP(min) { RD = static_cast<std::uint32_t>(std::min(s32(RS), s32(RT))); }
+    static void movz(Allegrex& c, std::uint32_t op) {
+        if (gpr_t(c, op) == 0)
+            gpr_d(c, op) = gpr_s(c, op);
+    }
+    static void movn(Allegrex& c, std::uint32_t op) {
+        if (gpr_t(c, op) != 0)
+            gpr_d(c, op) = gpr_s(c, op);
+    }
+    static void mfhi(Allegrex& c, std::uint32_t op) { gpr_d(c, op) = c.hi; }
+    static void mthi(Allegrex& c, std::uint32_t op) { c.hi = gpr_s(c, op); }
+    static void mflo(Allegrex& c, std::uint32_t op) { gpr_d(c, op) = c.lo; }
+    static void mtlo(Allegrex& c, std::uint32_t op) { c.lo = gpr_s(c, op); }
+    static void clz(Allegrex& c, std::uint32_t op) {
+        gpr_d(c, op) = static_cast<std::uint32_t>(std::countl_zero(gpr_s(c, op)));
+    }
+    static void clo(Allegrex& c, std::uint32_t op) {
+        gpr_d(c, op) = static_cast<std::uint32_t>(std::countl_one(gpr_s(c, op)));
+    }
+    static void max(Allegrex& c, std::uint32_t op) {
+        gpr_d(c, op) = static_cast<std::uint32_t>(std::max(s32(gpr_s(c, op)), s32(gpr_t(c, op))));
+    }
+    static void min(Allegrex& c, std::uint32_t op) {
+        gpr_d(c, op) = static_cast<std::uint32_t>(std::min(s32(gpr_s(c, op)), s32(gpr_t(c, op))));
+    }
 
     static std::uint64_t accumulator(const Allegrex& c) { return std::uint64_t{c.hi} << 32 | c.lo; }
     static void set_accumulator(Allegrex& c, std::uint64_t v) {
@@ -73,18 +93,27 @@ struct AllegrexOps {
     static std::uint64_t signed_product(std::uint32_t a, std::uint32_t b) {
         return static_cast<std::uint64_t>(std::int64_t{s32(a)} * s32(b));
     }
-    OP(mult) { set_accumulator(c, signed_product(RS, RT)); }
-    OP(multu) { set_accumulator(c, std::uint64_t{RS} * RT); }
-    OP(madd) { set_accumulator(c, accumulator(c) + signed_product(RS, RT)); }
-    OP(maddu) { set_accumulator(c, accumulator(c) + std::uint64_t{RS} * RT); }
-    OP(msub) { set_accumulator(c, accumulator(c) - signed_product(RS, RT)); }
-    OP(msubu) { set_accumulator(c, accumulator(c) - std::uint64_t{RS} * RT); }
-    OP(div) {
-        const std::int32_t a = s32(RS), b = s32(RT);
+    static void mult(Allegrex& c, std::uint32_t op) { set_accumulator(c, signed_product(gpr_s(c, op), gpr_t(c, op))); }
+    static void multu(Allegrex& c, std::uint32_t op) { set_accumulator(c, std::uint64_t{gpr_s(c, op)} * gpr_t(c, op)); }
+    static void madd(Allegrex& c, std::uint32_t op) {
+        set_accumulator(c, accumulator(c) + signed_product(gpr_s(c, op), gpr_t(c, op)));
+    }
+    static void maddu(Allegrex& c, std::uint32_t op) {
+        set_accumulator(c, accumulator(c) + std::uint64_t{gpr_s(c, op)} * gpr_t(c, op));
+    }
+    static void msub(Allegrex& c, std::uint32_t op) {
+        set_accumulator(c, accumulator(c) - signed_product(gpr_s(c, op), gpr_t(c, op)));
+    }
+    static void msubu(Allegrex& c, std::uint32_t op) {
+        set_accumulator(c, accumulator(c) - std::uint64_t{gpr_s(c, op)} * gpr_t(c, op));
+    }
+    static void div(Allegrex& c, std::uint32_t op) {
+        const std::int32_t a = s32(gpr_s(c, op));
+        const std::int32_t b = s32(gpr_t(c, op));
         if (b == 0) {
             c.lo = a < 0 ? 1 : 0xFFFFFFFF;
-            c.hi = RS;
-        } else if (RS == 0x80000000 && b == -1) {
+            c.hi = gpr_s(c, op);
+        } else if (gpr_s(c, op) == 0x80000000 && b == -1) {
             c.lo = 0x80000000;
             c.hi = 0xFFFFFFFF;
         } else {
@@ -92,8 +121,9 @@ struct AllegrexOps {
             c.hi = static_cast<std::uint32_t>(a % b);
         }
     }
-    OP(divu) {
-        const std::uint32_t a = RS, b = RT;
+    static void divu(Allegrex& c, std::uint32_t op) {
+        const std::uint32_t a = gpr_s(c, op);
+        const std::uint32_t b = gpr_t(c, op);
         if (b == 0) {
             c.lo = a <= 0xFFFF ? 0xFFFF : 0xFFFFFFFF;
             c.hi = a;
@@ -103,113 +133,131 @@ struct AllegrexOps {
         }
     }
 
-    OP(addu) { RD = RS + RT; }
-    OP(subu) { RD = RS - RT; }
-    OP(and_) { RD = RS & RT; }
-    OP(or_) { RD = RS | RT; }
-    OP(xor_) { RD = RS ^ RT; }
-    OP(nor) { RD = ~(RS | RT); }
-    OP(slt) { RD = s32(RS) < s32(RT); }
-    OP(sltu) { RD = RS < RT; }
+    static void addu(Allegrex& c, std::uint32_t op) { gpr_d(c, op) = gpr_s(c, op) + gpr_t(c, op); }
+    static void subu(Allegrex& c, std::uint32_t op) { gpr_d(c, op) = gpr_s(c, op) - gpr_t(c, op); }
+    static void and_(Allegrex& c, std::uint32_t op) { gpr_d(c, op) = gpr_s(c, op) & gpr_t(c, op); }
+    static void or_(Allegrex& c, std::uint32_t op) { gpr_d(c, op) = gpr_s(c, op) | gpr_t(c, op); }
+    static void xor_(Allegrex& c, std::uint32_t op) { gpr_d(c, op) = gpr_s(c, op) ^ gpr_t(c, op); }
+    static void nor(Allegrex& c, std::uint32_t op) { gpr_d(c, op) = ~(gpr_s(c, op) | gpr_t(c, op)); }
+    static void slt(Allegrex& c, std::uint32_t op) { gpr_d(c, op) = s32(gpr_s(c, op)) < s32(gpr_t(c, op)); }
+    static void sltu(Allegrex& c, std::uint32_t op) { gpr_d(c, op) = gpr_s(c, op) < gpr_t(c, op); }
     static void add_checked(Allegrex& c, std::uint32_t& to, std::uint32_t a, std::uint32_t b) {
         const std::uint32_t sum = a + b;
-        if ((~(a ^ b) & (a ^ sum)) >> 31)
+        if ((~(a ^ b) & (a ^ sum)) >> 31) {
             c.raise(excode::overflow);
-        else
+        } else {
             to = sum;
+        }
     }
-    OP(add) { add_checked(c, RD, RS, RT); }
-    OP(sub) {
-        const std::uint32_t a = RS, b = RT, difference = a - b;
-        if (((a ^ b) & (a ^ difference)) >> 31)
+    static void add(Allegrex& c, std::uint32_t op) { add_checked(c, gpr_d(c, op), gpr_s(c, op), gpr_t(c, op)); }
+    static void sub(Allegrex& c, std::uint32_t op) {
+        const std::uint32_t a = gpr_s(c, op);
+        const std::uint32_t b = gpr_t(c, op);
+        const std::uint32_t difference = a - b;
+        if (((a ^ b) & (a ^ difference)) >> 31) {
             c.raise(excode::overflow);
-        else
-            RD = difference;
+        } else {
+            gpr_d(c, op) = difference;
+        }
     }
-    OP(addi) { add_checked(c, RT, RS, simm(op)); }
-    OP(addiu) { RT = RS + simm(op); }
-    OP(slti) { RT = s32(RS) < s32(simm(op)); }
-    OP(sltiu) { RT = RS < simm(op); }
-    OP(andi) { RT = RS & uimm(op); }
-    OP(ori) { RT = RS | uimm(op); }
-    OP(xori) { RT = RS ^ uimm(op); }
-    OP(lui) { RT = op << 16; }
+    static void addi(Allegrex& c, std::uint32_t op) { add_checked(c, gpr_t(c, op), gpr_s(c, op), simm(op)); }
+    static void addiu(Allegrex& c, std::uint32_t op) { gpr_t(c, op) = gpr_s(c, op) + simm(op); }
+    static void slti(Allegrex& c, std::uint32_t op) { gpr_t(c, op) = s32(gpr_s(c, op)) < s32(simm(op)); }
+    static void sltiu(Allegrex& c, std::uint32_t op) { gpr_t(c, op) = gpr_s(c, op) < simm(op); }
+    static void andi(Allegrex& c, std::uint32_t op) { gpr_t(c, op) = gpr_s(c, op) & uimm(op); }
+    static void ori(Allegrex& c, std::uint32_t op) { gpr_t(c, op) = gpr_s(c, op) | uimm(op); }
+    static void xori(Allegrex& c, std::uint32_t op) { gpr_t(c, op) = gpr_s(c, op) ^ uimm(op); }
+    static void lui(Allegrex& c, std::uint32_t op) { gpr_t(c, op) = op << 16; }
 
-    OP(ext) {
-        const unsigned pos = sa(op), size = rd(op) + 1;
-        if (pos + size > 32)
+    static void ext(Allegrex& c, std::uint32_t op) {
+        const unsigned pos = sa(op);
+        const unsigned size = rd(op) + 1;
+        if (pos + size > 32) {
             c.reserved(op);
-        else
-            RT = (RS >> pos) & field_mask(size);
+        } else {
+            gpr_t(c, op) = (gpr_s(c, op) >> pos) & field_mask(size);
+        }
     }
-    OP(ins) {
-        const unsigned pos = sa(op), top = rd(op);
+    static void ins(Allegrex& c, std::uint32_t op) {
+        const unsigned pos = sa(op);
+        const unsigned top = rd(op);
         if (top < pos) {
             c.reserved(op);
             return;
         }
         const std::uint32_t mask = field_mask(top - pos + 1) << pos;
-        RT = (RT & ~mask) | ((RS << pos) & mask);
+        gpr_t(c, op) = (gpr_t(c, op) & ~mask) | ((gpr_s(c, op) << pos) & mask);
     }
-    OP(wsbh) { RD = (RT & 0x00FF00FF) << 8 | (RT >> 8 & 0x00FF00FF); }
-    OP(wsbw) { RD = std::rotr((RT & 0x00FF00FF) << 8 | (RT >> 8 & 0x00FF00FF), 16); }
-    OP(seb) { RD = static_cast<std::uint32_t>(static_cast<std::int8_t>(RT)); }
-    OP(seh) { RD = static_cast<std::uint32_t>(static_cast<std::int16_t>(RT)); }
-    OP(bitrev) {
-        std::uint32_t v = RT, r = 0;
+    static void wsbh(Allegrex& c, std::uint32_t op) {
+        gpr_d(c, op) = (gpr_t(c, op) & 0x00FF00FF) << 8 | (gpr_t(c, op) >> 8 & 0x00FF00FF);
+    }
+    static void wsbw(Allegrex& c, std::uint32_t op) {
+        gpr_d(c, op) = std::rotr((gpr_t(c, op) & 0x00FF00FF) << 8 | (gpr_t(c, op) >> 8 & 0x00FF00FF), 16);
+    }
+    static void seb(Allegrex& c, std::uint32_t op) {
+        gpr_d(c, op) = static_cast<std::uint32_t>(std::int32_t{static_cast<std::int8_t>(gpr_t(c, op))});
+    }
+    static void seh(Allegrex& c, std::uint32_t op) {
+        gpr_d(c, op) = static_cast<std::uint32_t>(static_cast<std::int16_t>(gpr_t(c, op)));
+    }
+    static void bitrev(Allegrex& c, std::uint32_t op) {
+        std::uint32_t v = gpr_t(c, op);
+        std::uint32_t r = 0;
         for (int i = 0; i < 32; i++)
             r |= (v >> i & 1) << (31 - i);
-        RD = r;
+        gpr_d(c, op) = r;
     }
 
     // ------------------------------------------------------------ flow
     // pc_ is the delay slot here, so a branch's target counts from it.
     static std::uint32_t target(const Allegrex& c, std::uint32_t op) { return c.pc_ + (simm(op) << 2); }
     static void conditional(Allegrex& c, std::uint32_t op, bool taken) {
-        if (taken)
+        if (taken) {
             c.branch(target(c, op));
-        else
+        } else {
             c.branch_ = true;
+        }
     }
     static void likely(Allegrex& c, std::uint32_t op, bool taken) {
-        if (taken)
+        if (taken) {
             c.branch(target(c, op));
-        else
+        } else {
             c.skip_delay_slot();
+        }
     }
-    OP(beq) { conditional(c, op, RS == RT); }
-    OP(bne) { conditional(c, op, RS != RT); }
-    OP(blez) { conditional(c, op, s32(RS) <= 0); }
-    OP(bgtz) { conditional(c, op, s32(RS) > 0); }
-    OP(bltz) { conditional(c, op, s32(RS) < 0); }
-    OP(bgez) { conditional(c, op, s32(RS) >= 0); }
-    OP(beql) { likely(c, op, RS == RT); }
-    OP(bnel) { likely(c, op, RS != RT); }
-    OP(blezl) { likely(c, op, s32(RS) <= 0); }
-    OP(bgtzl) { likely(c, op, s32(RS) > 0); }
-    OP(bltzl) { likely(c, op, s32(RS) < 0); }
-    OP(bgezl) { likely(c, op, s32(RS) >= 0); }
+    static void beq(Allegrex& c, std::uint32_t op) { conditional(c, op, gpr_s(c, op) == gpr_t(c, op)); }
+    static void bne(Allegrex& c, std::uint32_t op) { conditional(c, op, gpr_s(c, op) != gpr_t(c, op)); }
+    static void blez(Allegrex& c, std::uint32_t op) { conditional(c, op, s32(gpr_s(c, op)) <= 0); }
+    static void bgtz(Allegrex& c, std::uint32_t op) { conditional(c, op, s32(gpr_s(c, op)) > 0); }
+    static void bltz(Allegrex& c, std::uint32_t op) { conditional(c, op, s32(gpr_s(c, op)) < 0); }
+    static void bgez(Allegrex& c, std::uint32_t op) { conditional(c, op, s32(gpr_s(c, op)) >= 0); }
+    static void beql(Allegrex& c, std::uint32_t op) { likely(c, op, gpr_s(c, op) == gpr_t(c, op)); }
+    static void bnel(Allegrex& c, std::uint32_t op) { likely(c, op, gpr_s(c, op) != gpr_t(c, op)); }
+    static void blezl(Allegrex& c, std::uint32_t op) { likely(c, op, s32(gpr_s(c, op)) <= 0); }
+    static void bgtzl(Allegrex& c, std::uint32_t op) { likely(c, op, s32(gpr_s(c, op)) > 0); }
+    static void bltzl(Allegrex& c, std::uint32_t op) { likely(c, op, s32(gpr_s(c, op)) < 0); }
+    static void bgezl(Allegrex& c, std::uint32_t op) { likely(c, op, s32(gpr_s(c, op)) >= 0); }
     // The link is written whether or not the branch is taken, after rs is looked at.
     static std::uint32_t linked(Allegrex& c, std::uint32_t op) {
         const std::uint32_t v = c.gpr[rs(op)];
         c.gpr[31] = c.pc_ + 4;
         return v;
     }
-    OP(bltzal) { conditional(c, op, s32(linked(c, op)) < 0); }
-    OP(bgezal) { conditional(c, op, s32(linked(c, op)) >= 0); }
-    OP(bltzall) { likely(c, op, s32(linked(c, op)) < 0); }
-    OP(bgezall) { likely(c, op, s32(linked(c, op)) >= 0); }
-    OP(j) { c.branch((c.pc_ & 0xF0000000) | (op & 0x03FFFFFF) << 2); }
-    OP(jal) {
+    static void bltzal(Allegrex& c, std::uint32_t op) { conditional(c, op, s32(linked(c, op)) < 0); }
+    static void bgezal(Allegrex& c, std::uint32_t op) { conditional(c, op, s32(linked(c, op)) >= 0); }
+    static void bltzall(Allegrex& c, std::uint32_t op) { likely(c, op, s32(linked(c, op)) < 0); }
+    static void bgezall(Allegrex& c, std::uint32_t op) { likely(c, op, s32(linked(c, op)) >= 0); }
+    static void j(Allegrex& c, std::uint32_t op) { c.branch((c.pc_ & 0xF0000000) | (op & 0x03FFFFFF) << 2); }
+    static void jal(Allegrex& c, std::uint32_t op) {
         c.gpr[31] = c.pc_ + 4;
         j(c, op);
     }
     // The two lowest bits of the address count for nothing: the interrupt manager keeps flags
     // there and jumps with them.
-    OP(jr) { c.branch(RS & ~3u); }
-    OP(jalr) {
-        const std::uint32_t to = RS & ~3u;
-        RD = c.pc_ + 4;
+    static void jr(Allegrex& c, std::uint32_t op) { c.branch(gpr_s(c, op) & ~3u); }
+    static void jalr(Allegrex& c, std::uint32_t op) {
+        const std::uint32_t to = gpr_s(c, op) & ~3u;
+        gpr_d(c, op) = c.pc_ + 4;
         c.branch(to);
     }
 
@@ -218,23 +266,23 @@ struct AllegrexOps {
         if (condition)
             c.raise(excode::trap);
     }
-    OP(tge) { trap_if(c, s32(RS) >= s32(RT)); }
-    OP(tgeu) { trap_if(c, RS >= RT); }
-    OP(tlt) { trap_if(c, s32(RS) < s32(RT)); }
-    OP(tltu) { trap_if(c, RS < RT); }
-    OP(teq) { trap_if(c, RS == RT); }
-    OP(tne) { trap_if(c, RS != RT); }
-    OP(tgei) { trap_if(c, s32(RS) >= s32(simm(op))); }
-    OP(tgeiu) { trap_if(c, RS >= simm(op)); }
-    OP(tlti) { trap_if(c, s32(RS) < s32(simm(op))); }
-    OP(tltiu) { trap_if(c, RS < simm(op)); }
-    OP(teqi) { trap_if(c, RS == simm(op)); }
-    OP(tnei) { trap_if(c, RS != simm(op)); }
-    OP(syscall) {
+    static void tge(Allegrex& c, std::uint32_t op) { trap_if(c, s32(gpr_s(c, op)) >= s32(gpr_t(c, op))); }
+    static void tgeu(Allegrex& c, std::uint32_t op) { trap_if(c, gpr_s(c, op) >= gpr_t(c, op)); }
+    static void tlt(Allegrex& c, std::uint32_t op) { trap_if(c, s32(gpr_s(c, op)) < s32(gpr_t(c, op))); }
+    static void tltu(Allegrex& c, std::uint32_t op) { trap_if(c, gpr_s(c, op) < gpr_t(c, op)); }
+    static void teq(Allegrex& c, std::uint32_t op) { trap_if(c, gpr_s(c, op) == gpr_t(c, op)); }
+    static void tne(Allegrex& c, std::uint32_t op) { trap_if(c, gpr_s(c, op) != gpr_t(c, op)); }
+    static void tgei(Allegrex& c, std::uint32_t op) { trap_if(c, s32(gpr_s(c, op)) >= s32(simm(op))); }
+    static void tgeiu(Allegrex& c, std::uint32_t op) { trap_if(c, gpr_s(c, op) >= simm(op)); }
+    static void tlti(Allegrex& c, std::uint32_t op) { trap_if(c, s32(gpr_s(c, op)) < s32(simm(op))); }
+    static void tltiu(Allegrex& c, std::uint32_t op) { trap_if(c, gpr_s(c, op) < simm(op)); }
+    static void teqi(Allegrex& c, std::uint32_t op) { trap_if(c, gpr_s(c, op) == simm(op)); }
+    static void tnei(Allegrex& c, std::uint32_t op) { trap_if(c, gpr_s(c, op) != simm(op)); }
+    static void syscall(Allegrex& c, std::uint32_t op) {
         c.cop0[c0::syscall] = (op >> 6 & 0xFFFFF) << 2;
         c.raise(excode::syscall);
     }
-    OP(breakpoint) { c.raise(excode::breakpoint); }
+    static void breakpoint(Allegrex& c, std::uint32_t /*op*/) { c.raise(excode::breakpoint); }
 
     // Coprocessor 0 and the like are the kernel's, unless CU0 lends them.
     static bool system(Allegrex& c) {
@@ -243,23 +291,23 @@ struct AllegrexOps {
         c.raise(excode::unusable, 0);
         return false;
     }
-    OP(mfc0) {
+    static void mfc0(Allegrex& c, std::uint32_t op) {
         if (system(c))
-            RT = c.read_cop0(rd(op));
+            gpr_t(c, op) = c.read_cop0(rd(op));
     }
-    OP(mtc0) {
+    static void mtc0(Allegrex& c, std::uint32_t op) {
         if (system(c))
-            c.write_cop0(rd(op), RT);
+            c.write_cop0(rd(op), gpr_t(c, op));
     }
-    OP(cfc0) {
+    static void cfc0(Allegrex& c, std::uint32_t op) {
         if (system(c))
-            RT = c.ctrl0[rd(op)];
+            gpr_t(c, op) = c.ctrl0[rd(op)];
     }
-    OP(ctc0) {
+    static void ctc0(Allegrex& c, std::uint32_t op) {
         if (system(c))
-            c.ctrl0[rd(op)] = RT;
+            c.ctrl0[rd(op)] = gpr_t(c, op);
     }
-    OP(eret) {
+    static void eret(Allegrex& c, std::uint32_t /*op*/) {
         if (!system(c))
             return;
         std::uint32_t& status = c.cop0[c0::status];
@@ -270,27 +318,27 @@ struct AllegrexOps {
         c.update_mode();
         c.attention_ = true;
     }
-    OP(halt) {
+    static void halt(Allegrex& c, std::uint32_t /*op*/) {
         if (system(c))
             c.sleeping_ = c.attention_ = true;
     }
     // Status's lowest bit by itself: the kernel turns interrupts off with mtic and leaves it
     // to the Status it puts back, at the end of an interrupt or for another thread, to turn
     // them on.
-    OP(mfic) {
+    static void mfic(Allegrex& c, std::uint32_t op) {
         if (system(c))
-            RT = c.cop0[c0::status] & c0status::ie;
+            gpr_t(c, op) = c.cop0[c0::status] & c0status::ie;
     }
-    OP(mtic) {
+    static void mtic(Allegrex& c, std::uint32_t op) {
         if (system(c)) {
             std::uint32_t& status = c.cop0[c0::status];
-            status = (status & ~c0status::ie) | (RT & c0status::ie);
+            status = (status & ~c0status::ie) | (gpr_t(c, op) & c0status::ie);
             c.attention_ = true;
         }
     }
-    OP(cache) {
+    static void cache(Allegrex& c, std::uint32_t op) {
         if (system(c))
-            c.cache_op(rt(op), RS + simm(op));
+            c.cache_op(rt(op), gpr_s(c, op) + simm(op));
     }
 
     // ------------------------------------------------------------ memory
@@ -301,55 +349,61 @@ struct AllegrexOps {
             return;
         if (sign_from)
             v = static_cast<std::uint32_t>(s32(v << sign_from) >> sign_from);
-        RT = v;
+        gpr_t(c, op) = v;
     }
-    OP(lb) { load(c, op, 1, 24); }
-    OP(lbu) { load(c, op, 1, 0); }
-    OP(lh) { load(c, op, 2, 16); }
-    OP(lhu) { load(c, op, 2, 0); }
-    OP(lw) { load(c, op, 4, 0); }
-    OP(sb) { c.store(address(c, op), 1, RT & 0xFF); }
-    OP(sh) { c.store(address(c, op), 2, RT & 0xFFFF); }
-    OP(sw) { c.store(address(c, op), 4, RT); }
+    static void lb(Allegrex& c, std::uint32_t op) { load(c, op, 1, 24); }
+    static void lbu(Allegrex& c, std::uint32_t op) { load(c, op, 1, 0); }
+    static void lh(Allegrex& c, std::uint32_t op) { load(c, op, 2, 16); }
+    static void lhu(Allegrex& c, std::uint32_t op) { load(c, op, 2, 0); }
+    static void lw(Allegrex& c, std::uint32_t op) { load(c, op, 4, 0); }
+    static void sb(Allegrex& c, std::uint32_t op) { c.store(address(c, op), 1, gpr_t(c, op) & 0xFF); }
+    static void sh(Allegrex& c, std::uint32_t op) { c.store(address(c, op), 2, gpr_t(c, op) & 0xFFFF); }
+    static void sw(Allegrex& c, std::uint32_t op) { c.store(address(c, op), 4, gpr_t(c, op)); }
     // The parts of an unaligned word, little-endian.
-    OP(lwl) {
-        const std::uint32_t a = address(c, op), shift = 24 - 8 * (a & 3);
+    static void lwl(Allegrex& c, std::uint32_t op) {
+        const std::uint32_t a = address(c, op);
+        const std::uint32_t shift = 24 - 8 * (a & 3);
         std::uint32_t v;
         if (c.load(a & ~3u, 4, v))
-            RT = (RT & ~(0xFFFFFFFF << shift)) | v << shift;
+            gpr_t(c, op) = (gpr_t(c, op) & ~(0xFFFFFFFF << shift)) | v << shift;
     }
-    OP(lwr) {
-        const std::uint32_t a = address(c, op), shift = 8 * (a & 3);
+    static void lwr(Allegrex& c, std::uint32_t op) {
+        const std::uint32_t a = address(c, op);
+        const std::uint32_t shift = 8 * (a & 3);
         std::uint32_t v;
         if (c.load(a & ~3u, 4, v))
-            RT = (RT & ~(0xFFFFFFFF >> shift)) | v >> shift;
+            gpr_t(c, op) = (gpr_t(c, op) & ~(0xFFFFFFFF >> shift)) | v >> shift;
     }
-    OP(swl) {
-        const std::uint32_t a = address(c, op), n = (a & 3) + 1;
-        for (std::uint32_t i = 0; i < n; i++)
-            if (!c.store((a & ~3u) + i, 1, RT >> (8 * (4 - n + i)) & 0xFF))
+    static void swl(Allegrex& c, std::uint32_t op) {
+        const std::uint32_t a = address(c, op);
+        const std::uint32_t n = (a & 3) + 1;
+        for (std::uint32_t i = 0; i < n; i++) {
+            if (!c.store((a & ~3u) + i, 1, gpr_t(c, op) >> (8 * (4 - n + i)) & 0xFF))
                 return;
+        }
     }
-    OP(swr) {
-        const std::uint32_t a = address(c, op), n = 4 - (a & 3);
-        for (std::uint32_t i = 0; i < n; i++)
-            if (!c.store(a + i, 1, RT >> (8 * i) & 0xFF))
+    static void swr(Allegrex& c, std::uint32_t op) {
+        const std::uint32_t a = address(c, op);
+        const std::uint32_t n = 4 - (a & 3);
+        for (std::uint32_t i = 0; i < n; i++) {
+            if (!c.store(a + i, 1, gpr_t(c, op) >> (8 * i) & 0xFF))
                 return;
+        }
     }
-    OP(ll) {
+    static void ll(Allegrex& c, std::uint32_t op) {
         std::uint32_t v;
         if (c.load(address(c, op), 4, v)) {
-            RT = v;
+            gpr_t(c, op) = v;
             c.ll_ = true;
         }
     }
-    OP(sc) {
+    static void sc(Allegrex& c, std::uint32_t op) {
         if (!c.ll_) {
-            RT = 0;
+            gpr_t(c, op) = 0;
             return;
         }
-        if (c.store(address(c, op), 4, RT))
-            RT = 1;
+        if (c.store(address(c, op), 4, gpr_t(c, op)))
+            gpr_t(c, op) = 1;
     }
 
     // ------------------------------------------------------------ FPU
@@ -359,45 +413,46 @@ struct AllegrexOps {
         c.raise(excode::unusable, 1);
         return false;
     }
-    OP(lwc1) {
+    static void lwc1(Allegrex& c, std::uint32_t op) {
         std::uint32_t v;
         if (fpu(c) && c.load(address(c, op), 4, v))
             c.fpr[rt(op)] = v;
     }
-    OP(swc1) {
+    static void swc1(Allegrex& c, std::uint32_t op) {
         if (fpu(c))
             c.store(address(c, op), 4, c.fpr[rt(op)]);
     }
-    OP(mfc1) {
+    static void mfc1(Allegrex& c, std::uint32_t op) {
         if (fpu(c))
-            RT = c.fpr[rd(op)];
+            gpr_t(c, op) = c.fpr[rd(op)];
     }
-    OP(mtc1) {
+    static void mtc1(Allegrex& c, std::uint32_t op) {
         if (fpu(c))
-            c.fpr[rd(op)] = RT;
+            c.fpr[rd(op)] = gpr_t(c, op);
     }
-    OP(cfc1) {
+    static void cfc1(Allegrex& c, std::uint32_t op) {
         if (!fpu(c))
             return;
-        if (rd(op) == 31)
-            RT = c.fcr31;
-        else if (rd(op) == 0)
-            RT = kFir;
-        else
+        if (rd(op) == 31) {
+            gpr_t(c, op) = c.fcr31;
+        } else if (rd(op) == 0) {
+            gpr_t(c, op) = kFir;
+        } else {
             c.stop("unknown register", "read of FPU control register " + std::to_string(rd(op)));
+        }
     }
     static bool traps(std::uint32_t fcr) { return (fcr >> 12 & fcr >> 7 & 0x1F) || (fcr & kUnimplemented); }
-    OP(ctc1) {
+    static void ctc1(Allegrex& c, std::uint32_t op) {
         if (!fpu(c))
             return;
         if (rd(op) == 0)
             return;  // read only
         if (rd(op) != 31) {
             c.stop("unknown register", "write of FPU control register " + std::to_string(rd(op)));
-        } else if (RT & kUntrapped) {
+        } else if (gpr_t(c, op) & kUntrapped) {
             c.stop("unknown value", "the FPU's traps for inexact results and underflow are not modelled");
         } else {
-            c.fcr31 = RT & kFcrBits;
+            c.fcr31 = gpr_t(c, op) & kFcrBits;
             if (traps(c.fcr31))
                 c.raise(excode::fpu);
         }
@@ -406,15 +461,16 @@ struct AllegrexOps {
         if (!fpu(c))
             return;
         const bool taken = static_cast<bool>(c.fcr31 & kCondition) == when;
-        if (skips)
+        if (skips) {
             likely(c, op, taken);
-        else
+        } else {
             conditional(c, op, taken);
+        }
     }
-    OP(bc1f) { fp_branch(c, op, false, false); }
-    OP(bc1t) { fp_branch(c, op, true, false); }
-    OP(bc1fl) { fp_branch(c, op, false, true); }
-    OP(bc1tl) { fp_branch(c, op, true, true); }
+    static void bc1f(Allegrex& c, std::uint32_t op) { fp_branch(c, op, false, false); }
+    static void bc1t(Allegrex& c, std::uint32_t op) { fp_branch(c, op, true, false); }
+    static void bc1fl(Allegrex& c, std::uint32_t op) { fp_branch(c, op, false, true); }
+    static void bc1tl(Allegrex& c, std::uint32_t op) { fp_branch(c, op, true, true); }
 
     static float value(const Allegrex& c, unsigned reg) { return std::bit_cast<float>(c.fpr[reg]); }
     // Notes what happened; false when that traps, and then nothing is written.
@@ -429,18 +485,18 @@ struct AllegrexOps {
     }
     // Runs f in the rounding mode of $fcr31.
     template <typename F>
-    static float rounded(const Allegrex& c, F&& f) {
-        static constexpr int modes[4] = {FE_TONEAREST, FE_TOWARDZERO, FE_UPWARD, FE_DOWNWARD};
+    static float rounded(const Allegrex& c, const F& f) {
+        static constexpr int kModes[4] = {FE_TONEAREST, FE_TOWARDZERO, FE_UPWARD, FE_DOWNWARD};
         const unsigned mode = c.fcr31 & kRounding;
         if (mode)
-            std::fesetround(modes[mode]);
+            std::fesetround(kModes[mode]);
         const volatile float result = f();
         if (mode)
             std::fesetround(FE_TONEAREST);
         return result;
     }
     static void result(Allegrex& c, std::uint32_t op, float r, bool nan_in, std::uint32_t causes) {
-        std::uint32_t bits = std::bit_cast<std::uint32_t>(r);
+        auto bits = std::bit_cast<std::uint32_t>(r);
         if (std::isnan(r) && !nan_in) {
             causes |= kInvalid;
             bits = kDefaultNan;
@@ -451,38 +507,48 @@ struct AllegrexOps {
             c.fpr[sa(op)] = bits;
     }
     template <typename F>
-    static void binary(Allegrex& c, std::uint32_t op, F&& f, bool divides = false) {
+    static void binary(Allegrex& c, std::uint32_t op, const F& f, bool divides = false) {
         if (!fpu(c))
             return;
-        const volatile float a = value(c, rd(op)), b = value(c, rt(op));
+        const volatile float a = value(c, rd(op));
+        const volatile float b = value(c, rt(op));
         const float r = rounded(c, [&] { return f(a, b); });
         const bool finite = std::isfinite(a) && std::isfinite(b);
         std::uint32_t causes = 0;
-        if (divides && b == 0 && std::isfinite(a) && a != 0)
+        if (divides && b == 0 && std::isfinite(a) && a != 0) {
             causes = kDivideByZero;
-        else if (std::isinf(r) && finite)
+        } else if (std::isinf(r) && finite) {
             causes = kOverflow;
+        }
         result(c, op, r, std::isnan(a) || std::isnan(b), causes);
     }
-    OP(add_s) { binary(c, op, [](float a, float b) { return a + b; }); }
-    OP(sub_s) { binary(c, op, [](float a, float b) { return a - b; }); }
-    OP(mul_s) { binary(c, op, [](float a, float b) { return a * b; }); }
-    OP(div_s) { binary(c, op, [](float a, float b) { return a / b; }, true); }
-    OP(sqrt_s) {
+    static void add_s(Allegrex& c, std::uint32_t op) {
+        binary(c, op, [](float a, float b) { return a + b; });
+    }
+    static void sub_s(Allegrex& c, std::uint32_t op) {
+        binary(c, op, [](float a, float b) { return a - b; });
+    }
+    static void mul_s(Allegrex& c, std::uint32_t op) {
+        binary(c, op, [](float a, float b) { return a * b; });
+    }
+    static void div_s(Allegrex& c, std::uint32_t op) {
+        binary(c, op, [](float a, float b) { return a / b; }, true);
+    }
+    static void sqrt_s(Allegrex& c, std::uint32_t op) {
         if (!fpu(c))
             return;
         const volatile float a = value(c, rd(op));
         result(c, op, rounded(c, [&] { return std::sqrt(static_cast<float>(a)); }), std::isnan(a), 0);
     }
-    OP(abs_s) {
+    static void abs_s(Allegrex& c, std::uint32_t op) {
         if (fpu(c))
             c.fpr[sa(op)] = c.fpr[rd(op)] & 0x7FFFFFFF;
     }
-    OP(neg_s) {
+    static void neg_s(Allegrex& c, std::uint32_t op) {
         if (fpu(c))
             c.fpr[sa(op)] = c.fpr[rd(op)] ^ 0x80000000;
     }
-    OP(mov_s) {
+    static void mov_s(Allegrex& c, std::uint32_t op) {
         if (fpu(c))
             c.fpr[sa(op)] = c.fpr[rd(op)];
     }
@@ -492,9 +558,10 @@ struct AllegrexOps {
             return;
         const double x = value(c, rd(op));
         double r = 0;
-        std::uint32_t word = 0x7FFFFFFF, causes = kInvalid;
+        std::uint32_t word = 0x7FFFFFFF;
+        std::uint32_t causes = kInvalid;
         if (!std::isnan(x)) {
-            r = mode == 0 ? std::nearbyint(x) : mode == 1 ? std::trunc(x) : mode == 2 ? std::ceil(x) : std::floor(x);
+            r = round_to_whole(x, mode);
             if (r < -2147483648.0) {
                 word = 0x80000000;
             } else if (r < 2147483648.0) {
@@ -505,32 +572,28 @@ struct AllegrexOps {
         if (note(c, causes))
             c.fpr[sa(op)] = word;
     }
-    OP(round_w) { to_word(c, op, 0); }
-    OP(trunc_w) { to_word(c, op, 1); }
-    OP(ceil_w) { to_word(c, op, 2); }
-    OP(floor_w) { to_word(c, op, 3); }
-    OP(cvt_w) { to_word(c, op, c.fcr31 & kRounding); }
-    OP(cvt_s_w) {
+    static void round_w(Allegrex& c, std::uint32_t op) { to_word(c, op, 0); }
+    static void trunc_w(Allegrex& c, std::uint32_t op) { to_word(c, op, 1); }
+    static void ceil_w(Allegrex& c, std::uint32_t op) { to_word(c, op, 2); }
+    static void floor_w(Allegrex& c, std::uint32_t op) { to_word(c, op, 3); }
+    static void cvt_w(Allegrex& c, std::uint32_t op) { to_word(c, op, c.fcr31 & kRounding); }
+    static void cvt_s_w(Allegrex& c, std::uint32_t op) {
         if (!fpu(c))
             return;
         const volatile std::int32_t i = s32(c.fpr[rd(op)]);
         result(c, op, rounded(c, [&] { return static_cast<float>(i); }), false, 0);
     }
-    OP(compare_s) {
+    static void compare_s(Allegrex& c, std::uint32_t op) {
         if (!fpu(c))
             return;
-        const float a = value(c, rd(op)), b = value(c, rt(op));
+        const float a = value(c, rd(op));
+        const float b = value(c, rt(op));
         const bool unordered = std::isnan(a) || std::isnan(b);
         const bool holds = unordered ? (op & 1) : ((op & 4) && a < b) || ((op & 2) && a == b);
         if (note(c, unordered && (op & 8) ? kInvalid : 0))
             c.fcr31 = holds ? c.fcr31 | kCondition : c.fcr31 & ~kCondition;
     }
 };
-
-#undef OP
-#undef RS
-#undef RT
-#undef RD
 
 std::span<const AllegrexInsn> allegrex_table() {
     static const std::vector<AllegrexInsn> table = [] {
@@ -554,9 +617,10 @@ const AllegrexInsn* allegrex_decode(std::uint32_t op) {
             lists[row.match >> 26].push_back(&row);
         return lists;
     }();
-    for (const AllegrexInsn* row : by_major[op >> 26])
+    for (const AllegrexInsn* row : by_major[op >> 26]) {
         if ((op & row->mask) == row->match)
             return row;
+    }
     return nullptr;
 }
 

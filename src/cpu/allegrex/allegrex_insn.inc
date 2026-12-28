@@ -1,3 +1,4 @@
+// clang-format off: a table
 // X(name, mask, match, what does it): the Allegrex's instructions without the VFPU
 // (vfpu_table has those).
 // MIPS II with branch-likely, and the Allegrex's own encodings (its clz, clo, madd, msub,

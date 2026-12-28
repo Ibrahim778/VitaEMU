@@ -28,9 +28,12 @@ public:
     VipUnits(Bus& bus, Ram& ram, std::array<Addr, 2> work, Diagnostics& diag, std::function<void(unsigned)> raise);
     ~VipUnits() override;
 
-    bool read(std::uint32_t reg, std::uint32_t& value) override;
-    bool write(std::uint32_t reg, std::uint32_t value) override;
+    bool read(std::uint32_t n, std::uint32_t& value) override;
+    bool write(std::uint32_t n, std::uint32_t value) override;
     void before_sending(std::uint32_t external, std::uint32_t local) override;
+
+    // With one, the motion unit is busy for as long as it reads the reference pictures; without, it is done at once.
+    std::function<std::uint64_t()> clock;
 
 private:
     struct Entry {  // of a reference list
@@ -87,12 +90,13 @@ private:
     std::unique_ptr<Frame> unfiltered_;
     std::vector<bool> decoded_;  // which macroblocks of the picture came from the decoder
     h264::Decoder decoder_;
+    std::uint64_t motion_ready_ = 0;  // on `clock`
 
     // The slice.
     std::vector<std::uint8_t> data_;
-    unsigned half_ = 0;  // of the read stream's buffer, to be taken next
-    std::uint32_t entropy_ = 0;  // the macroblock command that waits for data
-    bool fresh_ = false;         // no macroblock of the slice was asked for yet
+    unsigned half_ = 0;           // of the read stream's buffer, to be taken next
+    std::uint32_t entropy_ = 0;   // the macroblock command that waits for data
+    bool fresh_ = false;          // no macroblock of the slice was asked for yet
     std::uint32_t filled_ = ~0u;  // what the decoder put in which slot: slot << 16 | macroblock
 };
 

@@ -23,8 +23,8 @@ A plane:
 | `0xA0` | bit 0: use each pixel's own alpha instead. Only for plane B, stops elsewhere |
 | `0x104`-`0x12C` | the matrix for a source of Y, Cb and Cr: what is taken off Y, and off Cb and Cr, then nine coefficients of 12 bits, 512 is 1 |
 | `0x130`-`0x168` | the matrix for a source of red, green and blue: what is added, nine coefficients, limits |
-| `0x100` | bit 0 turns conversion on by the driver's account; on a console it was measured to change nothing |
-| `0x180` | bit 0: smooth when scaled |
+| `0x100` | where a colour sample lies that stands for two pixels of a row: 0 in the middle between them (JPEG, camera), 1 on the first (video). [Below](#what-the-converter-does) |
+| `0x180` | bit 0: smooth when scaled, and between the samples of the colours |
 | `0x200`, `0x300` | two banks, of which the next picture takes the one chosen at `+0x2010` or `+0x2018` |
 
 A bank has the addresses of up to three planes of memory (`0x00`), format, width and height
@@ -54,14 +54,43 @@ which has the brightness and the range of a television in it. A target with red 
 | camera | `0x200000` | `0x20000`, `0x10`, `0x20` | both |
 
 The word at `0x00` starts the converter: 1 for the whole picture, 5 for its upper field, 13 for the lower. The last two are for
-pictures of the VIP from an interlaced film, which the codec driver has made into two pictures of half the height
-(`STANDINS.md`, 250). A value of a register that no driver writes stops the run, by its name.
+pictures of the VIP from an interlaced film, which the codec driver has made into two pictures of half the height, the
+field that comes first in the film before the other ([below](#what-the-converter-does); `STANDINS.md`, 250). A value of a
+register that no driver writes stops the run, by its name.
 
 Format `0x80020000` is macroblock by macroblock, as Venezia's codecs have their pictures: 256 bytes of
 luma for each, and in the second plane 64 of Cb and 64 of Cr (`STANDINS.md`, 190).
 
 Format `0x80140000` is a picture in the VIP's work memory, seen by columns ([vip.md](vip.md)); its first
 pixel is at the lowest address for the VIP's cores, which is the last byte of 8 here.
+
+### What the converter does
+
+Measured on a dev kit with modified firmware, by programs of our own that gave the libraries of video and
+JPEG pictures of noise: four matrices each way, 4:2:0 and 4:2:2, natural size and 21 others, from a quarter to four times.
+The model below gave every byte of some 180 pictures. `iftu_as_on_a_kit` repeats 54 of them and compares hashes.
+
+1. **In.** Components become 10 bits by repeating their top bits below (`v << 2 | v >> 6` for 8 bits).
+2. **Scale.** Sample *n* of a row is at `n * step` of the source, so the first is on the first, not middle on
+   middle. That place is rounded to 256ths of a sample: `p = (n * step + 128) >> 8`, neighbours `p >> 8` and the
+   next, share `p & 255`; at the edge the last is taken again. Across and down are one product of 16 fraction bits,
+   which are cut off. The driver's step is `(source << 16) / target`, cut off too. So half the size is every second
+   pixel, and nothing of those between.
+3. **Colours** that stand for two pixels are worked out for each pixel in that same step, never repeated:
+   `p = (n * step + 256) >> 9` if the sample lies on the first of the two, `(n * step - 0x8000 + 256) >> 9` if between them.
+   Down it is always between. So at natural size a row of video has them as they are and half and half in turn; JPEG
+   has 3/4 of the nearer and 1/4 of the other.
+4. **Matrix.** From YCbCr: the offsets come off, Y is not less than 0 after that, and the sum of the products is
+   `(sum + 256) >> 9`, within 0 to 1023. From RGB: the same sum, then the offset, then the limits.
+5. **Out.** Two bits, or more for the formats of 16 bits, are cut off. Fewer colours: the first of two pixels if the
+   sample lies on it, else `(a + b) >> 1`; then the same of two rows.
+6. **One field.** All of the above is done with the lines of both fields, as if nothing were interlaced. Only then every
+   other line is written, one after another: 0, 2, ... for the upper field, 1, 3, ... for the lower, and the same of the
+   rows of colours. So at any other height than the film's own, a field has something of the other's lines in it.
+   Measured with interlaced films of our own, whose macroblocks are plain samples: 38 films in eight sizes, both orders,
+   every byte. `iftu_fields_as_on_a_kit` has 26 of the fields.
+
+From YCbCr to YCbCr at natural size the colours are not touched, though steps 3 and 5 would blur them.
 
 At `+0x2000`: bit 0 of the first word switches the head on, bit 0 of `+0x04` blends, and
 `+0x20` says how (`STANDINS.md`, 99). Bits 2 and 4 of `+0x04` have plane A and B fetched field by field, for a
@@ -84,8 +113,9 @@ slow enough for this not to happen (an inference: applications do show there); h
 
 ## DSI
 
-Head 0 at `0xE5050000` (interrupt 213) is the panel's, head 1 at `0xE5060000` (210) HDMI's, with a
-clock of its own ([hdmi.md](hdmi.md)).
+Head 0 at `0xE5050000` (interrupt 213) is the panel's, head 1 at `0xE5060000` (210) HDMI's. Each has a clock of its own, which
+its words in pervasive make ([hdmi.md](hdmi.md#the-clock-of-the-picture)). The firmware's for the panel is 37.385 MHz a pixel, of which
+three counts of a line are one: with 1050 by 594 clocks a picture 60 pictures take 1.001 s, the 59.94005 a second that the SDK names.
 
 | Offset | |
 |---|---|
@@ -101,6 +131,24 @@ clock of its own ([hdmi.md](hdmi.md)).
 The events come at their places in simulated time, for the panel 59.9 pictures a second
 (`STANDINS.md`, 98).
 
+### Pictures in two fields
+
+A television's 1080i has 1125 lines for a picture, and sends the lines 0, 2, ... first and 1, 3, ... half a picture later. With
+bits 0 and 1 of `0x004` set, which only come together, head 1 does so. The upper half of `0x00C` then has the lines of
+the picture, the lower half those of a field, and most places come twice:
+
+| | Upper field | Lower field |
+|---|---|---|
+| lines that show | `0x01C` | `0x020` |
+| the IFTU begins to fetch | `0x040`, lower half | `0x040`, upper half |
+| bit 1 of the status | `0x064` | `0x05C` |
+| bit 2 | `0x068` | `0x060` |
+| bit 3 | `0x06C` | `0x070` |
+
+So each field counts as a picture for whoever waits for one: 59.94 in a second. With a picture that is not in fields the words for
+the second one keep what they had, and have no effect. The IFTU has to fetch by field too, and takes the
+bank that is chosen for each field by itself; only one of the two set that way stops the run.
+
 ## The panel
 
 An OLED panel by its command side: SPI controller 2, units of nine bits, the first of them 0
@@ -108,7 +156,9 @@ for a command and 1 for a parameter. It shows what comes over DSI once it is awa
 and on (`0x29`). GPIO 0 pin 0 is its reset. What sets brightness or colour is taken and
 changes nothing; an unknown command stops the run.
 
-`vitaemu run --picture FILE` writes what the panel shows at the end of a run, `--window` shows it.
+`vitaemu run --picture FILE` writes what the panel shows at the end of a run, `--window` shows it, or the monitor on HDMI ([hdmi.md](hdmi.md#the-monitor)). Both are
+copies made as a picture begins. The home screen has two buffers, and draws the next picture into the one just shown
+as soon as its last line is out: in the millisecond before the next one begins, its memory holds half a picture.
 
 ## OLED or LCD
 
@@ -150,6 +200,6 @@ of three scripts (below `0x25`, below `0x32`, above), then `0xFF`. The commands 
 backlight is a chip at `0xC8` on I2C bus 1, not the PWM block: register 5 is the level, raised in steps of
 64 every 16 ms, register 14 switches it on. DSI has 1120 clocks in a line and 585 lines, where the OLED has 1050 and 594 (the wiki).
 
-Tested by `picture_formats`, `iftu_planes`, `iftu_converts`, `iftu_matrices`,
-`iftu_kinds`, `iftu_fields`, `iftu_places`, `iftu_values`, `dsi_timing`, `oled_panel_commands`,
+Tested by `picture_formats`, `picture_stretches`, `iftu_planes`, `iftu_quick_planes`, `iftu_mixes`, `iftu_rows`, `iftu_converts`, `iftu_matrices`,
+`iftu_kinds`, `iftu_fields`, `iftu_places`, `iftu_colours`, `iftu_as_on_a_kit`, `iftu_fields_as_on_a_kit`, `iftu_values`, `dsi_timing`, `dsi_fields`, `panel_clock`, `oled_panel_commands`,
 `png_layout` and `ernie_real_no_lcd_board`.

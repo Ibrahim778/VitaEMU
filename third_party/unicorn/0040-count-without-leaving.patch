@@ -1,0 +1,159 @@
+diff --git a/include/uc_priv.h b/include/uc_priv.h
+index 02cc0e1..cb7bb60 100644
+--- a/include/uc_priv.h
++++ b/include/uc_priv.h
+@@ -325,6 +325,7 @@ struct uc_struct {
+     int64_t vita_debt;    /* what the last instruction of the run cost more than was left */
+     uint64_t vita_begun;  /* instructions, but for those in the CPU's counter */
+     bool vita_enough;     /* the run is over, with some to spare */
++    uint64_t vita_granted; /* the count of a chain of blocks when it began */
+     bool vita_fell;       /* the last block ended only because blocks have to */
+     bool vita_again;      /* the block is left to be translated again */
+     bool vita_jumped;     /* it was left in its middle */
+diff --git a/qemu/accel/tcg/cpu-exec.c b/qemu/accel/tcg/cpu-exec.c
+index 563916b..f2042f5 100644
+--- a/qemu/accel/tcg/cpu-exec.c
++++ b/qemu/accel/tcg/cpu-exec.c
+@@ -46,6 +46,12 @@ typedef struct SyncClocks {
+ #define MAX_DELAY_PRINT_RATE 2000000000LL
+ #define MAX_NB_PRINTS 100
+ 
++/* VitaEMU: whether the last block ended only because blocks have to, or, if none has begun, the one before */
++static inline bool vita_falls(CPUState *cpu)
++{
++    return *cpu->vita_count_ptr != cpu->uc->vita_granted ? vita_count_left(cpu) == cpu->vita_fell_at : cpu->uc->vita_fell;
++}
++
+ /* Execute a TB, and fix up the CPU state afterwards if necessary */
+ static inline tcg_target_ulong cpu_tb_exec(CPUState *cpu, TranslationBlock *itb)
+ {
+@@ -54,19 +60,17 @@ static inline tcg_target_ulong cpu_tb_exec(CPUState *cpu, TranslationBlock *itb)
+     TranslationBlock *last_tb;
+     int tb_exit;
+     uint8_t *tb_ptr = vita_code_of(cpu->uc, itb);
+-    const uint64_t count = cpu_neg(cpu)->vita_count;
+ 
+     UC_TRACE_START(UC_TRACE_TB_EXEC);
+     tb_exec_lock(cpu->uc);
+     if (cpu->uc->vita_system) {
+         cpu->can_do_io = 0;
+         cpu->vita_fell_at = INT32_MIN;
++        cpu->uc->vita_granted = cpu_neg(cpu)->vita_count;
+     }
+     ret = tcg_qemu_tb_exec(env, tb_ptr);
+     if (cpu->uc->vita_system) {
+-        if (cpu_neg(cpu)->vita_count != count) { /* or not even the first has begun */
+-            cpu->uc->vita_fell = vita_count_left(cpu) == cpu->vita_fell_at;
+-        }
++        cpu->uc->vita_fell = vita_falls(cpu);
+     }
+     if (cpu->uc->nested_level == 1 && !cpu->uc->vita_system) {
+         // VitaEMU: there, what writes to the JIT area unlocks it itself, which is far less often
+@@ -519,6 +523,41 @@ static inline void vita_grant(CPUState *cpu, int64_t left)
+     cpu->icount_extra = left - grant;
+ }
+ 
++/*
++ * VitaEMU: a block has not begun because there is less left than it needs. Mostly it gets the rest of
++ * the spare count, and then the generated code goes on with it at the address that this gives. In all
++ * other cases nothing has changed, and it is for vita_exec_tb().
++ */
++void *vita_more(CPUArchState *env, uintptr_t ret)
++{
++    CPUState *cpu = env_cpu(env);
++    struct uc_struct *uc = cpu->uc;
++    TranslationBlock *tb = (TranslationBlock *)(ret & ~TB_EXIT_MASK);
++    int64_t left = vita_count_left(cpu) + cpu->icount_extra;
++
++    if (!uc->vita_system || cpu->vita_stopped || cpu->interrupt_request || uc->vita_jumped || left < 0) {
++        return NULL;
++    }
++    const bool fell = vita_falls(cpu);
++
++    if (left < tb->vita_cost) {
++        const uint32_t more = tb->vita_cost - left;
++
++        if ((!left && !fell) || uc->vita_spare < more) {
++            return NULL;
++        }
++        uc->vita_spare -= more;
++        left += more;
++    }
++    uc->vita_fell = fell;
++    cpu->vita_fell_at = INT32_MIN;
++    uc->vita_begun += (uint32_t)*cpu->vita_count_ptr;
++    *cpu->vita_count_ptr = 0;
++    vita_grant(cpu, left);
++    uc->vita_granted = *cpu->vita_count_ptr;
++    return vita_code_of(uc, tb);
++}
++
+ /* VitaEMU: the count is used up. Does the run end here? */
+ static inline bool vita_enough(struct uc_struct *uc)
+ {
+diff --git a/qemu/arm.h b/qemu/arm.h
+index 1aa54e5..83eab4c 100644
+--- a/qemu/arm.h
++++ b/qemu/arm.h
+@@ -1756,6 +1756,7 @@
+ #define vita_space_free vita_space_free_arm
+ #define vita_space_reset vita_space_reset_arm
+ #define vita_jump_miss vita_jump_miss_arm
++#define vita_more vita_more_arm
+ #define vita_run vita_run_arm
+ #define vita_left vita_left_arm
+ #define vita_ran vita_ran_arm
+diff --git a/qemu/include/tcg/tcg.h b/qemu/include/tcg/tcg.h
+index 0db0efd..d4e9888 100644
+--- a/qemu/include/tcg/tcg.h
++++ b/qemu/include/tcg/tcg.h
+@@ -772,6 +772,7 @@ struct TCGContext {
+     void *vita_vfp[4]; /* VitaEMU: the code that vita_vfp calls, and [0] vita_look */
+     void *vita_neon[8];
+     void *vita_next[2];
++    void *vita_more; /* where a block goes that has too little of the count left */
+ 
+     /* target/riscv/translate.c */
+     TCGv cpu_gpr[32], cpu_pc; // also target/mips/translate.c
+@@ -1407,6 +1408,9 @@ static inline unsigned get_mmuidx(TCGMemOpIdx oi)
+ #define TB_EXIT_IDXMAX    1
+ #define TB_EXIT_REQUESTED 3
+ 
++/* VitaEMU: see there; ret: what a block with TB_EXIT_REQUESTED gives */
++void *vita_more(CPUArchState *env, uintptr_t ret);
++
+ #ifdef HAVE_TCG_QEMU_TB_EXEC
+ uintptr_t tcg_qemu_tb_exec(CPUArchState *env, uint8_t *tb_ptr);
+ #else
+diff --git a/qemu/tcg/aarch64/tcg-target.inc.c b/qemu/tcg/aarch64/tcg-target.inc.c
+index f2fe0d2..04312b1 100644
+--- a/qemu/tcg/aarch64/tcg-target.inc.c
++++ b/qemu/tcg/aarch64/tcg-target.inc.c
+@@ -1940,7 +1940,7 @@ static void tcg_out_op(TCGContext *s, TCGOpcode opc,
+             tcg_out_goto_long(s, s->code_gen_epilogue);
+         } else {
+             tcg_out_movi(s, TCG_TYPE_I64, TCG_REG_X0, a0);
+-            tcg_out_goto_long(s, s->tb_ret_addr);
++            tcg_out_goto_long(s, (a0 & TB_EXIT_MASK) == TB_EXIT_REQUESTED ? s->vita_more : s->tb_ret_addr);
+         }
+         break;
+ 
+@@ -2981,6 +2981,18 @@ static void tcg_target_qemu_prologue(TCGContext *s)
+         tcg_out_insn(s, 3207, BR, TCG_REG_X1);
+     }
+ 
++    /* VitaEMU: on with the same block if vita_more() finds what it lacks, or out as ever */
++    s->vita_more = s->code_ptr;
++    tcg_out_mov(s, TCG_TYPE_I64, TCG_REG_X20, TCG_REG_X0);
++    tcg_out_mov(s, TCG_TYPE_I64, TCG_REG_X1, TCG_REG_X0);
++    tcg_out_mov(s, TCG_TYPE_PTR, TCG_REG_X0, TCG_AREG0);
++    tcg_out_movi(s, TCG_TYPE_PTR, TCG_REG_X2, (uintptr_t)vita_more);
++    tcg_out_insn(s, 3207, BLR, TCG_REG_X2);
++    tcg_out32(s, 0xb4000040); /* cbz x0, 2 further on */
++    tcg_out_insn(s, 3207, BR, TCG_REG_X0);
++    tcg_out_mov(s, TCG_TYPE_I64, TCG_REG_X0, TCG_REG_X20);
++    tcg_out_goto(s, s->tb_ret_addr);
++
+     vita_out_vfp(s);
+ 
+     while ((uintptr_t)s->code_ptr & 15) {

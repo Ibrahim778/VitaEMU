@@ -1,8 +1,8 @@
 #include "hw/usb/lan9500.h"
 
 #include <algorithm>
-#include <cstdio>
 #include <deque>
+#include <format>
 #include <string>
 
 namespace vitaemu {
@@ -10,45 +10,42 @@ namespace vitaemu {
 namespace {
 
 // Registers, behind vendor requests.
-constexpr unsigned kIdRev = 0x00, kIntSts = 0x08, kRxCfg = 0x0C, kTxCfg = 0x10, kHwCfg = 0x14, kPmCtrl = 0x20, kLedGpio = 0x24,
-                   kGpio = 0x28, kAfc = 0x2C, kE2pCmd = 0x30, kE2pData = 0x34, kBurstCap = 0x38, kIntEpCtl = 0x68, kBulkInDelay = 0x6C,
-                   kMacCr = 0x100, kAddrH = 0x104, kAddrL = 0x108, kHashH = 0x10C, kHashL = 0x110, kMiiAddr = 0x114, kMiiData = 0x118,
-                   kFlow = 0x11C, kVlan1 = 0x120, kCoeCr = 0x130;
+constexpr unsigned kIdRev = 0x00, kIntSts = 0x08, kRxCfg = 0x0C, kTxCfg = 0x10, kHwCfg = 0x14, kPmCtrl = 0x20,
+                   kLedGpio = 0x24, kGpio = 0x28, kAfc = 0x2C, kE2pCmd = 0x30, kE2pData = 0x34, kBurstCap = 0x38,
+                   kIntEpCtl = 0x68, kBulkInDelay = 0x6C, kMacCr = 0x100, kAddrH = 0x104, kAddrL = 0x108,
+                   kHashH = 0x10C, kHashL = 0x110, kMiiAddr = 0x114, kMiiData = 0x118, kFlow = 0x11C, kVlan1 = 0x120,
+                   kCoeCr = 0x130;
 // HW_CFG
 constexpr std::uint32_t kSoftReset = 0x1, kBurstCapOn = 0x2, kExternalPhy = 0x4, kLiteReset = 0x8, kManyFrames = 0x20,
                         kDataOffset = 0x600, kEmptyNak = 0x1000, kHwCfgBits = 0x17FF;
 // INT_STS
-constexpr std::uint32_t kDroppedFrame = 1u << 11, kPhyInterrupt = 1u << 15, kRxStopped = 1u << 16, kTxStopped = 1u << 17;
+constexpr std::uint32_t kDroppedFrame = 1u << 11, kPhyInterrupt = 1u << 15, kRxStopped = 1u << 16,
+                        kTxStopped = 1u << 17;
 // MAC_CR
-constexpr std::uint32_t kReceiveOn = 0x4, kSendOn = 0x8, kNoBroadcast = 0x800, kHashPerfect = 0x2000, kHashOnly = 0x8000,
-                        kPromiscuous = 0x40000, kAllMulticast = 0x80000, kFullDuplex = 0x100000, kNoOwn = 0x800000,
-                        kReceiveAll = 0x80000000;
-constexpr std::uint32_t kMacCrBits = kReceiveOn | kSendOn | kNoBroadcast | kHashPerfect | kHashOnly | kPromiscuous | kAllMulticast |
-                                     kFullDuplex | kNoOwn | kReceiveAll;
+constexpr std::uint32_t kReceiveOn = 0x4, kSendOn = 0x8, kNoBroadcast = 0x800, kHashPerfect = 0x2000,
+                        kHashOnly = 0x8000, kPromiscuous = 0x40000, kAllMulticast = 0x80000, kFullDuplex = 0x100000,
+                        kNoOwn = 0x800000, kReceiveAll = 0x80000000;
+constexpr std::uint32_t kMacCrBits = kReceiveOn | kSendOn | kNoBroadcast | kHashPerfect | kHashOnly | kPromiscuous |
+                                     kAllMulticast | kFullDuplex | kNoOwn | kReceiveAll;
 // COE_CR: checksums of received and of sent frames; bit 1 picks a receive mode we have not got.
 constexpr std::uint32_t kCheckReceived = 0x1, kCheckSent = 0x10000;
 // PHY basic control, and the sources of the PHY's interrupt.
-constexpr std::uint16_t kPhyReset = 0x8000, kSpeed100 = 0x2000, kAutoNegotiate = 0x1000, kPowerDown = 0x800, kRestart = 0x200,
-                        kDuplex = 0x100;
+constexpr std::uint16_t kPhyReset = 0x8000, kSpeed100 = 0x2000, kAutoNegotiate = 0x1000, kPowerDown = 0x800,
+                        kRestart = 0x200, kDuplex = 0x100;
 constexpr std::uint16_t kEnergyOn = 0x80, kNegotiated = 0x40, kLinkDown = 0x10;
 
 constexpr std::size_t kControlPacket = 64, kHighBulk = 512, kFullBulk = 64;  // a bulk packet at high and at full speed
-constexpr std::size_t kQueueBytes = 20 * 1024;  // of the receive queue; ours
+constexpr std::size_t kQueueBytes = 20 * 1024;                               // of the receive queue; ours
 
 // Strings, release number and power are ours to assume: no real adapter's have been read.
-const Bytes kDevice = {18, 1, 0x00, 0x02, 0xFF, 0x00, 0xFF, kControlPacket, 0x24, 0x04, 0x00, 0x95, 0x00, 0x02, 1, 2, 0, 1};
+const Bytes kDevice = {18,   1,    0x00, 0x02, 0xFF, 0x00, 0xFF, kControlPacket, 0x24, 0x04, 0x00,
+                       0x95, 0x00, 0x02, 1,    2,    0,    1};
 const Bytes kQualifier = {10, 6, 0x00, 0x02, 0xFF, 0x00, 0xFF, kControlPacket, 1, 0};
-const Bytes kConfiguration = {9, 2, 39, 0, 1, 1, 0, 0x80, 125,      // bus powered, 250 mA
-                              9, 4, 0, 0, 3, 0xFF, 0x00, 0xFF, 0,  // one interface of the vendor's class
-                              7, 5, 0x81, 2, 0x00, 0x02, 0,        // bulk IN
-                              7, 5, 0x02, 2, 0x00, 0x02, 0,        // bulk OUT
-                              7, 5, 0x83, 3, 16, 0, 4};            // interrupt IN
-
-std::string hexed(std::uint32_t value) {
-    char text[12];
-    std::snprintf(text, sizeof text, "0x%X", value);
-    return text;
-}
+const Bytes kConfiguration = {9, 2, 39,   0, 1,    1,    0,    0x80, 125,  // bus powered, 250 mA
+                              9, 4, 0,    0, 3,    0xFF, 0x00, 0xFF, 0,    // one interface of the vendor's class
+                              7, 5, 0x81, 2, 0x00, 0x02, 0,                // bulk IN
+                              7, 5, 0x02, 2, 0x00, 0x02, 0,                // bulk OUT
+                              7, 5, 0x83, 3, 16,   0,    4};               // interrupt IN
 
 // The internet checksum's sum: big-endian words, carries added back, not inverted.
 std::uint16_t ones_sum(ByteSpan data) {
@@ -62,14 +59,25 @@ std::uint16_t ones_sum(ByteSpan data) {
 
 std::size_t aligned(std::size_t size) { return (size + 3) & ~std::size_t{3}; }
 
+// PHY register 31's speed field: the best of what was advertised.
+unsigned speed_field(unsigned both) {
+    if (both & 0x100)
+        return 6;  // 100 Mbit/s, full duplex
+    if (both & 0x80)
+        return 2;  // 100 Mbit/s, half
+    if (both & 0x40)
+        return 5;  // 10 Mbit/s, full
+    return both & 0x20 ? 1 : 0;
+}
+
 }  // namespace
 
 struct Lan9500::State {
     // Everything a reset of the chip clears.
     struct Chip {
-        std::uint32_t int_sts = 0, hw_cfg = 0, led_gpio = 0, gpio = 0, afc = 0, e2p_cmd = 0x200, burst_cap = 0, int_ep_ctl = 0,
-                      bulk_in_delay = 0, mac_cr = 0, addr_h = 0, addr_l = 0, hash_h = 0, hash_l = 0, mii_addr = 0, flow = 0,
-                      vlan1 = 0, coe_cr = 0;
+        std::uint32_t int_sts = 0, hw_cfg = 0, led_gpio = 0, gpio = 0, afc = 0, e2p_cmd = 0x200, burst_cap = 0,
+                      int_ep_ctl = 0, bulk_in_delay = 0, mac_cr = 0, addr_h = 0, addr_l = 0, hash_h = 0, hash_l = 0,
+                      mii_addr = 0, flow = 0, vlan1 = 0, coe_cr = 0;
         std::uint8_t e2p_data = 0;
         std::uint16_t mii_data = 0;
         bool sending_on = false;  // TX_CFG
@@ -94,10 +102,10 @@ struct Lan9500::State {
 
     Lan9500& self;
     Diagnostics& diag;
-    std::array<std::uint8_t, 512> eeprom;
+    std::array<std::uint8_t, 512> eeprom{};
     bool powered = false, cable = false, was_reset = false;
     bool waiting_in = false, waiting_interrupt = false;  // said Nak
-    bool full_speed = false;  // since the last bus reset
+    bool full_speed = false;                             // since the last bus reset
     unsigned configuration = 0;
     std::uint64_t dropped = 0;
     Chip chip;
@@ -107,7 +115,7 @@ struct Lan9500::State {
     State(Lan9500& s, const Mac& mac, Diagnostics& d) : self(s), diag(d) {
         eeprom.fill(0xFF);
         eeprom[0] = 0xA5;  // the mark of a programmed EEPROM
-        std::copy(mac.begin(), mac.end(), eeprom.begin() + 1);
+        std::ranges::copy(mac, eeprom.begin() + 1);
     }
 
     void stop(const std::string& why) { diag.stop("usb", "lan9500: " + why); }
@@ -131,7 +139,16 @@ struct Lan9500::State {
         waiting_in = waiting_interrupt = false;
     }
 
-    bool link() const { return powered && cable && !(phy.control & kPowerDown); }
+    // Someone is at the other end, and the two have agreed.
+    bool wired() const { return powered && cable && !(phy.control & kPowerDown); }
+    bool link() const { return wired() && self.agreed(); }
+    void negotiate(bool anew) {
+        if (wired() && phy.control & kAutoNegotiate) {
+            self.negotiate(anew);
+        } else {
+            self.stop_negotiating();
+        }
+    }
 
     void phy_event(std::uint16_t sources) {
         phy.source |= sources;
@@ -141,19 +158,25 @@ struct Lan9500::State {
     void link_changed(bool was) {
         if (link() == was)
             return;
-        if (was)
+        if (was) {
             phy.lost = true;
-        phy_event(was ? kLinkDown : phy.control & kAutoNegotiate ? kEnergyOn | kNegotiated : kEnergyOn);
+            phy_event(kLinkDown);
+        } else if (phy.control & kAutoNegotiate) {
+            phy_event(kEnergyOn | kNegotiated);
+        } else {
+            phy_event(kEnergyOn);
+        }
     }
-    // The link is up again at once: negotiating takes no time here.
     void reset_phy() {
         phy = {};
+        negotiate(true);
         if (link())
             phy_event(kEnergyOn | kNegotiated);
     }
 
     std::uint16_t phy_read(unsigned reg) {
-        const bool up = link(), negotiating = (phy.control & kAutoNegotiate) != 0;
+        const bool up = link();
+        const bool negotiating = (phy.control & kAutoNegotiate) != 0;
         switch (reg) {
         case 0: return phy.control;
         case 1: {
@@ -172,11 +195,11 @@ struct Lan9500::State {
         case 31: {  // bits 4:2: the speed in use; bit 12: negotiation done
             if (!up)
                 return 0;
-            if (!negotiating)
-                return static_cast<std::uint16_t>((phy.control & kSpeed100 ? 2 : 1) << 2 | (phy.control & kDuplex ? 0x10 : 0));
-            const unsigned both = phy.advertise;
-            const unsigned speed = both & 0x100 ? 6 : both & 0x80 ? 2 : both & 0x40 ? 5 : both & 0x20 ? 1 : 0;
-            return static_cast<std::uint16_t>(0x1000 | speed << 2);
+            if (!negotiating) {
+                return static_cast<std::uint16_t>((phy.control & kSpeed100 ? 2 : 1) << 2 |
+                                                  (phy.control & kDuplex ? 0x10 : 0));
+            }
+            return static_cast<std::uint16_t>(0x1000 | speed_field(phy.advertise) << 2);
         }
         default: stop("read of PHY register " + std::to_string(reg)); return 0;
         }
@@ -185,12 +208,19 @@ struct Lan9500::State {
     void phy_write(unsigned reg, std::uint16_t value) {
         switch (reg) {
         case 0: {
-            if (value & kPhyReset)
-                return reset_phy();
-            if (value & ~(kSpeed100 | kAutoNegotiate | kPowerDown | kRestart | kDuplex))
-                return stop("PHY basic control " + hexed(value));
+            if (value & kPhyReset) {
+                reset_phy();
+                return;
+            }
+            if (value & ~(kSpeed100 | kAutoNegotiate | kPowerDown | kRestart | kDuplex)) {
+                stop("PHY basic control " + hexed(value));
+                return;
+            }
             const bool was = link();
-            phy.control = value & static_cast<std::uint16_t>(~kRestart);  // restarting is over at once
+            const unsigned before = phy.control;
+            phy.control = value & static_cast<std::uint16_t>(~kRestart);  // the bit clears itself at once
+            if (value & kRestart || (before ^ value) & (kAutoNegotiate | kPowerDown))
+                negotiate(true);
             link_changed(was);
             if (link() && (value & kRestart))
                 phy_event(kNegotiated);
@@ -205,15 +235,20 @@ struct Lan9500::State {
     // Writing the address register starts the access, with or without the busy bit: the console's driver never sets it.
     void mii(std::uint32_t value) {
         chip.mii_addr = value & ~1u;
-        if (value & ~0xFFC3u)
-            return stop("MII address " + hexed(value));
-        if ((value >> 11 & 0x1F) != 1)
-            return stop("access to a PHY at address " + std::to_string(value >> 11 & 0x1F));
+        if (value & ~0xFFC3u) {
+            stop("MII address " + hexed(value));
+            return;
+        }
+        if ((value >> 11 & 0x1F) != 1) {
+            stop("access to a PHY at address " + std::to_string(value >> 11 & 0x1F));
+            return;
+        }
         const unsigned reg = value >> 6 & 0x1F;
-        if (value & 2)
+        if (value & 2) {
             phy_write(reg, chip.mii_data);
-        else
+        } else {
             chip.mii_data = phy_read(reg);
+        }
     }
 
     void eeprom_command(std::uint32_t value) {
@@ -221,10 +256,11 @@ struct Lan9500::State {
             return;  // only the timeout bit is cleared by writing, and there is never a timeout
         const unsigned command = value >> 28 & 7;
         chip.e2p_cmd = (value & 0x700001FF) | 0x200;
-        if (command == 0)
+        if (command == 0) {
             chip.e2p_data = eeprom[value & 0x1FF];
-        else if (command != 7)  // reload: it is loaded already
+        } else if (command != 7) {  // reload: it is loaded already
             stop("EEPROM command " + std::to_string(command));
+        }
     }
 
     std::uint32_t read_register(unsigned reg) {
@@ -275,10 +311,14 @@ struct Lan9500::State {
             break;
         case kTxCfg:
             allow(0x7, "TX_CFG");
-            if (value & 1)
-                chip.commands.clear(), chip.skip = 0;
-            if (value & 2)
-                chip.sending_on = false, raise(kTxStopped);
+            if (value & 1) {
+                chip.commands.clear();
+                chip.skip = 0;
+            }
+            if (value & 2) {
+                chip.sending_on = false;
+                raise(kTxStopped);
+            }
             if (value & 4)
                 chip.sending_on = true;
             break;
@@ -347,8 +387,10 @@ struct Lan9500::State {
     void receive(ByteSpan wire) {
         if (!link() || !(chip.mac_cr & kReceiveOn))
             return;
-        if (wire.size() < 14 || wire.size() > kLongestFrame)
-            return stop("a frame of " + std::to_string(wire.size()) + " bytes from the wire");
+        if (wire.size() < 14 || wire.size() > kLongestFrame) {
+            stop("a frame of " + std::to_string(wire.size()) + " bytes from the wire");
+            return;
+        }
         const bool passes = wanted(wire);
         if (!passes && !(chip.mac_cr & (kPromiscuous | kReceiveAll)))
             return;
@@ -356,15 +398,20 @@ struct Lan9500::State {
         frame.resize(std::max(frame.size(), kShortestFrame));  // no shorter frame is ever on a wire
 
         const bool checked = chip.coe_cr & kCheckReceived;
-        const std::size_t offset = (chip.hw_cfg & kDataOffset) >> 9, length = frame.size() + 4 + (checked ? 2 : 0);
+        const std::size_t offset = (chip.hw_cfg & kDataOffset) >> 9;
+        const std::size_t length = frame.size() + 4 + (checked ? 2 : 0);
         std::uint32_t status = static_cast<std::uint32_t>(length) << 16;
         status |= passes || (chip.mac_cr & kPromiscuous) ? 0 : 1u << 30;  // only "receive all" reports a failure
-        status |= to_everyone(frame) ? 1u << 13 : frame[0] & 1 ? 1u << 10 : 0;
+        if (to_everyone(frame)) {
+            status |= 1u << 13;
+        } else if (frame[0] & 1) {
+            status |= 1u << 10;
+        }
         status |= (frame[12] << 8 | frame[13]) >= 0x600 ? 1u << 5 : 0;
 
         Bytes block(4 + offset + length);
         wr32(block, 0, status);
-        std::copy(frame.begin(), frame.end(), block.begin() + static_cast<std::ptrdiff_t>(4 + offset));
+        std::ranges::copy(frame, block.begin() + static_cast<std::ptrdiff_t>(4 + offset));
         wr32(block, 4 + offset + frame.size(), ~ethernet_crc(frame));
         if (checked) {
             const std::uint16_t sum = ones_sum(ByteSpan(frame).subspan(14));
@@ -373,7 +420,8 @@ struct Lan9500::State {
         }
         if (chip.queued + aligned(block.size()) > kQueueBytes) {
             dropped++;
-            return raise(kDroppedFrame);
+            raise(kDroppedFrame);
+            return;
         }
         chip.queued += aligned(block.size());
         chip.queue.push_back(std::move(block));
@@ -388,8 +436,10 @@ struct Lan9500::State {
     Bytes configuration_descriptor() const {
         Bytes out = kConfiguration;
         if (full_speed) {
-            for (const std::size_t endpoint : {18, 25})
-                out[endpoint + 4] = kFullBulk, out[endpoint + 5] = 0;
+            for (const std::size_t endpoint : {18, 25}) {
+                out[endpoint + 4] = kFullBulk;
+                out[endpoint + 5] = 0;
+            }
             out[38] = 1;
         }
         return out;
@@ -454,7 +504,8 @@ struct Lan9500::State {
             return no("a frame of " + std::to_string(data.size()) + " bytes to send");
         Bytes frame(data.begin(), data.end());
         if (sum) {
-            const std::size_t start = where & 0xFFFF, at = where >> 16;
+            const std::size_t start = where & 0xFFFF;
+            const std::size_t at = where >> 16;
             if (start >= frame.size() || at + 2 > frame.size())
                 return no("checksum offsets outside the frame");
             const auto value = static_cast<std::uint16_t>(~ones_sum(ByteSpan(frame).subspan(start)));
@@ -478,7 +529,8 @@ struct Lan9500::State {
             chip.skip -= skipped;
             if (in.size() < 8)
                 break;
-            const std::uint32_t a = rd32(in, 0), b = rd32(in, 4);
+            const std::uint32_t a = rd32(in, 0);
+            const std::uint32_t b = rd32(in, 4);
             // A: data offset, first and last piece, size. B: checksum, check sequence, padding, length.
             if ((a & ~0x001F37FFu) || (b & ~0x57FFu)) {
                 stop("send command words " + hexed(a) + " " + hexed(b));
@@ -487,7 +539,9 @@ struct Lan9500::State {
             } else if ((a & 0x7FF) != (b & 0x7FF)) {
                 stop("a send command whose two lengths differ");
             } else {
-                const std::size_t offset = a >> 16 & 0x1F, size = a & 0x7FF, whole = 8 + offset + size;
+                const std::size_t offset = a >> 16 & 0x1F;
+                const std::size_t size = a & 0x7FF;
+                const std::size_t whole = 8 + offset + size;
                 if (in.size() < whole)
                     break;
                 if (send(b, ByteSpan(in).subspan(8 + offset, size))) {
@@ -525,7 +579,11 @@ struct Lan9500::State {
     }
 
     Answer setup(std::span<const std::uint8_t, 8> p) {
-        const unsigned type = p[0], request = p[1], value = rd16(p, 2), index = rd16(p, 4), length = rd16(p, 6);
+        const unsigned type = p[0];
+        const unsigned request = p[1];
+        const unsigned value = rd16(p, 2);
+        const unsigned index = rd16(p, 4);
+        const unsigned length = rd16(p, 6);
         control = {};
         if ((type == 0xC0 && request == 0xA1) || (type == 0x40 && request == 0xA0)) {
             if (value || length != 4)
@@ -552,21 +610,20 @@ struct Lan9500::State {
                 return reply(usb_string("LAN9500"), length);
             if (value == 0x600)
                 return reply(kQualifier, length);
-        } else if (type == 0x00 && request == 5 && value < 128) {
-            return done();  // the link has one device: the address decides nothing
+        } else if ((type == 0x00 && request == 5 && value < 128) ||
+                   (type == 0x01 && request == 11 && value == 0 && index == 0 && configuration) ||
+                   (type == 0x02 && request == 1 && value == 0)) {
+            return done();  // the link has one device: an address decides nothing
         } else if (type == 0x80 && request == 8) {
             return reply({static_cast<std::uint8_t>(configuration)}, length);
         } else if (type == 0x00 && request == 9 && value <= 1) {
             configuration = value;
             return done();
-        } else if (type == 0x01 && request == 11 && value == 0 && index == 0 && configuration) {
-            return done();
         } else if (type >= 0x80 && type <= 0x82 && request == 0 && value == 0) {
             return reply({0, 0}, length);  // bus powered, and no endpoint is ever halted
-        } else if (type == 0x02 && request == 1 && value == 0) {
-            return done();
         }
-        return refuse("request " + hexed(type) + " " + hexed(request) + ", value " + hexed(value) + ", index " + hexed(index));
+        return refuse("request " + hexed(type) + " " + hexed(request) + ", value " + hexed(value) + ", index " +
+                      hexed(index));
     }
 };
 
@@ -589,9 +646,14 @@ void Lan9500::set_powered(bool on) {
 
 void Lan9500::set_cable(bool in) {
     const bool was = s_->link();
+    if (in == s_->cable)
+        return;
     s_->cable = in;
+    s_->negotiate(false);
     s_->link_changed(was);
 }
+
+void Lan9500::have_agreed() { s_->link_changed(false); }
 
 void Lan9500::receive(ByteSpan frame) { s_->receive(frame); }
 std::uint64_t Lan9500::dropped() const { return s_->dropped; }

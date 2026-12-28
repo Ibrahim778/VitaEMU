@@ -29,10 +29,8 @@ public:
     // room or a file and a directory are in each other's way; nothing is then written. The data
     // goes first and the directory entry after it, so that a write cut short harms nothing.
     void write_file(std::string_view path, ByteSpan data, unsigned mode, std::uint32_t when);
-    // As write_file, for a directory. One that is there keeps its date.
+    // As write_file, for a directory. One that is there stays as it is.
     void make_directory(std::string_view path, unsigned mode, std::uint32_t when);
-    // False when there is no file (or, with `directory`, directory) at that path.
-    bool set_mode(std::string_view path, bool directory, unsigned mode);
     // The bytes of the file at that path, or nothing when there is no file there (a directory
     // is not a file). Names are matched whatever their case, as find does.
     std::optional<Bytes> read_file(std::string_view path) const;
@@ -53,7 +51,7 @@ private:
 
     void add(std::string_view path, bool directory, ByteSpan data, unsigned mode, std::uint32_t when);
     Directory open(std::uint32_t cluster) const;
-    bool find(const Directory& dir, std::string_view name, Found& found) const;
+    static bool find(const Directory& dir, std::string_view name, Found& found);
     std::vector<std::uint32_t> chain(std::uint32_t cluster) const;
     std::vector<std::uint32_t> pick(std::size_t count) const;
     std::uint32_t sector_of(std::uint32_t cluster) const { return data_ + (cluster - 2) * per_cluster_; }
@@ -73,8 +71,5 @@ private:
     Bytes fat_;
     std::set<std::uint32_t> changed_;  // sectors of the table
 };
-
-// Seconds since 1970 as a FAT date and time, in UTC, so the same on every host.
-std::uint32_t fat_time(std::int64_t seconds);
 
 }  // namespace vitaemu

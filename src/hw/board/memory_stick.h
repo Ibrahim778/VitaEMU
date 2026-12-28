@@ -11,10 +11,10 @@
 #include <span>
 
 #include "common/bytes.h"
-#include "crypto/crypto.h"
-#include "hw/board/card_auth.h"
 #include "core/diagnostics.h"
 #include "core/scheduler.h"
+#include "crypto/crypto.h"
+#include "hw/board/card_auth.h"
 #include "storage/block_device.h"
 
 namespace vitaemu {
@@ -40,7 +40,7 @@ public:
     // An ordinary SD card instead, of up to 2 TB less a block. No real slot takes one: the adapter
     // that would be between them is part of this. It has no proof either.
     struct SdCard {};
-    MemoryStick(std::shared_ptr<BlockDevice> storage, Diagnostics& diag, SdCard);
+    MemoryStick(const std::shared_ptr<BlockDevice>& storage, Diagnostics& diag, SdCard /*unused*/);
 
     void set_power(bool on);  // it begins anew with each supply: on the serial bus
     bool powered() const { return power_; }
@@ -73,10 +73,10 @@ private:
     bool attribute_ = false;  // what is read: that area, or the sectors
     bool writing_ = false;    // the sectors come from the console
     std::uint32_t at_ = 0, left_ = 0;
-    std::optional<CardAuth> auth_;      // of a Vita memory card
-    std::optional<Random> rng_;         // for its challenges: the same in every run
-    unsigned auth_command_ = 0;         // the one of 0x48 to 0x4B whose data are still to pass, or 0
-    bool challenged_ = false;           // the console's challenge came since the supply did
+    std::optional<CardAuth> auth_;  // of a Vita memory card
+    std::optional<Random> rng_;     // for its challenges: the same in every run
+    unsigned auth_command_ = 0;     // the one of 0x48 to 0x4B whose data are still to pass, or 0
+    bool challenged_ = false;       // the console's challenge came since the supply did
 };
 
 }  // namespace vitaemu

@@ -11,12 +11,13 @@ public:
     std::uint32_t read(Addr offset, unsigned size) override { return ring_.read(offset, size); }
     void write(Addr offset, unsigned size, std::uint32_t value) override {
         // What the second one does is not known; the firmware writes all ones once.
-        if (size == 4 && (offset == 0x400 || (offset == 0x404 && value == 0xFFFFFFFF)))
+        if (size == 4 && (offset == 0x400 || (offset == 0x404 && value == 0xFFFFFFFF))) {
             ring_.settings_[(offset - 0x400) / 4] = value;
-        else if (offset < kSlots * kSlotSize && (ring_.settings_[0] >> offset / kSlotSize & 1))
+        } else if (offset < kSlots * kSlotSize && (ring_.settings_[0] >> offset / kSlotSize & 1)) {
             ring_.write(offset, size, value);
-        else
+        } else {
             throw UnmappedOffset(name(), offset);
+        }
     }
 
 private:
@@ -26,7 +27,7 @@ private:
 std::shared_ptr<Device> DmaKeyring::arm_side() { return std::make_shared<ArmSide>(*this); }
 
 // Nothing here is known to be readable.
-std::uint32_t DmaKeyring::read(Addr offset, unsigned) { throw UnmappedOffset(name(), offset); }
+std::uint32_t DmaKeyring::read(Addr offset, unsigned /*size*/) { throw UnmappedOffset(name(), offset); }
 
 void DmaKeyring::write(Addr offset, unsigned size, std::uint32_t value) {
     if (size != 4 || offset % 4 || offset >= kSlots * kSlotSize)

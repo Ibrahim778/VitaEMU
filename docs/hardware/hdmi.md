@@ -5,8 +5,8 @@ A development kit has an HDMI socket. The picture goes from an IFTU through DSI 
 and from there down the cable. Sources: the henkaku wiki's pages on HDMI, I2C and DSI, the
 instructions of `hdmi.elf`, and runs of the 3.65 TOOL firmware.
 
-`vitaemu run --hdmi FILE` puts the transmitter on its bus and a monitor on the cable, and writes
-what the monitor shows at the end of the run. An input script moves the cable: `hdmi out`,
+`vitaemu run --hdmi` puts the transmitter on its bus and a monitor on the cable. With `--window` its picture can be
+seen live (`M`), and with `--hdmi FILE` what it shows at the end of the run is written. An input script moves the cable: `hdmi out`,
 `hdmi in`. Without `--hdmi` nobody answers on the bus, as if the chip were missing, and the firmware
 goes on without HDMI.
 
@@ -43,8 +43,8 @@ What has an effect, in the main map:
 | `0x4B` | bit 6: tell the monitor to stay dark |
 | `0x57`, `0x58` | two bytes of the packet about the picture: which numbers are black and white (bits 2 and 3), and the number of the timing |
 | `0x92`, `0x94`, `0x95` | interrupts on, for `0x93`, `0x96` and `0x97` |
-| `0x96` | bit 7 plug, bit 6 monitor felt, bit 2 the EDID has been read; 1 clears |
-| `0x97` | bit 7 HDCP has failed; 1 clears |
+| `0x96` | bit 7 plug, bit 6 monitor felt, bit 2 the EDID has been read, bit 1 HDCP is done; 1 clears |
+| `0x97` | bit 7 HDCP has failed, bit 6 the receiver's number is in `0xBF`-`0xC3`, bit 5 a CEC message was sent, bit 3 nobody took it; 1 clears |
 | `0x9E` | bit 4: a picture comes over DSI |
 | `0xA1` | bits 2-5: outputs off |
 | `0xAF` | bit 7: begin HDCP; bit 2 is always 1 |
@@ -54,18 +54,34 @@ What has an effect, in the main map:
 
 In the other, `0x03` bit 7 switches the output on, and the numbers in `0x28`-`0x37` say what the timing is.
 The other registers that the driver has are kept, and do nothing here. Any further one stops the run, as
-do an interlaced picture, a test picture, a message over CEC, and colours sent as Y, Cb and Cr (`0x16`, `0x55`).
+do a test picture and colours sent as Y, Cb and Cr (`0x16`, `0x55`).
+The driver uses CEC only on a real PS TV, or on a kit that does as one (DIP switch 152) and has QA flags; a generated kit has none.
+In the CEC map a message is at `0x70`, its size at `0x80`, `0x81` bit 0 sends it, `0x82` bits 4-6 are how often it is tried again,
+and `0x84` counts the refusals: the numbers of an ADV7511 and `0x70`. 3.74 asks first whether address 4 is taken. Nobody answers here
+(`STANDINS.md`, 408).
 
 ## The monitor
 
-Nobody's: maker `ZZZ`, made up. It takes 1280 x 720 and 720 x 480 at 60 Hz and stereo sound, and says it
-is HDMI. It has no HDCP, and the transmitter no key: nothing is made up for either
+Nobody's: maker `ZZZ`, made up. It takes 1280 x 720, 720 x 480 and, in two fields, 1920 x 1080, all at 60 Hz, and stereo
+sound, and says it is HDMI. A picture in fields is written as the last two of them, line by line
+([display.md](display.md#pictures-in-two-fields)). It has no HDCP, and the transmitter no key: nothing is made up for either
 (`STANDINS.md`, 237). The kit's firmware does not ask for HDCP: in a run it never sets `0xAF` bit 7, and it
 lets the picture through. A retail PlayStation TV always asks, by the wiki, and its transmitter
-shows nothing without it; such a console would stay dark here.
+shows nothing without it; such a console stays dark here. Seen with 3.74: it asks every 0.52 s, and keeps `0x4B` bit 6 set.
+
+`--pretend-hdcp` has the transmitter say that the monitor has HDCP and took it (`STANDINS.md`, 412). Only the answer is made up: there
+is no key, nothing is encrypted, and the receiver's number is nobody's. 3.74 then waits for two interrupts: `0x97` bit 6, after which it reads
+the number and `0xBE`, and `0x96` bit 1, after which it writes `0x80` to `0x4B` and the picture comes. If the second
+does not come it begins again after 5.1 s.
 
 The firmware sends television colours, black at 16 and white at 235; the monitor makes the full range of
 them again (`STANDINS.md`, 238).
+
+In the window the monitor's picture is drawn beside the machine, on another thread, and begins with a copy of
+the buffer. This has to begin when head 1 takes the buffer, not when the panel does: the two heads run apart, and the home
+screen draws into a buffer again as soon as it is no longer shown. Of a picture in fields the window shows all lines of the
+buffer whose field is on its way, where the file has the last two fields as they were sent. What the machine does
+is the same whether anybody looks or not.
 
 ## The clock of the picture
 
@@ -80,8 +96,8 @@ bits 8-11 are P - 1. A count of a DSI line is two of these clocks. The formula w
 from the twenty settings in the kernel. Seventeen carry the frequency it gives, and two more, whose own
 number is another one, agree with their name; for one of those the wiki has it measured (39.273 MHz a
 pixel). The last has bits 9 and 10 in a first word, whose meaning is not known: with them, or a reset
-held, there is no clock, and starting the head stops the run. Only head 1 uses the formula here
-(`STANDINS.md`, 235).
+held, there is no clock, and starting the head stops the run. The panel's clock
+is made the same way (`STANDINS.md`, 235; `pixel_clocks`, `panel_clock`).
 
 ## Sound
 
@@ -89,6 +105,6 @@ With a monitor there the firmware sends all sound by DMA to S/PDIF's port at `0x
 gets silence. `--sound` and `--window` have both, so nothing is lost when the cable goes in
 ([audio.md](audio.md); `STANDINS.md`, 239).
 
-Tested by `hdmi_registers`, `hdmi_hot_plug`, `hdmi_interrupt_enables`, `hdmi_without_hdcp`, `hdmi_shows`,
-`hdmi_range`, `hdmi_monitor`, `hdmi_in_the_machine`, `hdmi_script`, `pixel_clocks`, `dsi_clock_of_the_mode`,
+Tested by `hdmi_registers`, `hdmi_hot_plug`, `hdmi_interrupt_enables`, `hdmi_without_hdcp`, `hdmi_pretends_hdcp`, `hdmi_shows`,
+`hdmi_range`, `hdmi_monitor`, `hdmi_in_the_machine`, `hdmi_fields`, `hdmi_script`, `pixel_clocks`, `dsi_clock_of_the_mode`,
 `sound_over_hdmi` and `gpio_level_interrupts`.

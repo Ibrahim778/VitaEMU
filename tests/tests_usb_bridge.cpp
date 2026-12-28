@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <chrono>
 #include <functional>
-#include <map>
 #include <optional>
 #include <string>
 #include <thread>
@@ -13,7 +12,7 @@
 #include "host/usb/qcma_bridge.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 
@@ -110,8 +109,8 @@ struct World {
         qcma_port = qcma.port();
         if (!listening)
             qcma.close();
-        bridge.emplace(scheduler, [this](const std::string& line) { log.push_back(line); },
-                       QcmaBridge::Ports{qcma_port, 0});
+        bridge.emplace(
+            scheduler, [this](const std::string& line) { log.push_back(line); }, QcmaBridge::Ports{qcma_port, 0});
     }
 
     void step() { scheduler.advance(kMs); }
@@ -119,8 +118,7 @@ struct World {
         until(done, [this] { step(); });
     }
     bool said(const std::string& part) const {
-        return std::any_of(log.begin(), log.end(),
-                           [&](const std::string& l) { return l.find(part) != std::string::npos; });
+        return std::ranges::any_of(log, [&](const std::string& l) { return l.find(part) != std::string::npos; });
     }
 
     std::string read_line(NetStream& stream, Bytes& in) {
@@ -246,7 +244,7 @@ struct World {
     }
 };
 
-void net_socket_loopback() {
+TEST(net_socket_loopback) {
     NetListener listener;
     CHECK(listener.listen_loopback(0) && listener.port() != 0);
     NetListener second;
@@ -262,15 +260,18 @@ void net_socket_loopback() {
 
     // Nobody reads: send takes less and less, and returns.
     const Bytes block(1 << 20, 0x5A);
-    std::size_t sent = 0, took = 1;
+    std::size_t sent = 0;
+    std::size_t took = 1;
     for (int i = 0; i < 256 && took; i++)
         sent += took = client.send(block);
     CHECK(took == 0 && sent > 0);
     client.finish_sending();
-    until([&] {
-        server->receive(in, 65536);
-        return server->state() == NetStream::State::Closed;
-    }, nothing);
+    until(
+        [&] {
+            server->receive(in, 65536);
+            return server->state() == NetStream::State::Closed;
+        },
+        nothing);
     CHECK(in.size() == sent);
 
     const std::uint16_t port = listener.port();
@@ -280,7 +281,7 @@ void net_socket_loopback() {
     CHECK(refused.send(block) == 0 && refused.receive(in, 1) == 0);
 }
 
-void qcma_bridge_session() {
+TEST(qcma_bridge_session) {
     World w;
     CHECK(w.scheduler.until_next_event() == UINT64_MAX);
     w.connect();
@@ -347,7 +348,7 @@ void qcma_bridge_session() {
     CHECK(w.scheduler.until_next_event() == UINT64_MAX);  // no cable, nothing to do
 }
 
-void qcma_bridge_refused() {
+TEST(qcma_bridge_refused) {
     {
         World w(false);
         w.bridge->attached(w.console);
@@ -358,9 +359,8 @@ void qcma_bridge_refused() {
         CHECK(w.scheduler.now() == before + kMs);
         CHECK(w.qcma.listen_loopback(w.qcma_port));  // QCMA is started
         w.handshake();                               // and found on a later try
-        CHECK(std::count_if(w.log.begin(), w.log.end(), [](const std::string& l) {
-                  return l.find("not running") != std::string::npos;
-              }) == 1);
+        CHECK(std::count_if(w.log.begin(), w.log.end(),
+                            [](const std::string& l) { return l.find("not running") != std::string::npos; }) == 1);
     }
     {
         World w;
@@ -389,7 +389,7 @@ void qcma_bridge_refused() {
         w.commands.close();
         w.events.close();
         w.run([&] { return w.said("closed the connection"); });
-        w.handshake();                  // it starts over, the console still busy
+        w.handshake();  // it starts over, the console still busy
         w.send(command(0x1002, 0, {1}));
         for (int i = 0; i < 20; i++)
             w.step();
@@ -412,10 +412,11 @@ Bytes pattern(std::size_t size, unsigned seed) {
     return data;
 }
 
-void qcma_bridge_large() {
+TEST(qcma_bridge_large) {
     World w;
     w.connect();
-    const Bytes to = pattern(5'000'000, 1), from = pattern(6'000'001, 2);
+    const Bytes to = pattern(5'000'000, 1);
+    const Bytes from = pattern(6'000'001, 2);
 
     w.send(command(0x100D, 1));
     w.send(start_data(1, to.size()));
@@ -437,7 +438,7 @@ void qcma_bridge_large() {
     w.response(0x2001, 2);
 }
 
-void qcma_bridge_malformed() {
+TEST(qcma_bridge_malformed) {
     const auto refuses = [](const std::vector<Bytes>& packets, const std::string& why) {
         World w;
         w.connect();
@@ -462,10 +463,4 @@ void qcma_bridge_malformed() {
 
 }  // namespace
 
-void register_usb_bridge_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["net_socket_loopback"] = net_socket_loopback;
-    tests["qcma_bridge_session"] = qcma_bridge_session;
-    tests["qcma_bridge_refused"] = qcma_bridge_refused;
-    tests["qcma_bridge_large"] = qcma_bridge_large;
-    tests["qcma_bridge_malformed"] = qcma_bridge_malformed;
-}
+}  // namespace vitaemu

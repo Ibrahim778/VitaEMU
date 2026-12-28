@@ -9,22 +9,22 @@
 #include "host/net/router.h"
 
 #ifdef _WIN32
-#define WIN32_LEAN_AND_MEAN
 #include <winsock2.h>
-#include <ws2tcpip.h>
+
 #include <iphlpapi.h>
 #include <mswsock.h>
+#include <ws2tcpip.h>
 #else
 #include <arpa/inet.h>
-#include <cerrno>
 #include <fcntl.h>
-#include <fstream>
 #include <ifaddrs.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#include <cerrno>
+#include <fstream>
 #endif
 
 namespace vitaemu {
@@ -37,8 +37,15 @@ constexpr int kSendFlags = 0;
 constexpr int kShutSend = SD_SEND;
 void start() {
     struct Winsock {
-        Winsock() { WSADATA data; WSAStartup(MAKEWORD(2, 2), &data); }
+        Winsock() {
+            WSADATA data;
+            WSAStartup(MAKEWORD(2, 2), &data);
+        }
         ~Winsock() { WSACleanup(); }
+        Winsock(const Winsock&) = delete;
+        Winsock& operator=(const Winsock&) = delete;
+        Winsock(Winsock&&) = delete;
+        Winsock& operator=(Winsock&&) = delete;
     };
     static Winsock once;
 }
@@ -53,24 +60,14 @@ bool make_non_blocking(Socket s) {
 #else
 using Socket = int;
 constexpr Socket kNone = -1;
-#ifdef MSG_NOSIGNAL
 constexpr int kSendFlags = MSG_NOSIGNAL;
-#else
-constexpr int kSendFlags = 0;
-#endif
 constexpr int kShutSend = SHUT_WR;
 void start() {}
 int error() { return errno; }
 bool would_block(int e) { return e == EWOULDBLOCK || e == EAGAIN || e == EINPROGRESS; }
 bool refused_by_it(int e) { return e == ECONNREFUSED; }
 void shut(Socket s) { ::close(s); }
-bool make_non_blocking(Socket s) {
-#ifdef SO_NOSIGPIPE  // older versions of macOS have only this against the signal of a closed connection
-    const int on = 1;
-    setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on);
-#endif
-    return fcntl(s, F_SETFL, fcntl(s, F_GETFL, 0) | O_NONBLOCK) == 0;
-}
+bool make_non_blocking(Socket s) { return fcntl(s, F_SETFL, fcntl(s, F_GETFL, 0) | O_NONBLOCK) == 0; }
 #endif
 
 void set(Socket s, int level, int name, const void* value, std::size_t size) {
@@ -98,19 +95,23 @@ Socket open_socket(int type, int protocol) {
 class SocketStream : public Outside::Stream {
 public:
     SocketStream() = default;  // lost from the start
-    // There is no port 0: some systems would say that it refuses.
-    SocketStream(std::uint32_t to, std::uint16_t port) : s_(port ? open_socket(SOCK_STREAM, IPPROTO_TCP) : kNone) {
+    SocketStream(const SocketStream&) = delete;
+    SocketStream& operator=(const SocketStream&) = delete;
+    SocketStream(SocketStream&&) = delete;
+    SocketStream& operator=(SocketStream&&) = delete;
+    SocketStream(std::uint32_t to, std::uint16_t port) : s_(open_socket(SOCK_STREAM, IPPROTO_TCP)) {
         if (s_ == kNone)
             return;
         const int on = 1;
         set(s_, IPPROTO_TCP, TCP_NODELAY, &on, sizeof on);
         const sockaddr_in at = address_of(to, port);
-        if (::connect(s_, reinterpret_cast<const sockaddr*>(&at), sizeof at) == 0)
+        if (::connect(s_, reinterpret_cast<const sockaddr*>(&at), sizeof at) == 0) {
             state_ = State::Open;
-        else if (const int e = error(); would_block(e))
+        } else if (const int e = error(); would_block(e)) {
             state_ = State::Connecting;
-        else
+        } else {
             fail(refused_by_it(e) ? State::Refused : State::Lost);
+        }
     }
 
     ~SocketStream() override {
@@ -127,10 +128,11 @@ public:
     }
 
     State state() override {
-        if (state_ == State::Connecting)
+        if (state_ == State::Connecting) {
             look_at_connect();
-        else if (state_ == State::Open)
+        } else if (state_ == State::Open) {
             peek();  // a reset shows even if nothing is read or written
+        }
         return state_;
     }
 
@@ -159,9 +161,9 @@ public:
         while (state_ == State::Open && !ended_ && got < max) {
             const int part = static_cast<int>(std::min<std::size_t>(max - got, sizeof buffer));
             const auto n = recv(s_, buffer, part, 0);
-            if (n == 0)
+            if (n == 0) {
                 ended_ = true;
-            else if (n < 0) {
+            } else if (n < 0) {
                 if (!would_block(error()))
                     fail(State::Lost);
                 break;
@@ -204,15 +206,17 @@ private:
             return;
         char byte;
         const auto n = recv(s_, &byte, 1, MSG_PEEK);
-        if (n == 0)
+        if (n == 0) {
             ended_ = true;
-        else if (n < 0 && !would_block(error()))
+        } else if (n < 0 && !would_block(error())) {
             fail(State::Lost);
+        }
     }
 
     void look_at_connect() {
         // Writable when connected. A refusal is an "exception" on Windows, writable elsewhere.
-        fd_set writable, failed;
+        fd_set writable;
+        fd_set failed;
         FD_ZERO(&writable);
         FD_ZERO(&failed);
         FD_SET(s_, &writable);
@@ -223,8 +227,10 @@ private:
         int e = 0;
         socklen_t size = sizeof e;
         getsockopt(s_, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&e), &size);
-        if (FD_ISSET(s_, &failed) || e != 0)
-            return fail(refused_by_it(e) ? State::Refused : State::Lost);
+        if (FD_ISSET(s_, &failed) || e != 0) {
+            fail(refused_by_it(e) ? State::Refused : State::Lost);
+            return;
+        }
         state_ = State::Open;
         if (finished_)
             shutdown(s_, kShutSend);
@@ -241,11 +247,15 @@ public:
         for (const DWORD code : {SIO_UDP_CONNRESET, SIO_UDP_NETRESET})
             WSAIoctl(s_, code, &off, sizeof off, nullptr, 0, &done, nullptr, nullptr);
 #elif defined(__APPLE__)
-        const int most = 65535;  // else a datagram may have 9,216 bytes
-        set(s_, SOL_SOCKET, SO_SNDBUF, &most, sizeof most);
+        const int whole = 65535;  // the longest datagram that may be sent is this buffer's size: else 9216 bytes
+        set(s_, SOL_SOCKET, SO_SNDBUF, &whole, sizeof whole);
 #endif
     }
     ~SocketDatagrams() override { shut(s_); }
+    SocketDatagrams(const SocketDatagrams&) = delete;
+    SocketDatagrams& operator=(const SocketDatagrams&) = delete;
+    SocketDatagrams(SocketDatagrams&&) = delete;
+    SocketDatagrams& operator=(SocketDatagrams&&) = delete;
 
     bool send(std::uint32_t to, std::uint16_t port, ByteSpan data) override {
         const sockaddr_in at = address_of(to, port);
@@ -280,33 +290,39 @@ struct PcNetwork {
 
 #ifdef _WIN32
 bool read_pc(PcNetwork& out) {
-    constexpr ULONG flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_FRIENDLY_NAME;
-    ULONG size = 16 * 1024, result = ERROR_BUFFER_OVERFLOW;
+    constexpr ULONG kFlags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_FRIENDLY_NAME;
+    ULONG size = 16 * 1024;
+    ULONG result = ERROR_BUFFER_OVERFLOW;
     std::vector<std::uint64_t> buffer;
     for (int tries = 0; tries < 3 && result == ERROR_BUFFER_OVERFLOW; tries++) {
         buffer.resize(size / 8 + 1);
-        result = GetAdaptersAddresses(AF_INET, flags, nullptr, reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buffer.data()), &size);
+        result = GetAdaptersAddresses(AF_INET, kFlags, nullptr, reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buffer.data()),
+                                      &size);
     }
     if (result != NO_ERROR)
         return false;
     const auto ipv4 = [](const SOCKET_ADDRESS& a) {
         return a.lpSockaddr && a.lpSockaddr->sa_family == AF_INET
-                   ? ntohl(reinterpret_cast<const sockaddr_in*>(a.lpSockaddr)->sin_addr.s_addr) : 0u;
+                   ? ntohl(reinterpret_cast<const sockaddr_in*>(a.lpSockaddr)->sin_addr.s_addr)
+                   : 0u;
     };
     ULONG best = 0;
     for (auto* a = reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buffer.data()); a; a = a->Next) {
-        for (auto* u = a->FirstUnicastAddress; u; u = u->Next)
+        for (auto* u = a->FirstUnicastAddress; u; u = u->Next) {
             if (const std::uint32_t address = ipv4(u->Address))
                 out.own.push_back(address);
+        }
         // The DNS server of the connected adapter that the PC likes best.
-        if (a->OperStatus != IfOperStatusUp || a->IfType == IF_TYPE_SOFTWARE_LOOPBACK || (out.name_server && a->Ipv4Metric >= best))
+        if (a->OperStatus != IfOperStatusUp || a->IfType == IF_TYPE_SOFTWARE_LOOPBACK ||
+            (out.name_server && a->Ipv4Metric >= best))
             continue;
-        for (auto* d = a->FirstDnsServerAddress; d; d = d->Next)
+        for (auto* d = a->FirstDnsServerAddress; d; d = d->Next) {
             if (const std::uint32_t address = ipv4(d->Address)) {
                 out.name_server = address;
                 best = a->Ipv4Metric;
                 break;
             }
+        }
     }
     return true;
 }
@@ -354,11 +370,15 @@ public:
         struct Held : Datagrams {
             const PcOutside& outside;
             std::unique_ptr<Datagrams> socket;
-            Held(const PcOutside& outside, std::unique_ptr<Datagrams> socket) : outside(outside), socket(std::move(socket)) {}
+            Held(const PcOutside& outside, std::unique_ptr<Datagrams> socket)
+                : outside(outside), socket(std::move(socket)) {}
             bool send(std::uint32_t to, std::uint16_t port, ByteSpan data) override {
-                return net::may_send(to, port, outside.name_server(), !outside.refusal(to).empty()) && socket->send(to, port, data);
+                return net::may_send(to, port, outside.name_server(), !outside.refusal(to).empty()) &&
+                       socket->send(to, port, data);
             }
-            bool receive(std::uint32_t& from, std::uint16_t& port, Bytes& data) override { return socket->receive(from, port, data); }
+            bool receive(std::uint32_t& from, std::uint16_t& port, Bytes& data) override {
+                return socket->receive(from, port, data);
+            }
         };
         return std::make_unique<Held>(*this, std::move(socket));
     }
@@ -369,7 +389,7 @@ private:
     static constexpr std::chrono::seconds kAgain{5};  // the PC's time (docs/STANDINS.md)
     const bool lan_;
     mutable PcNetwork pc_;
-    mutable std::chrono::steady_clock::time_point read_at_{};
+    mutable std::chrono::steady_clock::time_point read_at_;
     mutable bool read_ = false;
 
     const PcNetwork& network() const {
@@ -393,7 +413,7 @@ namespace net {
 
 std::string refusal_of(std::uint32_t address, std::span<const std::uint32_t> own, bool lan) {
     const auto in = [address](std::uint32_t base, int bits) { return (address ^ base) >> (32 - bits) == 0; };
-    if (in(0x7F000000, 8) || std::find(own.begin(), own.end(), address) != own.end())
+    if (in(0x7F000000, 8) || std::ranges::find(own, address) != own.end())
         return "this PC";
     if (in(0x00000000, 8))
         return "an address nothing is at";

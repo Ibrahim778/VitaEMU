@@ -1,7 +1,7 @@
 #include "host/kit/kit_text.h"
 
 #include <algorithm>
-#include <cstdio>
+#include <format>
 
 #include "hw/devkit/deci4p.h"
 
@@ -17,7 +17,8 @@ constexpr std::uint32_t kTty = 0x80030000, kSecureText = 0x900300C0;
 constexpr std::size_t kLongestLine = 4096;
 
 bool is_text(std::uint32_t protocol) {
-    return (protocol >= kTty && protocol < kTty + 8) || (protocol >= deci4p::kKernelText && protocol < deci4p::kKernelText + 4) || protocol == kSecureText;
+    return (protocol >= kTty && protocol < kTty + 8) ||
+           (protocol >= deci4p::kKernelText && protocol < deci4p::kKernelText + 4) || protocol == kSecureText;
 }
 }  // namespace
 
@@ -34,9 +35,10 @@ void KitText::give(const std::string& who, std::string& text) {
 }
 
 void KitText::flush() {
-    for (auto& [who, text] : open_)
+    for (auto& [who, text] : open_) {
         if (!text.empty())
             give(who, text);
+    }
 }
 
 void KitText::packet(ByteSpan p) {
@@ -51,17 +53,15 @@ void KitText::packet(ByteSpan p) {
         who = "secure";
     } else if (protocol >= kTty && protocol < kTty + 8) {
         process = rd16(p, kPort) != kKernelPort;
-        char name[32] = "kernel";
-        if (process)
-            std::snprintf(name, sizeof name, "process %x", static_cast<unsigned>(rd32(p, kProcess)));
-        who = name;
+        who = process ? std::format("process {:x}", rd32(p, kProcess)) : "kernel";
     } else {
         return;
     }
     if (process && p[kKind] == kEnded) {
-        for (auto& [writer, text] : open_)
-            if (!text.empty() && (writer == who || writer.rfind(who + " ", 0) == 0))
+        for (auto& [writer, text] : open_) {
+            if (!text.empty() && (writer == who || writer.starts_with(who + " ")))
                 give(writer, text);
+        }
         line_("[" + who + "] has ended");
         return;
     }
@@ -79,9 +79,7 @@ void KitText::packet(ByteSpan p) {
         if (c == '\r')
             continue;
         if ((c < 0x20 && c != '\t') || c == 0x7F) {
-            char escaped[8];
-            std::snprintf(escaped, sizeof escaped, "\\x%02X", c);
-            line += escaped;
+            line += std::format("\\x{:02X}", c);
         } else {
             line += static_cast<char>(c);
         }

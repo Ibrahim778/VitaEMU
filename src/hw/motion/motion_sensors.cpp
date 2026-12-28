@@ -25,7 +25,8 @@ MotionSensors::MotionSensors(const SensorScale& scale, unsigned board_type) : sc
 void MotionSensors::set_gyro_standby(bool standby) { standby_ = standby; }
 
 void MotionSensors::begin_scan(const MotionPose& pose) {
-    const Vec3 g = pose.gravity(), w = pose.rate();
+    const Vec3 g = pose.gravity();
+    const Vec3 w = pose.rate();
     const std::array<double, 3> turn = {-w.y, board_type_ == 6 ? w.x : -w.x, -w.z};
     const std::array<double, 3> pull = {g.y, g.x, g.z};
     for (unsigned axis = 0; axis < 3; axis++) {
@@ -49,6 +50,7 @@ std::uint16_t MotionSensors::convert(unsigned adc_channel) {
         carry_[at] = 0;
         return static_cast<std::uint16_t>(wanted <= 0 ? 0 : kMost);
     }
+    // NOLINTNEXTLINE(bugprone-incorrect-roundings): std::lround differs just below a half, and runs repeat bit for bit
     const auto counts = static_cast<std::uint16_t>(wanted + 0.5);
     carry_[at] = wanted - counts;
     return counts;

@@ -1,7 +1,9 @@
 # VitaEMU
 
+[A retail handheld (3.74) and the build for Apple Silicon](docs/retail-handheld.md)
+
 A hardware-level PS Vita emulator: it runs Sony's firmware on emulated chips instead of
-reimplementing the operating system. Target firmware is 3.65; 3.60 reaches the home screen too.
+reimplementing the operating system. Target firmware is 3.65.
 
 <p align="center">
   <img src="docs/images/home-1.png" width="49%" alt="The home screen, first page: Browser, Trophies, Friends, Messages, Party and Parental Controls">
@@ -14,9 +16,15 @@ The firmware's own shell, drawn by the emulated GPU. [More pictures](#pictures) 
 
 The firmware boots from the first loader to the home screen, which answers to touch and buttons.
 Its own applications start from there: Settings, Browser, Trophies, Videos, Music, Photos with the
-cameras, Email, Calendar, Content Manager, near. No game or homebrew has been tried yet.
+cameras, Email, Calendar, Content Manager, near, Friends, Messages, Party, PS4 Link, Parental Controls and the kit's
+Package Installer. Those that live on PlayStation Network ask you to sign up, and go no further. No game has been tried yet, and the
+firmware refuses homebrew, as on any kit that is not activated.
+Sony's consumer firmware for kits ("Which firmware" below) goes through its first setup to its home screen, too, and all
+17 applications there were started. PS Store finds no network without `--network`, and near says that it could not be started:
+most likely for want of the Wi-Fi chip, which is not there.
 
 An ordinary SD card, as a file, can take the place of Sony's memory card (`--sd-card`, "A memory card" below). It is optional.
+There is also a model of such a card on an adapter of wires alone, with a driver for it (`--sd-adapter`, `--sd-driver`).
 
 Content Manager reaches a PC over an emulated USB cable (`--usb`, below): Videos, Music and Photos play
 and show what is there. With `--network` the console has a wired network, and its Browser opens web pages.
@@ -24,8 +32,11 @@ and show what is there. With `--network` the console has a wired network, and it
 **What does not work yet**
 
 - **Speed.** On a fast PC with nothing else to do, the home screen and Settings run at the console's speed.
-  Starting up does not: the home screen is there after 20 to 25 seconds, while the console's own clock counts 13.
-  Opening an application can be up to 3 times slower than on the console for a second or two.
+  Starting up takes about as long as on the console: the home screen is there after 19 seconds, though some of them
+  are slower than the console's and others faster.
+  With `--resume` the console sleeps while the emulator is closed, and is back in 2 to 3 seconds.
+  Opening an application can take twice as long as on the console for a second or two, and a film plays at about
+  three quarters of its speed. The [faster build](#build) takes about 15 % less time for a start, and 10 % less for a film.
 - **Wi-Fi, Bluetooth and PlayStation Network.** The network is a wired one (below).
 - **Sony's own memory cards.** Without `--sd-card` the firmware's check of the card in the slot is untouched.
   `--memory-stick` puts an ordinary Memory Stick there: the console finds it and refuses it, exactly as the 3.65
@@ -54,22 +65,38 @@ lists the milestones; 1 to 7 are done and 8 is under way. In the order of a boot
 | ARM, kernel | the kernel's modules, threads and drivers; the boot logo | [kernel-start.md](docs/boot/kernel-start.md) |
 | Shell | `SceShell` and the applications it starts, as user processes, drawing with the GPU | [gpu.md](docs/hardware/gpu.md) |
 
-One part is a *model*: the GPU's microkernel, whose commands are answered as it would, without
-running it. The GPU's shader programs are run for what they are, in software. Venezia, the media
+Three parts can run the firmware's own program or let a model answer in its place: the system controller
+(`--syscon model`), the GPU's microkernel (`--gpu-model`) and the audio mixers (`--mixer-model`). The program is what runs
+if nothing is said. The other processors only run their firmware, and parts whose firmware is not in the update, such as
+the touch controllers and the kit's communication processor, are only models.
+
+How a processor's program is run is a choice of its own: the programs of the ARM and MeP cores, of the system controller,
+the audio mixers, the motion sensors' chip, the PSP's processor, the GPU's microkernel and the shader programs are translated into the PC's machine code
+([translators.md](docs/translators.md)); `--interpreter all` has everything but the ARM interpreted.
+
+The GPU's microkernel, a program of the firmware's that runs on the GPU itself and takes the driver's
+commands, runs too ([gpu.md](docs/hardware/gpu.md#the-microkernel)). The GPU's shader programs are run for
+what they are, in software, and what it draws was compared bit by bit with a dev kit's ([gpu.md](docs/hardware/gpu.md#what-was-measured)). How long that
+takes the console follows a formula fitted to the same kit
+([gpu.md](docs/hardware/gpu.md#what-takes-how-long)). Venezia, the media
 processor, runs its own firmware on eight MeP cores with their vector unit
 ([venezia.md](docs/hardware/venezia.md)): JPEG pictures, MP3, AAC, ATRAC9, CELP
 and SILK sound, MPEG-4 and H.264 decoding, H.264 encoding, the synthesizer NGS and the echo canceller work
-on it, and the tests check them with that firmware. An H.264 recording with CABAC that gets larger than its
+on it, and the tests check them with that firmware. The sound of MP3, AAC, ATRAC9 and CELP, the pictures of JPEG and MPEG-4 and the streams of the
+H.264 encoder are a dev kit's byte for byte, as is the converter that turns them into colours for the screen ([display.md](docs/hardware/display.md#what-the-converter-does)). The time that
+sound and JPEG calls take is within about 13 % of that kit's ([venezia.md](docs/hardware/venezia.md#time)). An H.264 recording with CABAC that gets larger than its
 level allows stops the run. The VIP, the second video chip, runs its own firmware
-too and decodes H.264 pictures exactly ([vip.md](docs/hardware/vip.md)), interlaced ones too.
+too and decodes H.264 pictures exactly ([vip.md](docs/hardware/vip.md)), interlaced ones too. How fast its cores
+are is fitted to the same kit ([vip.md](docs/hardware/vip.md#time)); pictures predicted from both sides and very small
+ones are still done sooner than there.
 A development kit's communication processor is a model ([debug-sdio.md](docs/hardware/debug-sdio.md)); its network plug is
 a port of this PC, where `vitaemu-kit` shows what the kernel and programs print.
+A kit can also do as a PlayStation TV ([below](#an-emulated-console)), with a controller, a LAN cable and a monitor.
 Sound goes the way it does in the console, through its two mixers to the codec, so the volume keys and mute work.
-Two parts of that are simplified: the mixers' program is recognised and only its volumes are applied, and the
-codec's own sound processor is left out.
+The mixers run the firmware's program ([audio.md](docs/hardware/audio.md#the-mixers)). The codec's own sound processor is left out. Headphones can be plugged in and take the sound over; a headset's microphone is heard too.
 The cameras see a test card, or a made-up room round the console (`--scene room`), where Panoramic Camera takes and saves a full
 round. Films they take are recorded and played back, with the sound of a file you choose (`--microphone`).
-The battery can empty and charge (`--battery`), and the kit's HDMI socket shows its picture on a monitor made of a file (`--hdmi`), at 720p.
+The battery can empty and charge (`--battery`), and the kit's HDMI socket shows its picture on a monitor (`--hdmi`), live in the window or in a file, at 720p, 1080i or 480p.
 When the kernel crashes, its own crash screen comes up, and its memory dump and restart work.
 The motion sensor chip runs its own firmware on a Cortex-M3 core ([motion.md](docs/hardware/motion.md)) and feels how you
 hold the console, which the mouse, `T` and `G` decide.
@@ -77,8 +104,8 @@ hold the console, which the mouse, `T` and `G` decide.
 A device or a register the emulator does not know stops the run and is named; nothing is
 passed over in silence.
 
-This repository holds no Sony code, firmware or keys. You supply an update package (PUP): the
-3.65 one for development kits ("TOOL") is the one it is made for, and `install` knows one of 3.60 (build 567072) as well. You also supply
+This repository holds no Sony code, firmware or keys. You supply an update package (PUP): one of the
+two for development kits that `install` knows so far ("Which firmware" below). You also supply
 a directory of key files (below). An emulated console is generated, not a copy of a
 real one; [docs/STANDINS.md](docs/STANDINS.md) lists every place that matters.
 
@@ -95,19 +122,22 @@ $env:VITAEMU_KEYS = "D:\vita\keys"
 .\vitaemu run --console D:\vita\console1 --image D:\vita\emmc.img --window
 ```
 
-On a Mac it is the same in zsh, from `build`:
-
-```zsh
-export VITAEMU_KEYS=~/vita/keys
-./vitaemu-fw console new ~/vita/console1
-./vitaemu-fw console card ~/vita/console1 on
-./vitaemu-fw install PSP2UPDAT.PUP --console ~/vita/console1 --image ~/vita/emmc.img
-./vitaemu run --console ~/vita/console1 --image ~/vita/emmc.img --window
-```
-
 The home screen comes by itself, with the PC's time on its clock. Click a bubble to open it. Use the Release build: a Debug one is many times slower. Add `--keep-writes` to keep what the
 console saves. Restarting, and switching off and on again, work as on a console. So does sleep: press `P`, and about
 15 seconds later the console sleeps with its memory kept; `P` again wakes it.
+
+Every start takes a while. To do it only once, add `--keep-writes --resume D:\vita\sleeping`: closing the window then puts
+the console to sleep, which takes a few seconds more, and the next start wakes it where it was.
+
+**Which firmware.** Two updates to 3.65 work, both for development kits; `vitaemu-fw info` shows a file's build number.
+
+| Update | Build | What you get |
+|---|---|---|
+| for kits ("TOOL") | 570280 | the home screen at once, with the kit's own tools |
+| the consumer firmware for kits ("CEX for TOOL") | 570052 | what a console in a shop has: the first setup, where you peel the foil off the screen, then the lock screen, PS Store's bubble and the rest. Without an account, answer "No, I don't", or set it later. `--keep-writes` keeps the setup, so that it is needed only once |
+
+The update for ordinary consoles is not known to `install`. The free place on the first page of the consumer firmware is
+Welcome Park's: a factory puts that application on the console, and no update has it.
 
 A console installed with an earlier version of this tool must be installed again: the
 package versions in its sealed storage and the formatted user partitions are new.
@@ -151,21 +181,38 @@ cmake -S . -B build -G "Visual Studio 17 2022" -A x64
 cmake --build build --config Release
 ```
 
-A Mac with Apple Silicon, with Xcode's command line tools (`xcode-select --install`), CMake 3.24 or
-later and Ninja (`brew install cmake ninja`):
+The first configure downloads mbedTLS, miniz and Unicorn, and patches Unicorn
+([third_party/unicorn](third_party/unicorn)); it needs `git`. The first build compiles
+Unicorn, which takes a few minutes.
 
-```zsh
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build
-ctest --test-dir build -j8
+Once a console starts, you can make a faster `vitaemu`. The script builds one that records what it does, starts your console
+with it for a while, and builds again with the record. Name the console and its storage as for `vitaemu run`; the console
+stays as it was.
+
+```powershell
+tools\fast-build.ps1 --console D:\vita\console1 --image D:\vita\emmc.img
 ```
 
-The programs are then in `build` itself. [docs/macos.md](docs/macos.md) says what is different there
-and what has been tried. Linux builds the same way, but has no window and no sound yet.
+The result is `build-fast\Release\vitaemu.exe`. Run the script again after a change of the source.
 
-The first configure downloads mbedTLS, miniz and Unicorn, and SIMDe for an ARM processor, and patches
-Unicorn ([third_party/unicorn](third_party/unicorn)); it needs `git`. The first build compiles
-Unicorn, which takes a few minutes.
+### On a Mac
+
+```sh
+tools/mac-build.sh
+```
+
+It needs the command line tools of a recent Xcode (the code uses `std::format` and `std::atomic_ref`), CMake, Ninja and Git, and
+says at the end where the programs are. They are for the Mac's own processor. `VITAEMU_ARCH=x86_64 tools/mac-build.sh` makes ones for Intel's, which Apple silicon runs with Rosetta 2, several times
+more slowly.
+
+As on Windows there can be a faster `vitaemu` once a console starts:
+
+```sh
+tools/mac-fast-build.sh --console ~/vita/console1 --image ~/vita/emmc.img
+```
+
+The result is `build-mac-arm64-fast/vitaemu`. A shop console's firmware (3.74) runs as well: [how](docs/retail-handheld.md).
+This build is a contributor's, and changes are only tried on Windows before they go in: tell us if one breaks it.
 
 ## vitaemu-fw
 
@@ -177,10 +224,12 @@ vitaemu-fw syscon  <PSP2UPDAT.PUP> [--keys <dir>]
 vitaemu-fw console new <console-dir> [--seed <text>] [--release] [--dip <n>]...
 vitaemu-fw console import <console-dir> <backup-dir> [--release] [--dip <n>]...
 vitaemu-fw console card <console-dir> on|off
+vitaemu-fw console mode <console-dir> development|release
 vitaemu-fw console motion <console-dir> <PSP2UPDAT.PUP> [--keys <dir>]
 vitaemu-fw install <PSP2UPDAT.PUP> --console <dir> (--image <file> | --overlay <file>) [--keys <dir>]
 vitaemu-fw patch   <PSP2UPDAT.PUP> --console <dir> (--image <file> | --overlay <file>) [--keys <dir>]
 vitaemu-fw put     <file> <path> (--image <file> | --console <dir> --pup <PUP> --overlay <file>)
+vitaemu-fw wired   on|off (--image <file> | --console <dir> --pup <PUP> --overlay <file>)
 vitaemu-fw stage0  --console <dir> (--image <file> | --pup <PUP> --overlay <file>)
                    [--loader second_loader|secure_kernel] [--out <file>] [--keys <dir>]
 ```
@@ -197,12 +246,16 @@ vitaemu run --console <dir> (--image <file> | --pup <PUP> --overlay <file>)
             [--until <code>] [--arm-slice <n>] [--arm-fresh]
             [--syscon firmware|model] [--window] [--picture <file>] [--sound <file>]
             [--microphone <file>]
-            [--seconds <n>] [--input <file>] [--keep-writes] [--measure] [--cp-time <seconds>]
+            [--seconds <n>] [--input <file>] [--keep-writes [--resume <file>]] [--measure] [--cp-time <seconds>]
+            [--gpu-model] [--mixer-model] [--arm-caches] [--arm-watch] [--bus-errors] [--device-times] [--media-times]
+            [--psp-times] [--psp-exact] [--accurate] [--retail-memory | --retail-handheld | --retail-tv]
+            [--interpreter <processors>]
             [--kit-port <n>] [--usb qcma|<folder>]
             [--network test|internet|<recording> [--network-lan] [--network-imported] [--network-record <file>]
-             [--network-adapter smsc|realtek] [--usb-hub]]
-            [--battery <percent>] [--hdmi <file>] [--scene room]
-            [--sd-card <file> | --memory-stick <file> [--memory-card <file>]]
+             [--network-adapter smsc|realtek] [--usb-hub] [--retail-network]]
+            [--battery <percent>] [--hdmi [<file>]] [--pretend-hdcp] [--scene room]
+            [--sd-card <file> | --memory-stick <file> [--memory-card <file>] |
+             --sd-adapter <file> [--sd-driver] [--sd-wiring <wires>]]
 ```
 
 `run` puts the security processor in the state its boot ROM leaves it in (the loader
@@ -217,6 +270,10 @@ Exit status 0 means ARM core 0 showed progress code `0xA9`, the last one this bu
 known to reach, and `second_loader` did not report failure; a stop after that code is
 reported as information ("stopped beyond what this build models"). Anything else is 1.
 
+If the emulator itself crashes, it first writes to the console window which part of it failed ("the emulator itself failed: ..."),
+which is what a report of the crash needs. The `.pdb` file beside the program turns the addresses into names. A crash that
+does not come back can also be the PC's own: Windows notes hardware errors in its System log, under `WHEA-Logger`.
+
 - `--until <code>` ends the run when any processor shows that progress code (`0x82`, or `130`).
   Exit status 0 then means only that the code was shown.
 - `--arm-slice <n>` is how many instructions an ARM core runs at a time while no other
@@ -229,20 +286,67 @@ reported as information ("stopped beyond what this build models"). Anything else
 - `--syscon firmware` (the default) runs the system controller's own firmware, on an emulated
   78K0R. The console needs `syscon_update.bin`, which `install` puts there; a console installed
   before that is installed again, or run with `--syscon model`, a stand-in that answers at once.
+- `--gpu-model` lets a model answer in the place of the GPU's microkernel. It knows less than the program
+  does; use it only if a run stops in the program.
+- `--mixer-model` lets a model answer in the place of the audio mixers' program. The program needs a thread of
+  the PC for each mixer; the model needs next to nothing, but leaves out the limiter and has filters of its own.
+- `--arm-caches` has the ARM cores wait for their caches, their memory and wrongly guessed branches as a dev kit's were measured to,
+  instead of a flat share for each instruction. Programs then take the time they take there, to about a tenth
+  ([cortex-a9.md](docs/hardware/cortex-a9.md#the-caches)); the run takes the PC up to two and a half times as long.
+- `--arm-watch` has each ARM core keep the record of its last 32 branches that the kernel shows in the report of a crash, and raise the interrupt
+  for floating-point exceptions that a program can ask for ([cortex-a9.md](docs/hardware/cortex-a9.md#vfp-interrupt-registers-0xe3320000-a-page-for-each-core)).
+  A run is a twelfth slower.
+- `--bus-errors` has the firmware told when a processor or a DMA controller asks for an address that nothing answers, as the console's buses
+  tell it: its kernel then reports a crash ([interconnect.md](docs/hardware/interconnect.md#bus-errors)). Without it the run stops there, which finds what the emulator lacks.
+- `--device-times` has what goes over the smaller buses (to the motion sensors' chip, the panel, the serial ports) and the USB cable take the time
+  that their clocks say, and so does what the two small controllers (the system controller and that of the motion sensors) wait for: oscillators, the divider,
+  the converters, the system controller's flash memory. The storage takes its time for commands and to write, a network adapter to agree with the
+  other end on the link, and the security processor waits for its results and for memory. The times are those of the makers' manuals and data sheets, of the
+  USB and Ethernet standards, and for the security processor's memory a value between those measured for two others like it.
+  Without it that is done at once.
+- `--media-times` has the processors for sound, pictures and films wait for memory and for their results, by what fits a dev kit's times: they
+  then take as long as there to about 5 % ([venezia.md](docs/hardware/venezia.md#with---media-times), [vip.md](docs/hardware/vip.md#with---media-times)).
+  A film takes the PC nearly twice as long.
+- `--psp-times` has the PSP's processor, graphics engine and copies, which run with a PSP title, take the time that others have measured on a PSP
+  ([psp.md](docs/hardware/psp.md#with---psp-times)). Its processor then has its two caches, with what is in them, so what a program forgets to write
+  back is missed as on a PSP. `vitaemu-psp` has it too.
+- `--psp-exact` has the PSP's graphics drawn, and its vector unit calculate, with a PSP's own rounding and rules, to the bit where others
+  have measured them ([psp.md](docs/hardware/psp.md#with---psp-exact)). Without it both are off in their lowest bits. `vitaemu-psp` has it too.
+- `--accurate` is `--arm-caches`, `--arm-watch`, `--device-times`, `--media-times`, `--psp-times` and `--psp-exact` together. A second at the home screen then takes a fast PC about two, a second of a film
+  nearly four.
+- `--retail-memory` gives the console the 512 MiB of one from a shop, instead of the gigabyte of a development kit, and none of the kit's second
+  bank ([ddrc.md](docs/hardware/ddrc.md#a-shop-consoles-memory)). The consumer firmware needs a console made with `--release` for it.
+- `--interpreter mep` has the security processor and the processors for sound and films interpreted instead
+  of translated into the PC's own code, `--interpreter syscon` the system controller, `--interpreter mixers` those that mix the sound, `--interpreter motion` the motion sensors' chip,
+  `--interpreter psp` the PSP's processor, `--interpreter gpu` the GPU's microkernel, the shader programs and what fetches for them. That is slower and otherwise the
+  same, to the last bit ([translators.md](docs/translators.md)). `all` is for every processor that has the choice.
 - `--window` shows the panel's picture as it changes. Closing the window ends the run. The console
-  keeps to the PC's clock; where the PC is too slow for that, it does not hurry afterwards. The
+  keeps to the PC's clock; where the PC is too slow for that, it does not hurry afterwards. The title says how many pictures the
+  window got in the last second and how fast the console ran, as in "60 FPS / 100% Speed"; a game that draws 30 pictures a second
+  has 60 there too, as the panel shows each of them twice. The
   keys are the console's: arrows; `X` `C` `V` `Z` cross, circle, triangle, square; `Q` `E`
-  L and R; Enter start, Backspace select, `H` the PS button, `P` power, `+` `-` volume;
-  `W` `A` `S` `D` and `I` `J` `K` `L` the sticks. The mouse is a finger on the front.
-  Hold `P`, `H` and `E` from the start for Safe Mode. `U` plugs the USB cable in and out.
+  L and R, and for a PS TV `1` `2` `3` `4` L2, L3, R3, R2; Enter start, Backspace select, `H` the PS button, `P` power, `+` `-` volume;
+  `W` `A` `S` `D` and `I` `J` `K` `L` the sticks. The mouse is a finger on the front,
+  or on the pad on the back with Shift. With Ctrl there is a second finger on the opposite side of the middle: drag to zoom in
+  the Browser and in Photos.
+  Hold `P`, `H` and `E` from the start for Safe Mode. `U` plugs the USB cable in and out, `O` headphones: the sound then goes
+  to them, at their own volume.
   How the console is held: drag with the right button to tilt it (right lowers the right edge,
   up raises the top one; 0.25 degree a picture point), the wheel turns it (5 degrees a step), `R`
   lays it flat again, `T` stands it upright and back, `G` held shakes it.
+  A game controller works beside the keys while the window is in front: those Windows knows as Xbox controllers, and the DUALSHOCK 4
+  and the DualSense, whose touch pad is the pad on the back. Both triggers are L and R too; the middle button is the PS button, as
+  are both sticks pressed together on an Xbox controller. This was written from the controllers' descriptions and has not been
+  tried with a real one. `F11`, or Alt and Enter, fills the screen; again, or Esc, goes back.
+  Below the picture, unless it fills the screen, are buttons: POWER, PS, SELECT and START, down for as long as the mouse holds them; `Touch`, or `B`,
+  for whether the mouse touches the front or the back (with Shift the other one); and `Screenshot`, or `F`, which keeps the
+  console's picture as a PNG file in the user's `Pictures/VitaEMU`.
 - `--input <file>` does the same from a file, at the same moments every time. One action a
   line: a time in milliseconds of the machine's clock, then `press`, `release` or `push`
   (a tenth of a second) and a button's name; `touch` or `tap` and a place in the 960 x 544
-  picture; `lift`; `stick left` or `stick right` and two numbers from 0 to 255; `cable in`
-  or `cable out`; `hdmi in|out`; `charger in|out`; `battery` and a percentage; `tilt` and pitch (-90 to 90) and roll,
+  picture; `lift`; these three with `finger 2` (to 6) behind for another finger, or with `back` for the pad on the back (four
+  fingers, behind lines 54 to 444); `stick left` or `stick right` and two numbers from 0 to 255; `cable in`
+  or `cable out`; `hdmi in|out`; `headphones in|out`, or `headset in|out` for those with a microphone; `charger in|out`; `battery` and a percentage; `tilt` and pitch (-90 to 90) and roll,
   or `turn` and yaw (both -180 to 180), in whole degrees, and slowly with a time behind: `turn -40 in 4000`; or `shake`
   and `still`. `#` begins a comment. Example: `12000 push cross`.
 - `--usb <folder>` puts a PC at the other end of the USB cable, for Content Manager. It offers what is
@@ -257,20 +361,29 @@ reported as information ("stopped beyond what this build models"). Anything else
   in an `--input` file. It shares the connector with the USB cable: with `--usb` too, it begins out. More under "Network" below.
 - `--network-record <file>` keeps all that passes over the network in a new file, and `--network <file>` plays it back: the same run
   again, without the network. The file holds what you did there; do not give it away.
-- `--network-adapter smsc|realtek` chooses the chip in the network adapter; SMSC is the default. A recording needs the adapter it was made with. `realtek` does not go with `--usb-hub`.
+- `--network-adapter smsc|realtek` chooses the chip in the network adapter; SMSC is the default, and Realtek for a PS TV, whose drivers take no other. A recording needs the adapter it was made with. `realtek` does not go with `--usb-hub`.
+- `--retail-network` is for a shop console with `--network`: its own drivers for the adapter, which would leave there, stay. `vitaemu-fw wired on` saves the connection ([how](docs/retail-handheld.md#a-network)).
 - `--usb-hub` puts a USB 1.1 hub between the console and the network adapter, which then runs at full speed instead of high speed.
   USB keyboards, mice and storage sticks are not offered: a kit's firmware has no driver for them.
 - `--sound <file>` writes what the machine plays to a WAV file, each sound at its place on the
   machine's own clock. With `--window` it is heard: each sound once it is over, so that it has its
   right speed where the machine is slower than that.
-- `--microphone <file>` is what the console's microphone hears: a WAV file of 16 bits, from the start of the run, and
+- `--microphone <file>` is what the console's microphone hears, and that of a headset: a WAV file of 16 bits, from the start of the run, and
   silence after it. Without it the console hears silence. The microphone of your PC is never used.
 - `--battery <percent>` starts with a battery that is so full, from 1 to 100; without it the charge stays at 80 %. The
-  battery then empties, and charges with the USB cable or the charger. The console sleeps by itself at about 11 %.
-- `--hdmi <file>` connects a monitor to the kit's HDMI socket and writes what it shows at the end of the run to a PNG file.
-  The firmware switches HDMI on by itself, at 720p, and sends its sound there. There is no HDCP.
+  battery then empties, and charges with the USB cable or the charger. The console sleeps by itself at about 11 %,
+  and below about 12 % it only switches on with the charger: `0 charger in` in the input.
+- `--hdmi` connects a monitor to the kit's HDMI socket. With `--window`, `M` shows its picture in place of the panel's, and the
+  panel's again; the mouse is no finger there. `--hdmi <file>` also writes what it shows at the end of the run to a PNG file.
+  The firmware switches HDMI on by itself, at 720p, and sends its sound there. As a PlayStation TV it also has 1080i and
+  480p, in Settings under Sound & Display. There is no HDCP; `--pretend-hdcp` has the monitor pass for
+  one that has it, for firmware that shows nothing without. Nothing is encrypted.
 - `--sd-card <file>` puts an ordinary SD card into the memory card slot; see "A memory card" below. `sd card out` and
   `sd card in` in an `--input` file move it.
+- `--sd-adapter <file>` puts an SD card there on a passive adapter, which is wires, resistors and a diode. The console's own
+  driver finds no card. With `--sd-driver` a driver for the adapter takes its place, in memory (3.65), and the console
+  formats and uses the card. No such adapter was built: what the model only assumes about the real controller is in
+  [docs/hardware/sd-adapter.md](docs/hardware/sd-adapter.md). `--sd-wiring` tries other wires.
 - `--scene room` puts a made-up room round the console. Both cameras see it from how the console is held; without it they
   see a test card. A console installed earlier needs `vitaemu-fw console motion` once, for the right calibration of the
   accelerometer: without it a panorama stays at its first picture.
@@ -282,9 +395,14 @@ reported as information ("stopped beyond what this build models"). Anything else
   `vitaemu-kit` (below). It sets the kit's DIP switch 195, so such a run differs from one without it. A console made with
   `--release` says nothing there.
 - `--keep-writes` puts what the console writes to its storage into the image or the overlay, and what
-  it writes to a card in the slot into the file of `--sd-card` or `--memory-stick`.
+  it writes to a card in the slot into the file of `--sd-card`, `--sd-adapter` or `--memory-stick`.
   Without it the writes last as long as the run. The console's clock is kept too, and goes on by
-  the PC's time while the emulator is off.
+  the PC's time while the emulator is off. A second run with the same console waits for the end of the first.
+- `--resume <file>` lets the console sleep between two runs. If it sleeps as the run ends, it is kept in that file (about
+  50 MB), and the next run with the same options wakes it. Closing the window puts it to sleep first, unless it started
+  less than 24 seconds ago. The file is used once. If the storage has changed since, or the file is damaged, the console
+  starts as usual. It needs `--keep-writes`. Treat the file like the console's folder: it holds the console's memory, with
+  the secrets in it.
 - `--measure` prints, for each second of the machine's clock, how long it took and what each processor
   did, and at the end a hash of the memory. With `--window` it is not held to the PC's clock.
 - `--max-instructions <n>` is the limit for all processors together. With `--window` or
@@ -324,8 +442,6 @@ $null = New-Item D:\vita\card.img; fsutil sparse setflag D:\vita\card.img; fsuti
 .\vitaemu run --console D:\vita\console1 --image D:\vita\emmc.img --window --keep-writes --sd-card D:\vita\card.img
 ```
 
-On a Mac `mkfile -n 32g ~/vita/card.img` makes the empty one.
-
 The console offers to format it, restarts, and from then on it is the memory card, `ux0:`. It does the same with
 an image of a real SD card that no Vita has formatted, and all that was on it is lost, as with any new card. The file
 can have up to 2 TB. Sony's driver for the slot asks each card for a proof that only Sony's cards have. With
@@ -341,6 +457,12 @@ while the console is not running (pictures to `picture/`, music to `music/`). Vi
 a file that arrived this way, not even after Safe Mode has rebuilt the database: it shows what Content
 Manager brought from a PC.
 
+**Updating the console.** Sony's own updater runs in the console as it does in a real one. With a card inside the console
+and the console not running, put the update on it: `vitaemu-fw put PSP2UPDAT.PUP PSP2/UPDATE/PSP2UPDAT.PUP --image D:\vita\emmc.img`.
+Start the console with `--window --keep-writes`, and choose Settings, System Update, "Update Using Storage Media". It asks you to
+accept Sony's licence agreement, restarts, installs for a minute or two, and restarts again. It takes an update of
+the version that is installed as well. Tried with the 3.65 update for kits.
+
 **From a PC.** Make a folder with `Music`, `Photos` and `Videos` in it, start the console with
 `--window --usb D:\vita\media`, press `U` on the home screen, and open Content Manager (second page) and its
 "Copy Content". Choose the PC and the USB cable, then the direction: copying works both ways, and what the console sends
@@ -349,12 +471,13 @@ converted. Every folder inside shows up in the top list, however deep it lies, a
 like the kind. To copy a whole folder, open it and use "Select All". Games, saved data and accounts are not handled.
 While a PC is connected the console stays awake.
 
-**Network.** This needs a console in development mode, as `console new` makes them without `--release`: the others do not offer the
-adapter. Start it with `--window --network internet --keep-writes`. Once: open Settings, Network, Wi-Fi Settings, scroll to the
+**Network.** This needs a kit in development mode, as `console new` makes them without `--release`: the others do not offer the
+adapter. `vitaemu-fw console mode D:\vita\console1 development` puts one of them into it, among them those made before 2026-12-24 with
+`--dip 32`; the console must not be running, nor sleep in a file of `--resume`, which is to be deleted first. Start it with `--window --network internet --keep-writes`. Once: open Settings, Network, Wi-Fi Settings, scroll to the
 end, "Save Access Point Manually", choose "USB Ethernet", and tick "Wi-Fi" on the page behind. "Connect" there stays grey, because the
 console has no Wi-Fi chip; open the Browser instead, and it connects. From then on the console connects by itself as it
 starts, and shows the sign of a wired network in the bar at the top. Pages have to be ones a browser of its age can show.
-More in [network.md](docs/hardware/network.md).
+More in [network.md](docs/hardware/network.md). A console from a shop has [its own way](docs/retail-handheld.md#a-network).
 
 `console new` writes a directory (it never overwrites one; on Windows, do not name it
 `con`):
@@ -367,6 +490,7 @@ More in [network.md](docs/hardware/network.md).
 | `nvs.bin` | the syscon's storage |
 | `scratchpad.bin` | the syscon's scratchpad |
 | `clock.bin` | the time of the syscon's clock, and of the PC when it was kept |
+| `cp.bin` | the version of the program that the last update had for the kit's communication processor |
 | `syscon_update.bin` | the syscon's firmware as the update has it, encrypted; written by `install` |
 | `motion_flash.bin` | the motion sensor chip's flash: its program from the update, not encrypted, and calibration made by VitaEMU; written by `install` |
 | `smi_key.der` | the key the console signs its own SMI leaf with |
@@ -382,19 +506,27 @@ with the kit's "DevMode" mark: the debug channel to the kit's communication proc
 other end ([docs/hardware/debug-sdio.md](docs/hardware/debug-sdio.md)). `--release` makes a console in release mode,
 which starts none of the kit's debug modules.
 
+**As a PlayStation TV.** `console new --dip 152`, without `--release`, makes a kit that does as a PS TV: its firmware asks for a
+LAN cable (`--network`), offers Standby and Power Off, and leaves out what a PS TV cannot do. Such a kit hears wireless
+controllers and not its own buttons or touchscreen, so VitaEMU presses for it the way a PC can press a kit's buttons: the keys, a
+controller at the PC and `--input` work as ever, but nothing can be touched. On the home screen press the PS button (`H`) first. With `--hdmi`
+the window begins with the monitor's picture, where a PS TV shows it. With `--kit-port` it is the PC there that would have to press
+([docs/hardware/debug-sdio.md](docs/hardware/debug-sdio.md), "A controller on the PC").
+
 A console installed before VitaEMU had the motion sensor chip has no `motion_flash.bin`.
 `vitaemu-fw console motion` gives it one without touching its storage.
 
 Consoles are format 2. One made by an earlier build (format 1) is refused: create a new
 one and install again. `install` works only with a `second_loader` build it knows
-(3.65 TOOL and 3.60 so far), because part of the console's data is derived from constants in
+(those of the two 3.65 updates for kits so far), because part of the console's data is derived from constants in
 that loader.
 
 `install` personalises both loaders for that console and lays the update out as an eMMC:
 idstorage, two boot partitions, two os0, vs0, sa0, and the user partitions, formatted and
 empty (3.5 GiB, of which about 240 MiB take up space). It then does what the updater does after
-writing vs0: adds the files of the `vs0_tarpatch` archive for handhelds and sets the modes of the
-`vs0_chmod` lists. With `--overlay` no image is written: the storage is rebuilt
+writing vs0: adds the files of the `vs0_tarpatch` archive for handhelds as the `vs0_chmod` list for
+them says. What is left on the storage is what Sony's own updater leaves: the two were compared
+([docs/boot/snvs.md](docs/boot/snvs.md), [docs/STANDINS.md](docs/STANDINS.md) 12 and 14). With `--overlay` no image is written: the storage is rebuilt
 from the PUP each time and only later changes go to the overlay file, which is tied to
 that PUP and console; those additions are the first of them.
 
@@ -445,18 +577,38 @@ is not activated, and the tool says so; that check is the firmware's own and sta
 ctest --test-dir build -C Release --output-on-failure
 ```
 
+`TEST(name) { ... }` in a file of `tests` is all that a new test needs; `vitaemu_tests <name>` runs one by hand and
+`vitaemu_tests --list` names them all.
+
 Tests on Sony's files compare the tool's output with an existing sceutils extraction and
 run the real update through install and stage 0. They run when these are set, and are
 skipped otherwise:
 
 - `VITAEMU_KEYS`: the key directory above
 - `VITAEMU_FW_365`: a folder holding `PSP2UPDAT.PUP` and its sceutils output (`PUP`, `PUP_dec`, `SLB2`, `SLB2_dec`, `tools_py3`)
+- `VITAEMU_FW_365_CEX`: a folder holding the `PSP2UPDAT.PUP` of the consumer firmware for kits
 - `VITAEMU_FW_400`: a folder holding a raw `slb2` image with `extracted\slb2`, `decrypted\slb2` and `tools_py3`
+
+## Style
+
+All code here is meant to be idiomatic: C++20 in the C++ files, and the usual ways of Python, CMake and the shells in the
+others. `.clang-format` settles the layout and `.clang-tidy` says what is checked (both for version 19 or later; Visual Studio
+brings them). Python files are formatted with `black -l 120`.
+
+```powershell
+clang-format -i src/path/file.cpp
+clang-tidy -p build src/path/file.cpp
+```
+
+clang-tidy wants a `compile_commands.json`, which CMake writes for the Ninja generator with
+`-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`. A `NOLINT` names its check and says why. `git config blame.ignoreRevsFile
+.git-blame-ignore-revs` keeps the commits that only changed the layout out of `git blame`.
 
 ## Documents
 
 - [docs/STANDINS.md](docs/STANDINS.md): every assumption, model and generated value, and what would replace it.
 - [docs/boot](docs/boot) and [docs/hardware](docs/hardware): what each stage of the boot and each chip does.
+- [docs/translators.md](docs/translators.md): which processors are translated for the PC, how, and how that is checked.
 - [docs/superpowers](docs/superpowers): the designs and plans, a pair for each stage.
 - [Research](Research): notes, and pages of the henkaku wiki, included with its owner's permission.
 
@@ -483,6 +635,11 @@ The PS Vita:
 - [mepulator](https://github.com/ProximaV/mepulator): an emulator of the security processor, and [rl78prox](https://github.com/ProximaV/rl78prox): the syscon's processor for IDA Pro.
 - [zeliboba](https://github.com/emu-russia/zeliboba) and [Vita3K](https://github.com/Vita3K/Vita3K): other PS Vita emulators.
 - [vita-headers](https://github.com/vitasdk/vita-headers) and the [VitaSDK documentation](https://docs.vitasdk.org/): the system's functions and types.
+
+The PSP inside it:
+
+- [PPSSPP's pages on the PSP's hardware](https://www.ppsspp.org/docs/psp-hardware/) and its [source](https://github.com/hrydgard/ppsspp): how its processor and graphics behave to the clock and to the bit.
+- [vfpu-docs](https://pspdev.github.io/vfpu-docs/): its vector unit. [uofw](https://github.com/uofw/uofw): its kernel.
 
 Processors and formats:
 

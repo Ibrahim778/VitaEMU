@@ -1,7 +1,7 @@
 #include "firmware/installer.h"
 
 #include <algorithm>
-#include <cstdio>
+#include <format>
 #include <fstream>
 #include <map>
 
@@ -21,11 +21,7 @@ bool ends_with(const std::string& s, std::string_view suffix) {
     return s.size() >= suffix.size() && s.compare(s.size() - suffix.size(), suffix.size(), suffix) == 0;
 }
 
-std::string segment_name(const std::string& file, int index) {
-    char suffix[16];
-    std::snprintf(suffix, sizeof suffix, ".seg%02d", index);
-    return file + suffix;
-}
+std::string segment_name(const std::string& file, int index) { return std::format("{}.seg{:02}", file, index); }
 
 // Decrypts an SCE container and writes its segments next to each other in `dir`.
 // Returns the segment indices written.
@@ -62,7 +58,8 @@ void unpack_slb2_image(ByteSpan image, const fs::path& out, const KeyStore& keys
     const auto entries = parse_slb2(image);
     report.log.push_back("SLB2: " + std::to_string(entries.size()) + " files");
     for (const Slb2Entry& entry : entries) {
-        const ByteSpan data = image.subspan(static_cast<std::size_t>(entry.offset), static_cast<std::size_t>(entry.size));
+        const ByteSpan data =
+            image.subspan(static_cast<std::size_t>(entry.offset), static_cast<std::size_t>(entry.size));
         try {
             write_file(raw_dir / entry.name, data);
             report.log.push_back("  SLB2/" + entry.name + " (" + std::to_string(entry.size) + " bytes)");
@@ -103,10 +100,8 @@ UnpackReport unpack_pup(const fs::path& pup_path, const fs::path& out, const Key
     fs::create_directories(raw_dir);
     fs::create_directories(dec_dir);
 
-    char line[160];
-    std::snprintf(line, sizeof line, "PUP format %u, firmware 0x%08X, build %u, %zu entries", pup.format_version,
-                  pup.firmware_version, pup.build, pup.entries.size());
-    report.log.push_back(line);
+    report.log.push_back(std::format("PUP format {}, firmware 0x{:08X}, build {}, {} entries", pup.format_version,
+                                     pup.firmware_version, pup.build, pup.entries.size()));
 
     // One payload image per group: multi-part packages share a group named after their
     // kind and are joined in part order; a single-part package is its own group.
@@ -124,13 +119,11 @@ UnpackReport unpack_pup(const fs::path& pup_path, const fs::path& out, const Key
             report.failures.push_back("entry " + entry.name + ": " + e.what());
             continue;
         }
-        std::snprintf(line, sizeof line, "  PUP/%s (type 0x%llx, %llu bytes)", entry.name.c_str(),
-                      static_cast<unsigned long long>(entry.type), static_cast<unsigned long long>(entry.size));
-        report.log.push_back(line);
+        report.log.push_back(std::format("  PUP/{} (type 0x{:x}, {} bytes)", entry.name, entry.type, entry.size));
 
         if (!ends_with(entry.name, ".pkg"))
             continue;
-        if (entry.name.rfind("unknown-0x", 0) == 0) {
+        if (entry.name.starts_with("unknown-0x")) {
             report.log.push_back("  " + entry.name + ": not a system package, left as stored");
             continue;
         }
@@ -138,7 +131,7 @@ UnpackReport unpack_pup(const fs::path& pup_path, const fs::path& out, const Key
             const auto segments = decrypt_to_segments(data, entry.name, dec_dir, keys);
             report.log.push_back("  PUP_dec/" + entry.name + ": " + std::to_string(segments.size()) + " segments");
             // Segment 2 is the payload.
-            if (std::find(segments.begin(), segments.end(), 2) == segments.end())
+            if (std::ranges::find(segments, 2) == segments.end())
                 continue;
             const std::string base = entry.name.substr(0, entry.name.size() - 4);  // without ".pkg"
             const std::string kind = base.substr(0, base.rfind('-'));
@@ -146,10 +139,11 @@ UnpackReport unpack_pup(const fs::path& pup_path, const fs::path& out, const Key
                 continue;  // each part is a separate archive, not a piece of one image
             const SpkgInfo info = spkg_info(data);
             const fs::path segment = dec_dir / segment_name(entry.name, 2);
-            if (info.total_parts > 1)
+            if (info.total_parts > 1) {
                 groups[kind].push_back({info.part_index, segment});
-            else
+            } else {
                 groups[base].push_back({1, segment});
+            }
         } catch (const std::exception& e) {
             report.failures.push_back("package " + entry.name + ": " + e.what());
         }
@@ -158,7 +152,7 @@ UnpackReport unpack_pup(const fs::path& pup_path, const fs::path& out, const Key
     for (auto& [name, parts] : groups) {
         try {
             // Stable, so parts with the same index keep package order, as sceutils has it.
-            std::stable_sort(parts.begin(), parts.end(), [](const Part& a, const Part& b) { return a.index < b.index; });
+            std::ranges::stable_sort(parts, [](const Part& a, const Part& b) { return a.index < b.index; });
             const fs::path image = dec_dir / (name + ".bin");
             std::ofstream joined(image, std::ios::binary | std::ios::trunc);
             if (!joined)
@@ -192,12 +186,12 @@ UnpackReport unpack_pup(const fs::path& pup_path, const fs::path& out, const Key
             report.failures.push_back(std::string("boot_slb2: ") + e.what());
         }
     } else {
-        report.failures.push_back("no boot_slb2 payload was produced, so there is no SLB2 to unpack");
+        report.failures.emplace_back("no boot_slb2 payload was produced, so there is no SLB2 to unpack");
     }
     return report;
 }
 
-PupImages unpack_pup_to_memory(const fs::path& pup_path, const KeyStore& keys) {
+PupImages unpack_pup_to_memory(const fs::path& pup_path, const KeyStore& keys, ConsoleModel model) {
     PupImages out;
     const Bytes file = read_file(pup_path);
     const Pup pup = parse_pup(file);
@@ -209,7 +203,7 @@ PupImages unpack_pup_to_memory(const fs::path& pup_path, const KeyStore& keys) {
     };
     std::map<std::string, std::vector<Part>> groups;
     for (const PupEntry& entry : pup.entries) {
-        if (!ends_with(entry.name, ".pkg") || entry.name.rfind("unknown-0x", 0) == 0)
+        if (!ends_with(entry.name, ".pkg") || entry.name.starts_with("unknown-0x"))
             continue;
         const ByteSpan data(file.data() + entry.offset, static_cast<std::size_t>(entry.size));
         const std::string base = entry.name.substr(0, entry.name.size() - 4);
@@ -219,14 +213,21 @@ PupImages unpack_pup_to_memory(const fs::path& pup_path, const KeyStore& keys) {
             const bool wanted = kind == "boot_slb2" || kind == "os0" || kind == "vs0" || kind == "sa0" || kind == "pd0";
             const bool addition = kind == "vs0_tarpatch" || kind == "vs0_chmod";
             if (addition) {
-                const std::uint64_t consoles = info.consoles >> 32;
-                if ((consoles & 3) != 0 && (consoles & 1) == 0) {  // not for a handheld
-                    out.report.log.push_back(entry.name + ": for the PS TV, not used");
+                // An archive says itself which model it is for; of a list, the PUP's entry does.
+                constexpr std::uint64_t kListForPsTv = 0x231;
+                unsigned is_for = info.platform & 0xFFFF;
+                if (kind == "vs0_chmod")
+                    is_for = entry.type == kListForPsTv ? 2 : 1;
+                if (is_for != 0 && is_for != static_cast<unsigned>(model)) {
+                    out.report.log.push_back(entry.name + ": for the " + (is_for == 2 ? "PS TV" : "handheld") +
+                                             ", not used");
                     continue;
                 }
             } else if (!wanted) {
-                if (std::find(out.skipped.begin(), out.skipped.end(), kind) == out.skipped.end())
+                if (std::ranges::find(out.skipped, kind) == out.skipped.end())
                     out.skipped.push_back(kind);
+                if (kind == "devkit_cp")
+                    out.cp_version = static_cast<std::uint32_t>(info.update_version);
                 if (kind != "pervasive8" && kind != "motionC")
                     continue;
             }
@@ -239,7 +240,7 @@ PupImages unpack_pup_to_memory(const fs::path& pup_path, const KeyStore& keys) {
                 } else if (kind == "vs0_tarpatch") {
                     out.vs0_tars.push_back(std::move(segment.data));
                 } else if (kind == "vs0_chmod") {
-                    out.vs0_chmods.push_back(std::move(segment.data));
+                    out.vs0_lists.push_back(std::move(segment.data));
                 } else if (kind == "motionC") {
                     out.motion_updates[info.target] = std::move(segment.data);
                 } else {
@@ -251,7 +252,7 @@ PupImages unpack_pup_to_memory(const fs::path& pup_path, const KeyStore& keys) {
         }
     }
     for (auto& [name, parts] : groups) {
-        std::stable_sort(parts.begin(), parts.end(), [](const Part& a, const Part& b) { return a.index < b.index; });
+        std::ranges::stable_sort(parts, [](const Part& a, const Part& b) { return a.index < b.index; });
         Bytes& image = out.images[name];
         for (Part& part : parts) {
             image.insert(image.end(), part.payload.begin(), part.payload.end());

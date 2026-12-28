@@ -22,7 +22,7 @@ struct KeyIv {
     bool operator==(const KeyIv&) const = default;
 };
 
-class KeyStore {
+class KeyStore {  // NOLINT(bugprone-exception-escape): MSVC's std::map allocates when moved
 public:
     // Loads every sceutils key file in the directory. Throws std::runtime_error if the
     // directory holds none. Entries the parser cannot read are skipped, one warning each.
@@ -32,7 +32,8 @@ public:
 
     // Every key registered for this container whose version range holds sysver and whose
     // revision is keyrev, in the order they were loaded. keyrev -1 matches any revision.
-    std::vector<KeyIv> candidates(KeyType, SceType, std::uint64_t sysver, int keyrev, SelfType) const;
+    std::vector<KeyIv> candidates(KeyType /*key_type*/, SceType /*sce_type*/, std::uint64_t sysver, int keyrev,
+                                  SelfType /*self_type*/) const;
 
     // The ENC_KEY/ENC_IV style pairs of the key files: candidates for the loader images'
     // factory layer.
@@ -46,11 +47,11 @@ public:
 
 private:
     struct Entry {
-        KeyType key_type;
-        SceType sce_type;
-        SelfType self_type;
-        int keyrev;
-        std::uint64_t minver, maxver;
+        KeyType key_type{};
+        SceType sce_type{};
+        SelfType self_type{};
+        int keyrev = 0;
+        std::uint64_t minver = 0, maxver = 0;
         KeyIv value;
     };
     std::vector<Entry> entries_;

@@ -1,0 +1,275 @@
+diff --git a/qemu/accel/tcg/translate-all.c b/qemu/accel/tcg/translate-all.c
+index aae8256..ab07585 100644
+--- a/qemu/accel/tcg/translate-all.c
++++ b/qemu/accel/tcg/translate-all.c
+@@ -1884,7 +1884,7 @@ TranslationBlock *tb_gen_code(CPUState *cpu,
+     tcg_insn_unit *gen_code_buf;
+     int gen_code_size, search_size, max_insns;
+     void *host_pc = NULL, *host_page2 = NULL;
+-    void *code_before, *data_before;
++    void *data_before, *cold_before;
+     uint8_t *data;
+ 
+     assert_memory_lock();
+@@ -1916,8 +1916,10 @@ TranslationBlock *tb_gen_code(CPUState *cpu,
+         max_insns = 1;
+     }
+ 
++    goto buffer_overflow;
++ no_room:
++    tcg_ctx->vita_full = true;
+  buffer_overflow:
+-    code_before = tcg_ctx->code_gen_ptr;
+     data_before = tcg_ctx->vita_data_ptr;
+     tb = tcg_tb_alloc(tcg_ctx);
+     if (unlikely(!tb)) {
+@@ -1929,6 +1931,7 @@ TranslationBlock *tb_gen_code(CPUState *cpu,
+         cpu_loop_exit(cpu);
+     }
+ 
++    cold_before = tcg_ctx->vita_cold_ptr; /* where a new stretch may just have begun */
+     gen_code_buf = tcg_ctx->code_gen_ptr;
+     tb->tc.ptr = gen_code_buf;
+     tb->pc = pc;
+@@ -1973,7 +1976,7 @@ TranslationBlock *tb_gen_code(CPUState *cpu,
+              * flush the TBs, allocate a new TB, re-initialize it per
+              * above, and re-do the actual code generation.
+              */
+-            goto buffer_overflow;
++            goto no_room;
+ 
+         case -2:
+             /*
+@@ -1996,20 +1999,23 @@ TranslationBlock *tb_gen_code(CPUState *cpu,
+     }
+     search_size = encode_search(cpu->uc, tb, (uint8_t *)gen_code_buf + gen_code_size);
+     if (unlikely(search_size < 0)) {
+-        goto buffer_overflow;
++        goto no_room;
+     }
+     tb->tc.size = gen_code_size;
+ 
+     /* VitaEMU: that goes to the other data, and with it the source, for vita_drop_changed. */
+     data = (uint8_t *)tcg_ctx->vita_data_ptr - search_size - (phys_pc != -1 ? tb->size : 0);
+-    if (data < (uint8_t *)gen_code_buf + gen_code_size + search_size) {
+-        goto buffer_overflow;
++    if (data < (uint8_t *)gen_code_buf + gen_code_size + search_size || (TCG_TARGET_HAS_vita_cold && data < (uint8_t *)tcg_ctx->vita_cold_end)) {
++        goto no_room;
+     }
+     tb->vita_search = memcpy(data, (uint8_t *)gen_code_buf + gen_code_size, search_size);
+     tb->vita_source = phys_pc != -1 ? data + search_size : NULL;
+     vita_set_data_ptr(tcg_ctx, data);
+ 
+     tcg_ctx->code_gen_ptr = (uint8_t *)gen_code_buf + gen_code_size;
++    if (TCG_TARGET_HAS_vita_cold) {
++        tcg_ctx->vita_cold_ptr = tcg_ctx->vita_cold_next;
++    }
+ 
+     /* init jump list */
+     tb->jmp_list_head = (uintptr_t)NULL;
+@@ -2059,7 +2065,8 @@ TranslationBlock *tb_gen_code(CPUState *cpu,
+     existing_tb = tb_link_page(cpu->uc, tb, phys_pc, phys_page2);
+     /* if the TB already exists, discard what we just translated */
+     if (unlikely(existing_tb != tb)) {
+-        tcg_ctx->code_gen_ptr = code_before;
++        tcg_ctx->code_gen_ptr = (uint8_t *)gen_code_buf - sizeof(tb);
++        tcg_ctx->vita_cold_ptr = cold_before;
+         vita_set_data_ptr(tcg_ctx, data_before);
+         return existing_tb;
+     }
+diff --git a/qemu/include/tcg/tcg.h b/qemu/include/tcg/tcg.h
+index 7b24ede..0db0efd 100644
+--- a/qemu/include/tcg/tcg.h
++++ b/qemu/include/tcg/tcg.h
+@@ -155,6 +155,9 @@ typedef uint64_t TCGRegSet;
+ #ifndef TCG_TARGET_HAS_vita_start
+ #define TCG_TARGET_HAS_vita_start 0
+ #endif
++#ifndef TCG_TARGET_HAS_vita_cold
++#define TCG_TARGET_HAS_vita_cold 0
++#endif
+ #ifndef TCG_TARGET_HAS_vita_next
+ #define TCG_TARGET_HAS_vita_next 0
+ #endif
+@@ -696,6 +699,14 @@ struct TCGContext {
+     void *code_gen_highwater;
+     /* VitaEMU: from here to the end of the buffer is what is known about the blocks, see tcg_tb_alloc() */
+     void *vita_data_ptr;
++    /*
++     * VitaEMU: where TCG_TARGET_HAS_vita_cold, the code comes in stretches, and behind each is what its blocks
++     * hardly ever run. A stretch and that are near enough for every kind of jump. See tcg_tb_alloc().
++     */
++    void *vita_hot_end, *vita_cold_ptr, *vita_cold_end;
++    void *vita_cold_next; /* vita_cold_ptr, once the block at hand is complete */
++    bool vita_full; /* a block did not fit */
++    void *vita_vias; /* what tcg_out_call() calls for what is far away, 16 bytes each */
+ 
+     size_t tb_phys_invalidate_count;
+ 
+diff --git a/qemu/tcg/aarch64/tcg-target.h b/qemu/tcg/aarch64/tcg-target.h
+index 83bad5d..36f46fc 100644
+--- a/qemu/tcg/aarch64/tcg-target.h
++++ b/qemu/tcg/aarch64/tcg-target.h
+@@ -95,6 +95,7 @@ typedef enum {
+ #define TCG_TARGET_HAS_vita_vfp         1 /* VitaEMU */
+ #define TCG_TARGET_HAS_vita_start       1
+ #define TCG_TARGET_HAS_vita_next        1
++#define TCG_TARGET_HAS_vita_cold        1
+ 
+ #define TCG_TARGET_HAS_div_i64          1
+ #define TCG_TARGET_HAS_rem_i64          1
+diff --git a/qemu/tcg/aarch64/tcg-target.inc.c b/qemu/tcg/aarch64/tcg-target.inc.c
+index 6de20c5..f2fe0d2 100644
+--- a/qemu/tcg/aarch64/tcg-target.inc.c
++++ b/qemu/tcg/aarch64/tcg-target.inc.c
+@@ -1348,12 +1348,48 @@ static inline void tcg_out_callr(TCGContext *s, TCGReg reg)
+     tcg_out_insn(s, 3207, BLR, reg);
+ }
+ 
++/*
++ * VitaEMU: a function that is too far for BL is called by way of 16 bytes that all blocks share, for each to have
++ * its address takes twice as much of each block. NULL: there is no more room for another.
++ */
++#define VITA_VIAS 256
++static tcg_insn_unit *vita_via(TCGContext *s, tcg_insn_unit *target)
++{
++    struct {
++        uint32_t code[2];
++        void *target;
++    } *const vias = s->vita_vias, *via;
++    unsigned n, at = (uint32_t)((uintptr_t)target >> 2) * 0x9E3779B1u >> 24;
++
++    for (n = 0; vias && n < VITA_VIAS; n++, at = (at + 1) % VITA_VIAS) {
++        via = &vias[at];
++        if (via->target == target) {
++            return (tcg_insn_unit *)via;
++        }
++        if (!via->target) {
++            via->code[0] = 0x58000050; /* ldr x16, .+8 */
++            via->code[1] = 0xd61f0200; /* br x16 */
++            via->target = target;
++            flush_icache_range((uintptr_t)via, (uintptr_t)(via + 1));
++            return (tcg_insn_unit *)via;
++        }
++    }
++    return NULL;
++}
++
+ static inline void tcg_out_call(TCGContext *s, tcg_insn_unit *target)
+ {
+     ptrdiff_t offset = target - s->code_ptr;
+     if (offset == sextract64(offset, 0, 26)) {
+         tcg_out_insn(s, 3206, BL, offset);
+     } else {
++        tcg_insn_unit *const via = vita_via(s, target);
++
++        offset = via - s->code_ptr;
++        if (via && offset == sextract64(offset, 0, 26)) {
++            tcg_out_insn(s, 3206, BL, offset);
++            return;
++        }
+         tcg_out_movi(s, TCG_TYPE_I64, TCG_REG_TMP, (intptr_t)target);
+         tcg_out_callr(s, TCG_REG_TMP);
+     }
+@@ -2946,6 +2982,12 @@ static void tcg_target_qemu_prologue(TCGContext *s)
+     }
+ 
+     vita_out_vfp(s);
++
++    while ((uintptr_t)s->code_ptr & 15) {
++        tcg_out32(s, NOP);
++    }
++    s->vita_vias = memset(s->code_ptr, 0, VITA_VIAS * 16);
++    s->code_ptr += VITA_VIAS * 4;
+ }
+ 
+ static void tcg_out_nop_fill(tcg_insn_unit *p, int count)
+diff --git a/qemu/tcg/tcg.c b/qemu/tcg/tcg.c
+index c65565c..eacd442 100644
+--- a/qemu/tcg/tcg.c
++++ b/qemu/tcg/tcg.c
+@@ -401,9 +401,32 @@ static void tcg_region_bounds(TCGContext *tcg_ctx, size_t curr_region, void **ps
+ void vita_set_data_ptr(TCGContext *s, void *data)
+ {
+     s->vita_data_ptr = data;
++    if (s->vita_hot_end && s->vita_hot_end < data) {
++        data = s->vita_hot_end;
++    }
+     s->code_gen_highwater = (char *)data - TCG_HIGHWATER;
+ }
+ 
++/*
++ * VitaEMU: the next stretch of code, if there is room for it. The data never come into the one in use, and before
++ * they do the next begins, or all is dropped. The largest block fits in the least one.
++ */
++static bool vita_next_stretch(TCGContext *s)
++{
++    const size_t left = (char *)s->vita_data_ptr - (char *)s->code_gen_ptr;
++    const size_t unit = left > 8 * 704 * 1024 ? 64 * 1024 : 24 * 1024;
++    char *start = (char *)ROUND_UP((uintptr_t)(s->vita_hot_end ? s->vita_cold_end : s->code_gen_ptr), 128);
++
++    if (start + 12 * unit > (char *)s->vita_data_ptr) {
++        return false;
++    }
++    s->code_gen_ptr = start;
++    s->vita_hot_end = s->vita_cold_ptr = start + 8 * unit;
++    s->vita_cold_end = start + 11 * unit;
++    s->vita_full = false;
++    return true;
++}
++
+ static void tcg_region_assign(TCGContext *s, size_t curr_region)
+ {
+     void *start, *end;
+@@ -415,6 +438,7 @@ static void tcg_region_assign(TCGContext *s, size_t curr_region)
+     s->code_gen_buffer_size = (char *)end - (char *)start;
+ 
+     // memset(s->code_gen_buffer, 0x00, s->code_gen_buffer_size); // Outdated Unicorn hacks
++    s->vita_hot_end = NULL;
+     vita_set_data_ptr(s, end);
+ }
+ 
+@@ -822,6 +846,12 @@ TranslationBlock *tcg_tb_alloc(TCGContext *s)
+     tb = (void *)(((uintptr_t)s->vita_data_ptr - sizeof(TranslationBlock)) & ~(uintptr_t)63);
+     next = (void *)ROUND_UP((uintptr_t)s->code_gen_ptr + sizeof(tb), CODE_GEN_ALIGN);
+ 
++    if (TCG_TARGET_HAS_vita_cold && (!s->vita_hot_end || s->vita_full || (char *)s->vita_cold_end + TCG_HIGHWATER > (char *)tb || (char *)next + TCG_HIGHWATER > (char *)s->vita_hot_end)) {
++        if (vita_next_stretch(s)) {
++            goto retry;
++        }
++        next = tb; /* there is no room */
++    }
+     if (unlikely((char *)next + TCG_HIGHWATER > (char *)tb)) {
+         if (tcg_region_alloc(s)) {
+             return NULL;
+@@ -3862,7 +3892,19 @@ int tcg_gen_code(TCGContext *s, TranslationBlock *tb)
+ 
+     /* Generate TB finalization at the end of block */
+ #ifdef TCG_TARGET_NEED_LDST_LABELS
+-    i = tcg_out_ldst_finalize(s);
++    if (TCG_TARGET_HAS_vita_cold) {
++        tcg_insn_unit *const hot = s->code_ptr;
++        void *const highwater = s->code_gen_highwater;
++
++        s->code_ptr = s->vita_cold_ptr;
++        s->code_gen_highwater = (char *)s->vita_cold_end - TCG_HIGHWATER;
++        i = tcg_out_ldst_finalize(s);
++        s->vita_cold_next = s->code_ptr;
++        s->code_ptr = hot;
++        s->code_gen_highwater = highwater;
++    } else {
++        i = tcg_out_ldst_finalize(s);
++    }
+     if (i < 0) {
+         return i;
+     }
+@@ -3879,6 +3921,9 @@ int tcg_gen_code(TCGContext *s, TranslationBlock *tb)
+ 
+     /* flush instruction cache */
+     flush_icache_range((uintptr_t)s->code_buf, (uintptr_t)s->code_ptr);
++    if (TCG_TARGET_HAS_vita_cold && s->vita_cold_next != s->vita_cold_ptr) {
++        flush_icache_range((uintptr_t)s->vita_cold_ptr, (uintptr_t)s->vita_cold_next);
++    }
+ 
+     return tcg_current_code_size(s);
+ }

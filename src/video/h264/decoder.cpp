@@ -11,9 +11,10 @@ namespace vitaemu::h264 {
 namespace {
 
 std::size_t last_one(const std::vector<std::uint8_t>& bytes) {
-    for (std::size_t i = bytes.size(); i--;)
+    for (std::size_t i = bytes.size(); i--;) {
         if (bytes[i])
             return i * 8 + 7 - static_cast<std::size_t>(std::countr_zero(bytes[i]));
+    }
     return 0;
 }
 
@@ -48,11 +49,14 @@ void surroundings(State& s) {
         return;
     const auto take = [&](int list, int cell, const MbInfo* m, int block) {
         const int quarter = block / 8 * 2 + block % 4 / 2;
-        int ref = m ? m->ref[list][quarter] : kNoPartition;
-        int x = m ? m->mv[list][block][0] : 0, y = m ? m->mv[list][block][1] : 0;
-        int dx = m ? m->mvd[list][block][0] : 0, dy = m ? m->mvd[list][block][1] : 0;
+        int ref = m ? int{m->ref[list][quarter]} : kNoPartition;
+        int x = m ? m->mv[list][block][0] : 0;
+        int y = m ? m->mv[list][block][1] : 0;
+        int dx = m ? m->mvd[list][block][0] : 0;
+        int dy = m ? m->mvd[list][block][1] : 0;
         const bool field = m && (m->flags & kFieldMb);
-        c.refgt[list][cell] = ref > (field && !s.field_mb ? 1 : 0) && !(m->direct >> quarter & 1);
+        c.refgt[list][cell] =
+            static_cast<std::int8_t>(ref > (field && !s.field_mb ? 1 : 0) && !(m->direct >> quarter & 1));
         if (m && field != s.field_mb) {
             if (s.field_mb) {
                 y /= 2;  // toward zero
@@ -112,9 +116,10 @@ void keep(State& s) {
             }
         }
     }
-    for (int plane = 1; plane < 3; plane++)
+    for (int plane = 1; plane < 3; plane++) {
         for (int i = 0; i < 4; i++)
             info.nz[16 + 4 * (plane - 1) + i] = s.cache.nz[plane][at(i & 1, i >> 1)];
+    }
     info.qp = static_cast<std::uint8_t>(info.flags & kPcm ? 0 : s.qp);
     info.cbp = mb.cbp;
     info.coded = mb.dc_coded;
@@ -130,12 +135,12 @@ void keep(State& s) {
     for (int i = 0; i < 16; i++) {
         const int quarter = i / 8 * 2 + i % 4 / 2;
         const int list = info.ref[0][quarter] >= 0 ? 0 : 1;
-        out.mv[i][0] = intra ? 0 : info.mv[list][i][0];
-        out.mv[i][1] = intra ? 0 : info.mv[list][i][1];
+        out.mv[i][0] = intra ? std::int16_t{0} : info.mv[list][i][0];
+        out.mv[i][1] = intra ? std::int16_t{0} : info.mv[list][i][1];
     }
     for (int q = 0; q < 4; q++) {
         const int list = info.ref[0][q] >= 0 ? 0 : 1;
-        out.index[q] = intra ? -1 : info.ref[list][q];
+        out.index[q] = intra ? kNoReference : info.ref[list][q];
         out.reference[q] = intra ? 0 : info.refid[list][q];
     }
 }
@@ -143,11 +148,12 @@ void keep(State& s) {
 void pcm(State& s) {
     const std::uint8_t* from = s.mb.pcm;
     for (int plane = 0; plane < 3; plane++) {
-        const Plane& p = plane == 0 ? s.y : plane == 1 ? s.cb : s.cr;
+        const Plane& p = s.plane(plane);
         const int size = plane ? 8 : 16;
-        for (int y = 0; y < size; y++, from += size)
+        for (int y = 0; y < size; y++, from += size) {
             std::memcpy(p.data + static_cast<std::ptrdiff_t>(s.mby * size + y) * p.stride + s.mbx * size, from,
                         static_cast<std::size_t>(size));
+        }
     }
 }
 
@@ -169,11 +175,17 @@ Pair pair_at(const State& s, int x, int y) {
 // Makes macroblock `bottom` of the current pair the current one, a field macroblock or not.
 void place(State& s, unsigned bottom, bool field) {
     const unsigned pair = s.set.mbaff ? s.address / 2 : s.address;
-    const unsigned px = pair % s.width, py = pair / s.width;
-    const int x = static_cast<int>(px), y = static_cast<int>(py);
+    const unsigned px = pair % s.width;
+    const unsigned py = pair / s.width;
+    const int x = static_cast<int>(px);
+    const int y = static_cast<int>(py);
     s.bottom = bottom;
     s.field_mb = s.set.field || field;
-    s.parity = s.set.field ? s.set.bottom : field ? bottom : 0;
+    if (s.set.field) {
+        s.parity = s.set.bottom;
+    } else {
+        s.parity = field ? bottom : 0;
+    }
     s.mbx = px;
     s.index = (s.set.mbaff ? py * 2 + bottom : py) * s.width + px;
     s.mby = s.set.mbaff && !field ? py * 2 + bottom : py;
@@ -199,7 +211,8 @@ void place(State& s, unsigned bottom, bool field) {
 void intra_neighbours(State& s) {
     const auto usable = [&s](const MbInfo* m) { return m && (!s.set.constrained_intra || (m->flags & kIntra)); };
     if (s.set.mbaff && s.a.mb[0] && s.a.field() != s.field_mb) {
-        const bool top = usable(s.a.mb[0]), low = usable(s.a.mb[1]);
+        const bool top = usable(s.a.mb[0]);
+        const bool low = usable(s.a.mb[1]);
         s.use_left[0] = s.field_mb ? top : top && low;
         s.use_left[1] = s.field_mb ? low : top && low;
     } else {
@@ -214,8 +227,10 @@ void intra_neighbours(State& s) {
 // above is.
 bool inferred_field(State& s) {
     const unsigned pair = s.address / 2;
-    const int x = static_cast<int>(pair % s.width), y = static_cast<int>(pair / s.width);
-    const Pair a = pair_at(s, x - 1, y), b = pair_at(s, x, y - 1);
+    const int x = static_cast<int>(pair % s.width);
+    const int y = static_cast<int>(pair / s.width);
+    const Pair a = pair_at(s, x - 1, y);
+    const Pair b = pair_at(s, x, y - 1);
     return a.mb[0] ? a.field() : b.field();
 }
 
@@ -318,9 +333,8 @@ bool decode(State& s) {
     }
 
     if (info.flags & kIntra) {
-        for (int list = 0; list < 2; list++)
-            for (int q = 0; q < 4; q++)
-                info.ref[list][q] = kNoReference;
+        for (auto& list : info.ref)
+            std::ranges::fill(list, kNoReference);
     } else {
         predict_motion(s);
     }
@@ -353,6 +367,8 @@ Decoder& Decoder::operator=(const Decoder& other) {
     s_->cabac.rebase(s_->rbsp.data());
     return *this;
 }
+Decoder::Decoder(Decoder&&) noexcept = default;
+Decoder& Decoder::operator=(Decoder&&) noexcept = default;
 
 void Decoder::begin_picture() {
     s_->first_number = s_->number + 1;
@@ -365,7 +381,8 @@ void Decoder::begin_slice(const SliceSetup& setup, const SliceData& data) {
     require(!(setup.field && setup.mbaff), "a field picture has no macroblock pairs");
     require(!(setup.field || setup.mbaff) || !(setup.height & 1), "an interlaced frame of an odd height");
     require(setup.width && setup.height && setup.width <= 1055 && setup.height <= 1055, "no such picture size");
-    require(setup.current && setup.current->luma && setup.current->cb && setup.current->cr, "no picture to decode into");
+    require(setup.current && setup.current->luma && setup.current->cb && setup.current->cr,
+            "no picture to decode into");
     const unsigned rows = setup.field ? setup.height / 2 : setup.height;
     const unsigned first = setup.first_macroblock * (setup.mbaff ? 2 : 1);
     require(first < setup.width * rows, "the first macroblock is outside the picture");
@@ -399,22 +416,19 @@ void Decoder::begin_slice(const SliceSetup& setup, const SliceData& data) {
     }
     s.stop = last_one(s.rbsp);
 
-    for (int list = 0; list < 2; list++)
+    for (int list = 0; list < 2; list++) {
         for (unsigned i = 0; i < 32; i++) {
             Ref& r = s.refs[list][i];
             const Reference& ref = setup.list[list][i];
             r = {};
-            if (i >= setup.references[list] || !ref.picture ||
-                list >= (setup.type == SliceType::B ? 2 : setup.type == SliceType::P ? 1 : 0))
+            if (i >= setup.references[list] || !ref.picture || list >= list_count(setup.type))
                 continue;
             const Picture& p = *ref.picture;
             const std::uint8_t structure = setup.field ? ref.structure : static_cast<std::uint8_t>(kFrame);
             require(structure == kTop || structure == kBottom || !setup.field, "a field's list names frames");
-            r = {&p, structure, p.id * 4 + structure,
-                 structure == kTop      ? p.top_order
-                 : structure == kBottom ? p.bottom_order
-                                        : std::min(p.top_order, p.bottom_order)};
+            r = {&p, structure, p.id * 4 + structure, order_of(p, structure)};
         }
+    }
     prepare_scales(s);
     if (setup.type == SliceType::B) {
         prepare_weights(s);
@@ -433,10 +447,11 @@ void Decoder::begin_slice(const SliceSetup& setup, const SliceData& data) {
         s.cabac.start(s.rbsp.data(), s.rbsp.size(), (data.first_bit + 7) / 8);
     } else {
         s.bits = StreamBits(s.rbsp, false);
-        if (data.first_bit > s.rbsp.size() * 8)
+        if (data.first_bit > s.rbsp.size() * 8) {
             s.done = s.broken = true;
-        else
+        } else {
             s.bits.skip(data.first_bit);
+        }
     }
 }
 
@@ -445,6 +460,7 @@ bool Decoder::macroblock() {
     if (s.done)
         return false;
     try {
+        s.fetched = {};
         const bool ends = decode(s);
         s.address++;
         s.good++;
@@ -477,14 +493,12 @@ void place_of(const State& s, unsigned address, unsigned& x, unsigned& y) {
 }
 
 // The planes of a picture as the slice sees it: of a field picture, its field.
-void views(const State& s, const Picture& p, Plane (&planes)[3]) {
+std::array<Plane, 3> views(const State& s, const Picture& p) {
     const bool field = s.set.field;
     const auto view = [&](std::uint8_t* data, int stride) {
         return Plane{data + (field && s.set.bottom ? stride : 0), field ? stride * 2 : stride};
     };
-    planes[0] = view(p.luma, p.stride);
-    planes[1] = view(p.cb, p.chroma_stride);
-    planes[2] = view(p.cr, p.chroma_stride);
+    return {view(p.luma, p.stride), view(p.cb, p.chroma_stride), view(p.cr, p.chroma_stride)};
 }
 
 }  // namespace
@@ -494,10 +508,10 @@ void Decoder::deblock() {
     if (s.set.disable_deblocking == 1)
         return;
     const SliceInfo slice{static_cast<std::uint8_t>(s.set.disable_deblocking), s.set.alpha_offset, s.set.beta_offset};
-    Plane planes[3];
-    views(s, *s.set.current, planes);
+    const std::array<Plane, 3> planes = views(s, *s.set.current);
     for (unsigned a = s.first_address; a < s.first_address + s.good; a++) {
-        unsigned x, y;
+        unsigned x;
+        unsigned y;
         place_of(s, a, x, y);
         deblock_macroblock(s, planes, x, y, slice);
     }
@@ -506,20 +520,21 @@ void Decoder::deblock() {
 void Decoder::deblock_into(Picture& out) {
     State& s = *s_;
     const SliceInfo slice{static_cast<std::uint8_t>(s.set.disable_deblocking), s.set.alpha_offset, s.set.beta_offset};
-    Plane from[3], to[3];
-    views(s, *s.set.current, from);
-    views(s, out, to);
+    const std::array<Plane, 3> from = views(s, *s.set.current);
+    const std::array<Plane, 3> to = views(s, out);
     for (; s.copied < s.good; s.copied++) {
-        unsigned x, y;
+        unsigned x;
+        unsigned y;
         place_of(s, s.first_address + s.copied, x, y);
         // A field macroblock of a pair has every other row of the pair's.
         const bool field = s.set.mbaff && (s.mbs[y * s.width + x].flags & kFieldMb);
         for (int plane = 0; plane < 3; plane++) {
             const std::size_t size = plane ? 8 : 16;
             std::size_t row = (field ? (y & ~1u) : y) * size + (field ? y & 1 : 0);
-            for (std::size_t i = 0; i < size; i++, row += field ? 2 : 1)
+            for (std::size_t i = 0; i < size; i++, row += field ? 2 : 1) {
                 std::memcpy(to[plane].data + row * to[plane].stride + x * size,
                             from[plane].data + row * from[plane].stride + x * size, size);
+            }
         }
         if (slice.disable != 1)
             deblock_macroblock(s, to, x, y, slice);
@@ -531,6 +546,7 @@ bool Decoder::ended() const { return s_->done && !s_->broken; }
 bool Decoder::fault() const { return s_->broken; }
 unsigned Decoder::next_address() const { return s_->address; }
 int Decoder::qp() const { return s_->qp; }
+Decoder::Fetched Decoder::fetched() const { return s_->fetched; }
 std::size_t Decoder::bit_position() const { return s_->set.cabac ? s_->cabac.position() : s_->bits.position(); }
 
 void Decoder::set_data(std::span<const std::uint8_t> bytes) {

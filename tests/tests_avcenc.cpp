@@ -9,18 +9,18 @@
 #include "hw/venezia/cabac_unit.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
-void avcenc_bins() {
+TEST(avcenc_bins) {
     BinWriter w;
     const auto op = [&w](std::uint16_t code, std::uint32_t rn, std::uint32_t rm) {
         CHECK(w.execute(code, rn, rm));
         return rn;
     };
-    CHECK(op(0x0000, 0x5, 3) == 0);        // 101
+    CHECK(op(0x0000, 0x5, 3) == 0);  // 101
     CHECK(op(0x0000, 0xFFFF'FFFF, 28) == 0);
-    CHECK(op(0x0000, 0x3, 2) == 1);        // the 32nd bit is the first of these two
+    CHECK(op(0x0000, 0x3, 2) == 1);  // the 32nd bit is the first of these two
     CHECK(op(0x8002, 0, 0) == 0xBFFF'FFFF);
     CHECK(op(0x8003, 0, 0) == 31);
     op(0x0001, 0, 0);
@@ -32,7 +32,7 @@ void avcenc_bins() {
 
 // A P slice of one skipped macroblock: the header, then mb_skip_flag (context 11, state 6
 // with 1 the likelier at QP 26) and end_of_slice_flag through the arithmetic coder.
-void avcenc_cabac() {
+TEST(avcenc_cabac) {
     const auto ram = std::make_shared<Ram>(CabacUnit::kBuffersSize);
     CabacUnit unit(ram);
     unit.reset();
@@ -43,20 +43,20 @@ void avcenc_cabac() {
         word = (status & 0x01FF'0000);
         return status >> 8 & 3;
     };
-    unit.write(0x48, 4, 0x1042'0001);                // log2(MaxFrameNum) is 4
+    unit.write(0x48, 4, 0x1042'0001);  // log2(MaxFrameNum) is 4
     command(15);
     unit.write(0x50, 4, 8);
     unit.write(0x54, 4, 0x41);
     unit.write(0x5C, 4, 1);
     command(3);
-    unit.write(0x1000, 4, 0x4 | 5u << 12);           // P, first_mb_in_slice 0
-    unit.write(0x1004, 4, 1u << 16);                 // frame_num 1
+    unit.write(0x1000, 4, 0x4 | 5u << 12);  // P, first_mb_in_slice 0
+    unit.write(0x1004, 4, 1u << 16);        // frame_num 1
     command(10);
     unit.write(0x44, 4, 26);
     command(5);
     unit.write(0x40, 4, 0);
-    unit.write(0x4C, 4, 0);                          // one macroblock wide
-    ram->bytes()[3] = 0xC0;                          // the bins: 1, 1
+    unit.write(0x4C, 4, 0);  // one macroblock wide
+    ram->bytes()[3] = 0xC0;  // the bins: 1, 1
     CHECK(command(6) == 0);
     command(11);
     static constexpr std::uint8_t kWanted[] = {0, 0, 0, 1, 0x41, 0x9A, 0x23, 0xFF, 0xA6, 0x80};
@@ -92,7 +92,7 @@ struct Row {
     }
 };
 
-void avcenc_cavlc() {
+TEST(avcenc_cavlc) {
     AvcWriter w;
     std::vector<std::uint8_t> out(16);
     // Two skipped macroblocks: a run of 2, and the stop bit.
@@ -134,8 +134,4 @@ void avcenc_cavlc() {
 }
 }  // namespace
 
-void register_avcenc_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["avcenc_bins"] = avcenc_bins;
-    tests["avcenc_cabac"] = avcenc_cabac;
-    tests["avcenc_cavlc"] = avcenc_cavlc;
-}
+}  // namespace vitaemu

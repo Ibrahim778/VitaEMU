@@ -41,6 +41,10 @@ The driver uses 32-bit accesses, and 1 or 4 bytes on the FIFO [D].
 | `+18` | physical address of the descriptor | D |
 | `+28` | bytes moved (the driver takes it for OUT; for IN it takes the request's size) | D |
 
+GPIO 0's pin 5 tells of the cable too [D]. The driver has it interrupt while it is low (mode 1, the third of the port's masks), takes low for a
+cable that is in, and its handler neither masks it nor does anything once the console is connected. So it cannot stay low: here it is from when
+the cable comes in until command `A` ([STANDINS](../STANDINS.md), 405). Low all the time, it kept two cores busy with some 85,000 interrupts a second.
+
 ## Commands
 
 | | Command | The driver waits for [D] |
@@ -138,12 +142,16 @@ network's adapter ([network.md](network.md)). The port shows it once it has powe
 While the port is enabled and a list is switched on, the controller looks at the lists by itself (`src/hw/usb/ehci_lists.*`): after a microframe
 (125 us) if something moved the last time, else after 1 ms, or sooner when the device has news. The kernel's driver
 writes no register for a new transfer, so there is no other sign of one. A look serves the queue heads of the ring in turn,
-one packet each, up to 13 packets of 512 bytes. The periodic list is walked once a frame. Nothing of a queue head is kept
+one packet each, up to 13 packets of 512 bytes; with `--device-times` as many as the 7500 bytes of a microframe hold, with 55 around each one's data. The periodic list is walked once a frame. Nothing of a queue head is kept
 between two looks: only its overlay in memory counts, as the specification has it, so the doorbell can be answered at once. Rung while the
 list does not run, it waits until the list does; the driver does that after a sleep.
 
 A device that is pulled out leaves its transfers to fail for 100 ms, three tries each. Not modelled, and named in the stop: isochronous and split
 transactions, suspend and resume, and a wrong packet identifier or length.
+
+Lists that lead where the controller reaches no memory do not end the run: it halts with a host system error (USBSTS bit 4), as EHCI has it, until
+software starts it again (`docs/STANDINS.md`, 402). A kernel crash needs that. The kernel then wipes the DRAM and has the syscon restart
+the console, and does not stop the controller before; its frame list is all zeros then, each a descriptor at address 0.
 Tested by `ehci_*`, `network_plug`, `kernel_finds_adapter` and `kernel_finds_realtek`.
 
 ## Low and full speed: the companion
@@ -168,6 +176,24 @@ Tested by `ohci_*`.
 has a hub driver inside: it switches the ports on, waits on the hub's interrupt endpoint, and resets and addresses what is behind. The adapter's driver knows full
 speed too: it takes smaller buffers and packets of 64 bytes. So one run with `--network test --usb-hub` uses control, bulk and interrupt transfers of the OHCI
 controller with drivers as they are. Seen with unmodified 3.65 firmware: an address by DHCP and the test host's page in the Browser. Tested by `usb_hub_*`, `network_hub`, `lan9500_full_speed` and `kernel_finds_hub`.
+
+## A PS TV's controller
+
+`src/hw/usb/dualshock3.*` is a DualShock 3 on a cable, `054C:0268`: full speed, so the companion's, with an interrupt endpoint each way. A PS TV's
+USB socket is port 0, which gets its power only once the shell runs (13.2 s); port 2 has the network, from 1.5 s on. The firmware's own `ds3`
+(3.74) takes it. It reads the feature reports `0x01`, `0xF2`, `0xF8` and `0xF7`, sets the lamps and motors (report `0x01`), writes `42 09` and then
+`42 0C` to `0xF4`, after which the controller sends its reports, and lights the lamp of player 1. The Bluetooth address of the console (`0xF5`)
+was not written in these runs. The PS button is not needed first, whatever the screen says.
+
+| Report `0x01` | |
+|---|---|
+| 2 to 4 | the buttons: select, L3, R3, start, up, right, down, left; L2, R2, L1, R1, triangle, circle, cross, square; PS |
+| 6 to 9 | the sticks |
+| 14 to 25 | how hard: up, right, down, left, L2, R2, L1, R1, triangle, circle, cross, square. Here all or nothing |
+| 29 to 31 | on a cable, the battery is full |
+| 41 to 48 | three accelerations and one turn: at rest |
+
+It sends one when something changes and otherwise every 8 frames; what is made up is in `docs/STANDINS.md`, 411. Tested by `dualshock3_*`.
 
 ## Which devices the firmware can use
 

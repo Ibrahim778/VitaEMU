@@ -14,6 +14,8 @@
 #include "cpu/rl78/k0r.h"
 #include "test_util.h"
 
+namespace vitaemu {
+
 struct K0rState {
     std::array<std::uint8_t, 8> r{};  // bank 0, in memory order: X A C B E D L H
     std::uint8_t psw = 0, es = 0, cs = 0;
@@ -22,7 +24,9 @@ struct K0rState {
     std::map<std::uint32_t, std::uint8_t> mem;  // RAM, flash, or registers of the rig's device
 
     std::uint8_t &x = r[0], &a = r[1], &c = r[2], &b = r[3];
-    std::uint16_t rp(unsigned n) const { return static_cast<std::uint16_t>(r[2 * n] | r[2 * n + 1] << 8); }  // AX BC DE HL
+    std::uint16_t rp(unsigned n) const {
+        return static_cast<std::uint16_t>(r[2 * n] | r[2 * n + 1] << 8);
+    }  // AX BC DE HL
     void rp(unsigned n, unsigned value) {
         r[2 * n] = static_cast<std::uint8_t>(value);
         r[2 * n + 1] = static_cast<std::uint8_t>(value >> 8);
@@ -37,11 +41,15 @@ struct K0rState {
     void cy(bool on) { psw = static_cast<std::uint8_t>((psw & ~1) | (on ? 1 : 0)); }
     K0rState() = default;
     K0rState(const K0rState& o) : r(o.r), psw(o.psw), es(o.es), cs(o.cs), sp(o.sp), pc(o.pc), mem(o.mem) {}
+    K0rState& operator=(const K0rState&) = delete;  // x, a, c and b are names into r
+    K0rState(K0rState&&) = delete;
+    K0rState& operator=(K0rState&&) = delete;
+    ~K0rState() = default;
 };
 
 struct K0rCase {
-    std::string text;  // as the table has it
-    Bytes code;        // at 0x02000
+    std::string text;                              // as the table has it
+    Bytes code;                                    // at 0x02000
     std::function<void(K0rState&)> before, after;  // pc is behind the code unless `after` sets it
     unsigned clocks = 1;
     bool keeps_flags = false;  // Z, AC and CY stay, whatever they were
@@ -64,15 +72,19 @@ struct K0rAccess {
 // 256 KiB of flash, 12 KiB of RAM, and registers at 0xF0000-0xF00FF and 0xFFF10-0xFFFFF
 // that keep what is written.
 struct K0rRig {
-    Bytes flash = Bytes(vitaemu::K0rCpu::kFlashSize), ram = Bytes(vitaemu::K0rCpu::kRamSize);
+    Bytes flash = Bytes(K0rCpu::kFlashSize), ram = Bytes(K0rCpu::kRamSize);
     std::map<std::uint32_t, std::uint8_t> regs;
     std::vector<K0rAccess> log;
-    vitaemu::Bus bus;
-    vitaemu::Diagnostics diag;
-    vitaemu::K0rCpu cpu{flash, ram, bus, diag};
+    Bus bus;
+    Diagnostics diag;
+    K0rCpu cpu{flash, ram, bus, diag};
 
     K0rRig();
     K0rRig(const K0rRig&) = delete;
+    K0rRig& operator=(const K0rRig&) = delete;
+    K0rRig(K0rRig&&) = delete;
+    K0rRig& operator=(K0rRig&&) = delete;
+    ~K0rRig() = default;
     std::uint8_t& at(std::uint32_t addr);  // storage behind an address
     void code(std::uint32_t addr, ByteSpan bytes) { put(flash, addr, bytes); }
     void rp(unsigned n, unsigned value) {
@@ -80,5 +92,7 @@ struct K0rRig {
         cpu.set_reg(2 * n + 1, static_cast<std::uint8_t>(value >> 8));
     }
     // One instruction from 0x02000.
-    vitaemu::RunResult step(const char* bytes);
+    RunResult step(const char* bytes);
 };
+
+}  // namespace vitaemu

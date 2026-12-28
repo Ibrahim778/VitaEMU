@@ -1,9 +1,13 @@
 #include "machine/input_script.h"
 
 #include <algorithm>
+#include <format>
 #include <functional>
 #include <sstream>
 #include <stdexcept>
+#include <string_view>
+
+#include "common/numbers.h"
 
 namespace vitaemu {
 namespace {
@@ -14,11 +18,25 @@ constexpr unsigned kEach = 10;  // milliseconds, between the steps of a slow mov
 constexpr struct {
     const char* name;
     std::uint32_t value;
-} kButtons[] = {{"select", button::select},     {"start", button::start},   {"up", button::up},
-                {"right", button::right},       {"down", button::down},     {"left", button::left},
-                {"l", button::l},               {"r", button::r},           {"triangle", button::triangle},
-                {"circle", button::circle},     {"cross", button::cross},   {"square", button::square},
-                {"ps", button::ps},             {"power", button::power},   {"volume_up", button::volume_up},
+} kButtons[] = {{"select", button::select},
+                {"start", button::start},
+                {"up", button::up},
+                {"right", button::right},
+                {"down", button::down},
+                {"left", button::left},
+                {"l", button::l},
+                {"r", button::r},
+                {"l2", button::l2},
+                {"r2", button::r2},
+                {"l3", button::l3},
+                {"r3", button::r3},
+                {"triangle", button::triangle},
+                {"circle", button::circle},
+                {"cross", button::cross},
+                {"square", button::square},
+                {"ps", button::ps},
+                {"power", button::power},
+                {"volume_up", button::volume_up},
                 {"volume_down", button::volume_down}};
 
 struct Change {
@@ -29,9 +47,10 @@ struct Change {
 unsigned number(std::istringstream& in, unsigned limit) {
     std::string word;
     in >> word;
-    if (word.empty() || word.size() > 9 || word.find_first_not_of("0123456789") != std::string::npos || std::stoul(word) > limit)
+    const auto value = read_number(word);
+    if (!value || *value > limit)
         throw std::invalid_argument("a number from 0 to " + std::to_string(limit) + " is missing");
-    return static_cast<unsigned>(std::stoul(word));
+    return *value;
 }
 
 // Whole degrees from -limit to limit, in the tenths the controls count in.
@@ -39,10 +58,10 @@ std::int16_t degrees(std::istringstream& in, int limit) {
     std::string word;
     in >> word;
     const bool minus = !word.empty() && word[0] == '-';
-    const std::string digits = word.substr(minus ? 1 : 0);
-    if (digits.empty() || digits.size() > 3 || digits.find_first_not_of("0123456789") != std::string::npos || std::stoi(digits) > limit)
-        throw std::invalid_argument("degrees from -" + std::to_string(limit) + " to " + std::to_string(limit) + " are missing");
-    return static_cast<std::int16_t>((minus ? -10 : 10) * std::stoi(digits));
+    const auto value = read_number<std::uint16_t>(std::string_view(word).substr(minus ? 1 : 0));
+    if (!value || *value > limit)
+        throw std::invalid_argument(std::format("degrees from -{0} to {0} are missing", limit));
+    return static_cast<std::int16_t>((minus ? -10 : 10) * *value);
 }
 
 // `in 3000`, for a movement that takes so many milliseconds; 0 without it: as fast as the console turns.
@@ -62,19 +81,47 @@ unsigned duration(std::istringstream& in) {
 int half_turn(int angle) { return (angle % 3600 + 5400) % 3600 - 1800; }
 
 // In steps, each its share of what is left at that moment.
-void move(std::vector<Change>& out, Picoseconds at, unsigned time, const std::function<void(Controls::Motion&, int left)>& step) {
+void move(std::vector<Change>& out, Picoseconds at, unsigned time,
+          const std::function<void(Controls::Motion&, int left)>& step) {
     const int steps = std::max(static_cast<int>(time / kEach), 1);
-    for (int n = 1; n <= steps; n++)
-        out.push_back({time ? at + n * (time * kMillisecond / steps) : at, [step, left = steps - n + 1](Controls& c) { step(c.motion, left); }});
+    for (int n = 1; n <= steps; n++) {
+        out.push_back({time ? at + n * (time * kMillisecond / steps) : at,
+                       [step, left = steps - n + 1](Controls& c) { step(c.motion, left); }});
+    }
 }
 
 std::uint32_t button_named(std::istringstream& in) {
     std::string word;
     in >> word;
-    for (const auto& b : kButtons)
+    for (const auto& b : kButtons) {
         if (word == b.name)
             return b.value;
+    }
     throw std::invalid_argument("no button is called \"" + word + "\"");
+}
+
+// `back` and `finger 2`, in either order: which finger it is. Without them the first on the front.
+struct Which {
+    bool back = false;
+    unsigned n = 0;
+    Controls::Finger& of(Controls& c) const { return back ? c.back[n] : c.front[n]; }
+};
+Which which_finger(std::istringstream& in) {
+    Which w;
+    bool numbered = false;
+    for (std::string word; in >> word;) {
+        if (word == "back" && !w.back) {
+            w.back = true;
+        } else if (word == "finger" && !numbered) {
+            w.n = number(in, static_cast<unsigned>(Controls{}.front.size())) - 1;  // 0 is refused below
+            numbered = true;
+        } else {
+            throw std::invalid_argument("\"" + word + "\" is too much");
+        }
+    }
+    if (const std::size_t most = w.back ? Controls{}.back.size() : Controls{}.front.size(); w.n >= most)
+        throw std::invalid_argument("the fingers there are 1 to " + std::to_string(most));
+    return w;
 }
 
 void parse_line(const std::string& line, std::vector<Change>& out) {
@@ -92,12 +139,19 @@ void parse_line(const std::string& line, std::vector<Change>& out) {
         if (what != "press")
             out.push_back({what == "push" ? at + kShort : at, [b](Controls& c) { c.buttons &= ~b; }});
     } else if (what == "touch" || what == "tap") {
-        const auto x = static_cast<std::uint16_t>(2 * number(in, 959)), y = static_cast<std::uint16_t>(2 * number(in, 543));
-        out.push_back({at, [x, y](Controls& c) { c.front[0] = {true, x, y}; }});
+        const auto x = static_cast<std::uint16_t>(2 * number(in, 959));
+        const auto y = static_cast<std::uint16_t>(2 * number(in, 543));
+        const Which finger = which_finger(in);
+        if (finger.back && (y < Controls::kBackTop || y > Controls::kBackBottom)) {
+            throw std::invalid_argument("the pad on the back is behind lines " +
+                                        std::to_string(Controls::kBackTop / 2) + " to " +
+                                        std::to_string(Controls::kBackBottom / 2));
+        }
+        out.push_back({at, [=](Controls& c) { finger.of(c) = {true, x, y}; }});
         if (what == "tap")
-            out.push_back({at + kShort, [](Controls& c) { c.front[0].down = false; }});
+            out.push_back({at + kShort, [=](Controls& c) { finger.of(c).down = false; }});
     } else if (what == "lift") {
-        out.push_back({at, [](Controls& c) { c.front[0].down = false; }});
+        out.push_back({at, [finger = which_finger(in)](Controls& c) { finger.of(c).down = false; }});
     } else if (what == "cable") {
         std::string where;
         in >> where;
@@ -110,6 +164,14 @@ void parse_line(const std::string& line, std::vector<Change>& out) {
         if (where != "in" && where != "out")
             throw std::invalid_argument("the network's adapter goes in or out");
         out.push_back({at, [in = where == "in"](Controls& c) { c.network_adapter = in; }});
+    } else if (what == "headphones" || what == "headset") {
+        std::string where;
+        in >> where;
+        if (where != "in" && where != "out")
+            throw std::invalid_argument("the " + what + " goes in or out");
+        const Jack plug = what == "headset" ? Jack::headset : Jack::headphones;
+        const Jack jack = where == "out" ? Jack::empty : plug;
+        out.push_back({at, [jack](Controls& c) { c.jack = jack; }});
     } else if (what == "charger") {
         std::string where;
         in >> where;
@@ -118,7 +180,10 @@ void parse_line(const std::string& line, std::vector<Change>& out) {
         out.push_back({at, [in = where == "in"](Controls& c) { c.charger = in; }});
     } else if (what == "battery") {
         const auto percent = static_cast<std::uint8_t>(number(in, 100));
-        out.push_back({at, [percent](Controls& c) { c.battery.percent = percent, c.battery.turn++; }});
+        out.push_back({at, [percent](Controls& c) {
+                           c.battery.percent = percent;
+                           c.battery.turn++;
+                       }});
     } else if (what == "hdmi") {
         std::string where;
         in >> where;
@@ -126,19 +191,22 @@ void parse_line(const std::string& line, std::vector<Change>& out) {
             throw std::invalid_argument("the HDMI cable goes in or out");
         out.push_back({at, [in = where == "in"](Controls& c) { c.hdmi_cable = in; }});
     } else if (what == "memory") {
-        std::string stick, where;
+        std::string stick;
+        std::string where;
         in >> stick >> where;
         if (stick != "stick" || (where != "in" && where != "out"))
             throw std::invalid_argument("the memory stick goes in or out");
         out.push_back({at, [in = where == "in"](Controls& c) { c.memory_stick = in; }});
     } else if (what == "sd") {  // in the same slot
-        std::string card, where;
+        std::string card;
+        std::string where;
         in >> card >> where;
         if (card != "card" || (where != "in" && where != "out"))
             throw std::invalid_argument("the SD card goes in or out");
         out.push_back({at, [in = where == "in"](Controls& c) { c.memory_stick = in; }});
     } else if (what == "tilt") {
-        const std::int16_t pitch = degrees(in, 90), roll = degrees(in, 180);
+        const std::int16_t pitch = degrees(in, 90);
+        const std::int16_t roll = degrees(in, 180);
         move(out, at, duration(in), [pitch, roll](Controls::Motion& m, int left) {
             m.pitch = static_cast<std::int16_t>(m.pitch + (pitch - m.pitch) / left);
             m.roll = static_cast<std::int16_t>(m.roll + (roll - m.roll) / left);
@@ -156,8 +224,12 @@ void parse_line(const std::string& line, std::vector<Change>& out) {
         if (side != "left" && side != "right")
             throw std::invalid_argument("there is a left stick and a right one");
         const unsigned first = side == "right" ? 2 : 0;
-        const auto x = static_cast<std::uint8_t>(number(in, 255)), y = static_cast<std::uint8_t>(number(in, 255));
-        out.push_back({at, [first, x, y](Controls& c) { c.sticks[first] = x, c.sticks[first + 1] = y; }});
+        const auto x = static_cast<std::uint8_t>(number(in, 255));
+        const auto y = static_cast<std::uint8_t>(number(in, 255));
+        out.push_back({at, [first, x, y](Controls& c) {
+                           c.sticks[first] = x;
+                           c.sticks[first + 1] = y;
+                       }});
     } else {
         throw std::invalid_argument("\"" + what + "\" is not an action");
     }
@@ -178,15 +250,16 @@ std::vector<InputStep> parse_input_script(const std::string& text, const Control
             throw std::invalid_argument("line " + std::to_string(n) + ": " + e.what());
         }
     }
-    std::stable_sort(changes.begin(), changes.end(), [](const Change& a, const Change& b) { return a.at < b.at; });
+    std::ranges::stable_sort(changes, [](const Change& a, const Change& b) { return a.at < b.at; });
     std::vector<InputStep> out;
     Controls now = start;
     for (const Change& change : changes) {
         change.make(now);
-        if (!out.empty() && out.back().at == change.at)
+        if (!out.empty() && out.back().at == change.at) {
             out.back().controls = now;
-        else
+        } else {
             out.push_back({change.at, now});
+        }
     }
     return out;
 }

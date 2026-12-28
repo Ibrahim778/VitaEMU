@@ -16,6 +16,8 @@ public:
     NetStream() = default;  // closed
     NetStream(NetStream&& other) noexcept;
     NetStream& operator=(NetStream&& other) noexcept;
+    NetStream(const NetStream&) = delete;
+    NetStream& operator=(const NetStream&) = delete;
     ~NetStream() { close(); }
 
     // Starts a connection to 127.0.0.1. state() tells how it went.
@@ -29,7 +31,7 @@ public:
     // peer's stream closes this one, after all data before it has been given out.
     std::size_t receive(Bytes& in, std::size_t max);
     // No more will be sent; receive() still works.
-    void finish_sending();
+    void finish_sending() const;
     void close();
 
 private:
@@ -43,12 +45,14 @@ public:
     NetListener() = default;
     NetListener(const NetListener&) = delete;
     NetListener& operator=(const NetListener&) = delete;
+    NetListener(NetListener&&) = delete;
+    NetListener& operator=(NetListener&&) = delete;
     ~NetListener() { close(); }
 
     // Listens on 127.0.0.1; port 0 lets the system choose. False if it cannot.
     bool listen_loopback(std::uint16_t port);
     std::uint16_t port() const { return port_; }
-    std::optional<NetStream> accept();
+    std::optional<NetStream> accept() const;
     void close();
 
 private:

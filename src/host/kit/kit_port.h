@@ -28,7 +28,7 @@ public:
 private:
     void arm();
     void look();
-    void serve();
+    void serve(NetStream& pc);
     void hang_up(const std::string& why);
 
     std::function<void(const std::string&)> say_;

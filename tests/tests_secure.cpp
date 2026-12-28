@@ -1,7 +1,5 @@
 // The big-number unit, and the syscon's handshakes and sealed storage.
 #include <cstdint>
-#include <functional>
-#include <map>
 #include <string>
 #include <vector>
 
@@ -10,7 +8,7 @@
 #include "hw/cmep/bignum.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 
@@ -25,7 +23,8 @@ struct BignumRig {
     }
     static std::uint32_t word_from_end(ByteSpan be, std::size_t i) {  // i-th least significant word
         const std::size_t at = be.size() - 4 * (i + 1);
-        return (std::uint32_t{be[at]} << 24) | (std::uint32_t{be[at + 1]} << 16) | (std::uint32_t{be[at + 2]} << 8) | be[at + 3];
+        return (std::uint32_t{be[at]} << 24) | (std::uint32_t{be[at + 1]} << 16) | (std::uint32_t{be[at + 2]} << 8) |
+               be[at + 3];
     }
     void load(Addr at, ByteSpan be) {
         for (std::size_t i = 0; i < be.size() / 4; i++)
@@ -35,8 +34,11 @@ struct BignumRig {
         unit.write(0x800, 4, 0x90000000u | (mod_words << 18) | (exp_words << 9));
     }
     void exponent(ByteSpan be) {  // most significant word first
-        for (std::size_t i = 0; i < be.size(); i += 4)
-            unit.write(0x808, 4, (std::uint32_t{be[i]} << 24) | (std::uint32_t{be[i + 1]} << 16) | (std::uint32_t{be[i + 2]} << 8) | be[i + 3]);
+        for (std::size_t i = 0; i < be.size(); i += 4) {
+            unit.write(0x808, 4,
+                       (std::uint32_t{be[i]} << 24) | (std::uint32_t{be[i + 1]} << 16) |
+                           (std::uint32_t{be[i + 2]} << 8) | be[i + 3]);
+        }
     }
     Bytes result(unsigned words) {
         Bytes be(4 * words);
@@ -66,7 +68,7 @@ Bytes be_number(std::size_t bytes, std::uint32_t value) {
     return b;
 }
 
-void crypto_mod_exp() {
+TEST(crypto_mod_exp) {
     // 4^13 mod 497 = 445.
     CHECK(mod_exp(be_number(2, 4), be_number(1, 13), be_number(2, 497)) == be_number(2, 445));
     // The result is as long as the modulus, whatever the operand lengths.
@@ -84,7 +86,7 @@ void crypto_mod_exp() {
     CHECK(throws<std::invalid_argument>([] { (void)mod_exp(be_number(4, 3), be_number(4, 3), Bytes{}); }));
 }
 
-void bignum_modexp_sequence() {
+TEST(bignum_modexp_sequence) {
     Random random = Random::from_seed(Bytes{4, 2});
     const RsaPrivateKey key = rsa_generate_2048(random);
     const Bytes signature = rsa_sign_sha256(key, Bytes(32, 0xA7));
@@ -127,7 +129,7 @@ void bignum_modexp_sequence() {
 }
 
 // With a clock it is busy for as long as the wiki's authors measured.
-void bignum_takes_time() {
+TEST(bignum_takes_time) {
     const auto takes = [](unsigned words, const Bytes& exponent, std::uint64_t hz) {
         BignumRig rig;
         Scheduler scheduler;
@@ -139,7 +141,8 @@ void bignum_takes_time() {
         CHECK(scheduler.until_next_event() == UINT64_MAX);
         rig.exponent(exponent);
         CHECK(rig.unit.read(0x804, 4) == 0x80000000 && alarms == 1 && rig.done == 0);
-        CHECK(throws<UnmappedOffset>([&] { (void)rig.unit.read(0x508, 4); }) && throws<UnmappedOffset>([&] { rig.unit.write(0x108, 4, 1); }));
+        CHECK(throws<UnmappedOffset>([&] { (void)rig.unit.read(0x508, 4); }) &&
+              throws<UnmappedOffset>([&] { rig.unit.write(0x108, 4, 1); }));
         const Picoseconds left = scheduler.until_next_event();
         scheduler.advance(left - 1);
         CHECK(rig.unit.read(0x804, 4) == 0x80000000 && rig.done == 0);
@@ -147,8 +150,8 @@ void bignum_takes_time() {
         CHECK(rig.unit.read(0x804, 4) == words << 16 && rig.done == 1);
         return (left - 500) / 1000;  // ns
     };
-    CHECK(takes(64, be_number(4, 65537), 110'700'000) / 1000 == 1650);          // measured: 1651 us
-    CHECK(takes(64, be_number(8, 65537), 110'700'000) / 1000 == 1650);          // zeros in front cost nothing
+    CHECK(takes(64, be_number(4, 65537), 110'700'000) / 1000 == 1650);  // measured: 1651 us
+    CHECK(takes(64, be_number(8, 65537), 110'700'000) / 1000 == 1650);  // zeros in front cost nothing
     CHECK(takes(64, be_number(4, 65537), 55'350'000) / 1000 == 3301);
     CHECK(takes(3, be_number(4, 13), 100'000'000) == 7 * (18 + 66 + 18) * 10);  // four bits, three of them set
     Bytes whole(8, 0);
@@ -165,14 +168,15 @@ void bignum_takes_time() {
     CHECK(scheduler.until_next_event() == UINT64_MAX && rig.unit.read(0x804, 4) == 0);
     // A processor that is behind the machine's clock: what is over already comes at once.
     scheduler.advance(2'000'000'000'000);
-    rig.unit.take_time(scheduler, [&] { return scheduler.now() - 1'000'000'000'000; }, [] { return std::uint64_t{1'000'000}; }, [] {});
+    rig.unit.take_time(
+        scheduler, [&] { return scheduler.now() - 1'000'000'000'000; }, [] { return std::uint64_t{1'000'000}; }, [] {});
     rig.load(0x400, be_number(12, 497));
     rig.start(3, 1);
     rig.exponent(be_number(4, 13));
     CHECK(scheduler.until_next_event() == 0);
 }
 
-void bignum_bad_use() {
+TEST(bignum_bad_use) {
     // A modulus with no inverse (even): the error bit, no result, no done flag.
     BignumRig even;
     even.load(0x108, be_number(12, 4));
@@ -222,9 +226,4 @@ void bignum_bad_use() {
 
 }  // namespace
 
-void register_secure_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["crypto_mod_exp"] = crypto_mod_exp;
-    tests["bignum_modexp_sequence"] = bignum_modexp_sequence;
-    tests["bignum_takes_time"] = bignum_takes_time;
-    tests["bignum_bad_use"] = bignum_bad_use;
-}
+}  // namespace vitaemu

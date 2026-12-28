@@ -21,8 +21,11 @@ public:
     static constexpr unsigned kFirstShared = 32;  // below: software-generated (0-15) and private to a core
 
     explicit Gic(Diagnostics& diag);
+    ~Gic() = default;
     Gic(const Gic&) = delete;
     Gic& operator=(const Gic&) = delete;
+    Gic(Gic&&) = delete;
+    Gic& operator=(Gic&&) = delete;
     void reset();
 
     // Who is making the access: which core's registers it reaches, and whether it has
@@ -60,11 +63,11 @@ private:
     struct Core {
         std::uint32_t enabled = 0, group = 0, active = 0, latched = 0;  // interrupts 0-31
         std::array<std::uint8_t, 32> priority{};
-        std::array<std::uint8_t, 16> sent{};               // SGIs pending: a bit for each core that sent it
-        std::uint32_t control = 0, mask = 0;               // ICCICR as the secure world has it, ICCPMR
-        std::uint32_t point = 0, point_ns = 0;             // binary points
-        std::vector<Active> running;                       // acknowledged and not ended, the last one at the back
-        bool line[2] = {};                                 // by ArmLine
+        std::array<std::uint8_t, 16> sent{};    // SGIs pending: a bit for each core that sent it
+        std::uint32_t control = 0, mask = 0;    // ICCICR as the secure world has it, ICCPMR
+        std::uint32_t point = 0, point_ns = 0;  // binary points
+        std::vector<Active> running;            // acknowledged and not ended, the last one at the back
+        bool line[2] = {};                      // by ArmLine
     };
     struct Best {
         unsigned id = kNone, source = 0;
@@ -88,9 +91,9 @@ private:
     std::uint32_t& latched(unsigned core, unsigned word) { return word ? latched_[word] : cores_[core].latched; }
     std::uint8_t& priority(unsigned core, unsigned id) { return id < 32 ? cores_[core].priority[id] : priority_[id]; }
     bool nonsecure(unsigned core, unsigned id) { return (group(core, id / 32) >> (id % 32)) & 1; }
-    Best best(unsigned core);                             // of what is pending for it
+    Best best(unsigned core);                                           // of what is pending for it
     unsigned visible(const Best& b, unsigned core, bool secure) const;  // as ICCIAR and ICCHPIR give it
-    bool preempts(const Core& c, const Best& b) const;
+    static bool preempts(const Core& c, const Best& b);
     // `what` makes the text, which is only asked for if there is somebody to hear it.
     template <typename Text>
     void say(const Text& what) const {
@@ -100,7 +103,8 @@ private:
 
     Diagnostics& diag_;
     std::uint32_t control_ = 0;  // bit 0: secure interrupts forwarded; bit 1: non-secure ones
-    std::array<std::uint32_t, kWords> enabled_{}, group_{}, active_{}, level_{}, edge_{}, latched_{};  // word 0 not used
+    std::array<std::uint32_t, kWords> enabled_{}, group_{}, active_{}, level_{}, edge_{},
+        latched_{};  // word 0 not used
     std::array<std::uint8_t, kInterrupts> priority_{}, target_{};
     std::array<Core, kCores> cores_;
 

@@ -2,9 +2,8 @@
 // of 59 bytes, each answered in the next (docs/hardware/motion.md).
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <filesystem>
-#include <functional>
-#include <map>
 #include <string>
 #include <vector>
 
@@ -16,9 +15,7 @@
 #include "hw/motion/motion_calibration.h"
 #include "test_util.h"
 
-using namespace vitaemu;
-
-Bytes motion_flash_365();
+namespace vitaemu {
 
 namespace {
 
@@ -32,6 +29,17 @@ struct Entry {
     std::uint8_t id;
     Bytes data;
 };
+
+Bytes motion_flash_365() {
+    const auto file = std::filesystem::path(env_or_skip("VITAEMU_FW_365")) / "PUP_dec/motionC-01.bin";
+    if (!std::filesystem::exists(file))
+        throw TestSkip("no " + file.string());
+    Bytes flash = motion_flash_image(parse_motion_program(read_file(file)), kMotionBoardType);
+    const Bytes blocks[] = {neutral_inertial_block({}), neutral_compass_block({})};
+    for (unsigned n = 0; n < 2; n++)
+        std::ranges::copy(blocks[n], flash.begin() + kMotionBlockAt[n]);
+    return flash;
+}
 
 struct Host {
     Diagnostics diag;
@@ -89,19 +97,20 @@ struct Host {
         CHECK(sum == in[size - 1]);
         for (std::size_t at = 1; in[at]; at += in[at + 1]) {
             CHECK(in[at + 1] >= 2 && at + in[at + 1] <= size - 2);
-            got.push_back({in[at], Bytes(in.begin() + at + 2, in.begin() + at + in[at + 1])});
+            got.push_back({in[at], Bytes(in.data() + at + 2, in.data() + at + in[at + 1])});
         }
     }
 
     // The next answer with this number, asked for with empty frames.
     Bytes wait(std::uint8_t id, unsigned frames = 100) {
         while (frames--) {
-            for (std::size_t i = 0; i < got.size(); i++)
+            for (std::size_t i = 0; i < got.size(); i++) {
                 if (got[i].id == id) {
                     const Bytes data = got[i].data;
-                    got.erase(got.begin(), got.begin() + i + 1);
+                    got.erase(got.begin(), got.begin() + static_cast<std::ptrdiff_t>(i + 1));
                     return data;
                 }
+            }
             got.clear();
             send({});
         }
@@ -149,13 +158,15 @@ void unpack(const std::vector<Entry>& entries, Samples& out) {
                 three(out.field);
         }
     }
-    for (auto* list : {&out.turn, &out.pull})
-        for (auto& t : *list)
+    for (auto* list : {&out.turn, &out.pull}) {
+        for (auto& t : *list) {
             for (int& v : t)
                 v &= 0xFFFF;
+        }
+    }
 }
 
-void motion_device_info() {
+TEST(motion_device_info) {
     Host host;
     host.send({{kDeviceInfo, {}}});
     const Bytes info = host.wait(kInfo);
@@ -165,12 +176,12 @@ void motion_device_info() {
     CHECK(le16(info, 4) == 0 && le16(info, 6) == 0);  // the serial number our blocks have
     CHECK(le16(info, 8) == 1);                        // the loader's version
     CHECK(info[10] == 0x21 && info[12] == 0x21);
-    CHECK(info[26] == 0);                             // the self test found nothing
+    CHECK(info[26] == 0);  // the self test found nothing
     for (unsigned axis = 0; axis < 3; axis++)
         CHECK(le16(info, 27 + 2 * axis) == 1975);
 }
 
-void motion_samples() {
+TEST(motion_samples) {
     Host host;
     host.listen();
     for (unsigned i = 0; i < 20; i++)
@@ -217,7 +228,7 @@ void motion_samples() {
 
 // Asked to stop measuring the chip goes to sleep, pulls its line low, and wakes for a frame,
 // which is lost.
-void motion_sleep() {
+TEST(motion_sleep) {
     Host host;
     CHECK(host.board.host_line());
     host.listen();
@@ -243,14 +254,15 @@ Bytes block_of(Host& host, std::uint8_t number) {
         host.send({{kReadBlock, {number, part}}});
         const Bytes data = host.wait(kBlockData);
         CHECK(data.at(0) == number && le16(data, 3) == all.size());
-        const std::size_t total = le16(data, 1), here = data.at(5);
-        all.insert(all.end(), data.begin() + 6, data.begin() + 6 + here);
+        const std::size_t total = le16(data, 1);
+        const std::size_t here = data.at(5);
+        all.insert(all.end(), data.begin() + 6, data.begin() + static_cast<std::ptrdiff_t>(6 + here));
         if (all.size() >= total)
             return total ? all : Bytes{};
     }
 }
 
-void motion_blocks() {
+TEST(motion_blocks) {
     Host host;
     CHECK(block_of(host, 0) == neutral_inertial_block({}));
     CHECK(block_of(host, 1) == neutral_compass_block({}));
@@ -280,7 +292,7 @@ void motion_blocks() {
 }
 
 // How far it is run at a time changes nothing.
-void motion_slices() {
+TEST(motion_slices) {
     std::vector<std::vector<Bytes>> seen;
     std::vector<std::uint64_t> ran;
     for (const Picoseconds slice : {kMs, 77 * kMs / 1000}) {
@@ -306,23 +318,4 @@ void motion_slices() {
 
 }  // namespace
 
-Bytes motion_flash_365() {
-    const auto file = std::filesystem::path(env_or_skip("VITAEMU_FW_365")) / "PUP_dec/motionC-01.bin";
-    if (!std::filesystem::exists(file))
-        throw TestSkip("no " + file.string());
-    Bytes flash = motion_flash_image(parse_motion_program(read_file(file)), kMotionBoardType);
-    const Bytes blocks[] = {neutral_inertial_block({}), neutral_compass_block({})};
-    for (unsigned n = 0; n < 2; n++)
-        std::copy(blocks[n].begin(), blocks[n].end(), flash.begin() + kMotionBlockAt[n]);
-    return flash;
-}
-
-void register_motion_tests(std::map<std::string, std::function<void()>>& tests) {
-#define T(name) tests[#name] = name
-    T(motion_device_info);
-    T(motion_samples);
-    T(motion_sleep);
-    T(motion_blocks);
-    T(motion_slices);
-#undef T
-}
+}  // namespace vitaemu

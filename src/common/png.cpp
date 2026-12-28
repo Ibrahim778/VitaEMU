@@ -35,12 +35,14 @@ Bytes png_file(unsigned width, unsigned height, std::span<const std::uint32_t> p
     rows.reserve((std::size_t{width} * 3 + 1) * height);
     for (unsigned y = 0; y < height; y++) {
         rows.push_back(0);  // no filter
-        for (const std::uint32_t p : pixels.subspan(std::size_t{y} * width, width))
+        for (const std::uint32_t p : pixels.subspan(std::size_t{y} * width, width)) {
             for (int shift : {0, 8, 16})
                 rows.push_back(static_cast<std::uint8_t>(p >> shift));
+        }
     }
     Bytes data = {0x78, 0x01};  // zlib, with blocks that are stored
-    std::uint32_t a = 1, b = 0;
+    std::uint32_t a = 1;
+    std::uint32_t b = 0;
     for (const std::uint8_t v : rows) {
         a = (a + v) % 65521;
         b = (b + a) % 65521;
@@ -52,7 +54,8 @@ Bytes png_file(unsigned width, unsigned height, std::span<const std::uint32_t> p
             data.push_back(static_cast<std::uint8_t>(v));
             data.push_back(static_cast<std::uint8_t>(v >> 8));
         }
-        data.insert(data.end(), rows.begin() + static_cast<std::ptrdiff_t>(at), rows.begin() + static_cast<std::ptrdiff_t>(at + n));
+        data.insert(data.end(), rows.begin() + static_cast<std::ptrdiff_t>(at),
+                    rows.begin() + static_cast<std::ptrdiff_t>(at + n));
         at += n;
     }
     put32(data, b << 16 | a);

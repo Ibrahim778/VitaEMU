@@ -15,11 +15,20 @@ namespace vitaemu {
 class K0rAdc {
 public:
     K0rAdc(K0rRegisters& registers, K0rInterruptUnit& interrupts, Scheduler& scheduler);
+    ~K0rAdc() = default;
     K0rAdc(const K0rAdc&) = delete;
+    K0rAdc& operator=(const K0rAdc&) = delete;
+    K0rAdc(K0rAdc&&) = delete;
+    K0rAdc& operator=(K0rAdc&&) = delete;
 
     // What is at a channel: ten bits. std::logic_error for a channel above 15 or a level
     // above 0x3FF. A channel nobody set has nothing connected, and converting it stops the run.
     void set_level(unsigned channel, std::uint16_t level);
+
+    // A conversion takes as long as the speed bits of ADM say, and not always the same.
+    void take_time() { timed_ = true; }
+    bool converting() const;
+    void state(State& s);
 
 private:
     void start();
@@ -29,8 +38,9 @@ private:
     K0rRegisters& registers_;
     K0rInterruptUnit& interrupts_;
     Scheduler& scheduler_;
-    std::array<std::uint16_t, 16> levels_;
+    std::array<std::uint16_t, 16> levels_{};
     std::uint64_t event_ = 0;
+    bool timed_ = false;
 };
 
 }  // namespace vitaemu

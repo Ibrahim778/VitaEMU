@@ -1,6 +1,7 @@
 #include "host/kit/kit_loader.h"
 
-#include <cstdio>
+#include <algorithm>
+#include <format>
 #include <stdexcept>
 
 #include "hw/devkit/deci4p.h"
@@ -30,7 +31,7 @@ Bytes whole(std::uint8_t order, const Bytes& body) {
         throw std::invalid_argument("too many arguments");
     Bytes out = deci4p::packet(kFront + body.size(), 0x4000, deci4p::kNodeKit, kProtocol);
     out[kOrder] = order;
-    std::copy(body.begin(), body.end(), out.begin() + kFront);
+    std::ranges::copy(body, out.begin() + kFront);
     return out;
 }
 }  // namespace
@@ -52,7 +53,7 @@ Bytes start_program(const std::string& path, const std::vector<std::string>& arg
     const std::size_t launch = body.size();
     body.resize(launch + kLaunch);
     wr32(body, launch, static_cast<std::uint32_t>(kLaunch));
-    std::copy(app0.begin(), app0.end(), body.begin() + static_cast<std::ptrdiff_t>(launch + kLaunchApp0));
+    std::ranges::copy(app0, body.begin() + static_cast<std::ptrdiff_t>(launch + kLaunchApp0));
     return whole(kStart, body);
 }
 
@@ -87,7 +88,8 @@ std::string loader_error(std::uint32_t error) {
     case 0x30008: words = "the kit has not enough memory"; break;
     case 0x3000A: words = "there is no such program, or the kit does not start programs from there"; break;
     case 0x3000B: words = "the kit does not accept the program's signature"; break;
-    case 0x3000C: case 0x30028: words = "this is not a program (a SELF)"; break;
+    case 0x3000C:
+    case 0x30028: words = "this is not a program (a SELF)"; break;
     case 0x30012: words = "there is no such process"; break;
     case 0x30018: words = "the program needs a function that the kit does not have"; break;
     case 0x30019: words = "the kit is not activated: it starts no programs made for development"; break;
@@ -97,9 +99,7 @@ std::string loader_error(std::uint32_t error) {
     case 0x30083: words = "the kit does not do this in its present mode"; break;
     default: break;
     }
-    char text[160];
-    std::snprintf(text, sizeof text, "%s (0x%x)", words, static_cast<unsigned>(error));
-    return text;
+    return std::format("{} (0x{:x})", words, error);
 }
 
 }  // namespace vitaemu

@@ -4,6 +4,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string_view>
 #include <vector>
 
 #include "common/bytes.h"
@@ -12,7 +13,7 @@
 namespace vitaemu {
 
 struct ImageConstantEntry {
-    const char* name;
+    std::string_view name;
     std::uint32_t offset, size;
 };
 

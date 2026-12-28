@@ -17,7 +17,40 @@ void words_only(Diagnostics& diag, const Device& device, Addr offset, unsigned s
         psp_refuse(diag, "unknown access", device.name(), offset, "only words are known");
 }
 
+// A line that comes, a load, a store, an instruction; what is not known is as the scratchpad.
+constexpr AllegrexClock::Memory kMemory[] = {
+    {pspmap::main, 0x10000000, 55, 40, 6, 40, true},
+    {pspmap::edram, 0x02000000, 40, 34, 8, 32, false},
+    {0, 0xFFFFFFFF, 33, 13, 8, 14, false},
+};
+
 }  // namespace
+
+std::span<const AllegrexClock::Memory> psp_memory_clocks() { return kMemory; }
+
+void Kermit::take_time() {
+    cpu_->take_time(std::make_unique<AllegrexClock>(psp_memory_clocks()));
+    ge_->take_time([this] { return bus_hz(); });
+    dma_engine_.take_time(*this, [this] { return bus_hz(); });
+}
+
+void Kermit::be_exact() {
+    cpu_->exact_vectors(true);
+    ge_->be_exact();
+    bus_.order_mirrors([this](std::uint32_t offset, bool wide) {
+        try {
+            return ge_->mirrored(offset, wide);
+        } catch (const GeUnknown& e) {
+            psp_refuse(diag_, "unknown value", "video RAM", offset, e.what());
+        }
+    });
+}
+
+std::uint64_t Kermit::bus_hz() const {
+    const auto [num, den] = sysreg_->pll();
+    return std::max<std::uint64_t>(
+        1, compat_hz_ * num * dividers_->bus_num() / (std::uint64_t{den} * dividers_->bus_den() * 2));
+}
 
 // ---------------------------------------------------------------- the lines, PSP side
 //
@@ -34,7 +67,10 @@ public:
         switch (offset) {
         case 0x00: return k_.pending_;
         case 0x08: return k_.enabled_;
-        case 0x10: case 0x14: case 0x18: case 0x1C: return kept_[(offset - 0x10) / 4];
+        case 0x10:
+        case 0x14:
+        case 0x18:
+        case 0x1C: return kept_[(offset - 0x10) / 4];
         case 0x20: return k_.trigger_;
         default: psp_refuse(k_.diag_, "unknown register", name(), offset, "read");
         }
@@ -45,13 +81,17 @@ public:
         switch (offset) {
         case 0x00: k_.pending_ &= ~value; break;
         case 0x08: k_.enabled_ = value; break;
-        case 0x10: case 0x14: case 0x18: case 0x1C: kept_[(offset - 0x10) / 4] = value; break;
+        case 0x10:
+        case 0x14:
+        case 0x18:
+        case 0x1C: kept_[(offset - 0x10) / 4] = value; break;
         case 0x20: {
             const std::uint32_t rose = value & ~k_.trigger_;
             k_.trigger_ = value;
-            for (unsigned line = 0; line < kLines; line++)
+            for (unsigned line = 0; line < kLines; line++) {
                 if (rose >> line & 1)
                     k_.psp_raise(line);
+            }
             break;
         }
         default: psp_refuse(k_.diag_, "unknown register", name(), offset, "write");
@@ -85,10 +125,11 @@ public:
 
     void write(Addr offset, unsigned size, std::uint32_t value) override {
         check(offset, size);
-        if (offset >= 0x80)
+        if (offset >= 0x80) {
             k_.let_through_[(offset - 0x80) / 4] = value;
-        else if (value)
+        } else if (value) {
             k_.arm_raise(offset / 4);
+        }
     }
 
 private:
@@ -131,6 +172,14 @@ private:
     Kermit& k_;
 };
 
+// What the two bridges have to say of their own errors, which they never have here: a status and the words behind it.
+namespace {
+
+bool regbus_error_word(Addr offset) { return offset == 0x108 || (offset >= 0x110 && offset < 0x120 && !(offset & 3)); }
+bool grab_error_word(Addr offset) { return offset == 0x08 || (offset >= 0x10 && offset < 0x30 && !(offset & 3)); }
+
+}  // namespace
+
 // Five words of access modes; [1] is the SRAM's. 0x10 has no other known use than a write.
 class Kermit::ArmRegbus : public Device {
 public:
@@ -139,6 +188,8 @@ public:
 
     std::uint32_t read(Addr offset, unsigned size) override {
         check(offset, size);
+        if (regbus_error_word(offset))
+            return 0;
         if (offset >= 0x10)
             psp_refuse(k_.diag_, "unknown register", name(), offset, "read");
         return k_.access_[offset / 4];
@@ -176,6 +227,8 @@ public:
             const unsigned n = (offset - 0x120) / 4;
             return n < pspmap::banks ? k_.bus_.bank(n) : 0;
         }
+        if (grab_error_word(offset) || offset == 0x208 || offset == 0x20C)
+            return 0;
         psp_refuse(k_.diag_, "unknown register", name(), offset, "read");
     }
 
@@ -217,8 +270,15 @@ private:
     static constexpr std::uint32_t kPspPorts = 0xC0;
 
     static std::map<Addr, Kind> registers() {
-        std::map<Addr, Kind> out = {{kReadStop, Kind::ReadWrite}, {kWriteStop, Kind::ReadWrite}, {0x208, Kind::ReadZero},
-                                    {0x20C, Kind::ReadZero}, {0x210, Kind::WriteOnly}};
+        std::map<Addr, Kind> out = {{kReadStop, Kind::ReadWrite},
+                                    {kWriteStop, Kind::ReadWrite},
+                                    {0x208, Kind::ReadZero},
+                                    {0x20C, Kind::ReadZero},
+                                    {0x210, Kind::WriteOnly}};
+        for (Addr at = 0; at < 0x30; at += 4) {
+            if (grab_error_word(at))
+                out.emplace(at, Kind::ReadZero);
+        }
         for (Addr port = 0x800; port <= 0xB00; port += 0x100) {
             out.emplace(port + 0x0C, Kind::WriteOnly);
             out.emplace(port + 0x80, Kind::WriteOnly);
@@ -254,8 +314,7 @@ private:
 
 // ---------------------------------------------------------------- the whole
 
-Kermit::Kermit(Scheduler& scheduler, Diagnostics& diag, std::shared_ptr<Ram> edram,
-               std::vector<PspBus::Memory> memory)
+Kermit::Kermit(Scheduler& scheduler, Diagnostics& diag, std::shared_ptr<Ram> edram, std::vector<PspBus::Memory> memory)
     : scheduler_(scheduler),
       diag_(diag),
       bus_(std::move(edram), memory, diag),
@@ -398,7 +457,8 @@ void Kermit::update_clock() {
         cpu_->end_run();
     }
     const auto [num, den] = sysreg_->pll();
-    cpu_->set_clock_hz(std::max<std::uint64_t>(1, compat_hz_ * num * dividers_->num() / (std::uint64_t{den} * dividers_->den())));
+    cpu_->set_clock_hz(
+        std::max<std::uint64_t>(1, compat_hz_ * num * dividers_->num() / (std::uint64_t{den} * dividers_->den())));
 }
 
 Picoseconds Kermit::now() const {
@@ -413,7 +473,7 @@ std::uint64_t Kermit::at(Picoseconds when, std::function<void()> fn) {
         try {
             fn();
         } catch (const UnmappedOffset&) {
-            // A device refused outside an access; the diagnostics have the reason.
+            return;  // a device refused outside an access; the diagnostics have the reason
         }
     });
     if (in_slice_)
@@ -425,7 +485,8 @@ void Kermit::catch_up(Picoseconds to) {
     if (to <= accounted_)
         return;
     // In two parts, so that a long sleep does not overflow.
-    const Picoseconds idle = to - accounted_, ms = kPsPerSecond / 1000;
+    const Picoseconds idle = to - accounted_;
+    const Picoseconds ms = kPsPerSecond / 1000;
     const std::uint64_t per_ms = cpu_->clock_hz() / 1000;
     cpu_->pass(idle / ms * per_ms + idle % ms * per_ms / ms);
     accounted_ = to;

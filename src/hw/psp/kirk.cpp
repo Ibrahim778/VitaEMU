@@ -1,7 +1,7 @@
 #include "hw/psp/kirk.h"
 
 #include <algorithm>
-#include <cstdio>
+#include <format>
 #include <stdexcept>
 
 namespace vitaemu {
@@ -31,8 +31,8 @@ const Bytes kZeroIv(16);
 std::uint32_t round16(std::uint32_t n) { return (n + 15) & ~15u; }
 
 Random random_of(const Bytes& seed) {
-    static const char label[] = "KIRK random numbers";
-    return Random::from_seed(hmac_sha256(seed, ByteSpan(reinterpret_cast<const std::uint8_t*>(label), sizeof label)));
+    constexpr std::string_view kLabel("KIRK random numbers\0", 20);
+    return Random::from_seed(hmac_sha256(seed, bytes_in(kLabel)));
 }
 
 }  // namespace
@@ -45,8 +45,7 @@ Bytes kirk_own_key(ByteSpan console_seed, KirkOwnKey use) {
     case KirkOwnKey::PrivateKey: label = "KIRK key of this console for private numbers"; break;
     case KirkOwnKey::Certificate: label = "KIRK key of this console for certificates"; break;
     }
-    const std::string text(label);  // with its closing zero
-    Bytes key = hmac_sha256(console_seed, ByteSpan(reinterpret_cast<const std::uint8_t*>(text.c_str()), text.size() + 1));
+    Bytes key = hmac_sha256(console_seed, bytes_in(label + std::string(1, '\0')));
     key.resize(16);
     return key;
 }
@@ -197,10 +196,10 @@ std::uint32_t Kirk::run() {
 // a key of the engine's for modes 1 and 2, and with this console's for 3. The block is checked
 // by CMAC or, with the flag at 0x64, by signature.
 struct Kirk::Block {
-    Bytes data;                         // from the header's start; the header alone if no more is asked for
-    std::size_t body = 0;               // where the encrypted part starts
-    std::uint32_t size = 0;             // of what is in it, without what fills it up
-    Bytes plain;                        // all of it
+    Bytes data;              // from the header's start; the header alone if no more is asked for
+    std::size_t body = 0;    // where the encrypted part starts
+    std::uint32_t size = 0;  // of what is in it, without what fills it up
+    Bytes plain;             // all of it
 };
 
 std::uint32_t Kirk::open(std::uint32_t mode, bool header_only, Block& block) {
@@ -220,8 +219,10 @@ std::uint32_t Kirk::open(std::uint32_t mode, bool header_only, Block& block) {
 
     const std::string name = "KIRK" + std::to_string(mode);
     const ByteSpan all(block.data);
-    const ByteSpan checked_header = all.subspan(0x60, 0x30), checked_data = all.subspan(0x60);
-    Bytes body_key, mac_key;
+    const ByteSpan checked_header = all.subspan(0x60, 0x30);
+    const ByteSpan checked_data = all.subspan(0x60);
+    Bytes body_key;
+    Bytes mac_key;
     if (!is_signed || !header_only) {
         const Bytes master = mode == 3 ? kirk_own_key(seed_, KirkOwnKey::Block) : key(name + "_KEY", 16);
         const Bytes keys = aes_cbc_decrypt(master, kZeroIv, all.first(is_signed ? 16 : 32));
@@ -258,16 +259,20 @@ std::uint32_t Kirk::decrypt_block() {
 // Command 2: a block that is the same for every console comes out as one for command 3, with
 // random keys that only this console can unwrap.
 std::uint32_t Kirk::bind_block() {
-    if (const Bytes header = load(source_, 0x90); rd32(header, 0x60) == 2 && (header[0x64] & 1))
-        refuse("KIRK signature", "command 2 with a signed block: its answer is signed with a private key of Sony's, "
-                                 "which this emulator does not do");
+    if (const Bytes header = load(source_, 0x90); rd32(header, 0x60) == 2 && (header[0x64] & 1)) {
+        refuse("KIRK signature",
+               "command 2 with a signed block: its answer is signed with a private key of Sony's, "
+               "which this emulator does not do");
+    }
     Block block;
     if (const std::uint32_t error = open(2, false, block))
         return error;
     const Bytes keys = random_.bytes(32);  // for the data, for the CMACs
     const ByteSpan mac_key = ByteSpan(keys).subspan(16);
     Bytes& out = block.data;
-    const auto put = [&](std::size_t at, const Bytes& bytes) { std::ranges::copy(bytes, out.begin() + at); };
+    const auto put = [&](std::size_t at, const Bytes& bytes) {
+        std::ranges::copy(bytes, out.begin() + static_cast<std::ptrdiff_t>(at));
+    };
     out[0x60] = 3;
     put(block.body, aes_cbc_encrypt(ByteSpan(keys).first(16), kZeroIv, block.plain));
     put(0x00, aes_cbc_encrypt(kirk_own_key(seed_, KirkOwnKey::Block), kZeroIv, keys));
@@ -292,7 +297,8 @@ std::uint32_t Kirk::cipher(bool encrypt, bool fused) {
     Bytes header = load(source_, 0x14);
     if (rd32(header, 0) != (encrypt ? 4u : 5u))
         return kInvalidMode;
-    const std::uint32_t code = rd32(header, 0x0C), size = rd32(header, 0x10);
+    const std::uint32_t code = rd32(header, 0x0C);
+    const std::uint32_t size = rd32(header, 0x10);
     if (size == 0)
         return kNoData;
     if (size % 16 != 0)
@@ -307,9 +313,7 @@ std::uint32_t Kirk::cipher(bool encrypt, bool fused) {
     } else {
         if (code > 0xFF)
             return kInvalidSeed;
-        char name[16];
-        std::snprintf(name, sizeof name, "KIRK7_KEY_%02X", static_cast<unsigned>(code));
-        aes = key(name, 16);
+        aes = key(std::format("KIRK7_KEY_{:02X}", code), 16);
     }
     const Bytes data = load(source_ + 0x14, size);
     if (!encrypt) {
@@ -338,7 +342,7 @@ std::uint32_t Kirk::hash() {
 void Kirk::key_pair() {
     const EcCurve c = curve("KIRK_CURVE");
     std::uint8_t mask = 0xFF;
-    const auto top = std::find_if(c.n.begin(), c.n.end(), [](std::uint8_t b) { return b != 0; });
+    const auto top = std::ranges::find_if(c.n, [](std::uint8_t b) { return b != 0; });
     while (top != c.n.end() && (mask >> 1) >= *top)
         mask >>= 1;
     const std::size_t first = static_cast<std::size_t>(top - c.n.begin());

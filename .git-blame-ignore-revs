@@ -1,0 +1,6 @@
+# Commits that change the layout of the code and not what it does; for git blame:
+#   git config blame.ignoreRevsFile .git-blame-ignore-revs
+# One style for all code: one statement a line, clang-format, and what clang-tidy is to check
+7dd7ed1a7b099688ccd948c28af047b531ae958d
+# What clang-tidy can mend by itself: one declaration a line, braces, ranges, starting values
+0c992771b8dcadf689f6a390f068dfe0a80315d3

@@ -3,7 +3,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <map>
+#include <format>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -11,12 +11,14 @@
 
 #include "common/io.h"
 #include "common/png.h"
+#include "cpu/allegrex/allegrex_translator.h"
 #include "hw/psp/psp_bench.h"
 #include "psp_programs.h"
 #include "test_util.h"
 
-using namespace vitaemu;
-using namespace vitaemu::pspprograms;
+namespace vitaemu {
+
+using namespace pspprograms;
 
 namespace {
 
@@ -45,9 +47,10 @@ std::uint32_t at(const Picture& p, unsigned x, unsigned y) { return p.pixels[y *
 
 std::uint64_t fnv(const Picture& p) {
     std::uint64_t h = 0xCBF29CE484222325ull;
-    for (const std::uint32_t v : p.pixels)
+    for (const std::uint32_t v : p.pixels) {
         for (int i = 0; i < 4; i++)
             h = (h ^ (v >> (8 * i) & 0xFF)) * 0x100000001B3ull;
+    }
     return h;
 }
 
@@ -61,7 +64,7 @@ void keep(const PspBench& bench, const std::string& name) {
     std::printf("%s: %016llx\n", name.c_str(), static_cast<unsigned long long>(fnv(p)));
 }
 
-void psp_bench_elf() {
+TEST(psp_bench_elf) {
     const auto refused = [](const Bytes& elf) {
         PspBench bench;
         return throws<std::runtime_error>([&] { bench.load(elf); }) && !bench.kermit().running();
@@ -92,7 +95,8 @@ void psp_bench_elf() {
     {
         PspBench bench;
         Bytes bytes(32, 0);
-        bytes[0] = 1, bytes[20] = 2;
+        bytes[0] = 1;
+        bytes[20] = 2;
         bench.load(elf_file(bytes, 0x88FFFFF0, 0x88FFFFF0));
         std::uint32_t v = 0;
         CHECK(bench.kermit().bus().bus().read(0x08FFFFF0, 4, v) && v == 1);
@@ -104,14 +108,14 @@ void psp_bench_elf() {
         return elf;
     };
     CHECK(refused({}));
-    CHECK(refused(changed(1, 'X')));                // not an ELF file
-    CHECK(refused(changed(0, '~')));                // an encrypted module begins so
-    CHECK(refused(changed(4, 2)));                  // 64 bits
-    CHECK(refused(changed(5, 2)));                  // big-endian
-    CHECK(refused(changed(16, 0xA0)));              // not an executable
-    CHECK(refused(changed(18, 40)));                // for an ARM
-    CHECK(refused(changed(44, 0)));                 // no program headers
-    CHECK(refused(changed(29, 0x40)));              // they are past the end
+    CHECK(refused(changed(1, 'X')));    // not an ELF file
+    CHECK(refused(changed(0, '~')));    // an encrypted module begins so
+    CHECK(refused(changed(4, 2)));      // 64 bits
+    CHECK(refused(changed(5, 2)));      // big-endian
+    CHECK(refused(changed(16, 0xA0)));  // not an executable
+    CHECK(refused(changed(18, 40)));    // for an ARM
+    CHECK(refused(changed(44, 0)));     // no program headers
+    CHECK(refused(changed(29, 0x40)));  // they are past the end
     CHECK(refused(Bytes(good.begin(), good.end() - 1)));
     CHECK(refused(elf_file(a.bytes(), 0x84000000, 0x84000000)));  // the video RAM
     CHECK(refused(elf_file(a.bytes(), 0x8BFFFFF8, 0x8BFFFFF8)));  // past the end of memory
@@ -119,16 +123,18 @@ void psp_bench_elf() {
     CHECK(refused(elf_file(a.bytes(), kLoad, kLoad + 2)));
 }
 
-void psp_bench_bars() {
+TEST(psp_bench_bars) {
     const auto bench = start(colour_bars());
     to_picture(*bench, 3);
     keep(*bench, "bars");
     const Picture& p = bench->picture();
     CHECK(p.width == 480 && p.height == 272);
-    for (unsigned n = 0; n < 8; n++)
-        for (unsigned y : {0u, 135u, 271u})
+    for (unsigned n = 0; n < 8; n++) {
+        for (unsigned y : {0u, 135u, 271u}) {
             for (unsigned x : {0u, 30u, 59u})
                 CHECK(at(p, n * 60 + x, y) == kBars[n]);
+        }
+    }
     CHECK(bench->kermit().cpu().sleeping());
 }
 
@@ -148,7 +154,7 @@ void check_cube(const PspBench& bench) {
 // checks and the F on each straight in perspective and not mirrored.
 constexpr std::uint64_t kCubeHash = 0x28ec830258b1d099, kCubeVfpuHash = 0x73470bf7d2645b95;
 
-void psp_bench_cube() {
+TEST(psp_bench_cube) {
     const auto bench = start(cube(false));
     to_picture(*bench, 100);
     keep(*bench, "cube");
@@ -158,7 +164,7 @@ void psp_bench_cube() {
     CHECK(bench->kermit().cpu().gpr[allegrexasm::s4] == 100);
 }
 
-void psp_bench_cube_vfpu() {
+TEST(psp_bench_cube_vfpu) {
     const auto bench = start(cube(true));
     to_picture(*bench, 100);
     keep(*bench, "cube-vfpu");
@@ -176,7 +182,41 @@ void psp_bench_cube_vfpu() {
     CHECK(differ < 500);
 }
 
-void psp_bench_call_arm() {
+// The program translated and interpreted: the same after every picture, to the last register.
+TEST(psp_bench_cube_both_ways) {
+    for (const bool vfpu : {false, true}) {
+        const auto one = start(cube(vfpu));
+        const auto other = start(cube(vfpu));
+        Allegrex& x = one->kermit().cpu();
+        Allegrex& y = other->kermit().cpu();
+        x.translated(true);
+        y.translated(false);
+        for (unsigned n = 1; n <= 20; n++) {
+            to_picture(*one, n);
+            to_picture(*other, n);
+            CHECK(one->picture().pixels == other->picture().pixels);
+            CHECK(x.pc() == y.pc() && x.cycles() == y.cycles() && x.instructions() == y.instructions() &&
+                  x.hi == y.hi && x.lo == y.lo && x.fcr31 == y.fcr31);
+            CHECK(std::ranges::equal(x.gpr, y.gpr) && std::ranges::equal(x.fpr, y.fpr) &&
+                  std::ranges::equal(x.cop0, y.cop0));
+            CHECK(std::ranges::equal(x.vfpu.v, y.vfpu.v) && std::ranges::equal(x.vfpu.ctrl, y.vfpu.ctrl));
+        }
+        CHECK(!AllegrexTranslator::possible() || (x.translator() && x.translator()->ran() > x.instructions() / 2));
+    }
+}
+
+// With its times and caches the core still makes the same picture: the program goes around the caches for what others
+// read, or writes it back.
+TEST(psp_bench_times) {
+    const auto bench = start(cube(true));
+    bench->kermit().take_time();
+    to_picture(*bench, 100);
+    CHECK(fnv(bench->picture()) == kCubeVfpuHash);
+    CHECK(bench->kermit().cpu().gpr[allegrexasm::s4] == 100);
+    CHECK(!bench->kermit().cpu().translator());
+}
+
+TEST(psp_bench_call_arm) {
     constexpr std::uint32_t kColour = 0xFF3070D0;
     const auto bench = start(call_arm());
     std::vector<unsigned> raised;
@@ -216,23 +256,53 @@ void psp_bench_call_arm() {
     CHECK(bench->kermit().cpu().sleeping() && raised.size() == 2);
 }
 
+// The cube as a PSP rounds it: the same picture but for the lowest bits and the rims, and the same each time.
+TEST(psp_bench_exact) {
+    const auto turned = [](bool exact) {
+        auto bench = std::make_unique<PspBench>();
+        if (exact)
+            bench->kermit().be_exact();
+        bench->load(cube(false));
+        to_picture(*bench, 12);
+        return bench;
+    };
+    const auto plain = turned(false);
+    const auto exact = turned(true);
+    keep(*plain, "exact-off");
+    keep(*exact, "exact-on");
+    int other = 0;
+    int far = 0;
+    for (std::size_t i = 0; i < plain->picture().pixels.size(); i++) {
+        const std::uint32_t a = plain->picture().pixels[i];
+        const std::uint32_t b = exact->picture().pixels[i];
+        int most = 0;
+        for (const int shift : {0, 8, 16})
+            most = std::max(most, std::abs(static_cast<int>(a >> shift & 0xFF) - static_cast<int>(b >> shift & 0xFF)));
+        other += most != 0;
+        far += most > 12;
+    }
+    std::printf("%d pixels differ, %d of them by more than 12\n", other, far);
+    CHECK(other > 0 && far < 1500);
+    CHECK(turned(true)->picture().pixels == exact->picture().pixels);
+}
+
 // The graphics engine on Kermit's bus and clock: its end comes after its work, as its interrupt,
 // and is seen by a core that has been running all the while.
-void psp_ge_joined() {
+TEST(psp_ge_joined) {
     Asm a(kLoad);
     a.label("list");
-    for (const std::uint32_t w : {std::uint32_t{gc::fbp} << 24, std::uint32_t{gc::fbw} << 24 | 512,
-                                  std::uint32_t{gc::fpf} << 24 | 3, std::uint32_t{gc::scissor2} << 24 | 479 | 271u << 10,
-                                  std::uint32_t{gc::region2} << 24 | 479 | 271u << 10,
-                                  std::uint32_t{gc::cmode} << 24 | 1 | 3u << 8,  // no depth here
-                                  std::uint32_t{gc::vtype} << 24 | 3u << 7 | 1u << 23, std::uint32_t{gc::base} << 24 | 0x080000,
-                                  std::uint32_t{gc::vadr} << 24 | 0x804100, std::uint32_t{gc::prim} << 24 | 6u << 16 | 2,
-                                  std::uint32_t{gc::finish} << 24, std::uint32_t{gc::end} << 24})
+    for (const std::uint32_t w :
+         {std::uint32_t{gc::fbp} << 24, std::uint32_t{gc::fbw} << 24 | 512, std::uint32_t{gc::fpf} << 24 | 3,
+          std::uint32_t{gc::scissor2} << 24 | 479 | 271u << 10, std::uint32_t{gc::region2} << 24 | 479 | 271u << 10,
+          std::uint32_t{gc::cmode} << 24 | 1 | 3u << 8,  // no depth here
+          std::uint32_t{gc::vtype} << 24 | 3u << 7 | 1u << 23, std::uint32_t{gc::base} << 24 | 0x080000,
+          std::uint32_t{gc::vadr} << 24 | 0x804100, std::uint32_t{gc::prim} << 24 | 6u << 16 | 2,
+          std::uint32_t{gc::finish} << 24, std::uint32_t{gc::end} << 24})
         a.word(w);
     a.org(kLoad + 0x100);
     for (const float x : {0.0f, 480.0f}) {
         a.word(bits(x));
-        a.word(bits(x ? 272.0f : 0.0f));
+        a.word(bits(x != 0 ? 272.0f : 0.0f));
         a.word(bits(0));
     }
     a.label("start");
@@ -273,7 +343,7 @@ void psp_ge_joined() {
     CHECK(bench->kermit().bus().bus().read(pspmap::interrupts, 4, pending) && pending == 0);
 }
 
-void psp_ge_stops() {
+TEST(psp_ge_stops) {
     const struct {
         std::uint32_t command;
         const char* kind;
@@ -308,23 +378,12 @@ void psp_ge_stops() {
 }
 
 // Not a test: the programs as ELF files, to try vitaemu-psp with. VITAEMU_PSP_OUT names where.
-void psp_write_programs() {
+MANUAL_TEST(psp_write_programs) {
     const std::string dir = env_or_skip("VITAEMU_PSP_OUT");
     for (const auto& [name, elf] : all_programs())
-        write_file(dir + "/" + name + ".elf", elf);
+        write_file(std::format("{}/{}.elf", dir, name), elf);
 }
 
 }  // namespace
 
-void register_psp_bench_tests(std::map<std::string, std::function<void()>>& tests) {
-#define T(name) tests[#name] = name
-    T(psp_bench_elf);
-    T(psp_bench_bars);
-    T(psp_bench_cube);
-    T(psp_bench_cube_vfpu);
-    T(psp_bench_call_arm);
-    T(psp_ge_joined);
-    T(psp_ge_stops);
-    T(psp_write_programs);
-#undef T
-}
+}  // namespace vitaemu

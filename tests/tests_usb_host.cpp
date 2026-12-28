@@ -11,7 +11,7 @@
 #include "host/usb/usb_host.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 
@@ -26,9 +26,10 @@ Bytes device_descriptor(std::uint16_t vendor = 0x054C, std::uint16_t product = 0
 }
 
 Bytes config_descriptor(bool interrupt = true) {
-    Bytes d = {9, 2, 0, 0, 1, 1, 0, 0xC0, 1,  9, 4, 0, 0, 3, 0, 0, 0, 0,
-               7, 5, 0x81, 2, 0, 2, 0,  7, 5, 0x02, 2, 0, 2, 0,
-               7, 5, 0x83, static_cast<std::uint8_t>(interrupt ? 3 : 2), 64, 0, 4};
+    Bytes d = {9,  2, 0, 0,    1, 1, 0, 0xC0, 1,    9, 4,    0,
+               0,  3, 0, 0,    0, 0, 7, 5,    0x81, 2, 0,    2,
+               0,  7, 5, 0x02, 2, 0, 2, 0,    7,    5, 0x83, static_cast<std::uint8_t>(interrupt ? 3 : 2),
+               64, 0, 4};
     wr16(d, 2, static_cast<std::uint16_t>(d.size()));
     return d;
 }
@@ -99,7 +100,9 @@ struct Console : UsbLink {
         if (!in && scheduler)
             pulled_at = scheduler->now();
         // Nothing is left over on either side of a pulled cable.
-        in_packets.clear(), events.clear(), out_transfer.clear();
+        in_packets.clear();
+        events.clear();
+        out_transfer.clear();
         in_halted = out_halted = false;
         changed();
     }
@@ -108,15 +111,18 @@ struct Console : UsbLink {
         if (!plugged && scheduler->now() > pulled_at)
             calls_unplugged++;
         calls++;
-        if (unplug_after > 0 && !--unplug_after)
-            plug(false);
+        if (unplug_after > 0) {
+            if (--unplug_after == 0)
+                plug(false);
+        }
     }
 
     // A transfer: cut into packets, with an empty one after a full last one.
     void send(const Bytes& data, bool zlp = true) {
-        for (std::size_t at = 0; at < data.size(); at += 512)
+        for (std::size_t at = 0; at < data.size(); at += 512) {
             in_packets.emplace_back(data.begin() + static_cast<std::ptrdiff_t>(at),
                                     data.begin() + static_cast<std::ptrdiff_t>(std::min(data.size(), at + 512)));
+        }
         if (data.empty() || (zlp && data.size() % 512 == 0))
             in_packets.emplace_back();
         changed();
@@ -144,10 +150,12 @@ struct Console : UsbLink {
     }
     Answer setup(std::span<const std::uint8_t, 8> p) override {
         count();
-        std::array<std::uint8_t, 8> s;
-        std::copy(p.begin(), p.end(), s.begin());
+        std::array<std::uint8_t, 8> s{};
+        std::ranges::copy(p, s.begin());
         setups.push_back(s);
-        const unsigned value = s[2] | s[3] << 8, index = s[4] | s[5] << 8, length = s[6] | s[7] << 8;
+        const unsigned value = s[2] | s[3] << 8;
+        const unsigned index = s[4] | s[5] << 8;
+        const unsigned length = s[6] | s[7] << 8;
         control.clear();
         control_at = 0;
         control_in = (s[0] & 0x80) != 0;
@@ -170,8 +178,10 @@ struct Console : UsbLink {
             cleared.push_back(index);
             if (index == 0x81)
                 in_halted = false;
-            if (index == 0x02)
-                out_halted = false, out_transfer.clear();
+            if (index == 0x02) {
+                out_halted = false;
+                out_transfer.clear();
+            }
         }
         control.resize(std::min<std::size_t>(control.size(), length));
         return Answer::Ack;
@@ -206,9 +216,11 @@ struct Console : UsbLink {
             return Answer::Stall;
         if (hold_out)
             return Answer::Nak;
-        if (halt_out_after >= 0 && !halt_out_after--) {
-            out_halted = true;
-            return Answer::Stall;
+        if (halt_out_after >= 0) {
+            if (halt_out_after-- == 0) {
+                out_halted = true;
+                return Answer::Stall;
+            }
         }
         out_transfer.insert(out_transfer.end(), p.begin(), p.end());
         if (p.size() < 512) {
@@ -225,8 +237,14 @@ struct Program : MtpProgram {
     MtpLink* link = nullptr;
     int attaches = 0, detaches = 0;
     std::vector<MtpMessage> events;
-    void attached(MtpLink& l) override { link = &l, attaches++; }
-    void detached() override { link = nullptr, detaches++; }
+    void attached(MtpLink& l) override {
+        link = &l;
+        attaches++;
+    }
+    void detached() override {
+        link = nullptr;
+        detaches++;
+    }
     void event(const MtpMessage& m) override { events.push_back(m); }
 };
 
@@ -261,11 +279,11 @@ struct World {
         CHECK(!result);  // never from inside transact
     }
     bool logged(const std::string& part) const {
-        return std::any_of(log.begin(), log.end(), [&](const std::string& l) { return l.find(part) != std::string::npos; });
+        return std::ranges::any_of(log, [&](const std::string& l) { return l.find(part) != std::string::npos; });
     }
 };
 
-void enumerates() {
+TEST(usb_host_enumerates) {
     World w;
     CHECK(w.quiet());
     w.run(kMs);
@@ -300,7 +318,7 @@ void enumerates() {
     CHECK(w.quiet() && w.program.detaches == 1);
 }
 
-void nak() {
+TEST(usb_host_nak) {
     World w;
     w.console.hold_ep0 = true;
     w.console.plug(true);
@@ -323,13 +341,36 @@ void nak() {
     w.console.changed();
     w.run(10'000 * kMs);
     CHECK(w.quiet() && !w.result && w.program.link->busy() && w.console.received.size() == 1);
-    CHECK(throws<std::logic_error>([&] { w.program.link->transact({}, nullptr, [](MtpLink::Result) {}); }));
+    CHECK(throws<std::logic_error>([&] { w.program.link->transact({}, nullptr, [](const MtpLink::Result&) {}); }));
     w.console.send(container(3, 0x2001, 1));
     w.run(kMs);
     CHECK(w.result && w.result->response.code == 0x2001 && !w.program.link->busy() && w.quiet());
 }
 
-void stranger() {
+// 64 KiB from the console: 128 packets and an empty one at 10 us each, or by their bytes, 55 and 512 of the 7500 that
+// a microframe holds.
+TEST(usb_host_packets_take_time) {
+    const auto takes = [](bool by_bytes) {
+        World w;
+        if (by_bytes)
+            w.host->time_packets();
+        w.configure();
+        w.begin(0x1009, 1);
+        w.run(kMs);
+        const Picoseconds began = w.scheduler.now();
+        w.console.send(container(2, 0x1009, 1, pattern(0x10000 - 12)));
+        w.console.send(container(3, 0x2001, 1));
+        w.run(10 * kMs);
+        CHECK(w.result && w.result->response.code == 0x2001 && w.result->data.size() == 0x10000 - 12);
+        return w.done_at - began;
+    };
+    constexpr Picoseconds kMicrosecond = 1'000'000;
+    CHECK(takes(false) == 130 * 10 * kMicrosecond);
+    const Picoseconds timed = takes(true);  // the first look, 128 full packets, the empty one
+    CHECK(timed / kMicrosecond == (55 + 128 * (55 + 512) + 55) * 125 / 7500);
+}
+
+TEST(usb_host_stranger) {
     for (int which = 0; which < 3; which++) {
         World w;
         if (which == 0)
@@ -359,7 +400,8 @@ void stranger() {
 // A console that answers: data for command 0x1009, "OK" for everything.
 void answer_commands(Console& c, const Bytes& data) {
     c.on_transfer = [&c, data](const Bytes& t) {
-        const std::uint16_t type = rd16(t, 4), code = rd16(t, 6);
+        const std::uint16_t type = rd16(t, 4);
+        const std::uint16_t code = rd16(t, 6);
         const std::uint32_t id = rd32(t, 8);
         if (type == 1 && code == 0x100C)
             return;  // its data follows
@@ -382,7 +424,7 @@ void full_use(World& w) {
     w.run(kMs);
 }
 
-void unplug() {
+TEST(usb_host_unplug) {
     int total;
     {
         World w;
@@ -430,7 +472,7 @@ void unplug() {
     }
 }
 
-void frames() {
+TEST(usb_host_frames) {
     World w;
     w.console.frames_wanted = true;
     w.console.plug(true);
@@ -444,7 +486,7 @@ void frames() {
     CHECK(w.console.frame_numbers.back() - w.console.frame_numbers[before] == 9 ||
           w.console.frame_numbers.back() - w.console.frame_numbers[before] == 10);
     w.run(2100 * kMs);  // the number wraps at 2048
-    CHECK(*std::max_element(w.console.frame_numbers.begin(), w.console.frame_numbers.end()) == 2047);
+    CHECK(*std::ranges::max_element(w.console.frame_numbers) == 2047);
     w.console.frames_wanted = false;
     w.run(kMs);
     CHECK(w.quiet());
@@ -460,7 +502,7 @@ void frames() {
     CHECK(w.quiet());
 }
 
-void split() {
+TEST(mtp_pipe_split) {
     for (const std::size_t size : {0u, 1u, 499u, 500u, 501u, 512u, 1012u, 1024u, 100000u, 4u << 20}) {
         const Bytes data = pattern(size);
         // From the console: header and data together, apart, and with the length not said.
@@ -476,7 +518,8 @@ void split() {
                 if (shape == 0 || shape == 2) {
                     w.console.send(container(2, 0x1009, 3, data, length));
                 } else {
-                    w.console.packet(container(2, 0x1009, 3, {}, length ? length : static_cast<std::uint32_t>(12 + size)));
+                    w.console.packet(
+                        container(2, 0x1009, 3, {}, length ? length : static_cast<std::uint32_t>(12 + size)));
                     if (size || shape == 3)
                         w.console.send(data);
                 }
@@ -504,7 +547,7 @@ void split() {
     }
 }
 
-void event() {
+TEST(mtp_pipe_event) {
     World w;
     w.configure();
     w.console.event(container(4, 0xC108, 9, words({1, 2, 3})));
@@ -525,7 +568,7 @@ void event() {
     CHECK(w.program.events[1].code == 0x4002 && w.program.events[1].parameters.empty());
 }
 
-void stall() {
+TEST(mtp_pipe_stall) {
     // The console gives up data it is being sent; it is busy for a while, then says so.
     {
         World w;
@@ -554,9 +597,7 @@ void stall() {
         World w;
         w.configure();
         w.console.status_code = 0x201F;
-        w.console.on_transfer = [&](const Bytes&) {
-            w.console.packet(container(2, 0x1009, 1, pattern(500), 5000));
-        };
+        w.console.on_transfer = [&](const Bytes&) { w.console.packet(container(2, 0x1009, 1, pattern(500), 5000)); };
         w.begin(0x1009, 1);
         w.run(5 * kMs);
         w.console.in_halted = true;
@@ -582,7 +623,7 @@ void stall() {
     }
 }
 
-void malformed() {
+TEST(mtp_pipe_malformed) {
     using Send = std::function<void(Console&)>;
     const Bytes ok = container(3, 0x2001, 1);
     const std::vector<Send> bad = {
@@ -621,7 +662,8 @@ void malformed() {
         CHECK(!w.result && w.program.detaches == 1 && w.logged("MTP stopped") && w.quiet());
         // Nothing more goes over the pipes.
         const int calls = w.console.calls;
-        link->transact({0x1001, 2, {}}, nullptr, [](MtpLink::Result) { throw TestFailure("done on a dead pipe"); });
+        link->transact({0x1001, 2, {}}, nullptr,
+                       [](const MtpLink::Result&) { throw TestFailure("done on a dead pipe"); });
         w.console.changed();
         w.run(20 * kMs);
         CHECK(w.console.calls == calls && w.quiet());
@@ -647,7 +689,7 @@ void malformed() {
     CHECK(w.program.detaches == 0 && w.logged("late response"));
 }
 
-void repeatable() {
+TEST(mtp_pipe_repeatable) {
     Picoseconds first = 0;
     int calls = 0;
     for (int run = 0; run < 2; run++) {
@@ -656,7 +698,8 @@ void repeatable() {
         w.run(200 * kMs);
         full_use(w);
         if (run == 0) {
-            first = w.done_at, calls = w.console.calls;
+            first = w.done_at;
+            calls = w.console.calls;
         } else {
             CHECK(w.done_at == first && w.console.calls == calls);
         }
@@ -681,15 +724,4 @@ void repeatable() {
 
 }  // namespace
 
-void register_usb_host_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["usb_host_enumerates"] = enumerates;
-    tests["usb_host_nak"] = nak;
-    tests["usb_host_stranger"] = stranger;
-    tests["usb_host_unplug"] = unplug;
-    tests["usb_host_frames"] = frames;
-    tests["mtp_pipe_split"] = split;
-    tests["mtp_pipe_event"] = event;
-    tests["mtp_pipe_stall"] = stall;
-    tests["mtp_pipe_malformed"] = malformed;
-    tests["mtp_pipe_repeatable"] = repeatable;
-}
+}  // namespace vitaemu

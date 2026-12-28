@@ -42,18 +42,21 @@ Bytes aes_xts128_decrypt(ByteSpan data_key, ByteSpan tweak_key, ByteSpan tweak16
 // SHA-1 digest, 20 bytes. Only for formats that ask for it.
 Bytes sha1(ByteSpan data);
 
-// A hash, SHA-1 or SHA-256, between two of its blocks of 64 bytes. An HMAC's begins with the
+// A hash, SHA-1, SHA-224 or SHA-256, between two of its blocks of 64 bytes. An HMAC's begins with the
 // key, of up to 64 bytes, as its first block, and has the key once more at its end.
 struct HashState {
     std::array<std::uint32_t, 8> words{};  // SHA-1 has five
     std::uint64_t bytes = 0;               // that went into it
 };
-enum class HashKind { Sha1, Sha256 };
+enum class HashKind { Sha1, Sha224, Sha256 };
 HashState hash_begin(HashKind kind);
 HashState hmac_begin(HashKind kind, ByteSpan key);
 void hash_blocks(HashKind kind, HashState& state, ByteSpan blocks);  // whole blocks
 Bytes hash_end(HashKind kind, const HashState& state, ByteSpan rest);
 Bytes hmac_end(HashKind kind, const HashState& state, ByteSpan key, ByteSpan rest);
+// As the console's engines keep one in memory: the eight words and the length, 40 bytes.
+Bytes hash_kept(const HashState& state);
+HashState hash_from(ByteSpan kept);
 
 // SHA-256 digest, 32 bytes.
 Bytes sha256(ByteSpan data);
@@ -66,6 +69,8 @@ public:
     ~Sha256Stream();
     Sha256Stream(Sha256Stream&&) noexcept;
     Sha256Stream& operator=(Sha256Stream&&) noexcept;
+    Sha256Stream(const Sha256Stream&) = delete;
+    Sha256Stream& operator=(const Sha256Stream&) = delete;
     void update(ByteSpan data);
     Bytes finish();  // 32 bytes; the stream cannot be used afterwards
 
@@ -87,6 +92,8 @@ public:
     static Random from_seed(ByteSpan seed);  // reproducible: same seed, same output
     Random(Random&&) noexcept;
     Random& operator=(Random&&) noexcept;
+    Random(const Random&) = delete;
+    Random& operator=(const Random&) = delete;
     ~Random();
     void fill(std::span<std::uint8_t> out);
     Bytes bytes(std::size_t n);
@@ -126,7 +133,8 @@ Bytes mod_exp(ByteSpan base, ByteSpan exponent, ByteSpan modulus);
 struct EcCurve {
     Bytes p, a, b, n, g;
 };
-// scalar * point. Empty if the point is not on the curve or the scalar is not in [1, n).
+// scalar * point, as long as the point, or as the curve's numbers if those are longer. Empty if
+// the point is not on the curve or the scalar is not in [1, n).
 // Throws std::invalid_argument for numbers that are no curve.
 Bytes ec_multiply(const EcCurve& curve, ByteSpan scalar, ByteSpan point);
 // ECDSA (FIPS 186-4) over `hash`; rs is r then s, each half.

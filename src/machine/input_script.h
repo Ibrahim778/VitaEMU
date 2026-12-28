@@ -23,13 +23,15 @@ struct InputStep {
 //   7000 touch 480 272      in points of the picture, 960 x 544
 //   7100 lift
 //   8000 tap 480 272        for a tenth of a second
+//   8100 touch 300 272 finger 2   another finger, 1 to 6; `tap` and `lift` too
+//   8200 touch 480 272 back       on the back, 1 to 4, behind that place of the picture: lines 54 to 444
 //   9000 cable in           the USB cable; `cable out`
 //   9050 network in         the network's adapter; `network out`
 //   9060 charger in         the charger; `charger out`
 //   9070 battery 15         how full the battery is, in percent; it goes on from there
 //   9080 hdmi in            the cable to the monitor; `hdmi out`
 //   9090 memory stick in    in the memory card slot; `memory stick out`
-//   9095 sd card in         the same slot, with --sd-card; `sd card out`
+//   9095 sd card in         the same slot, with --sd-card or --sd-adapter; `sd card out`
 //   9100 tilt 45 -30        how it is held: pitch -90 to 90, roll -180 to 180, in degrees
 //   9200 turn -90           yaw, -180 to 180; to the left is positive
 //   9250 turn -50 in 3000   the same slowly, in so many milliseconds, by the shorter way; `tilt` too

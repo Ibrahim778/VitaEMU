@@ -34,12 +34,12 @@ Bytes openpsid_section(const Console& console) {
     Bytes joined = leaf_bytes(console, kOpenPsIdLeaf);
     const Bytes next = leaf_bytes(console, kOpenPsIdLeaf + 1);
     joined.insert(joined.end(), next.begin(), next.end());
-    return Bytes(joined.begin() + kOpenPsIdOffset, joined.begin() + kOpenPsIdOffset + kLeafSectionSize);
+    return {joined.begin() + kOpenPsIdOffset, joined.begin() + kOpenPsIdOffset + kLeafSectionSize};
 }
 
 Bytes pscode_section(const Console& console) {
     const Bytes leaf = leaf_bytes(console, kPsCodeLeaf);
-    return Bytes(leaf.begin() + kPsCodeOffset, leaf.begin() + kPsCodeOffset + kLeafSectionSize);
+    return {leaf.begin() + kPsCodeOffset, leaf.begin() + kPsCodeOffset + kLeafSectionSize};
 }
 
 }  // namespace
@@ -63,9 +63,10 @@ Bytes build_leaf_section(ByteSpan first16, const Console& console, const Derived
     if (first16.size() != 16)
         throw std::invalid_argument("a leaf section starts with 16 bytes of identity");
     Bytes section(kLeafSectionSize, 0);
-    std::copy(first16.begin(), first16.end(), section.begin());
-    const Bytes mac = aes_ecb_encrypt(keys.leaf_mac_key, aes_cmac(console.slot(0x212), ByteSpan(section).first(kMacOffset)));
-    std::copy(mac.begin(), mac.end(), section.begin() + kMacOffset);
+    std::ranges::copy(first16, section.begin());
+    const Bytes mac =
+        aes_ecb_encrypt(keys.leaf_mac_key, aes_cmac(console.slot(0x212), ByteSpan(section).first(kMacOffset)));
+    std::ranges::copy(mac, section.begin() + kMacOffset);
     return section;
 }
 
@@ -80,13 +81,15 @@ bool verify_leaf_section(ByteSpan section, const Console& console, const Derived
 Bytes seal_snvs_sector(std::uint32_t index, ByteSpan plain32, const DerivedConsoleKeys& keys) {
     if (plain32.size() != kSnvsSectorSize)
         throw std::invalid_argument("an SNVS sector is 32 bytes");
-    return aes_xts128_encrypt(ByteSpan(keys.snvs_data).first(16), ByteSpan(keys.snvs_tweak).first(16), xts_tweak(index), plain32);
+    return aes_xts128_encrypt(ByteSpan(keys.snvs_data).first(16), ByteSpan(keys.snvs_tweak).first(16), xts_tweak(index),
+                              plain32);
 }
 
 Bytes open_snvs_sector(std::uint32_t index, ByteSpan stored32, const DerivedConsoleKeys& keys) {
     if (stored32.size() != kSnvsSectorSize)
         throw std::invalid_argument("an SNVS sector is 32 bytes");
-    return aes_xts128_decrypt(ByteSpan(keys.snvs_data).first(16), ByteSpan(keys.snvs_tweak).first(16), xts_tweak(index), stored32);
+    return aes_xts128_decrypt(ByteSpan(keys.snvs_data).first(16), ByteSpan(keys.snvs_tweak).first(16), xts_tweak(index),
+                              stored32);
 }
 
 Bytes seal_snvs_management(std::uint32_t flags, std::uint32_t status, const DerivedConsoleKeys& keys) {
@@ -96,7 +99,7 @@ Bytes seal_snvs_management(std::uint32_t flags, std::uint32_t status, const Deri
     wr32(plain, 8, flags);
     wr32(plain, 12, status);
     const Bytes mac = management_mac(ByteSpan(plain).first(16), keys);
-    std::copy(mac.begin(), mac.end(), plain.begin() + 16);
+    std::ranges::copy(mac, plain.begin() + 16);
     return seal_snvs_sector(0, plain, keys);
 }
 
@@ -108,45 +111,55 @@ bool snvs_management_ok(ByteSpan stored32, const DerivedConsoleKeys& keys) {
 }
 
 void seal_console_data(Console& console, const ConsoleSeeds& seeds, std::uint32_t firmware_version,
-                       const std::map<std::uint32_t, std::uint32_t>& packages) {
+                       const std::map<std::uint32_t, std::uint32_t>& packages, ByteSpan boot_digest) {
     const DerivedConsoleKeys keys = derive_console_keys(console, seeds);
+    if (!boot_digest.empty() && boot_digest.size() != kSnvsSectorSize)
+        throw std::invalid_argument("the boot banks' digest is a SHA-256");
 
     const Bytes pscode = build_leaf_section(console.ps_code(), console, keys);
     Bytes leaf44(kLeafSize, 0);
-    std::copy(pscode.begin(), pscode.end(), leaf44.begin() + kPsCodeOffset);
+    std::ranges::copy(pscode, leaf44.begin() + kPsCodeOffset);
     console.idstorage().set_leaf(kPsCodeLeaf, leaf44);
 
     // The OpenPSID section starts in one leaf and ends in the next.
     const Bytes openpsid = build_leaf_section(console.open_psid(), console, keys);
     Bytes joined(2 * kLeafSize, 0);
-    std::copy(openpsid.begin(), openpsid.end(), joined.begin() + kOpenPsIdOffset);
+    std::ranges::copy(openpsid, joined.begin() + kOpenPsIdOffset);
     console.idstorage().set_leaf(kOpenPsIdLeaf, ByteSpan(joined).first(kLeafSize));
     console.idstorage().set_leaf(kOpenPsIdLeaf + 1, ByteSpan(joined).subspan(kLeafSize));
 
     Bytes& nvs = console.nvs();
     const Bytes management = seal_snvs_management(0, 0, keys);
-    std::copy(management.begin(), management.end(), nvs.begin());
-    // Sector 1: the version of each os0 bank and of the factory image. Words 0 to 3
-    // cover every index second_loader can take; the rest are "unset".
-    // The sectors after it are what an updater starts with, all "unset", and then the
-    // versions of the other packages that went onto storage.
-    constexpr std::uint32_t kUnset = 0xDEADBEEF, kLastSector = 20;
+    std::ranges::copy(management, nvs.begin());
+    // Sector 1: the version of each boot bank and each os0 bank, which an installation fills
+    // all four. The sectors after it are what an updater starts with, all "unset", and then the
+    // versions of the other packages, and the digest of each boot bank.
+    constexpr std::uint32_t kUnset = 0xDEADBEEF;
+    constexpr std::uint32_t kLastSector = 20;
+    constexpr std::uint32_t kBankDigests = 5;
     constexpr struct {
         std::uint32_t package, sector, offset;
-    } kPlaces[] = {{0x0A, 2, 0}, {0x17, 3, 8}, {0x18, 3, 12}};  // vs0, sa0, pd0
+    } kPlaces[] = {{0x0A, 2, 0},  {0x08, 2, 4}, {0x0C, 2, 8},
+                   {0x0B, 2, 12}, {0x17, 3, 8}, {0x18, 3, 12}};  // vs0, syscon, motion, CP, sa0, pd0
+    constexpr std::uint32_t kPd0 = 0x18;
     for (std::uint32_t sector = 1; sector <= kLastSector; sector++) {
         Bytes plain(kSnvsSectorSize, 0);
         for (std::size_t i = 0; i < 8; i++)
             wr32(plain, i * 4, sector == 1 && i < 4 ? firmware_version : kUnset);
-        for (const auto& place : kPlaces)
+        for (const auto& place : kPlaces) {
             if (place.sector == sector && packages.contains(place.package))
                 wr32(plain, place.offset, packages.at(place.package));
+        }
+        if (sector == 4 && packages.contains(kPd0))
+            wr32(plain, 8, 0);  // the version of what later packages change on pd0
+        if ((sector == kBankDigests || sector == kBankDigests + 1) && !boot_digest.empty())
+            plain.assign(boot_digest.begin(), boot_digest.end());
         const Bytes sealed = seal_snvs_sector(sector, plain, keys);
-        std::copy(sealed.begin(), sealed.end(), nvs.begin() + sector * kSnvsSectorSize);
+        std::ranges::copy(sealed, nvs.begin() + static_cast<std::ptrdiff_t>(sector * kSnvsSectorSize));
     }
     if (!console.qa_record().empty()) {
         const Bytes sealed = seal_snvs_sector(kQaRecordSector, console.qa_record(), keys);
-        std::copy(sealed.begin(), sealed.end(), nvs.begin() + kQaRecordSector * kSnvsSectorSize);
+        std::ranges::copy(sealed, nvs.begin() + kQaRecordSector * kSnvsSectorSize);
     }
 }
 

@@ -1,7 +1,6 @@
 #include "console/idstorage.h"
 
 #include <algorithm>
-#include <cstring>
 
 namespace vitaemu {
 
@@ -30,23 +29,26 @@ IdStorage::IdStorage() : data_(kIdStorageSize, 0xFF) {
 }
 
 IdStorage IdStorage::from_bytes(ByteSpan data) {
-    if (data.size() != kIdStorageSize)
+    if (data.size() != kIdStorageSize) {
         throw FormatError("idstorage is " + std::to_string(data.size()) + " bytes; " + std::to_string(kIdStorageSize) +
                           " expected");
+    }
     IdStorage out;
     out.data_.assign(data.begin(), data.end());
-    for (std::size_t i = 0; i < kIdStorageTableSectors; i++)
+    for (std::size_t i = 0; i < kIdStorageTableSectors; i++) {
         if (entry(out.data_, i) != kTableEntry)
             throw FormatError("idstorage mapping table is not marked as a table");
+    }
     return out;
 }
 
 std::optional<std::size_t> IdStorage::sector_of(std::uint16_t id) const {
     if (id >= kFirstReserved)
         return std::nullopt;
-    for (std::size_t i = kIdStorageTableSectors; i < kIdStorageSectors; i++)
+    for (std::size_t i = kIdStorageTableSectors; i < kIdStorageSectors; i++) {
         if (entry(data_, i) == id)
             return i;
+    }
     return std::nullopt;
 }
 
@@ -54,7 +56,8 @@ std::optional<Bytes> IdStorage::leaf(std::uint16_t id) const {
     const auto sector = sector_of(id);
     if (!sector)
         return std::nullopt;
-    return Bytes(data_.begin() + *sector * kLeafSize, data_.begin() + (*sector + 1) * kLeafSize);
+    const auto from = data_.begin() + static_cast<std::ptrdiff_t>(*sector * kLeafSize);
+    return Bytes(from, from + kLeafSize);
 }
 
 void IdStorage::set_leaf(std::uint16_t id, ByteSpan data) {
@@ -64,16 +67,17 @@ void IdStorage::set_leaf(std::uint16_t id, ByteSpan data) {
         throw std::invalid_argument("idstorage leaf data is longer than 512 bytes");
     auto sector = sector_of(id);
     if (!sector) {
-        for (std::size_t i = kIdStorageTableSectors; i < kIdStorageSectors && !sector; i++)
+        for (std::size_t i = kIdStorageTableSectors; i < kIdStorageSectors && !sector; i++) {
             if (entry(data_, i) == kFreeEntry)
                 sector = i;
+        }
         if (!sector)
             throw std::length_error("idstorage is full");
         wr16(data_, *sector * 2, id);
     }
-    std::uint8_t* at = data_.data() + *sector * kLeafSize;
-    std::memset(at, 0xFF, kLeafSize);
-    std::memcpy(at, data.data(), data.size());
+    const auto leaf = std::span(data_).subspan(*sector * kLeafSize, kLeafSize);
+    const auto rest = std::ranges::copy(data, leaf.begin()).out;
+    std::fill(rest, leaf.end(), std::uint8_t{0xFF});
 }
 
 Bytes build_smi_leaf(std::uint32_t min_fw, ByteSpan slot213, const SmiKeys& keys, const RsaPrivateKey& signer) {
@@ -89,16 +93,16 @@ Bytes build_smi_leaf(std::uint32_t min_fw, ByteSpan slot213, const SmiKeys& keys
     // Inner layer over the payload area.
     const Bytes inner_key = derive(slot213, keys.inner_seed, keys.inner_key_iv);
     const Bytes payload = aes_cbc_encrypt(inner_key, keys.inner_iv, ByteSpan(leaf).subspan(0x80, 0x80));
-    std::copy(payload.begin(), payload.end(), leaf.begin() + 0x80);
+    std::ranges::copy(payload, leaf.begin() + 0x80);
 
     // Signature over the plain part and the inner-encrypted payload.
     const Bytes signature = rsa_sign_sha256(signer, sha256(ByteSpan(leaf).first(0x100)));
-    std::copy(signature.begin(), signature.end(), leaf.begin() + 0x100);
+    std::ranges::copy(signature, leaf.begin() + 0x100);
 
     // Outer layer over payload and signature, one chain.
     const Bytes outer_key = derive(slot213, keys.outer_seed, keys.outer_key_iv);
     const Bytes outer = aes_cbc_encrypt(outer_key, keys.outer_iv, ByteSpan(leaf).subspan(0x80, 0x180));
-    std::copy(outer.begin(), outer.end(), leaf.begin() + 0x80);
+    std::ranges::copy(outer, leaf.begin() + 0x80);
     return leaf;
 }
 
@@ -111,13 +115,14 @@ SmiContents open_smi_leaf(ByteSpan leaf_in, ByteSpan slot213, const SmiKeys& key
         throw FormatError("SMI leaf has the wrong magic");
     if (rd16(leaf, 4) > 1 || rd16(leaf, 6) != 0)
         throw FormatError("SMI leaf has an unknown version");
-    for (std::size_t i = 0x0C; i < 0x80; i++)
+    for (std::size_t i = 0x0C; i < 0x80; i++) {
         if (leaf[i] != 0)
             throw FormatError("SMI leaf padding is not zero");
+    }
 
     const Bytes outer_key = derive(slot213, keys.outer_seed, keys.outer_key_iv);
     const Bytes outer = aes_cbc_decrypt(outer_key, keys.outer_iv, ByteSpan(leaf).subspan(0x80, 0x180));
-    std::copy(outer.begin(), outer.end(), leaf.begin() + 0x80);
+    std::ranges::copy(outer, leaf.begin() + 0x80);
 
     SmiContents out;
     out.signature_ok =
@@ -133,8 +138,7 @@ void write_default_leaves(IdStorage& storage) {
     const Bytes zero(kLeafSize, 0);
     for (std::uint16_t id = 0; id < 0x80; id++)
         storage.set_leaf(id, zero);
-    static const char product[] = "PDEL100000010000";
-    storage.set_leaf(0x115, ByteSpan(reinterpret_cast<const std::uint8_t*>(product), 16));
+    storage.set_leaf(0x115, bytes_in("PDEL100000010000"));
     storage.set_leaf(0x116, Bytes(4, 0));
     storage.set_leaf(0x117, Bytes(4, 0));
     storage.set_leaf(0x118, Bytes{0});

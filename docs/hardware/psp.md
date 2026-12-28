@@ -68,9 +68,8 @@ An error leaves the output alone. Results: 2 mode, 3 header, 4 data, 5 signature
 | `0xBC100068` | the PLL: bits 0 to 3 a setting, bit 7 starts a change. See below |
 | `0xBC100090`, `0xBC100094` | the chip's serial number, 64 bits: made up for each console, like the key of KIRK 5 and 8 (`docs/STANDINS.md`, 298). The kernel's licence and PSID modules read it |
 | `0xBC100098` | fuses with voltage corrections: 0 |
-| `0xBE740000` | mode; +4 count; +8 count at the last sync; +0xC limit; +0x10, +0x14 compared with; +0x20 busy, 0; +0x24 go. Any use but the display driver's stops the run |
-
 | `0xBD000034`, `0xBD000040`, `0xBD000044` | the memory controller's part of a change of the PLL, below |
+| `0xBE740000` | mode; +4 count; +8 count at the last sync; +0xC limit; +0x10, +0x14 compared with; +0x20 busy, 0; +0x24 go. Any use but the display driver's stops the run |
 
 ### A change of the clock
 
@@ -95,6 +94,105 @@ All 143 modules of `pcff` were searched for device addresses; 142 could be read 
 | `0xBC400000`, the profiler | the thread manager | at a change to or from a thread that has an area for its profile |
 | `0xBE340000`, `0xBE540000` | the infrared driver | when a program loads it; the Vita has no such port |
 | `0xBC100044`, `+80`, `+B0`, `+E8`, `+100`, `0xBC000050` | `lowio`, for exports no module imports, and for the television's modes | never here |
+
+## Time
+
+Without a switch every instruction takes one clock, copies are over at once, and the graphics engine takes 1 clock a command, 10 a vertex and half a clock a pixel at 166 MHz. A program then runs faster than on a PSP: the three below 1.3, 3.3 and 26 times.
+
+### With `--psp-times`
+
+`vitaemu` and `vitaemu-psp` have it; `--accurate` includes it. The core is interpreted then. The numbers are not ours and not from a Vita: others measured them on a PSP at 222 MHz with the bus at 111 MHz, and published them ([PPSSPP's pages on the PSP's hardware](https://www.ppsspp.org/docs/psp-hardware/cpu/pipeline/), and for the vector unit [pspdev's vfpu-docs](https://pspdev.github.io/vfpu-docs/)). That the PSP inside a Vita is as fast at the same clock is an assumption.
+
+**The core** (`AllegrexClock`). An instruction starts when what it needs is there and its unit is free:
+
+- A result is there after 1 clock from the integer unit, 3 from memory, 4 from a multiplication, 34 from a division (18 if the number divided is below 65536), 5 from the FPU, 31 and 29 from its division and root, 5 from most of the vector unit, 7 from its sums and functions, 8 from a comparison. Some users take it earlier: a store its data, `mflo` a product.
+- Divisions and roots keep the FPU busy to the end. In the vector unit a function takes a clock for each element, a product of matrices one for each of its elements, a division 14 for each.
+- A branch that is taken takes 2 clocks more, a jump 1.
+- After a store the next takes 3 clocks, or 7 after one of the vector unit.
+- Both caches have 16 KiB in lines of 64 bytes and two ways, and the line used longest ago goes. A line takes 55 clocks from memory, 16 more if it is in another KiB than the last, 40 from the video RAM, 33 from the scratchpad, and 48 more if a changed line has to go first. Around the cache a load takes 40, 34 and 13; four stores can wait for memory while the program goes on.
+- `cache` takes 6 to 64 clocks, by what it does and finds.
+
+The tests `allegrex_clock_*` repeat what was measured there. Of 65 short sequences 58 are within half a clock of the measured time and 5 within one. Sixteen loads and stores that copy 64 bytes take 64 clocks, not 62, and eight stores around the cache 43, not 46. Three whole programs:
+
+| | Measured, clocks | Here |
+|---|---|---|
+| CRC-32 of 4 KiB | 315,370 | 327,331 |
+| Product of two vectors of 4096 | 94,864 | 93,763 |
+| Going through a list of 4096 | 328,806 | 319,560 |
+
+These say less than the sequences: how the compiler wrote the loops and how the list lay in memory is not published, so the loops are ours, and we took it that the program had just written its data. Without that the second would take 81,484, as nothing changed would have to leave the cache.
+
+Where the two sources differ, on functions of vectors, the second is taken: a clock for each element instead of one for all.
+
+**The caches** (`AllegrexCaches`) hold what is in them, not only its time. So a program sees through them what a PSP's would, and one that relies on more than a PSP does goes wrong here too: a list that was not written back is not what the graphics engine reads, and new code is not run before the old is dropped from the instruction cache. Without the switch memory is always up to date.
+
+- A changed line goes to memory when it has to make room or `cache` says so, all 64 bytes of it. A store to a line that is not there brings it first. Bit 30 of an address goes around, and so do the hardware's registers (`0x1C000000` to `0x1FBFFFFF`) at any address.
+- The instruction cache reads memory, not the data cache. Nobody else (graphics engine, copies, the ARM) sees either.
+- `cache` by address: `0x08` drops, `0x19` drops, `0x1A` writes back, `0x1B` does both; `0x0A`, `0x1E` bring a line, `0x18` claims one with the bytes that lie there; `0x0B`, `0x1F`, `0x1C` the same and hold it, so that no other takes its place. By place: `0x04` and `0x14` drop the line used longest ago, `0x14` after writing it back; `0x06` and `0x16` let go; `0x00` and `0x10` put the tags of the two ways in TagLo and TagHi, `0x01` and `0x11` take them from there. A tag is the address from bit 13 on in bits 0 to 18, with bit 19 for a line that is there and bit 20 for a changed one.
+
+What a program sees is from [PPSSPP's page on the caches](https://www.ppsspp.org/docs/psp-hardware/cpu/caches/), the tags from what the kernel does with them ([uofw](https://github.com/uofw/uofw), `src/kd/sysmem/start.S`). Assumed: a user's and a kernel's address of the same place are the same line; `0x03` and `0x13`, which the kernel gives beside `0x01` and `0x11`, let lines go, and `0x02` and `0x12` do nothing; TagLo is the first way; with both ways held the older one goes; both caches are empty after a reset. Any other command stops the run. Tests: `allegrex_caches_*`.
+
+**The graphics engine** runs at the bus's clock and waits for its textures (`GeTextureClock`). Its cache has 8 KiB in lines of 16 bytes by 8 rows, 16 sets of four, and only the command TFLUSH empties it. A line takes 29 clocks from the video RAM and 218 from memory. Those two are worked out from two sprites that were timed, and the lines that the cache brings for them, so only the first two rows here test anything:
+
+| A sprite over the whole screen | Measured | Here |
+|---|---|---|
+| filled | 0.61 ms | 0.59 ms |
+| blended | 0.62 ms | 0.59 ms |
+| with a texture of 256 by 256 in the video RAM | 6 ms | 6.0 ms |
+| the same in memory | 41 ms | 41 ms |
+
+A swizzled line is one piece of memory, and takes 53 clocks from there: a guess, as nobody has published a time. Commands, vertices and block copies are as without the switch, for the same reason.
+
+**Copies** (DMACplus and the two general controllers) are over after the time that large ones take on a PSP: 126 MB a second within memory, 222 to the video RAM, 308 from there, 240 within it.
+
+Not modelled: that the core, the graphics engine, copies and the ARM slow each other down (up to four times, as measured), the entry of an exception, and lines of a texture that outlive it, whose old picture a PSP would draw.
+
+## Exactly
+
+### With `--psp-exact`
+
+`vitaemu` and `vitaemu-psp` have it; `--accurate` includes it. It is for the graphics engine and for the core's vector unit. Without it both calculate in the PC's floats, and a picture may be off by a little: the lowest bits of a colour, a pixel at the rim of a texel. With it numbers, rounding and order are a PSP's, as far as others measured and published them: [PPSSPP's pages on the PSP's graphics](https://www.ppsspp.org/docs/psp-hardware/gpu/) and its software renderer (`GPU/Software`, "Copyright (c) 2012- PPSSPP Project", GPL 2.0 or later), from which the tables of the reciprocals, roots and slopes and some test values are; [uofw](https://github.com/uofw/uofw) says how the driver sets the order of depth buffers. The code is ours. It has not been compared with a picture of a console, nor with a game, and that the PSP inside a Vita calculates like a PSP is an assumption.
+
+Code: `ge_exact` (numbers), `ge_exact_vertex`, `ge_exact_draw`; the rest is where the other way is. Tests: `ge_exact_*`, `psp_mirrors`, `psp_bench_exact`. A picture takes the PC up to two and a half times as long to draw.
+
+| | With `--psp-exact` | Without |
+|---|---|---|
+| Numbers | floats with 15 bits after the point, cut off, never rounded; sums without spare bits; reciprocals and roots from tables of straight pieces | floats of the PC |
+| What goes across a triangle | whole numbers and slopes in 1/2^14 for each sixteenth of a pixel, from the leftmost corner, or the rightmost if the longest side is on the right | exact for the middle of each pixel |
+| Texture coordinates | three numbers with a common exponent and 15 bits, divided at each pixel; not above 0, it is the last texel | floats |
+| Sprites | the first column is `(x + 6) >> 4`, the first row `(y + 7) >> 4`; the slope is a product with the reciprocal of the area, so that a sprite of 16 by 272 that shows its texture 1:1 is a little blurred, and one of 64 by 64 is not | as triangles, without the blur |
+| Lines | a pixel for each diamond round its middle that the line leaves; smooth edges from its distance | a pixel for each step; smooth edges stop the run |
+| Very tall triangles (over 2730 rows) | the first of four pixels at the longest side goes by the last | as others |
+| Light | 8 bits after each step, `((2a + 1)(2b + 1)) >> 10`; powers from an approximation; a normal of nothing is (1, 1, 1) or (-1, -1, -1), whichever the last command said | floats |
+| Near plane | cut with the engine's numbers, colours in 256 steps | cut in floats |
+| Pixels | alpha is tested before the fog and the colour after it; dither goes on before a colour is held to 255, and when clearing too; doubled factors go past 255 | as far as a program sees, the same; dither not when clearing |
+| Curves | in steps of 1/256, with 16 bits; normals from the same steps | exact weights |
+| Copies onto themselves | through four blocks of 16 bytes that wait to be written, which repeats a few bytes where the places are close | as if through a buffer |
+| Depth buffer | stored in its order: bits 9 and 10, or 6 and one from 12 to 15, are the other way round, and with a picture of 32 bits bits 5 and up go round by one first; two mirrors of the video RAM undo it, for the engine, the core and copies | stored row by row; all mirrors are alike to the core, and stop the engine |
+| Region 1 | taken off where a pixel goes, in steps of four across | only a border |
+| What a vertex leaves out | is what the last one said, in another list too | nothing, or a normal to the front |
+| Compressed textures | 5 bits are only moved up; the formats with alpha have the mode of three colours too | 5 bits fill 8 |
+| A third CALL inside two | passed over | stops the run |
+
+Both ways: textures larger than 512 (what is past it is not there), a palette for each level, and colours and fog that go straight across a triangle, not in perspective. Until 2026-12-27 they went in perspective.
+
+**Ours, as nobody has published it:** the reciprocal of 0 (2^127); the fog along a line, and lines cut at the near plane (floats); where a sprite with two kinds of fog changes (its middle); which way the corners go of a sprite with a texture matrix; whether a vertex that is only read for the bounding box changes what the next ones leave out; smooth edges on anything but lines (drawn as others); lights of a kind that has no name (a stop); the points and lines of a curve's third kind.
+
+### The vector unit
+
+`vfpu_exact` has the arithmetic, `vfpu_tables.inc` the tables; the instructions are where they were. Rules, tables and measured values are from PPSSPP's issues [16946](https://github.com/hrydgard/ppsspp/issues/16946) and [21070](https://github.com/hrydgard/ppsspp/issues/21070) and its `Core/MIPS/MIPSVFPUUtils.cpp`; danzel, fp64 and unknownbrackets measured and worked them out. Tests: `vfpu_exact_*` with 164 results of a PSP, and `allegrex_translated_exact`. The translator leaves these instructions to the interpreter's functions.
+
+| | With `--psp-exact` | Without |
+|---|---|---|
+| `vmul`, `vdiv` | to the nearest; denormals are nothing on both sides | to the nearest, denormals as in the PC |
+| `vdot`, `vtfm4`, `vmmul` | each product keeps two bits more, the lowest set if something was cut off; all are moved to the largest one's exponent and cut; the sum loses the two bits and is then rounded. `(1 + 2^-23) x 1.5` alone is one unit less than with `vmul` | one rounding at the end |
+| `vrcp`, `vsqrt`, `vrsq`, `vexp2`, `vlog2`, `vsin`, `vcos`, `vasin` | 128 pieces of a parabola each; the lowest two bits of most results are 0. A sine is in steps of 2^-28, a logarithm has fewer bits the larger it is, and `vasin` is wrong by up to 2 % near 1, as on a PSP | rounded once |
+| An angle's size | only five bits of the exponent count, so very large ones come round again | the true remainder |
+| `vnrcp`, `vnsin`, `vrexp2` | a minus in the operand's prefix changes nothing | it does |
+| `vrndi`, `vrndf1`, `vrndf2` | the PSP's generator, the last element drawn first, its state in the control registers | ours |
+| A new NaN | `0x7F800001`, for products with their sign | `0x7FC00000` |
+
+**Taken over from these, not measured:** `vadd`, `vsub` and `vocp` and the butterflies are to the nearest without denormals; `vscl`, `vmscl` and `vcrs` are as `vmul`; `vhdp`, `vfad`, `vavg` (by 1/n), `vdet`, `vcrsp`, `vqmul` and the smaller transforms are as `vdot`; `vrndf2` is as `vrndf1`, and pairs and triples of random numbers go as four do; that `vnrcp` and `vnsin` have the sign built in as `vrexp2` has; the random state after a reset, which is that of a new thread. The FPU is as it was: every result to the nearest.
 
 ## What polling costs
 

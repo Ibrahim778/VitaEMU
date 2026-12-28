@@ -45,9 +45,10 @@ void K0rRegisters::add(std::uint32_t address, K0rRegister reg) {
     if (reg.size != 1 && (reg.size != 2 || address & 1))
         throw std::logic_error("a register of the syscon is a byte or an even word");
     const std::size_t first = slot(address);
-    for (unsigned i = 0; i < reg.size; ++i)
+    for (unsigned i = 0; i < reg.size; ++i) {
         if (slots_[first + i])
             throw std::logic_error("two registers of the syscon at one address");
+    }
     auto entry = std::make_shared<Entry>();
     entry->address = address;
     entry->stored = reg.reset;
@@ -59,6 +60,19 @@ void K0rRegisters::add(std::uint32_t address, K0rRegister reg) {
 std::uint16_t K0rRegisters::value(std::uint32_t address) const { return at(address).stored; }
 const std::uint16_t& K0rRegisters::stored(std::uint32_t address) const { return at(address).stored; }
 void K0rRegisters::set(std::uint32_t address, std::uint16_t value) { at(address).stored = value; }
+
+void K0rRegisters::state(State& s) {
+    for (std::size_t i = 0; i < slots_.size(); ++i) {
+        Entry* const entry = slots_[i].get();
+        if (!entry || (i && slots_[i - 1].get() == entry))
+            continue;
+        std::uint32_t address = entry->address;
+        s.value(address);
+        if (address != entry->address)
+            throw FormatError("a kept state of a syscon with other registers");
+        s.value(entry->stored);
+    }
+}
 
 void K0rRegisters::map(Bus& bus) {
     bus.map_device(0xF0000, 0x1000, std::make_shared<Area>(*this, 0xF0000));
@@ -89,7 +103,8 @@ bool K0rRegisters::write(std::uint32_t address, unsigned size, std::uint32_t val
         entry->reg.write_low(static_cast<std::uint8_t>(value));
         return true;
     }
-    if (!entry || size > entry->reg.size || (size == 2 && address != entry->address) || (entry->reg.whole && size != entry->reg.size))
+    if (!entry || size > entry->reg.size || (size == 2 && address != entry->address) ||
+        (entry->reg.whole && size != entry->reg.size))
         return false;
     const std::uint16_t old = entry->stored;
     if (size == entry->reg.size) {

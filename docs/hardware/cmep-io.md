@@ -155,7 +155,10 @@ anything that is not printable text escaped.
 Status `0x100` is "room to send" and `0x200` is "nothing in flight". second_loader
 looks at `0x100` only. The ARM boot loader waits for `0x100` before each byte and for
 `0x200` after it, and for `0x200` once after setting a port up. A byte is gone the
-moment it is written, so both bits are always set (`docs/STANDINS.md`, 55).
+moment it is written, so both bits are always set (`docs/STANDINS.md`, 55). With
+`--device-times` a character takes ten bits: the clock is 48 MHz by 16 and by the lower half of the
+port's clock generator in pervasive (`0x5000 + 4n`), where 26 gives 115,200 baud and bit 16 turns
+it on. The text is still shown as it is written (`uart_takes_time`).
 
 `+0x64` is two things to its two users: second_loader writes `0x101` and waits for 0
 (a reset that finishes), the ARM boot loader writes `0x10001` as the last set-up word

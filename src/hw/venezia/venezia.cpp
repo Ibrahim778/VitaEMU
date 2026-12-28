@@ -12,7 +12,7 @@
 namespace vitaemu {
 
 namespace {
-constexpr Addr kBack = 0x010, kRing = 0x110;               // a word for each slot
+constexpr Addr kBack = 0x010, kRing = 0x110;  // a word for each slot
 constexpr Addr kImage = 0x0080'0000, kImageSize = 0x80'0000;
 constexpr Addr kCached = 0x1800'0000, kCachedEnd = 0xC000'0000;  // physical addresses as they are
 constexpr Addr kPublic = 0xC000'0000, kPublicSize = 0x0800'0000;
@@ -26,7 +26,14 @@ constexpr Addr kDoorbells = 0xE310'6000;
 constexpr Addr kVideo = 0x004F'5000;
 constexpr unsigned kDoorbellChannel = 15, kEachOtherChannel = 17, kVideoChannel = 21;
 constexpr std::uint32_t kFirstId = 0x0030'0500;
-constexpr std::uint64_t kStep = 16;                        // of one core before the next one's turn
+
+// The data cache is that of a chip of the same maker with the same eight cores (Toshiba's T6G, ASP-DAC 2011). The ways
+// and the clocks are what fits a dev kit's times best (docs/hardware/venezia.md, "Time").
+constexpr MepClock::Kind kTimes = {.cache = 8 << 10, .ways = 2, .miss = 40, .reach = [](std::uint32_t addr) {
+                                       const bool cached = (addr >= kImage && addr < kImage + kImageSize) ||
+                                                           (addr >= kCached && addr < kPublic + 4 * kPublicSize);
+                                       return cached ? MepClock::kCached : 67;
+                                   }};
 }  // namespace
 
 // The doorbells from the cores' side: what the ARM rings they clear, and the other way.
@@ -39,11 +46,13 @@ public:
         if (size == 4 && !(offset & 3)) {
             if (offset >= kBack && offset < kBack + 4 * kSlots) {
                 const unsigned slot = (offset - kBack) / 4;
-                return owner_.set_back(slot, owner_.back_[slot] | value);
+                owner_.set_back(slot, owner_.back_[slot] | value);
+                return;
             }
             if (offset >= kRing && offset < kRing + 4 * kSlots) {
                 const unsigned slot = (offset - kRing) / 4;
-                return owner_.set_ring(slot, owner_.ring_[slot] & ~value);
+                owner_.set_ring(slot, owner_.ring_[slot] & ~value);
+                return;
             }
         }
         throw UnmappedOffset(name(), offset);
@@ -55,12 +64,26 @@ private:
 
 struct Venezia::Cores {
     explicit Cores(Venezia& owner);
-    void doorbell(bool level) {
-        for (auto& core : cpu)
-            core->set_irq(kDoorbellChannel, level);
+    void set_irq(unsigned core, unsigned channel, bool level) {
+        cpu[core]->set_irq(channel, level);
+        if (cpu[core].get() != turns.core() && !cpu[core]->stays_asleep())
+            turns.end_step();
+    }
+    bool others_sleep(unsigned than) const {
+        for (unsigned core = 0; core < kCores; core++) {
+            if (core != than && !cpu[core]->stays_asleep())
+                return false;
+        }
+        return true;
+    }
+    void set_irq_of_all(unsigned channel, bool level) {
+        for (unsigned core = 0; core < kCores; core++)
+            set_irq(core, channel, level);
     }
 
+    MepTurns& turns;
     Bus bus;
+    std::vector<MepClock> clocks;  // one for each core, or none
     std::array<std::unique_ptr<MepCpu>, kCores> cpu;
 };
 
@@ -108,9 +131,13 @@ private:
 
     // The clock, or what core `n` has run of it.
     std::uint64_t now(unsigned n) const {
-        return n == kCores ? owner_.turn_began_ + owner_.turn_of_->instructions() : owner_.running_->cpu[n]->instructions();
+        return (n == kCores ? owner_.turn_began_ + owner_.turns_.core()->instructions()
+                            : owner_.running_->cpu[n]->instructions()) *
+               owner_.clocks_of_16() / 16;
     }
-    std::uint64_t counted(unsigned n) const { return kept_[n] + (counting_ && (chosen_ >> n & 1) ? now(n) - since_[n] : 0); }
+    std::uint64_t counted(unsigned n) const {
+        return kept_[n] + (counting_ && (chosen_ >> n & 1) ? now(n) - since_[n] : 0);
+    }
     void settle() {
         for (unsigned n = 0; n <= kCores; n++) {
             kept_[n] = counted(n);
@@ -125,7 +152,7 @@ private:
 
     const Venezia& owner_;
     std::array<std::uint32_t, 16> taken_ = {};
-    std::uint32_t chosen_ = 0, counting_ = 0;            // a bit for each core, then one for the clock
+    std::uint32_t chosen_ = 0, counting_ = 0;  // a bit for each core, then one for the clock
     std::array<std::uint64_t, kCores + 1> kept_ = {}, since_ = {};
 };
 
@@ -137,7 +164,9 @@ public:
 
     std::uint32_t read(Addr offset, unsigned size) override {
         const Which w = which(offset, size);
-        return w.reg == kCallers ? w.set.callers : w.reg == kHeard ? w.set.heard : 0;
+        if (w.reg == kCallers)
+            return w.set.callers;
+        return w.reg == kHeard ? w.set.heard : 0;
     }
 
     void write(Addr offset, unsigned size, std::uint32_t value) override {
@@ -147,11 +176,12 @@ public:
         } else if (w.reg == kHeard && value < 1u << kCores) {
             w.set.heard = value;
         } else if (w.reg == kCall && value < 1u << kCores && (w.bank == 0 || value == 0)) {
-            for (unsigned to = 0; to < kCores; to++)
+            for (unsigned to = 0; to < kCores; to++) {
                 if (value >> to & 1) {
                     sets_[0][to].callers |= 1u << w.core;
                     raise(to);
                 }
+            }
         } else {
             throw UnmappedOffset(name(), offset);
         }
@@ -174,27 +204,33 @@ private:
     };
 
     Which which(Addr offset, unsigned size) {
-        const unsigned bank = static_cast<unsigned>(offset / kSecond), core = static_cast<unsigned>(offset % kSecond / 0x20);
+        const auto bank = static_cast<unsigned>(offset / kSecond);
+        const auto core = static_cast<unsigned>(offset % kSecond / 0x20);
         const Addr reg = offset & 0x1F;
         if (size != 4 || bank > 1 || core >= kCores || (reg != kCallers && reg != kHeard && reg != kCall))
             throw UnmappedOffset(name(), offset);
         return {bank, core, reg, sets_[bank][core]};
     }
-    void raise(unsigned core) { cores_.cpu[core]->set_irq(kEachOtherChannel, (sets_[0][core].callers & sets_[0][core].heard) != 0); }
+    void raise(unsigned core) {
+        cores_.set_irq(core, kEachOtherChannel, (sets_[0][core].callers & sets_[0][core].heard) != 0);
+    }
 
     Cores& cores_;
     std::array<std::array<Set, kCores>, 2> sets_ = {};
 };
 
-Venezia::Cores::Cores(Venezia& owner) {
+Venezia::Cores::Cores(Venezia& owner) : turns(owner.turns_) {
     const VeneziaWindows w = owner.windows ? owner.windows() : VeneziaWindows{};
     // What is RAM of `size` bytes at physical `from`, at the cores' address `at`.
     const auto map = [&](Addr at, Addr from, std::uint64_t size, const char* what) {
         for (const Memory& m : owner.memory_) {
             const std::uint64_t first = std::max<std::uint64_t>(from, m.base);
-            const std::uint64_t end = std::min<std::uint64_t>(from + size, std::uint64_t{m.base} + m.ram->bytes().size());
-            if (first < end)
-                bus.map_ram(static_cast<Addr>(at + (first - from)), m.ram, static_cast<std::size_t>(first - m.base), static_cast<std::size_t>(end - first), what);
+            const std::uint64_t end =
+                std::min<std::uint64_t>(from + size, std::uint64_t{m.base} + m.ram->bytes().size());
+            if (first < end) {
+                bus.map_ram(static_cast<Addr>(at + (first - from)), m.ram, static_cast<std::size_t>(first - m.base),
+                            static_cast<std::size_t>(end - first), what);
+            }
         }
     };
     map(kImage, w.image, kImageSize, "image");
@@ -203,41 +239,58 @@ Venezia::Cores::Cores(Venezia& owner) {
         map(kPublic + n * kPublicSize, w.public_memory[n], kPublicSize, "public memory");
         map(kUncached + n * kUncachedSize, w.uncached[n], kUncachedSize, "uncached memory");
     }
-    constexpr Addr kBelow = kCabac - kWork, kAbove = kBelow + CabacUnit::kSize;
+    constexpr Addr kBelow = kCabac - kWork;
+    constexpr Addr kAbove = kBelow + CabacUnit::kSize;
     bus.map_ram(kWork, owner.work_, 0, kBelow, "work ram");
     bus.map_ram(kWork + kAbove, owner.work_, kAbove, kWorkSize - kAbove, "work ram");
     const auto bins = std::make_shared<Ram>(CabacUnit::kBuffersSize);
     bus.map_ram(kCabacBuffers, bins, 0, CabacUnit::kBuffersSize, "CABAC buffers");
     // The firmware writes on from here when a picture does not fit; what a console has there is not known.
-    bus.map_device(kCabacBuffers + CabacUnit::kBuffersSize, 0x1000, std::make_shared<RegisterList>("behind venezia's CABAC buffers: a picture larger than its level allows", std::map<Addr, RegisterList::Kind>{}));
+    bus.map_device(
+        kCabacBuffers + CabacUnit::kBuffersSize, 0x1000,
+        std::make_shared<RegisterList>("behind venezia's CABAC buffers: a picture larger than its level allows",
+                                       std::map<Addr, RegisterList::Kind>{}));
     bus.map_device(kCabac, CabacUnit::kSize, std::make_shared<CabacUnit>(bins));
     bus.map_ram(kNmiVector, std::make_shared<Ram>(kNmiVectorSize), 0, kNmiVectorSize, "nmi vector");
     // The level 2 cache: what is written back or dropped of one line of 256 bytes, or of all,
     // is done at once, for nothing is kept from memory here.
     using Kind = RegisterList::Kind;
-    bus.map_device(kCacheLine, 0x100, std::make_shared<RegisterList>("venezia's cache, a line", std::map<Addr, RegisterList::Kind>{{0x80, Kind::WriteOnly}}));
-    bus.map_device(kCache, 0x20, std::make_shared<RegisterList>("venezia's cache", std::map<Addr, RegisterList::Kind>{
-        {0x00, Kind::ReadWrite}, {0x04, Kind::Starts}, {0x0C, Kind::ReadZero}, {0x10, Kind::ReadWrite}, {0x14, Kind::ReadWrite}, {0x18, Kind::ReadWrite}}));
+    bus.map_device(kCacheLine, 0x100,
+                   std::make_shared<RegisterList>("venezia's cache, a line",
+                                                  std::map<Addr, RegisterList::Kind>{{0x80, Kind::WriteOnly}}));
+    bus.map_device(
+        kCache, 0x20,
+        std::make_shared<RegisterList>("venezia's cache", std::map<Addr, RegisterList::Kind>{{0x00, Kind::ReadWrite},
+                                                                                             {0x04, Kind::Starts},
+                                                                                             {0x0C, Kind::ReadZero},
+                                                                                             {0x10, Kind::ReadWrite},
+                                                                                             {0x14, Kind::ReadWrite},
+                                                                                             {0x18, Kind::ReadWrite}}));
     bus.map_device(kLocks, 0x1000, std::make_shared<Locks>(owner));
     bus.map_device(kCalls, 0x1000, std::make_shared<Calls>(*this));
     // Whichever core has the channel enabled hears the macroblock unit.
-    bus.map_device(kVideo, 0x400, std::make_shared<VideoUnit>(bus, [this](bool level) {
-        for (auto& core : cpu)
-            core->set_irq(kVideoChannel, level);
-    }));
+    bus.map_device(kVideo, 0x400,
+                   std::make_shared<VideoUnit>(bus, [this](bool level) { set_irq_of_all(kVideoChannel, level); }));
     bus.map_device(kDoorbells, 0x1000, std::make_shared<Bells>(owner));
     bus.set_observer(&owner.diag_);
+    if (owner.timed_)
+        clocks.assign(kCores, MepClock(kTimes));
     for (unsigned n = 0; n < kCores; n++) {
         cpu[n] = std::make_unique<MepCpu>(bus, owner.diag_);
         cpu[n]->media_core = true;
+        cpu[n]->clock = clocks.empty() ? nullptr : &clocks[n];
         cpu[n]->ctrl[mepreg::id] = kFirstId | n << 16;
         cpu[n]->ctrl[mepreg::cfg] = 0;
         cpu[n]->set_pc(kImage);
+        if (n)
+            cpu[n]->translated_with(*cpu[0]);
     }
 }
 
 Venezia::Venezia(std::vector<Memory> memory, Diagnostics& diag, unsigned first_processor)
-    : memory_(std::move(memory)), diag_(diag), first_processor_(first_processor),
+    : memory_(std::move(memory)),
+      diag_(diag),
+      first_processor_(first_processor),
       work_(std::make_shared<Ram>(kWorkSize)) {}
 
 Venezia::~Venezia() = default;
@@ -261,8 +314,9 @@ void Venezia::hold(bool held) {
 
 void Venezia::set_ring(unsigned slot, std::uint32_t value) {
     ring_[slot] = value;
-    if (running_)
-        running_->doorbell(std::any_of(ring_.begin(), ring_.end(), [](std::uint32_t r) { return r != 0; }));
+    if (running_) {
+        running_->set_irq_of_all(kDoorbellChannel, std::ranges::any_of(ring_, [](std::uint32_t r) { return r != 0; }));
+    }
 }
 
 void Venezia::set_back(unsigned slot, std::uint32_t value) {
@@ -277,10 +331,9 @@ RunResult Venezia::run(std::uint64_t count) {
         return {0, StopReason::Sleep};
     const unsigned selected = diag_.selected_processor();
     const std::uint64_t began = clock ? clock() : instructions_;
-    std::uint64_t done = 0;
     StopReason reason = StopReason::Budget;
-    while (done < count && reason == StopReason::Budget) {
-        const std::uint64_t step = std::min(kStep, count - done);
+    turns_.begin(count);
+    while (!turns_.over() && reason == StopReason::Budget) {
         std::uint64_t most = 0;
         bool asleep = true;
         for (unsigned n = 0; n < kCores && reason != StopReason::Fault; n++) {
@@ -288,9 +341,9 @@ RunResult Venezia::run(std::uint64_t count) {
                 continue;
             diag_.select_processor(first_processor_ + n);
             diag_.set_processor_running(first_processor_ + n, true);
-            turn_of_ = running_->cpu[n].get();
-            turn_began_ = began + done - turn_of_->instructions();
-            const RunResult r = running_->cpu[n]->run(step);
+            const bool alone = most == 0 && turns_.may_run_on() && running_->others_sleep(n);
+            turn_began_ = began + turns_.done() - running_->cpu[n]->instructions();
+            const RunResult r = turns_.run(*running_->cpu[n], alone ? turns_.left() : turns_.step());
             most = std::max(most, r.cycles);
             asleep = asleep && r.reason == StopReason::Sleep;
             if (r.reason == StopReason::Sleep)
@@ -298,18 +351,21 @@ RunResult Venezia::run(std::uint64_t count) {
             if (r.reason == StopReason::Fault)
                 reason = StopReason::Fault;
         }
-        done += most;
-        instructions_ += most;
+        turns_.pass(most);
         // One may have been woken by another after its turn.
         if (reason == StopReason::Budget && asleep && stays_asleep())
             reason = StopReason::Sleep;
     }
     diag_.select_processor(selected);
+    const std::uint64_t done = turns_.done();
+    turns_.begin(0);
+    instructions_ += done;
     return {done, reason};
 }
 
 bool Venezia::stays_asleep() const {
-    return !running_ || std::all_of(running_->cpu.begin(), running_->cpu.end(), [](const auto& cpu) { return cpu->stays_asleep(); });
+    return !running_ ||
+           std::all_of(running_->cpu.begin(), running_->cpu.end(), [](const auto& cpu) { return cpu->stays_asleep(); });
 }
 
 std::uint32_t Venezia::read(Addr offset, unsigned size) {
@@ -326,11 +382,15 @@ void Venezia::write(Addr offset, unsigned size, std::uint32_t value) {
     if (size == 4 && !(offset & 3)) {
         if (offset >= kBack && offset < kBack + 4 * kSlots) {  // ones clear
             const unsigned slot = (offset - kBack) / 4;
-            return set_back(slot, back_[slot] & ~value);
+            set_back(slot, back_[slot] & ~value);
+            return;
         }
         if (offset >= kRing && offset < kRing + 4 * kSlots) {
-            if (!running_)
-                return diag_.stop("venezia", "doorbell " + std::to_string((offset - kRing) / 4) + " rings, and nobody is there to hear it");
+            if (!running_) {
+                diag_.stop("venezia", "doorbell " + std::to_string((offset - kRing) / 4) +
+                                          " rings, and nobody is there to hear it");
+                return;
+            }
             set_ring((offset - kRing) / 4, ring_[(offset - kRing) / 4] | value);
             if (value && on_work)
                 on_work();

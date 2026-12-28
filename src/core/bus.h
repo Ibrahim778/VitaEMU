@@ -1,9 +1,9 @@
 // One address space: RAM regions and devices.
 #pragma once
 
-#include <atomic>
 #include <cstddef>
 #include <memory>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -13,6 +13,15 @@
 namespace vitaemu {
 
 enum class Access { Read, Write, Execute };
+
+// As the report of a fault names it.
+constexpr const char* access_name(Access access) {
+    switch (access) {
+    case Access::Read: return "read";
+    case Access::Write: return "write";
+    default: return "fetch";
+    }
+}
 
 // An access nothing answers: an unmapped address, one that straddles two mappings, or
 // a device offset the device does not model.
@@ -33,11 +42,13 @@ public:
     ~Ram();
     Ram(const Ram&) = delete;
     Ram& operator=(const Ram&) = delete;
+    Ram(Ram&&) = delete;
+    Ram& operator=(Ram&&) = delete;
     std::span<std::uint8_t> bytes() { return {data_, size_}; }
     ByteSpan bytes() const { return {data_, size_}; }
 
 private:
-    std::uint8_t* data_;
+    std::uint8_t* data_{nullptr};
     std::size_t size_;
     bool gated_ = false;
 };
@@ -67,9 +78,14 @@ public:
     // Whether [addr, addr + size) lies within one mapping (RAM or a single device): for a DMA
     // engine that must know a destination is wholly writable before it writes any of it.
     bool maps(Addr addr, std::uint64_t size) const;
+    // Where a transfer that read_block or write_block did not take meets nothing at all: none if what is in its
+    // way is a device, or the place where one memory ends and the next begins.
+    std::optional<Addr> hole(Addr addr, std::uint64_t size) const;
     // The bytes themselves, for what reads or writes too much to copy it; nullptr if the
     // range is not RAM within one mapping.
     std::uint8_t* ram(Addr addr, std::size_t size);
+    // The same to look at, for as long as the caller keeps it, even once this bus is gone.
+    std::shared_ptr<const std::uint8_t> kept_ram(Addr addr, std::size_t size) const;
 
     // The whole RAM mapping that an address is in, for a processor that fetches from it:
     // asking for every instruction takes longer than running it. Empty if it is not RAM.
@@ -77,13 +93,19 @@ public:
     struct Window {
         Addr base = 0;
         std::uint64_t size = 0;
-        const std::uint8_t* bytes = nullptr;
-        bool has(Addr addr, unsigned length) const { return addr >= base && std::uint64_t{addr} - base + length <= size; }
+        std::uint8_t* bytes = nullptr;
+        bool has(Addr addr, unsigned length) const {
+            return addr >= base && std::uint64_t{addr} - base + length <= size;
+        }
     };
     Window window(Addr addr) const;
+    std::vector<Window> windows() const;  // all there are
     std::size_t mappings() const { return regions_.size(); }
+    // Another number whenever what is mapped is not the same any more, in this bus or one that takes its place.
+    std::uint64_t version() const { return version_; }
 
     const char* region_name(Addr addr) const;  // "unmapped" if none
+    Device* device(Addr addr) const;           // nullptr if there is none
 
     void set_observer(BusObserver* observer) { observer_ = observer; }
     void set_pc(std::uint32_t pc) { pc_ = pc; }  // the CPU says where it is, for the observer
@@ -101,14 +123,10 @@ private:
     void insert(Region region);
 
     std::vector<Region> regions_;  // sorted by base
-    // The one found last: most accesses go where the one before went. An atomic, because the threads
-    // that draw for the GPU ask too; any index does, as what it names is checked.
-    struct Last : std::atomic<std::size_t> {
-        Last() : std::atomic<std::size_t>(0) {}
-        Last(const Last&) : Last() {}  // a bus that is copied or moved begins anew
-        Last& operator=(const Last&) { return store(0), *this; }
-    };
-    mutable Last last_;
+    std::uint64_t version_ = 0;
+    // The one found last: most accesses go where the one before went. Used as an atomic, because the
+    // threads that draw for the GPU ask too; any index does, as what it names is checked.
+    mutable std::size_t last_ = 0;
     BusObserver* observer_ = nullptr;
     std::uint32_t pc_ = 0;
 };

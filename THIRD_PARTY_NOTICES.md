@@ -59,11 +59,22 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## PPSSPP
+
+`src/hw/psp/ge_exact.cpp` has tables of numbers (the reciprocals, roots, powers and slopes of the PSP's graphics engine), and
+`tests/tests_ge_exact.cpp` and `tests/tests_ge_exact_draw.cpp` have values that a PSP gave, from
+[PPSSPP](https://github.com/hrydgard/ppsspp) (`GPU/Software/GEMath.cpp`, `unittest/TestGEMath.cpp`). So are the tables of the
+PSP's vector unit in `src/cpu/allegrex/vfpu_tables.inc` (`Core/MIPS/MIPSVFPUUtils.cpp`), and values in `tests/tests_vfpu_exact.cpp`
+from the project's issues 16946 and 21070.
+
+Copyright (c) 2012- PPSSPP Project. Licensed under the GNU General Public License, version 2.0 or any later version; here
+under version 2, which is this repository's [LICENSE](LICENSE).
+
 ## Fetched at build time, not stored in this repository
 
 - Mbed TLS (https://github.com/Mbed-TLS/mbedtls), Apache-2.0 or GPL-2.0-or-later.
 - miniz (https://github.com/richgel999/miniz), MIT.
-- SIMDe (https://github.com/simd-everywhere/simde), MIT, for ARM processors only.
+- SIMDe (https://github.com/simd-everywhere/simde), MIT. Only for a build for 64-bit ARM.
 - Unicorn (https://github.com/unicorn-engine/unicorn), GPL-2.0 (it is QEMU 5.0.1's
   translator; some of its files are LGPL-2.1 or BSD/MIT, as its own notices say).
   Commit `7c5db94191defc1e04a4f66f4eb1220903cba837`. It is **patched** before it is built:

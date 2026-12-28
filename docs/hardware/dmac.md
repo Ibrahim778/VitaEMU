@@ -14,7 +14,7 @@ HMAC, CMAC and random numbers. They are not MMU-aware: every address is physical
 | DMAC1 | `0xE3010000` | 0x72, 0x73 | same |
 | DMAC2 | `0xE5000000` | 0x74, 0x75 | video crossbar, perhaps GPU; faster for CDRAM |
 | DMAC3 | `0xE5010000` | 0x76, 0x77 | same |
-| DMAC4 | `0xE0400000` | 0x78-0x7B | 16 channels; one interrupt per four channels |
+| DMAC4 | `0xE0400000` | 0x78-0x7B | 16 channels; one interrupt for each of its gates |
 | DMAC5 | `0xE0410000` | 0x7C, 0x7D | crypto; has a 32-slot keyring at `0xE04E0000` |
 | DMAC6 | `0xE50C0000` | 0x7E, 0x7F | devkit SoC only |
 | Bigmac | `0xE0050000` | none known | Cmep only; uses the SBL keyring |
@@ -56,9 +56,13 @@ Two-channel devices: channels at 0x000 and 0x080; 0x100 and 0x104 unknown (set t
 SMC 0x168 and 0x169); 0x110 bus error address, 0x114 bus error attribute, 0x118 and
 0x11C the secure pair.
 
-DMAC4: sixteen channels from 0x000 to 0x7FF; the same block at 0x800-0x81C; interrupt
-gates at 0x900 + 8n (active mask, enable mask) for channel groups 0-3, 4-7, 8-11,
-12-15; four more unknown gates at 0x920.
+DMAC4: sixteen channels from 0x000 to 0x7FF; the same block at 0x800-0x81C; four interrupt
+gates at 0x900 + 8n, a word that tells which channels ask and a mask of those that may, one
+gate to an interrupt; four more at 0x920, which TrustZone sets the same way (STANDINS 82).
+The wiki gives each gate four channels of its own. The firmware says otherwise: it writes
+`0xFFFF` to the first mask and 0 to the other three, looks through all sixteen channels
+whichever gate asked, and takes a channel it gives up out of all four. So every gate is open
+to every channel, and all of them come through interrupt 0x78. Tested by `dmac_interrupt_gates`.
 
 DMAC5: as the two-channel layout, plus external keys of 0x40 bytes (up to 256 bits
 used) at 0x200 for channel 0 and 0x280 for channel 1.
@@ -112,9 +116,10 @@ tag.
 
 Bigmac, and `Dmac` for controllers 0 to 6: copy and fill, one at a time or in a chain, with
 their interrupts (`docs/STANDINS.md`, 108). Controller 5 has random numbers as well, and the
-ciphers and hashes of the next section. All are done as
-they are started. Anything else, and addresses that wrap, stop the
-run, with the command in the message; so does an address that is not memory.
+ciphers and hashes of the next section. Copies and fills of controllers 0 to 3 take their time (below); those of
+4 and 6, and all that 5 does, are done as they are started. Anything else, and addresses that wrap, stop the
+run, with the command in the message; so does an address that is not memory. With `--bus-errors` a transfer from or to where
+nothing answers ends with the status and the interrupt above, and its chain with it ([interconnect.md](interconnect.md#bus-errors)).
 
 A command of controller 4 with a device's number in bits 14-23 is a sound transfer, which takes
 its time ([audio.md](audio.md)).
@@ -128,6 +133,28 @@ Tested by `dmac_copies_and_fills`, `dmac_ciphers_and_hashes`, `dmac_counter_mode
 `dmac_chains_ciphers`, `dma_keyring_words`, `vita_machine_dmac_keyring_masked` and `dmac_paces_sound`.
 `dmac_driver_ciphers` and `dmac_driver_hashes` run the user's own `ss_mgr` on an ARM core with the rest of the
 kernel made up: its functions, given the published examples, have to bring the published answers.
+
+## Time
+
+Measured on a dev kit on 2026-12-26 with a program of our own that calls `sceDmacMemcpy` and `sceDmacMemset`: 4 bytes to
+4 MiB, 40 times each, with the bus at 222 MHz and the crossbar at 111 MHz. From 16 KiB on the times are straight lines, in
+nanoseconds a byte:
+
+| From | To main memory, cached | To main memory, not cached | To video memory |
+|---|---|---|---|
+| a fill | 1.03 | 0.40 | 0.41 |
+| main memory, cached | 5.66 | 5.30 | 3.83 |
+| main memory, not cached | 2.57 | 1.00 | 1.41 |
+| video memory | 1.03 | 1.64 | 0.92 |
+
+"Cached" is a tag with the coherent bit of that end: then the controller looks into the ARM's caches. The driver gives a copy to controller
+2 or 3 if its source is video memory, or if the source is cached and the target is video memory, and to 0 or 1 otherwise, so the
+table has that choice in it: what the other pair would need is not known. A call takes 53 to 59 us however short it is, nearly all
+of which is the driver; the 0.2 us for the start of a tag here is an assumption.
+
+The memory changes at the end of a tag's time, all at once, and what a tag copies is read then. In between the
+channel is busy, and writing 0 to `ctrl` leaves nothing done. Other clocks, two channels at a time and a CPU that uses the memory
+meanwhile would change the times on hardware; here they do not. Tested by `dmac_takes_time`.
 
 ## The driver's modes
 
@@ -143,6 +170,7 @@ that call them. Only controller 5 has these.
 | `0x49`, `0x4A` | DES-CBC | same | nobody | yes |
 | `0x03`, `0x13` | SHA-1, SHA-256 | none | `pfsmgr`, `npdrm`, Content Manager | yes |
 | `0x23`, `0x33` | HMAC of the two | 256 | `pfsmgr`, programs of the system | yes |
+| `0x0B`, `0x2B` | SHA-224 and its HMAC, 28 bytes | none, 256 | nobody: the driver has no size for the result and refuses them | yes; between two pieces as SHA-256 |
 | `0x3B` | AES-CMAC, 16 bytes | 128, 192, 256 | `pfsmgr`: 128 bits | yes |
 | `0x04` | random numbers | none | `ss_mgr`, `msif` | yes |
 
@@ -152,8 +180,6 @@ they need a package, a memory card's check or a game's files. What is known of t
 
 These stop the run by name:
 
-- SHA-224 and its HMAC, `0x0B` and `0x2B`. The driver has no size for their result and refuses them to
-  programs. Only the wiki tells of them; how their state is kept is not known.
 - `0x11` and `0x12`, the wiki's AES-CTR, and any other mode of a cipher. A program of the system may ask the
   driver for them, since it looks only at bits 0-2 and 6; what the hardware does then is not known.
 - DES with a counter, or with 256 bits, and AES with 64 bits: the driver would pass these on as well.

@@ -23,7 +23,8 @@ constexpr std::size_t kLoaderInfoAt = 0x200;
 MotionProgram parse_motion_program(ByteSpan decrypted) {
     if (decrypted.size() <= kHeader || rd8(decrypted, 0) != kHeader || rd8(decrypted, 15) != 0)
         bad("not the header of a program");
-    const std::uint32_t size = rd32(decrypted, 5), address = rd32(decrypted, 9);
+    const std::uint32_t size = rd32(decrypted, 5);
+    const std::uint32_t address = rd32(decrypted, 9);
     if (size != decrypted.size() - kHeader || size > kCalibrationAt - kMotionProgramAt)
         bad("a program of " + std::to_string(size) + " bytes in a package of " + std::to_string(decrypted.size()));
     if (address != kFlashAt + kMotionProgramAt)
@@ -41,14 +42,15 @@ MotionProgram parse_motion_program(ByteSpan decrypted) {
 
 std::optional<Bytes> find_motion_package(ByteSpan pup, const KeyStore& keys, unsigned board_type) {
     for (const PupEntry& entry : parse_pup(pup).entries) {
-        if (entry.name.rfind("motionC-", 0) != 0)
+        if (!entry.name.starts_with("motionC-"))
             continue;
         const ByteSpan package = sub(pup, entry.offset, entry.size);
         if (spkg_info(package).target != board_type)
             continue;
-        for (SceSegment& segment : sce_decrypt(package, keys))
+        for (SceSegment& segment : sce_decrypt(package, keys)) {
             if (segment.index == 2)  // the payload
                 return std::move(segment.data);
+        }
         bad("the package has no payload");
     }
     return std::nullopt;
@@ -64,7 +66,7 @@ Bytes motion_flash_image(const MotionProgram& program, unsigned board_type, Byte
     wr16(flash, kLoaderInfoAt, 1);
     flash[kLoaderInfoAt + 2] = 0;
     flash[kLoaderInfoAt + 3] = static_cast<std::uint8_t>(board_type);
-    std::copy(program.code.begin(), program.code.end(), flash.begin() + kMotionProgramAt);
+    std::ranges::copy(program.code, flash.begin() + kMotionProgramAt);
     if (!old.empty())
         std::copy(old.begin() + kCalibrationAt, old.end(), flash.begin() + kCalibrationAt);
     return flash;

@@ -6,16 +6,17 @@
 #include <string>
 #include <vector>
 
-#include "hw/board/card_auth.h"
-#include "firmware/card_seed.h"
-#include "firmware/sce.h"
-#include "firmware/keys.h"
-#include "common/io.h"
 #include <filesystem>
+#include <format>
+#include "common/io.h"
+#include "firmware/card_seed.h"
+#include "firmware/keys.h"
+#include "firmware/sce.h"
+#include "hw/board/card_auth.h"
 #include "hw/board/memory_stick.h"
-#include "machine/card_check.h"
 #include "hw/soc/msif.h"
 #include "hw/soc/pervasive.h"
+#include "machine/card_check.h"
 #include "machine/input_script.h"
 #include "machine/plugs.h"
 #include "machine/vita_machine.h"
@@ -23,7 +24,7 @@
 
 using fs_path = std::filesystem::path;
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 
@@ -157,7 +158,9 @@ struct Rig {
         w(0x94, 4, next_piece);
         w(0x98, 4, control);
     }
-    bool stopped_for(const std::string& word) const { return diag.stopped() && diag.report().detail.find(word) != std::string::npos; }
+    bool stopped_for(const std::string& word) const {
+        return diag.stopped() && diag.report().detail.find(word) != std::string::npos;
+    }
 };
 
 // Asks for sectors and takes them as long as the stick has some.
@@ -167,7 +170,7 @@ const std::initializer_list<std::uint16_t> kReader = {
     0x8460, 0x0000, 0xA1F7, 0x0000,                  // 10: one less; 12: some are left, to 3
     0x4700, 0x0007, 0x0301};                         // 14: code 7
 
-void memory_stick_sizes() {
+TEST(memory_stick_sizes) {
     Diagnostics diag;
     // What it says of its size comes to the file's own.
     const auto told = [&](std::uint64_t sectors) {
@@ -194,7 +197,7 @@ void memory_stick_sizes() {
     CHECK(!diag.stopped());
 }
 
-void memory_stick_answers() {
+TEST(memory_stick_answers) {
     Rig rig;
     CHECK(rig.alarms > 0);
     // Who it is: a PRO, nothing else, and not write protected.
@@ -248,16 +251,14 @@ void memory_stick_answers() {
 }
 
 // What an ordinary stick could do and this one does not have stops the run by its name.
-void memory_stick_not_modelled() {
+TEST(memory_stick_not_modelled) {
     for (const unsigned code : {0x26u, 0x40u, 0x47u, 0x4Cu}) {
         Rig rig;
         rig.w(0x30, 2, 0xE001);
         rig.w(0x34, 4, code);
         rig.w(0x34, 4, 0);
         rig.next();
-        char name[24];
-        std::snprintf(name, sizeof name, "command %02x", code);
-        CHECK(rig.diag.report().kind == "memory stick" && rig.stopped_for(name));
+        CHECK(rig.diag.report().kind == "memory stick" && rig.stopped_for(std::format("command {:02x}", code)));
     }
     const auto packet = [](unsigned kind, const Bytes& window, unsigned size, unsigned value) {
         Rig rig;
@@ -281,13 +282,14 @@ void memory_stick_not_modelled() {
     CHECK(packet(tpc::read_short_data, {0, 1, 0x10, 1}, 8, 0).find("packet 03 of 8") != std::string::npos);
 }
 
-void msif_registers() {
+TEST(msif_registers) {
     Rig rig(false);
     // After a reset
     rig.w(0x3C, 2, kHostReset);
     CHECK(rig.r(0x3C, 2) == 0x20A5 && rig.r(0x38, 2) == 0);
     // The words the driver writes down after an error
-    for (const Addr o : {0x04, 0x08, 0x10, 0x14, 0x18, 0x1C, 0x2C, 0x30, 0x38, 0x40, 0x44, 0x80, 0x84, 0x88, 0x8C, 0x90, 0x94, 0x98, 0x9C, 0xA0})
+    for (const Addr o : {0x04, 0x08, 0x10, 0x14, 0x18, 0x1C, 0x2C, 0x30, 0x38, 0x40,
+                         0x44, 0x80, 0x84, 0x88, 0x8C, 0x90, 0x94, 0x98, 0x9C, 0xA0})
         CHECK(rig.r(o, 4) == 0);
     rig.w(0x0C, 4, 0x1234'5678);
     rig.w(0x10, 2, 0x4321);
@@ -302,29 +304,51 @@ void msif_registers() {
     CHECK(rig.r(0x04, 2) == 4 && rig.r(0xA0, 4) == 0x10A0 && rig.r(0x02, 2) == 0xAB);
     // Its reset ends by itself and takes the interface's settings along; DMA is not in it.
     rig.w(0x04, 2, 1);
-    CHECK(rig.r(0x04, 2) == 0 && rig.r(0xA0, 4) == 0 && rig.r(0x00, 4) == 0 && rig.r(0x0C, 4) == 0 && rig.r(0x90, 4) == 0x1090);
+    CHECK(rig.r(0x04, 2) == 0 && rig.r(0xA0, 4) == 0 && rig.r(0x00, 4) == 0 && rig.r(0x0C, 4) == 0 &&
+          rig.r(0x90, 4) == 0x1090);
     rig.host->reset();
     CHECK(rig.r(0x90, 4) == 0 && !rig.diag.stopped());
-    for (const auto& [o, size] : {std::pair<Addr, unsigned>{0x06, 2}, {0x14, 2}, {0x20, 2}, {0x24, 1}, {0x28, 2}, {0x34, 4}, {0x38, 1}, {0x48, 4}, {0x80, 2}, {0xA4, 4}, {0x100, 4}})
+    for (const auto& [o, size] : {std::pair<Addr, unsigned>{0x06, 2},
+                                  {0x14, 2},
+                                  {0x20, 2},
+                                  {0x24, 1},
+                                  {0x28, 2},
+                                  {0x34, 4},
+                                  {0x38, 1},
+                                  {0x48, 4},
+                                  {0x80, 2},
+                                  {0xA4, 4},
+                                  {0x100, 4}})
         CHECK(throws<UnmappedOffset>([&, o = o, size = size] { rig.host->read(o, size); }));
-    for (const auto& [o, size] : {std::pair<Addr, unsigned>{0x00, 4}, {0x08, 2}, {0x16, 2}, {0x20, 4}, {0x24, 2}, {0x28, 4}, {0x34, 4}, {0x40, 4}, {0xA4, 4}})
+    for (const auto& [o, size] : {std::pair<Addr, unsigned>{0x00, 4},
+                                  {0x08, 2},
+                                  {0x16, 2},
+                                  {0x20, 4},
+                                  {0x24, 2},
+                                  {0x28, 4},
+                                  {0x34, 4},
+                                  {0x40, 4},
+                                  {0xA4, 4}})
         CHECK(throws<UnmappedOffset>([&, o = o, size = size] { rig.host->write(o, size, 0); }));
     for (const auto& [o, value] : {std::pair<Addr, unsigned>{0x00, 2}, {0x00, 0x100}, {0x02, 0x100}, {0x04, 2}}) {
         Rig other(false);
         other.w(o, 2, value);
         CHECK(other.stopped_for("unknown bits"));
     }
-    constexpr unsigned kClocks[][2] = {{0, 12'000'000}, {1, 24'000'000}, {2, 48'000'000}, {3, 12'000'000}, {0x10000, 18'500'000}, {0x10001, 37'000'000}, {0x10002, 55'500'000}, {0x10003, 12'000'000}, {0x10011, 37'000'000}};
+    constexpr unsigned kClocks[][2] = {{0, 12'000'000},       {1, 24'000'000},       {2, 48'000'000},
+                                       {3, 12'000'000},       {0x10000, 18'500'000}, {0x10001, 37'000'000},
+                                       {0x10002, 55'500'000}, {0x10003, 12'000'000}, {0x10011, 37'000'000}};
     for (const auto& [select, hz] : kClocks)
         CHECK(Msif::clock_of(select) == hz);
 }
 
-void msif_packets() {
+TEST(msif_packets) {
     Rig rig;
     // How long one is on the bus: its kind, its data, a checksum of two bytes, and 8 clocks
     const auto takes = [&](unsigned clocks) {
         rig.w(0x30, 2, 0x7001);
-        const Picoseconds time = rig.next(), wanted = clocks * 1'000'000'000'000ull / rig.hz;
+        const Picoseconds time = rig.next();
+        const Picoseconds wanted = clocks * 1'000'000'000'000ull / rig.hz;
         CHECK(time + 100 > wanted && time < wanted + 100);
         CHECK(rig.r(0x38, 2) & kFifo);
         rig.r(0x34, 4);
@@ -368,7 +392,8 @@ void msif_packets() {
     rig.w(0x30, 2, 0x7001);
     rig.w(0x3C, 2, kHostReset);
     CHECK(rig.scheduler.until_next_event() == UINT64_MAX);
-    CHECK(throws<UnmappedOffset>([&] { rig.host->read(0x34, 4); }) && throws<UnmappedOffset>([&] { rig.host->write(0x34, 4, 0); }));
+    CHECK(throws<UnmappedOffset>([&] { rig.host->read(0x34, 4); }) &&
+          throws<UnmappedOffset>([&] { rig.host->write(0x34, 4, 0); }));
     // An empty slot
     rig.host->plug(nullptr);
     rig.w(0x30, 2, 0x7001);
@@ -387,7 +412,7 @@ void msif_packets() {
     CHECK(stops(0x7001, "no clock", 0) && stops(0x7001, "another", 12'000'000, true));
 }
 
-void msif_programs() {
+TEST(msif_programs) {
     Rig rig;
     // Halts with a code of their own, at one past the instruction; the way out has the code set before
     CHECK(rig.result({0x0000}) == 0x5040 && rig.r(0x02, 2) == 1);
@@ -410,7 +435,8 @@ void msif_programs() {
     CHECK(rig.r(0x28, 4) == 0 && rig.result({0x4600, 0x0100, 0x62A9, 0x0000}) == 0x5040 && rig.r(0x28, 4) == 1);
     // The stick's interrupt register, in the upper byte
     CHECK(rig.result({0x24A1, 0x7001, 0x8AB4, 0x8000, 0x7FFF, 0xA082, 0x0001, 0x0002}) == 0x5042);
-    CHECK(rig.result({0x24A1, 0x7001, 0x89B4, 0x8000, 0x0000, 0x8900, 0x8000, 0x0000, 0xA082, 0x0001, 0x0002}) == 0x5042);
+    CHECK(rig.result({0x24A1, 0x7001, 0x89B4, 0x8000, 0x0000, 0x8900, 0x8000, 0x0000, 0xA082, 0x0001, 0x0002}) ==
+          0x5042);
     // A command with its data in the program: STOP. Its call is the program's, not the status's.
     CHECK(rig.result({0x3421, 0x9807, 0x2500, 0x0000, 0x0000, 0x0000, 0x0308, 0x0000}) == 0x5040);
     CHECK(rig.r(0x38, 2) == 0 && rig.stick.interrupt() == 0x80);
@@ -442,7 +468,8 @@ void msif_programs() {
         bad.start();
         return bad.stopped_for(why);
     };
-    for (const int code : {0x0010, 0x0100, 0x0300, 0x0309, 0x24A2, 0x27A8, 0x2722, 0x3420, 0x4401, 0x4600, 0x8461, 0x89B5, 0xA002, 0xA380, 0xE000})
+    for (const int code : {0x0010, 0x0100, 0x0300, 0x0309, 0x24A2, 0x27A8, 0x2722, 0x3420, 0x4401, 0x4600, 0x8461,
+                           0x89B5, 0xA002, 0xA380, 0xE000})
         CHECK(stops({static_cast<std::uint16_t>(code), 0, 0}, "is not known"));
     CHECK(stops({0x4700, 0x0010}, "is not known") && stops({0x24A1, 0x7002}, "is not known"));
     CHECK(stops({0x27A4, 0x2A00}, "is not known") && stops({0x27A2, 0xDA00}, "is not known"));  // the wrong way
@@ -457,11 +484,13 @@ void msif_programs() {
     CHECK(during(0x02, 0, "address") && during(0x20, 0, "written") && during(0x30, 0x7001, "while a program runs"));
 }
 
-void msif_reads_sectors() {
+TEST(msif_reads_sectors) {
     Rig rig;
     rig.four_bits();
     // Three sectors into three pieces of memory, the last two from descriptors
-    const Addr one = kRam + 0x1000, two = kRam + 0x3000, list = kRam + 0x100;
+    const Addr one = kRam + 0x1000;
+    const Addr two = kRam + 0x3000;
+    const Addr list = kRam + 0x100;
     const auto piece = [&](Addr at, Addr data, Addr next, std::uint32_t control) {
         for (const std::uint32_t v : {data, next, control}) {
             CHECK(rig.bus.write(at, 4, v));
@@ -509,7 +538,8 @@ void msif_reads_sectors() {
     rig.start();
     CHECK(rig.finish() == 0x5040 && memory(one, 2) == (Bytes{0xA5, 0xC3}));
     // How long a sector more takes, by the card's clock: a console's figures, within 2 %
-    constexpr double kMeasured[][2] = {{12e6, 5.7}, {18.5e6, 8.6}, {24e6, 11.1}, {37e6, 16.6}, {48e6, 18.8}, {55.5e6, 18.8}};
+    constexpr double kMeasured[][2] = {{12e6, 5.7},  {18.5e6, 8.6}, {24e6, 11.1},
+                                       {37e6, 16.6}, {48e6, 18.8},  {55.5e6, 18.8}};
     for (const auto& [hz, megabytes] : kMeasured) {
         rig.hz = static_cast<unsigned>(hz);
         rig.channel(one, 0, 0x8007'0000);
@@ -546,7 +576,8 @@ void msif_reads_sectors() {
         return bad.stopped_for(why);
     };
     CHECK(stops(kRam, 0, 0, "is not set") && stops(kRam, 0, 0x8000'0010, "longer"));
-    CHECK(stops(0x1000'0000, 0, 0x8000'0080, "leaves the memory") && stops(kRam, 0x1000'0000, 0xC000'0010, "descriptor"));
+    CHECK(stops(0x1000'0000, 0, 0x8000'0080, "leaves the memory") &&
+          stops(kRam, 0x1000'0000, 0xC000'0010, "descriptor"));
     Rig full;
     full.long_command(0x20, 1, 0);
     full.w(0x24, 1, 0);
@@ -561,7 +592,7 @@ const std::initializer_list<std::uint16_t> kWriter = {
     0x89B8, 0x0080, 0xFF7F, 0xA182, 0x0000,          // 13: is it done? 16: no, to 18
     0x4700, 0x0004, 0x0301};                         // 18: code 4
 
-void memory_stick_writes() {
+TEST(memory_stick_writes) {
     Rig rig;
     rig.four_bits();
     const auto numbers = [&](const Bytes& n) {
@@ -602,10 +633,12 @@ void memory_stick_writes() {
     CHECK(sector(6) == pattern(6) && !rig.diag.stopped());
 }
 
-void msif_writes_sectors() {
+TEST(msif_writes_sectors) {
     Rig rig;
     rig.four_bits();
-    const Addr one = kRam + 0x1000, two = kRam + 0x3000, list = kRam + 0x100;
+    const Addr one = kRam + 0x1000;
+    const Addr two = kRam + 0x3000;
+    const Addr list = kRam + 0x100;
     const auto sector = [&](std::uint64_t lba) {
         Bytes out(512);
         rig.file->read(lba, 1, out);
@@ -623,7 +656,8 @@ void msif_writes_sectors() {
         const Bytes one_sector = pattern(p);
         all.insert(all.end(), one_sector.begin(), one_sector.end());
     }
-    CHECK(rig.bus.write_block(one, ByteSpan(all).first(0x100)) && rig.bus.write_block(two, ByteSpan(all).subspan(0x100)));
+    CHECK(rig.bus.write_block(one, ByteSpan(all).first(0x100)) &&
+          rig.bus.write_block(two, ByteSpan(all).subspan(0x100)));
     Addr at = list;
     for (const std::uint32_t v : {two, Addr{0}, 0x8000'0140u}) {
         CHECK(rig.bus.write(at, 4, v));
@@ -631,8 +665,8 @@ void msif_writes_sectors() {
     }
     rig.channel(one, list, 0xC000'0000 | 0x40);
     CHECK(run(3, 10) == 0x4040 && rig.r(0x10, 2) == 0);
-    CHECK(sector(9) == Bytes(512) && sector(10) == pattern(200) && sector(11) == pattern(201) && sector(12) == pattern(202) &&
-          sector(13) == Bytes(512));
+    CHECK(sector(9) == Bytes(512) && sector(10) == pattern(200) && sector(11) == pattern(201) &&
+          sector(12) == pattern(202) && sector(13) == Bytes(512));
     // What was written is read again.
     rig.channel(kRam + 0x8000, 0, 0x8000'0080);
     rig.program(kReader);
@@ -658,34 +692,39 @@ void msif_writes_sectors() {
         return bad.stopped_for(why) && first == pattern(0);
     };
     CHECK(stops(kRam, 0, 0, "is not set") && stops(kRam, 0, 0x8000'0010, "longer"));
-    CHECK(stops(0x1000'0000, 0, 0x8000'0080, "leaves the memory") && stops(kRam, 0x1000'0000, 0xC000'0010, "descriptor"));
+    CHECK(stops(0x1000'0000, 0, 0x8000'0080, "leaves the memory") &&
+          stops(kRam, 0x1000'0000, 0xC000'0010, "descriptor"));
 }
 
 // The two programs with which the 3.65 driver writes, from the firmware itself. The console does not
 // get as far as using them without a card that has its certificate.
-void msif_driver_writes() {
+TEST(msif_driver_writes) {
     const fs_path fw = env_or_skip("VITAEMU_FW_365");
     const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
-    const auto segments = sce_decrypt(read_file(fw / "fs" / "os0" / "kd" / "msif.skprx"), KeyStore::load_sceutils_dir(key_dir));
+    const auto segments =
+        sce_decrypt(read_file(fw / "fs" / "os0" / "kd" / "msif.skprx"), KeyStore::load_sceutils_dir(key_dir));
     // They begin like nothing else: a jump, the way out, the long command, and the wait of a write.
     const Bytes begin = {0x82, 0xA2, 0x01, 0x03, 0x21, 0x27, 0x07, 0x98, 0x0B, 0x03};
     std::vector<std::vector<std::uint16_t>> programs;
-    for (const SceSegment& s : segments)
-        for (auto at = s.data.begin(); (at = std::search(at, s.data.end(), begin.begin(), begin.end())) != s.data.end(); ++at) {
+    for (const SceSegment& s : segments) {
+        for (auto at = s.data.begin(); (at = std::search(at, s.data.end(), begin.begin(), begin.end())) != s.data.end();
+             ++at) {
             CHECK(s.data.end() - at >= 112);  // 56 words: the longer one's
             std::vector<std::uint16_t> words;
             for (int i = 0; i < 112; i += 2)
                 words.push_back(static_cast<std::uint16_t>(at[i] | at[i + 1] << 8));
             programs.push_back(words);
         }
+    }
     CHECK(programs.size() == 2);
     unsigned serial = 0;
     for (const auto& words : programs) {
         Rig rig;
-        if (words[5] == 0x24A1)
+        if (words[5] == 0x24A1) {
             serial++;  // it asks the stick what it wants, as one line cannot say it
-        else
+        } else {
             rig.four_bits();
+        }
         const auto run = [&](unsigned count, unsigned sector) {
             rig.w(0x02, 2, 0);
             for (const std::uint16_t word : words)
@@ -714,7 +753,7 @@ void msif_driver_writes() {
     CHECK(serial == 1);
 }
 
-void pervasive_memory_card() {
+TEST(pervasive_memory_card) {
     Diagnostics diag;
     Pervasive p(diag, nullptr, 0);
     std::vector<bool> line;
@@ -745,7 +784,7 @@ void pervasive_memory_card() {
     CHECK(held == (std::vector<bool>{true, false}) && !diag.stopped());
 }
 
-void memory_stick_in_the_machine() {
+TEST(memory_stick_in_the_machine) {
     VitaMachine m;
     const auto w = [&](Addr at, unsigned size, std::uint32_t v) { CHECK(m.arm_bus.write(at, size, v)); };
     const auto r = [&](Addr at, unsigned size) {
@@ -753,8 +792,11 @@ void memory_stick_in_the_machine() {
         CHECK(m.arm_bus.read(at, size, v));
         return v;
     };
-    const auto pending = [&](unsigned id) { return r(armmap::gic_distributor + 0x200 + id / 32 * 4, 4) >> id % 32 & 1; };
-    constexpr Addr kCard = 0xE3110F40, kEvents = 0xE3110F44;
+    const auto pending = [&](unsigned id) {
+        return r(armmap::gic_distributor + 0x200 + id / 32 * 4, 4) >> id % 32 & 1;
+    };
+    constexpr Addr kCard = 0xE3110F40;
+    constexpr Addr kEvents = 0xE3110F44;
     CHECK(throws<std::logic_error>([&] { m.set_memory_stick(true); }));
     m.set_memory_stick(false);
     CHECK(r(kCard, 4) == 0 && !pending(60));
@@ -783,7 +825,8 @@ void memory_stick_in_the_machine() {
     CHECK(r(kCard, 4) == 0 && r(kEvents, 4) == 1 && pending(60));
     for (const bool gate : {true, false}) {  // held in reset, or with its gate closed
         VitaMachine other;
-        CHECK(other.arm_bus.write(gate ? 0xE31010B0 : 0xE31020B0, 4, gate) && (!gate || other.arm_bus.write(0xE31020B0, 4, 1)));
+        CHECK(other.arm_bus.write(gate ? 0xE31010B0 : 0xE31020B0, 4, gate) &&
+              (!gate || other.arm_bus.write(0xE31020B0, 4, 1)));
         CHECK(other.arm_bus.write(armmap::msif + 0x30, 2, 0x7001));
         CHECK(other.cmep.diag.stopped() && other.cmep.diag.report().detail.find("no clock") != std::string::npos);
     }
@@ -791,7 +834,7 @@ void memory_stick_in_the_machine() {
 
 // An SD card in this slot: the controller shows its sectors to the driver as the extended kind of
 // card, which has room for its size, and never as a card that can prove itself.
-void sd_card_in_the_slot() {
+TEST(sd_card_in_the_slot) {
     Diagnostics diag;
     auto file = std::make_shared<MemoryBlockDevice>(2048);
     MemoryStick card(file, diag, MemoryStick::SdCard{});
@@ -807,7 +850,9 @@ void sd_card_in_the_slot() {
     CHECK(command({0x24, 0, 1, 0, 0, 0, 0}) == MemoryStick::kData);
     Bytes a(512);
     CHECK(card.give(tpc::read_long_data, a));
-    const auto big = [&](std::size_t at) { return std::uint64_t{a[at]} << 24 | a[at + 1] << 16 | a[at + 2] << 8 | a[at + 3]; };
+    const auto big = [&](std::size_t at) {
+        return std::uint64_t{a[at]} << 24 | a[at + 1] << 16 | a[at + 2] << 8 | a[at + 3];
+    };
     const std::size_t info = big(0x10);
     CHECK(a[0x18] == 0x13 && a[info] == 3 && big(info + 6) * big(info + 32) == 2048);
     CHECK(std::string(a.begin() + info + 64, a.begin() + info + 80) == std::string("VitaEMU SD card\0", 16));
@@ -825,8 +870,8 @@ void sd_card_in_the_slot() {
         explicit Sized(std::uint64_t n) : sectors(n) {}
         std::uint64_t sectors;
         std::uint64_t sector_count() const override { return sectors; }
-        void read(std::uint64_t, std::uint32_t, std::span<std::uint8_t>) override {}
-        void write(std::uint64_t, std::uint32_t, ByteSpan) override {}
+        void read(std::uint64_t /*lba*/, std::uint32_t /*count*/, std::span<std::uint8_t> /*out*/) override {}
+        void write(std::uint64_t /*lba*/, std::uint32_t /*count*/, ByteSpan /*in*/) override {}
     };
     const auto make = [&](std::uint64_t n) { MemoryStick c(std::make_shared<Sized>(n), diag, MemoryStick::SdCard{}); };
     CHECK(!throws<FormatError>([&] { make(1ull << 29); }) && !throws<FormatError>([&] { make((1ull << 32) - 32); }));
@@ -835,8 +880,10 @@ void sd_card_in_the_slot() {
 }
 
 // The driver's function that asks a card for its proof, by the numbers of the commands it sends.
-void card_check_found() {
-    const auto put = [](Bytes& m, std::size_t at, std::initializer_list<std::uint8_t> b) { std::copy(b.begin(), b.end(), m.begin() + at); };
+TEST(card_check_found) {
+    const auto put = [](Bytes& m, std::size_t at, std::initializer_list<std::uint8_t> b) {
+        std::ranges::copy(b, m.data() + at);
+    };
     const auto function = [&](Bytes& m, std::size_t at) {
         put(m, at, {0x2D, 0xE9, 0xF0, 0x4F});
         put(m, at + 0x64, {0x48, 0x21, 0x20, 0x22});
@@ -863,19 +910,21 @@ void card_check_found() {
     }
 }
 
-void sd_card_script() {
+TEST(sd_card_script) {
     const auto steps = parse_input_script("100 sd card in\n200 sd card out\n");
     CHECK(steps.size() == 2 && steps[0].controls.memory_stick && !steps[1].controls.memory_stick);
     for (const char* wrong : {"100 sd card", "100 sd in", "100 sd card up"})
         CHECK(throws<std::invalid_argument>([&] { parse_input_script(wrong); }));
 }
 
-void memory_stick_script() {
+TEST(memory_stick_script) {
     Controls start;
     start.memory_stick = true;
     const auto steps = parse_input_script("100 memory stick out\n200 memory stick in\n300 lift\n", start);
-    CHECK(steps.size() == 3 && !steps[0].controls.memory_stick && steps[1].controls.memory_stick && steps[2].controls.memory_stick);
-    for (const char* wrong : {"100 memory stick", "100 memory stick up", "100 memory card in", "100 memory in", "100 memory stick in now"})
+    CHECK(steps.size() == 3 && !steps[0].controls.memory_stick && steps[1].controls.memory_stick &&
+          steps[2].controls.memory_stick);
+    for (const char* wrong :
+         {"100 memory stick", "100 memory stick up", "100 memory card in", "100 memory in", "100 memory stick in now"})
         CHECK(throws<std::invalid_argument>([&] { parse_input_script(wrong); }));
     CHECK(!throws<std::invalid_argument>([&] { Plugs(true, true, true, true).check(steps); }));
     CHECK(throws<std::invalid_argument>([&] { Plugs(true, true, true).check(steps); }));
@@ -885,65 +934,73 @@ void memory_stick_script() {
 // The shared key derivation and media MAC a genuine Vita memory card authenticates with.
 // Reference values are from an independent implementation (Python cryptography: AES-ECB and
 // CMAC over triple-DES), so the test is not circular with our own crypto. docs/hardware/msif.md.
-void card_media_key_derivation() {
+TEST(card_media_key_derivation) {
     const Bytes seed = hex("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f");
     const Bytes id = hex("a0a1a2a3a4a5a6a7a8a9aaabacadaeaf");
-    const auto key = vitaemu::card_media_key(seed, id);
+    const auto key = card_media_key(seed, id);
     CHECK(Bytes(key.begin(), key.end()) == hex("5e18d1fef61d087ec0a33ed734a7918fc911a312ec749caf"));
 }
 
-void card_media_mac_reference() {
+TEST(card_media_mac_reference) {
     const Bytes key = hex("5e18d1fef61d087ec0a33ed734a7918fc911a312ec749caf");
     // message 1 (40 bytes): mediaId(16) params(7) capacity(1) cardChallenge(8) hostChallenge(8)
-    const Bytes message1 = hex("a0a1a2a3a4a5a6a7a8a9aaabacadaeaf" "20212223242526" "1d"
-                               "1112131415161718" "0102030405060708");
-    const auto mac1 = vitaemu::card_media_mac(key, message1);
+    const Bytes message1 =
+        hex("a0a1a2a3a4a5a6a7a8a9aaabacadaeaf"
+            "20212223242526"
+            "1d"
+            "1112131415161718"
+            "0102030405060708");
+    const auto mac1 = card_media_mac(key, message1);
     CHECK(Bytes(mac1.begin(), mac1.end()) == hex("d4aa8572ba6dd13c"));
     // message 2 (16 bytes): hostChallenge(8) cardChallenge(8)
-    const Bytes message2 = hex("0102030405060708" "1112131415161718");
-    const auto mac2 = vitaemu::card_media_mac(key, message2);
+    const Bytes message2 =
+        hex("0102030405060708"
+            "1112131415161718");
+    const auto mac2 = card_media_mac(key, message2);
     CHECK(Bytes(mac2.begin(), mac2.end()) == hex("5eae5e0e4a19703d"));
 }
 
 // The card's answer to the console's MAC challenge: 0x48 (host challenge) then 0x49 (the card's
 // identity and MAC). The whole 64-byte answer is checked against an independent vector.
-void card_auth_mac_challenge() {
+TEST(card_auth_mac_challenge) {
     const Bytes seed = hex("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f");
-    vitaemu::CardAuth::Identity id{};
+    CardAuth::Identity id{};
     const Bytes mid = hex("a0a1a2a3a4a5a6a7a8a9aaabacadaeaf");
-    std::copy(mid.begin(), mid.end(), id.media_id.begin());
+    std::ranges::copy(mid, id.media_id.begin());
     const Bytes params = hex("20212223242526");
-    std::copy(params.begin(), params.end(), id.media_parameters.begin());
+    std::ranges::copy(params, id.media_parameters.begin());
     id.capacity_exponent = 0x1d;
 
-    vitaemu::CardAuth auth(seed, id);
+    CardAuth auth(seed, id);
     Bytes request(32, 0);  // 0x48: hostChallenge[8], generation[1], reserved[23]
     put(request, 0, hex("0102030405060708"));
     request[8] = 0x05;  // a generation; the card does not use it
     auth.begin(request);
 
     const auto answer = auth.answer(hex("1112131415161718"));  // 0x49, with this card challenge
-    const Bytes want = hex("a0a1a2a3a4a5a6a7a8a9aaabacadaeaf"     // media id
-                           "20212223242526" "1d"                 // parameters, capacity exponent
-                           "1112131415161718"                    // card challenge
-                           "d4aa8572ba6dd13c"                    // MAC over card||hostChallenge
-                           "000000000000000000000000000000000000000000000000");  // service data
+    const Bytes want =
+        hex("a0a1a2a3a4a5a6a7a8a9aaabacadaeaf"  // media id
+            "20212223242526"
+            "1d"                                                  // parameters, capacity exponent
+            "1112131415161718"                                    // card challenge
+            "d4aa8572ba6dd13c"                                    // MAC over card||hostChallenge
+            "000000000000000000000000000000000000000000000000");  // service data
     CHECK(Bytes(answer.begin(), answer.end()) == want);
-    auth.accept_proof(Bytes(32, 0));  // 0x4A: the host's proof, accepted
+    CardAuth::accept_proof(Bytes(32, 0));  // 0x4A: the host's proof, accepted
 }
 
 // An authenticating card, driven through its packets: 0x48 (host challenge) enters a data phase
 // instead of refusing, 0x49 returns a valid auth answer, 0x4A is accepted, and 0x4B -- with no
 // certificate -- is still refused. docs/hardware/msif.md.
-void card_authenticates() {
+TEST(card_authenticates) {
     Diagnostics diag;
     auto file = std::make_shared<MemoryBlockDevice>(4096);
     const Bytes seed = hex("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f");
-    vitaemu::CardAuth::Identity id{};
+    CardAuth::Identity id{};
     const Bytes mid = hex("a0a1a2a3a4a5a6a7a8a9aaabacadaeaf");
-    std::copy(mid.begin(), mid.end(), id.media_id.begin());
+    std::ranges::copy(mid, id.media_id.begin());
     id.capacity_exponent = 21;  // 2 MB
-    MemoryStick card(file, diag, vitaemu::CardAuth(seed, id));
+    MemoryStick card(file, diag, CardAuth(seed, id));
     card.set_power(true);
     card.begun();
     CHECK(!card.finish());  // its supply start: the stick calls
@@ -970,11 +1027,11 @@ void card_authenticates() {
     std::array<std::uint8_t, 64> answer{};
     CHECK(card.give(tpc::read_short_data, answer));
     CHECK(std::equal(mid.begin(), mid.end(), answer.begin()));
-    const auto key = vitaemu::card_media_key(seed, mid);
+    const auto key = card_media_key(seed, mid);
     Bytes message(answer.begin(), answer.begin() + 32);
     const Bytes host = hex("0102030405060708");
     message.insert(message.end(), host.begin(), host.end());
-    const auto mac = vitaemu::card_media_mac(key, message);
+    const auto mac = card_media_mac(key, message);
     CHECK(std::equal(mac.begin(), mac.end(), answer.begin() + 32));
 
     // 0x4A: the host's proof, accepted. 0x4B: refused, since the card has no certificate.
@@ -986,13 +1043,13 @@ void card_authenticates() {
 
 // The certificate seam (command 0x4B): a card given a certificate presents it; a card without
 // one refuses -- so a card is accepted only once a genuine certificate is imported.
-void card_presents_certificate() {
+TEST(card_presents_certificate) {
     Diagnostics diag;
     auto file = std::make_shared<MemoryBlockDevice>(4096);
     const Bytes seed = hex("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f");
-    vitaemu::CardAuth::Identity id{};
+    CardAuth::Identity id{};
     const Bytes mid = hex("a0a1a2a3a4a5a6a7a8a9aaabacadaeaf");
-    std::copy(mid.begin(), mid.end(), id.media_id.begin());
+    std::ranges::copy(mid, id.media_id.begin());
     id.capacity_exponent = 21;  // 2 MB
     Bytes certificate(512, 0);  // {version[4], r[28], s[28], serviceData[452]}
     put(certificate, 0, hex("00000001"));
@@ -1001,7 +1058,7 @@ void card_presents_certificate() {
         certificate[32 + i] = static_cast<std::uint8_t>(0x80 + i);
     }
 
-    MemoryStick card(file, diag, vitaemu::CardAuth(seed, id, certificate));
+    MemoryStick card(file, diag, CardAuth(seed, id, certificate));
     card.set_power(true);
     card.begun();
     CHECK(!card.finish());
@@ -1013,7 +1070,7 @@ void card_presents_certificate() {
     CHECK(card.give(tpc::read_long_data, out));
     CHECK(Bytes(out.begin(), out.end()) == certificate);
 
-    MemoryStick plain(file, diag, vitaemu::CardAuth(seed, id));  // no certificate
+    MemoryStick plain(file, diag, CardAuth(seed, id));  // no certificate
     plain.set_power(true);
     plain.begun();
     plain.finish();
@@ -1027,12 +1084,12 @@ void card_presents_certificate() {
 // A Vita memory card is the extended kind (attribute 0x13, class 3, sizes of 32 bits). The driver
 // asks only that kind for its certificate, and takes one that authenticates as the ordinary kind
 // without: so a card must never say it is ordinary. Its size must fit what its identity says, too.
-void card_is_the_extended_kind() {
+TEST(card_is_the_extended_kind) {
     Diagnostics diag;
     const auto told = [&](std::uint64_t sectors, unsigned exponent) {
-        vitaemu::CardAuth::Identity id{};
+        CardAuth::Identity id{};
         id.capacity_exponent = static_cast<std::uint8_t>(exponent);
-        MemoryStick card(std::make_shared<MemoryBlockDevice>(sectors), diag, vitaemu::CardAuth(Bytes(32, 1), id));
+        MemoryStick card(std::make_shared<MemoryBlockDevice>(sectors), diag, CardAuth(Bytes(32, 1), id));
         card.set_power(true);
         (void)card.begun();
         card.finish();
@@ -1061,16 +1118,18 @@ void card_is_the_extended_kind() {
 
 // What a console could send that the driver never does. A command ends the one before it, whatever
 // that was still waiting for; and nothing the console sends may do more than stop the run.
-void card_out_of_turn() {
-    vitaemu::CardAuth::Identity id{};
+TEST(card_out_of_turn) {
+    CardAuth::Identity id{};
     id.capacity_exponent = 21;
     const auto file = std::make_shared<MemoryBlockDevice>(4096);
     file->write_bytes(0, Bytes(512, 0x5A));
     struct Rig {
         Diagnostics diag;
         MemoryStick card;
-        Rig(std::shared_ptr<BlockDevice> f, const vitaemu::CardAuth::Identity& i)
-            : card(std::move(f), diag, vitaemu::CardAuth(Bytes(32, 1), i, Bytes(512, 0xCE))) { power(); }
+        Rig(std::shared_ptr<BlockDevice> f, const CardAuth::Identity& i)
+            : card(std::move(f), diag, CardAuth(Bytes(32, 1), i, Bytes(512, 0xCE))) {
+            power();
+        }
         void power() {
             card.set_power(false);
             card.set_power(true);
@@ -1083,7 +1142,8 @@ void card_out_of_turn() {
             card.finish();
         }
     };
-    Bytes sector(512), answer(64);
+    Bytes sector(512);
+    Bytes answer(64);
     {
         Rig rig(file, id);
         rig.run(0x4B);
@@ -1118,30 +1178,30 @@ void card_out_of_turn() {
     }
 }
 
-void card_from_file() {
+TEST(card_from_file) {
     const Bytes seed(32, 1);
     Bytes file(24 + 512);
     for (std::size_t i = 0; i < file.size(); i++)
         file[i] = static_cast<std::uint8_t>(i * 7 + i / 256);
-    const auto card = vitaemu::CardAuth::from_file(seed, file);
+    const auto card = CardAuth::from_file(seed, file);
     CHECK(std::equal(file.begin(), file.begin() + 16, card.identity().media_id.begin()));
     CHECK(std::equal(file.begin() + 16, file.begin() + 23, card.identity().media_parameters.begin()));
     CHECK(card.identity().capacity_exponent == file[23]);
     CHECK(card.certificate() && std::equal(file.begin() + 24, file.end(), card.certificate()->begin()));
 
-    const auto without = vitaemu::CardAuth::from_file(seed, ByteSpan(file).first(24));
+    const auto without = CardAuth::from_file(seed, ByteSpan(file).first(24));
     CHECK(!without.certificate() && without.identity().capacity_exponent == file[23]);
     for (const std::size_t size : {0u, 16u, 23u, 25u, 512u, 535u, 537u})
-        CHECK(throws<FormatError>([&] { (void)vitaemu::CardAuth::from_file(seed, Bytes(size)); }));
+        CHECK(throws<FormatError>([&] { (void)CardAuth::from_file(seed, Bytes(size)); }));
 }
 
 // Two runs with the same card are the same run: its challenges do not come from the host.
-void card_challenges_repeat() {
+TEST(card_challenges_repeat) {
     Diagnostics diag;
     const auto challenge = [&] {
-        vitaemu::CardAuth::Identity id{};
+        CardAuth::Identity id{};
         id.capacity_exponent = 21;
-        MemoryStick card(std::make_shared<MemoryBlockDevice>(4096), diag, vitaemu::CardAuth(Bytes(32, 1), id));
+        MemoryStick card(std::make_shared<MemoryBlockDevice>(4096), diag, CardAuth(Bytes(32, 1), id));
         card.set_power(true);
         (void)card.begun();
         card.finish();
@@ -1167,40 +1227,38 @@ void card_challenges_repeat() {
 
 // The media-key seed sits at offset 0xba8 in the decrypted rmauth_sm LOAD segment (vaddr 0x80bba8,
 // base 0x80b000). rmauth_media_seed must read those 32 bytes, and refuse a module too small.
-void card_seed_from_module() {
+TEST(card_seed_from_module) {
     Bytes module(0xcc0, 0x11);
     for (int i = 0; i < 32; i++)
-        module[vitaemu::kRmauthSeedOffset + i] = static_cast<std::uint8_t>(0x30 + i);
-    const auto seed = vitaemu::rmauth_media_seed(module);
-    CHECK(Bytes(seed.begin(), seed.end()) == Bytes(module.begin() + vitaemu::kRmauthSeedOffset,
-                                                   module.begin() + vitaemu::kRmauthSeedOffset + 32));
+        module[kRmauthSeedOffset + i] = static_cast<std::uint8_t>(0x30 + i);
+    const auto seed = rmauth_media_seed(module);
+    CHECK(Bytes(seed.begin(), seed.end()) ==
+          Bytes(module.begin() + kRmauthSeedOffset, module.begin() + kRmauthSeedOffset + 32));
     // Another firmware's module has it who knows where: no seed is better than a wrong one.
-    for (const std::size_t size : {std::size_t{0}, vitaemu::kRmauthSeedOffset + 8, std::size_t{0xcbc}, std::size_t{0xcc4}})
-        CHECK(throws<FormatError>([&] { vitaemu::rmauth_media_seed(Bytes(size, 0)); }));
+    for (const std::size_t size : {std::size_t{0}, kRmauthSeedOffset + 8, std::size_t{0xcbc}, std::size_t{0xcc4}})
+        CHECK(throws<FormatError>([&] { rmauth_media_seed(Bytes(size, 0)); }));
 }
 
 // The seed VitaEMU decrypts from the real rmauth_sm.self must equal the same bytes in sceutils'
 // own decrypted ELF (fs_dec, file offset 0x1ba8) -- a key-material-free check that pins the offset
 // and VitaEMU's SELF decryption. Skips without the firmware.
-void card_seed_matches_firmware() {
+TEST(card_seed_matches_firmware) {
     const fs_path fw = env_or_skip("VITAEMU_FW_365");
     const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
-    const vitaemu::KeyStore keys = vitaemu::KeyStore::load_sceutils_dir(key_dir);
-    const Bytes self = vitaemu::read_file(fw / "fs" / "os0" / "sm" / "rmauth_sm.self");
-    const auto seed = vitaemu::rmauth_media_seed_from_self(self, keys);
-    const Bytes elf = vitaemu::read_file(fw / "fs_dec" / "os0" / "sm" / "rmauth_sm.elf");
+    const KeyStore keys = KeyStore::load_sceutils_dir(key_dir);
+    const Bytes self = read_file(fw / "fs" / "os0" / "sm" / "rmauth_sm.self");
+    const auto seed = rmauth_media_seed_from_self(self, keys);
+    const Bytes elf = read_file(fw / "fs_dec" / "os0" / "sm" / "rmauth_sm.elf");
     CHECK(elf.size() >= 0x1ba8 + 32);
     CHECK(Bytes(seed.begin(), seed.end()) == Bytes(elf.begin() + 0x1ba8, elf.begin() + 0x1ba8 + 32));
 }
-
-}  // namespace
 
 // A Vita card, once it has mounted, is told a power (performance) class: extended command 22
 // (0x16), picking a mode the card advertised. The card takes it and reports done, reading and
 // writing nothing, as it does for a STOP. A plain Memory Stick is never sent it. The class the
 // console asks for is not checked here, and formatting a card (extended command 16) is not
 // modelled: docs/STANDINS.md.
-void memory_stick_power_class() {
+TEST(memory_stick_power_class) {
     Diagnostics diag;
     MemoryStick stick(std::make_shared<MemoryBlockDevice>(65536), diag);
     stick.set_power(true);
@@ -1216,7 +1274,7 @@ void memory_stick_power_class() {
 // A mounted card is told to sleep when the console suspends: command 17 (0x11). It takes it and
 // reports done, as it does for a STOP. The model does not track a sleeping card and keeps answering
 // afterward (docs/STANDINS.md). A plain Memory Stick is never sent it.
-void memory_stick_sleeps() {
+TEST(memory_stick_sleeps) {
     Diagnostics diag;
     MemoryStick stick(std::make_shared<MemoryBlockDevice>(65536), diag);
     stick.set_power(true);
@@ -1235,7 +1293,7 @@ void memory_stick_sleeps() {
 // ordinary sector writes, and reads the existing master boot record first (docs/STANDINS.md). The
 // mode (quick or full) and any progress are not distinguished. A plain Memory Stick is never sent
 // it. The card goes on answering afterward, as the console's read of the MBR needs.
-void memory_stick_formats() {
+TEST(memory_stick_formats) {
     Diagnostics diag;
     MemoryStick stick(std::make_shared<MemoryBlockDevice>(65536), diag);
     stick.set_power(true);
@@ -1254,35 +1312,6 @@ void memory_stick_formats() {
     CHECK(!diag.stopped());
 }
 
-void register_msif_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["memory_stick_sizes"] = memory_stick_sizes;
-    tests["memory_stick_answers"] = memory_stick_answers;
-    tests["memory_stick_not_modelled"] = memory_stick_not_modelled;
-    tests["memory_stick_power_class"] = memory_stick_power_class;
-    tests["memory_stick_sleeps"] = memory_stick_sleeps;
-    tests["memory_stick_formats"] = memory_stick_formats;
-    tests["msif_registers"] = msif_registers;
-    tests["msif_packets"] = msif_packets;
-    tests["msif_programs"] = msif_programs;
-    tests["msif_reads_sectors"] = msif_reads_sectors;
-    tests["memory_stick_writes"] = memory_stick_writes;
-    tests["msif_writes_sectors"] = msif_writes_sectors;
-    tests["msif_driver_writes"] = msif_driver_writes;
-    tests["pervasive_memory_card"] = pervasive_memory_card;
-    tests["memory_stick_in_the_machine"] = memory_stick_in_the_machine;
-    tests["memory_stick_script"] = memory_stick_script;
-    tests["sd_card_in_the_slot"] = sd_card_in_the_slot;
-    tests["card_check_found"] = card_check_found;
-    tests["sd_card_script"] = sd_card_script;
-    tests["card_media_key_derivation"] = card_media_key_derivation;
-    tests["card_media_mac_reference"] = card_media_mac_reference;
-    tests["card_auth_mac_challenge"] = card_auth_mac_challenge;
-    tests["card_authenticates"] = card_authenticates;
-    tests["card_presents_certificate"] = card_presents_certificate;
-    tests["card_is_the_extended_kind"] = card_is_the_extended_kind;
-    tests["card_challenges_repeat"] = card_challenges_repeat;
-    tests["card_from_file"] = card_from_file;
-    tests["card_out_of_turn"] = card_out_of_turn;
-    tests["card_seed_from_module"] = card_seed_from_module;
-    tests["card_seed_matches_firmware"] = card_seed_matches_firmware;
-}
+}  // namespace
+
+}  // namespace vitaemu

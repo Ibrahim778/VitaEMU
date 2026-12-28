@@ -1,4 +1,6 @@
 build/
+build-fast/
+build-mac-*/
 out/
 .vs/
 CMakeUserPresets.json

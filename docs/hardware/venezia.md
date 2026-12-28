@@ -27,7 +27,7 @@ that firmware (`src/hw/venezia/venezia.{h,cpp}`). Everything here was seen in wh
 | `0x004B0080` | the level 2 cache, one line of 256 bytes: write only |
 | `0x004E0000` | RAM the cores share; code of theirs is copied into it |
 | `0x004FD000`-`0x004FD03C` | 16 locks. Reading one takes it: 0 is read by the core that gets it, 1 by others until 0 is written. The firmware keeps its cores apart with these alone |
-| `0x004FD080` | a timer that never stops; here it counts the clock of the cores (`STANDINS.md`, 102) |
+| `0x004FD080` | a timer that never stops; here it counts the clock of the cores (`STANDINS.md`, 102). The firmware reads it once as a coder is set up |
 | `0x004FD540` | which counters count: a bit for each core, and bit 8 for the clock |
 | `0x004FD548`, `0x004FD580 + 8n` | the clocks that have passed, and those of them that core *n* did not sleep (`STANDINS.md`, 288) |
 | `0x004FD568` | their switch: 0 off, 1 on, 3 cleared and on. The firmware reads it before a core sleeps and writes it back; its slot 8 has functions that start, stop, clear and read them |
@@ -52,8 +52,69 @@ The caches keep nothing from memory in VitaEMU: all of it is seen at once by eve
 
 ## Time
 
-The eight run side by side, 16 instructions each in turn, one instruction or bundle a clock of
-266.7 MHz. A core that sleeps costs nothing, and all of them sleep unless the ARM wants something.
+The ARM chooses the clock with `0xE3103020`: 1 to 7 are 41, 55, 83, 111, 166, 222 and 333 MHz. The kernel
+writes 5 when it gives the cores something to do and 1 when they are done; with 0, which it never writes, they
+stand still here. An instruction or bundle takes **21/16 clocks** (`Venezia::kClocksOf16`), whatever it is.
+The eight run side by side, 16 instructions each in turn. A core that sleeps costs nothing, and all of them
+sleep unless the ARM wants something. Tested by `vita_machine_venezia_clock` and `pervasive_told`.
+
+The 21/16 is from a dev kit, where a program of our own timed the calls of the sound and JPEG libraries, with the
+streams that the tests make. What the firmware runs for the same streams was counted here. "Of the ARM" is
+what fits best as the part of a call that the library and the kernel need, one number for sound and one for JPEG:
+
+| Call | Instructions | On the kit | Of the ARM | Clocks an instruction, at 166 MHz |
+|---|---|---|---|---|
+| ATRAC9, a frame: three kinds | 14,600 to 28,400 | 210 to 358 us | 123 us | 1.0 to 1.5 |
+| CELP, decoding a frame | 43,700, 51,900 | 449, 512 us | 123 us | 1.24 |
+| CELP, encoding a frame | 667,000, 1,102,000 | 5.1, 8.3 ms | 123 us | 1.24 |
+| MP3, a frame | 282,000 | 2.5 ms | 123 us | 1.42 |
+| AAC, a frame | 348,000 | 3.2 ms | 123 us | 1.48 |
+| JPEG, 100x60: baseline, progressive | 164,000, 495,000 | 1.6, 4.2 ms | 220 us | 1.38, 1.32 |
+| JPEG, encoding | 314,000 | 2.5 ms | 220 us | 1.22 |
+
+With 21/16 for all of them a call takes between 11 % less and 13 % more than on the kit. Only the product is
+measured: that the clock is 166 MHz is what the driver asks for, and the frequencies are from the wiki. What makes
+the difference between the calls are mostly the waits for memory, which cost the host time to follow and
+are left to an option (below).
+
+Video was timed afterwards, and 21/16 is too little for it. Encoding H.264 takes 3 to 9 % less time than on the kit with CABAC (14 % at the least rate) and 19 to 26 %
+less with CAVLC. Decoding MPEG-4 takes about 45 % less: 1.9 instead of 3.3 ms for a picture of 128x96, 18.7 instead of
+34 ms for one of 320x240. The kit's times have the library's part in them.
+
+### With `--media-times`
+
+Then nothing is flat: an instruction or bundle takes one clock and what it waits (`MepClock`, `src/cpu/mep/mep_clock.cpp`).
+
+| What | Clocks more | From |
+|---|---|---|
+| using what the instruction before loaded | 1 | GCC's description of the MeP: a result after 2 clocks |
+| using what it multiplied | 2 | the same: after 3 |
+| using what it read from the control bus | 2 | the same: after 3 |
+| dividing | 33 | the same: after 34 |
+| a jump that is taken | 1 | assumed |
+| a line that is not in the data cache: 8 KiB, 64 bytes a line, 2 ways | 40 | fitted |
+| any load or store that does not go through the cache: the shared RAM, the units, uncached memory | 67 | fitted |
+
+GCC had the MeP until version 6 (`gcc/config/mep/`: `mep.md`, `mep.c`, `intrinsics.md`). That each core has 8 KiB for data is from a talk
+about another chip of the maker's with eight of these cores (Toshiba's T6G, ASP-DAC 2011, session 8D-2); the size also fits the Vita's times
+better than 4 or 16 KiB. The talk also names a cache of 16 KiB for code and one of 256 KiB for all cores.
+Neither leaves a trace in the times, nor do the macroblock and CABAC units: a fit gives them 0 clocks. So they are not there.
+
+The two fitted numbers are what comes closest to 40 kinds of calls on the kit, sound, pictures and video. Beside them the fit has the part
+of the ARM in a call, one number for each of four groups:
+
+| | Of the ARM | Error with 21/16 | With `--media-times` |
+|---|---|---|---|
+| sound | 0.09 ms | 7.9 % | 5.3 % |
+| JPEG | 0.23 ms | 4.6 % | 2.8 % |
+| decoding MPEG-4 | 0.42 ms | 16.1 % | 4.4 % |
+| encoding H.264 | 0 | 6.0 % | 4.6 % |
+| all, root mean square | | 11.0 % | 4.7 % |
+| the largest | | 41 % | 11 % |
+
+The column with 21/16 has a part of the ARM of its own, up to 1.6 ms for MPEG-4, which is more than it can be: that is why its errors are smaller
+than those above. The cores are interpreted then, one instruction at a time, so a film or a song costs the PC much more.
+Tested by `mep_clock_*`, `venezia_takes_time` and `vita_machine_venezia_clock`.
 
 ## What the firmware can do
 
@@ -64,7 +125,7 @@ formulas; without the firmware they are skipped.
 
 | Functions | What | Tested by |
 |---|---|---|
-| 0-7, 32-39, 16-20 (and 96-100, memory) | video: decoding H.264 and MPEG-4, encoding H.264 | `venezia_h264`, `venezia_mpeg4`, `venezia_encoder` |
+| 0-7, 32-39, 16-20 (and 96-100, memory) | video: decoding H.264 and MPEG-4, encoding H.264 | `venezia_h264`, `venezia_mpeg4`, `venezia_encoder*` |
 | 128-137 | ATRAC9 | `venezia_atrac9`; `venezia_atrac9_books` for the spectrum's codebooks |
 | 176-181 | MP3 | `venezia_mp3` |
 | 192-197 | AAC | `venezia_aac` |
@@ -74,6 +135,26 @@ formulas; without the firmware they are skipped.
 | 416-424 | taking the loudspeaker's echo out of the microphone's sound | `venezia_echo` |
 | 448-454 | JPEG: decoding, whole and in pieces, changing colours, encoding | `venezia_jpeg*` |
 | 496-509 | memory, threads, power | used by all of these, 509 does nothing |
+
+### Compared with a dev kit
+
+The same streams went through the libraries of a dev kit (modified firmware, programs of our own) and through this
+firmware on VitaEMU's eight cores, and what came out was compared byte for byte:
+
+| What | Result |
+|---|---|
+| MP3 and AAC, 24 frames each | the same |
+| ATRAC9 at 12, 24 and 48 kHz, 96 frames; with random codebooks in one channel, 72 frames | the same |
+| CELP decoding at 6.6 and 12.2 kbit/s, 148 frames; encoding, 150 frames | the same |
+| JPEG: 16 baseline pictures, 4 progressive ones; 4 encoded | the same |
+| ATRAC9 pairs with random codebooks, 72 frames, of which 40 are broken and refused | the same are refused; of the rest the first channel is the same, and the second but for frames right after a refused one |
+
+Of those last, 19 frames, 9 also differed on the kit from one run to the next: they come from what a broken frame
+left behind.
+A progressive JPEG that is started as one without Huffman tables (the library's mode 2) is refused half-way with
+`0x80650009`, there as here, with the same half of a picture.
+
+Films, decoded and encoded, are in [venezia-video.md](venezia-video.md#compared-with-a-dev-kit).
 
 The synthesizer (`0x5CAA` and `0x5CE0` to `0x5CED`) does what its formulas say, but in three places the
 firmware itself has a slip, which a console has to have too. They are easy to take for errors of the

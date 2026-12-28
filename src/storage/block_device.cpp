@@ -1,10 +1,15 @@
 #include "storage/block_device.h"
 
 #include <algorithm>
+#include <array>
 #include <cstring>
+#ifdef _MSC_VER
+#include <share.h>
+#endif
 
 #ifdef _WIN32
 #include <windows.h>
+
 #include <winioctl.h>
 #endif
 
@@ -12,7 +17,20 @@ namespace vitaemu {
 
 namespace {
 
-constexpr char kOverlayMagic[8] = {'V', 'E', 'M', 'U', 'O', 'V', 'L', '1'};
+// Opens a file that is there to read and write. Only one program may write to it: two consoles
+// over the same storage would spoil it. Others can still read.
+void open_to_write(std::fstream& file, const std::filesystem::path& path) {
+    constexpr std::ios::openmode kMode = std::ios::binary | std::ios::in | std::ios::out;
+#ifdef _MSC_VER
+    file.open(path.c_str(), kMode, _SH_DENYWR);
+#else
+    file.open(path, kMode);
+#endif
+    if (!file)
+        throw std::runtime_error("cannot open " + path.string() + " to write; does another program use it?");
+}
+
+constexpr std::string_view kOverlayMagic = "VEMUOVL1";
 constexpr std::uint64_t kOverlayHeader = 8 + 32;
 constexpr std::uint64_t kOverlayRecord = 8 + kSectorSize;
 
@@ -34,18 +52,20 @@ void mark_sparse(const std::filesystem::path& path) {
 }  // namespace
 
 void BlockDevice::check_range(std::uint64_t lba, std::uint32_t count, std::size_t buffer) const {
-    if (lba > sector_count() || count > sector_count() - lba)
+    if (lba > sector_count() || count > sector_count() - lba) {
         throw std::out_of_range("sectors " + std::to_string(lba) + " to " + std::to_string(lba + count) +
                                 " are outside a device of " + std::to_string(sector_count()) + " sectors");
+    }
     if (buffer != static_cast<std::size_t>(count) * kSectorSize)
         throw std::invalid_argument("sector buffer has the wrong size");
 }
 
 Bytes BlockDevice::read_bytes(std::uint64_t byte_offset, std::uint64_t size, const char* what) {
     const std::uint64_t total = sector_count() * kSectorSize;
-    if (byte_offset > total || size > total - byte_offset)
+    if (byte_offset > total || size > total - byte_offset) {
         throw FormatError(std::string("image ends before ") + what + " (" + std::to_string(size) + " bytes at offset " +
                           std::to_string(byte_offset) + " of a " + std::to_string(total) + "-byte image)");
+    }
     if (size == 0)
         return {};
     const std::uint64_t first = byte_offset / kSectorSize;
@@ -55,19 +75,22 @@ Bytes BlockDevice::read_bytes(std::uint64_t byte_offset, std::uint64_t size, con
     const std::uint64_t step = 1u << 16;
     for (std::uint64_t done = 0; done < last - first + 1; done += step) {
         const std::uint32_t n = static_cast<std::uint32_t>(std::min(step, last - first + 1 - done));
-        read(first + done, n, std::span(sectors).subspan(static_cast<std::size_t>(done * kSectorSize), n * kSectorSize));
+        read(first + done, n,
+             std::span(sectors).subspan(static_cast<std::size_t>(done * kSectorSize), n * kSectorSize));
     }
-    const std::size_t skip = static_cast<std::size_t>(byte_offset % kSectorSize);
-    return Bytes(sectors.begin() + skip, sectors.begin() + skip + static_cast<std::size_t>(size));
+    const auto skip = static_cast<std::size_t>(byte_offset % kSectorSize);
+    const auto from = sectors.begin() + static_cast<std::ptrdiff_t>(skip);
+    return {from, from + static_cast<std::ptrdiff_t>(size)};
 }
 
 void BlockDevice::write_bytes(std::uint64_t lba, ByteSpan data) {
     const std::uint64_t step = 1u << 16;
     std::uint64_t sector = 0;
     while (sector * kSectorSize < data.size()) {
-        const std::size_t at = static_cast<std::size_t>(sector * kSectorSize);
+        const auto at = static_cast<std::size_t>(sector * kSectorSize);
         const std::size_t left = data.size() - at;
-        const std::uint32_t n = static_cast<std::uint32_t>(std::min<std::uint64_t>(step, (left + kSectorSize - 1) / kSectorSize));
+        const std::uint32_t n =
+            static_cast<std::uint32_t>(std::min<std::uint64_t>(step, (left + kSectorSize - 1) / kSectorSize));
         if (left >= static_cast<std::size_t>(n) * kSectorSize) {
             write(lba + sector, n, data.subspan(at, static_cast<std::size_t>(n) * kSectorSize));
         } else {
@@ -84,11 +107,12 @@ void BlockDevice::write_bytes(std::uint64_t lba, ByteSpan data) {
 void MemoryBlockDevice::read(std::uint64_t lba, std::uint32_t count, std::span<std::uint8_t> out) {
     check_range(lba, count, out.size());
     for (std::uint32_t i = 0; i < count; i++) {
-        const auto it = data_.find(lba + i);
-        if (it == data_.end())
-            std::memset(out.data() + i * kSectorSize, 0, kSectorSize);
-        else
-            std::memcpy(out.data() + i * kSectorSize, it->second.data(), kSectorSize);
+        const auto sector = out.subspan(i * kSectorSize, kSectorSize);
+        if (const auto it = data_.find(lba + i); it != data_.end()) {
+            std::ranges::copy(it->second, sector.begin());
+        } else {
+            std::ranges::fill(sector, std::uint8_t{0});
+        }
     }
 }
 
@@ -96,11 +120,12 @@ void MemoryBlockDevice::write(std::uint64_t lba, std::uint32_t count, ByteSpan i
     check_range(lba, count, in.size());
     for (std::uint32_t i = 0; i < count; i++) {
         const ByteSpan sector = in.subspan(i * kSectorSize, kSectorSize);
-        const bool zero = std::all_of(sector.begin(), sector.end(), [](std::uint8_t b) { return b == 0; });
-        if (zero)
+        const bool zero = std::ranges::all_of(sector, [](std::uint8_t b) { return b == 0; });
+        if (zero) {
             data_.erase(lba + i);
-        else
+        } else {
             data_[lba + i].assign(sector.begin(), sector.end());
+        }
     }
 }
 
@@ -111,11 +136,16 @@ std::unique_ptr<FileBlockDevice> FileBlockDevice::open(const std::filesystem::pa
     const std::uintmax_t size = std::filesystem::file_size(path, ec);
     if (ec)
         throw std::runtime_error("cannot open image " + path.string());
-    if (size % kSectorSize != 0)
+    if (size % kSectorSize != 0) {
         throw FormatError("image " + path.string() + " is " + std::to_string(size) +
                           " bytes, which is not a whole number of 512-byte sectors");
+    }
     std::unique_ptr<FileBlockDevice> dev(new FileBlockDevice);
-    dev->file_.open(path, std::ios::binary | std::ios::in | (writable ? std::ios::out : std::ios::openmode{}));
+    if (writable) {
+        open_to_write(dev->file_, path);
+    } else {
+        dev->file_.open(path, std::ios::binary | std::ios::in);
+    }
     if (!dev->file_)
         throw std::runtime_error("cannot open image " + path.string());
     dev->path_ = path;
@@ -163,8 +193,10 @@ void FileBlockDevice::write(std::uint64_t lba, std::uint32_t count, ByteSpan in)
 
 void ScratchBlockDevice::read(std::uint64_t lba, std::uint32_t count, std::span<std::uint8_t> out) {
     base_->read(lba, count, out);
-    for (auto it = changed_.lower_bound(lba); it != changed_.end() && it->first < lba + count; ++it)
-        std::copy(it->second.begin(), it->second.end(), out.begin() + static_cast<std::ptrdiff_t>((it->first - lba) * kSectorSize));
+    for (auto it = changed_.lower_bound(lba); it != changed_.end() && it->first < lba + count; ++it) {
+        std::copy(it->second.begin(), it->second.end(),
+                  out.begin() + static_cast<std::ptrdiff_t>((it->first - lba) * kSectorSize));
+    }
 }
 
 void ScratchBlockDevice::write(std::uint64_t lba, std::uint32_t count, ByteSpan in) {
@@ -173,6 +205,15 @@ void ScratchBlockDevice::write(std::uint64_t lba, std::uint32_t count, ByteSpan 
         const ByteSpan sector = in.subspan(i * kSectorSize, kSectorSize);
         changed_[lba + i].assign(sector.begin(), sector.end());
     }
+}
+
+Bytes OverlayBlockDevice::fingerprint_of(const std::filesystem::path& overlay_file) {
+    std::ifstream file(overlay_file, std::ios::binary);
+    std::array<char, kOverlayHeader> header{};
+    if (!file.read(header.data(), header.size()) ||
+        !std::string_view(header.data(), header.size()).starts_with(kOverlayMagic))
+        throw FormatError(overlay_file.string() + " is not a VitaEMU overlay file");
+    return {header.begin() + kOverlayMagic.size(), header.end()};
 }
 
 OverlayBlockDevice::OverlayBlockDevice(std::shared_ptr<BlockDevice> base, const std::filesystem::path& overlay_file,
@@ -184,22 +225,21 @@ OverlayBlockDevice::OverlayBlockDevice(std::shared_ptr<BlockDevice> base, const 
     const bool exists = std::filesystem::exists(overlay_file, ec) && std::filesystem::file_size(overlay_file, ec) > 0;
     if (!exists) {
         std::ofstream make(overlay_file, std::ios::binary | std::ios::trunc);
-        make.write(kOverlayMagic, 8);
+        make << kOverlayMagic;
         make.write(reinterpret_cast<const char*>(fingerprint.data()), 32);
         if (!make)
             throw std::runtime_error("cannot create overlay " + overlay_file.string());
     }
-    file_.open(overlay_file, std::ios::binary | std::ios::in | std::ios::out);
-    if (!file_)
-        throw std::runtime_error("cannot open overlay " + overlay_file.string());
+    open_to_write(file_, overlay_file);
     const std::uint64_t size = std::filesystem::file_size(overlay_file);
-    char header[kOverlayHeader] = {};
-    file_.read(header, kOverlayHeader);
-    if (!file_ || std::memcmp(header, kOverlayMagic, 8) != 0)
+    std::array<char, kOverlayHeader> header{};
+    const std::string_view shown(header.data(), header.size());
+    if (!file_.read(header.data(), header.size()) || !shown.starts_with(kOverlayMagic))
         throw FormatError(overlay_file.string() + " is not a VitaEMU overlay file");
-    if (std::memcmp(header + 8, fingerprint.data(), 32) != 0)
+    if (shown.substr(kOverlayMagic.size()) != text_in(fingerprint)) {
         throw FormatError("overlay " + overlay_file.string() +
                           " was made for a different firmware or console; run install again to start a new one");
+    }
     // A record cut short by a crash is dropped: the next write goes over it.
     const std::uint64_t records = (size - kOverlayHeader) / kOverlayRecord;
     for (std::uint64_t i = 0; i < records; i++) {

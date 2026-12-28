@@ -3,8 +3,6 @@
 #include <chrono>
 #include <csignal>
 #include <cstdio>
-#include <cstdlib>
-#include <cstring>
 #include <fstream>
 #include <map>
 #include <optional>
@@ -12,13 +10,13 @@
 #include <thread>
 #include <vector>
 
+#include "common/numbers.h"
 #include "host/kit/kit_run.h"
 #include "host/kit/kit_text.h"
 #include "host/net/net_socket.h"
 #include "hw/devkit/deci4p.h"
 
-using namespace vitaemu;
-
+namespace vitaemu {
 namespace {
 
 void usage(std::FILE* out) {
@@ -40,7 +38,7 @@ void usage(std::FILE* out) {
 
 std::atomic<bool> stopped{false};
 
-void on_interrupt(int) { stopped = true; }
+void on_interrupt(int /*unused*/) { stopped = true; }
 
 using Clock = std::chrono::steady_clock;
 
@@ -122,20 +120,23 @@ int console(std::uint16_t port, const std::string& log_file) {
 }
 
 int run(std::uint16_t port, const std::string& folder, bool may_write, const std::vector<std::string>& words) {
-    KitRun program(KitFiles(folder, may_write), words[0], {words.begin() + 1, words.end()},
-                   [](const std::string& line) {
-                       std::printf("%s\n", line.c_str());
-                       std::fflush(stdout);
-                   },
-                   [&](const std::string& note) { std::fprintf(stderr, "%s: %s\n", words[0].c_str(), note.c_str()); });
+    KitRun program(
+        KitFiles(folder, may_write), words[0], {words.begin() + 1, words.end()},
+        [](const std::string& line) {
+            std::printf("%s\n", line.c_str());
+            std::fflush(stdout);
+        },
+        [&](const std::string& note) { std::fprintf(stderr, "%s: %s\n", words[0].c_str(), note.c_str()); });
     Kit kit(port);
-    std::optional<Clock::time_point> again, given_up;
+    std::optional<Clock::time_point> again;
+    std::optional<Clock::time_point> given_up;
     Clock::time_point last = Clock::now();
     while (kit.open() && !program.result()) {
         const bool came = kit.look();
-        while (const std::optional<Bytes> packet = kit.packet())
+        while (const std::optional<Bytes> packet = kit.packet()) {
             for (const Bytes& answer : program.packet(*packet))
                 kit.send(answer);
+        }
         const Clock::time_point now = Clock::now();
         if (program.wants_again())
             again = now + std::chrono::seconds(1);
@@ -166,15 +167,13 @@ int run(std::uint16_t port, const std::string& folder, bool may_write, const std
     return program.result().value_or(1);
 }
 
-}  // namespace
-
-int main(int argc, char** argv) {
+int program(int argc, char** argv) {
     std::string command;
     std::map<std::string, std::string> options;
     std::vector<std::string> words;  // the program and its arguments: all that follows it
     for (int i = 1; i < argc; i++) {
         const std::string word = argv[i];
-        if (!words.empty()) {
+        if (!words.empty() || (command == "run" && word[0] != '-')) {
             words.push_back(word);
         } else if (word == "--help" || word == "-h") {
             usage(stdout);
@@ -189,29 +188,32 @@ int main(int argc, char** argv) {
             options[word] = argv[++i];
         } else if (command.empty() && word[0] != '-') {
             command = word;
-        } else if (command == "run" && word[0] != '-') {
-            words.push_back(word);
         } else {
             std::fprintf(stderr, "error: %s is not known here\n", argv[i]);
             return 2;
         }
     }
-    char* end = nullptr;
-    const unsigned long port = options.count("--port") ? std::strtoul(options["--port"].c_str(), &end, 10) : 0;
-    const bool runs = command == "run" && !words.empty() && options.count("--dir") && !options.count("--log");
-    const bool shows = command == "console" && !options.count("--dir") && !options.count("--write");
-    if (!(runs || shows) || port < 1 || port > 65535 || *end) {
+    const std::uint16_t port = read_number<std::uint16_t>(options["--port"]).value_or(0);
+    const bool runs = command == "run" && !words.empty() && options.contains("--dir") && !options.contains("--log");
+    const bool shows = command == "console" && !options.contains("--dir") && !options.contains("--write");
+    if (!(runs || shows) || port == 0) {
         usage(stderr);
         return 2;
     }
-    if (runs && words[0].rfind("host0:", 0) != 0) {
+    if (runs && !words[0].starts_with("host0:")) {
         std::fprintf(stderr, "error: the program is a file of --dir, as host0:/eboot.bin\n");
         return 2;
     }
     std::signal(SIGINT, on_interrupt);
+    return runs ? run(port, options["--dir"], options.contains("--write"), words) : console(port, options["--log"]);
+}
+
+}  // namespace
+}  // namespace vitaemu
+
+int main(int argc, char** argv) {
     try {
-        return runs ? run(static_cast<std::uint16_t>(port), options["--dir"], options.count("--write") != 0, words)
-                    : console(static_cast<std::uint16_t>(port), options["--log"]);
+        return vitaemu::program(argc, argv);
     } catch (const std::exception& e) {
         std::fprintf(stderr, "error: %s\n", e.what());
         return 1;

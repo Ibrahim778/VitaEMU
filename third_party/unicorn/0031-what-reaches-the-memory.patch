@@ -1,0 +1,766 @@
+diff --git a/include/uc_priv.h b/include/uc_priv.h
+index 4be6b859..9d45e07f 100644
+--- a/include/uc_priv.h
++++ b/include/uc_priv.h
+@@ -304,6 +304,7 @@ struct uc_struct {
+     bool vita_count_code; /* blocks are translated to count what they do */
+     uc_vita_cost_t vita_cost; /* what an instruction costs; NULL: 1 */
+     void *vita_cost_user;
++    bool vita_touches; /* blocks are translated to tell what they touch: uc_vita_set_memory() */
+     const uint8_t *vita_code_page; /* of the block that is being translated, or NULL */
+     uc_vita_monitor_t vita_monitor;
+     void *vita_monitor_user;
+diff --git a/include/unicorn/unicorn.h b/include/unicorn/unicorn.h
+index 6edbfd93..2ee04217 100644
+--- a/include/unicorn/unicorn.h
++++ b/include/unicorn/unicorn.h
+@@ -1347,6 +1347,81 @@ typedef uint32_t (*uc_vita_cost_t)(const uc_vita_instruction_t *instruction,
+ UNICORN_EXPORT
+ uc_err uc_vita_set_cost(uc_engine *uc, uc_vita_cost_t cost, void *user_data);
+ 
++/*
++ VitaEMU: what a uc_vita_cost_t may answer besides the cost, which has the lowest 12 bits: 10 bits that are
++ handed on with every access of the instruction, and what kind of branch it is.
++*/
++#define UC_VITA_COST_HINT_SHIFT 12
++#define UC_VITA_COST_BRANCH_SHIFT 24
++typedef enum uc_vita_branch {
++    UC_VITA_BRANCH_NONE = 0,
++    UC_VITA_BRANCH_IF,     /* to an address in the instruction, if a condition holds */
++    UC_VITA_BRANCH_DIRECT, /* the same without a condition */
++    UC_VITA_BRANCH_CALL,   /* and with a link */
++    UC_VITA_BRANCH_CALL_INDIRECT,
++    UC_VITA_BRANCH_RETURN,
++    UC_VITA_BRANCH_INDIRECT,
++} uc_vita_branch;
++
++/* What reaches the memory: the caches decide what that takes, and the host keeps them. */
++typedef enum uc_vita_touch {
++    UC_VITA_TOUCH_LOAD = 0,
++    UC_VITA_TOUCH_STORE,
++    UC_VITA_TOUCH_FETCH,
++    UC_VITA_TOUCH_PRELOAD,
++    UC_VITA_TOUCH_CLEAN, /* of the line of an address: dccmvac, dccmvau */
++    UC_VITA_TOUCH_DROP,  /* dcimvac */
++    UC_VITA_TOUCH_CLEAN_DROP, /* dccimvac */
++    UC_VITA_TOUCH_WAY,   /* a set and way: hint is 1 for clean, 2 for drop, 3 for both */
++    UC_VITA_TOUCH_BARRIER, /* dmb, dsb */
++} uc_vita_touch;
++
++/* The memory's attributes, as the page tables have them */
++#define UC_VITA_MEMORY_INNER 0x3  /* 0: not cached, 1: write-back, allocated on a write too, 2: write-through, 3: write-back */
++#define UC_VITA_MEMORY_OUTER 0xc  /* the same for the level 2 cache */
++#define UC_VITA_MEMORY_NORMAL 0x10 /* and not a device or strongly ordered */
++#define UC_VITA_MEMORY_SHARED 0x20
++#define UC_VITA_MEMORY_GLOBAL 0x40 /* for every address space */
++#define UC_VITA_MEMORY_DATA_ON 0x80  /* the data cache is on */
++#define UC_VITA_MEMORY_FETCH_ON 0x100 /* the instruction cache is on */
++#define UC_VITA_MEMORY_WALKED 0x200  /* the MMU is on: the address went through the tables */
++#define UC_VITA_MEMORY_PAGE_SHIFT 10 /* 0: 4 KiB, 1: 64 KiB, 2: 1 MiB, 3: 16 MiB */
++
++typedef struct uc_vita_touched {
++    uint32_t address;
++    uint32_t physical;
++    uc_vita_touch what;
++    uint32_t size;   /* of an access, in bytes, as much of it as is in this line */
++    uint32_t memory; /* UC_VITA_MEMORY_... */
++    uint32_t space;  /* the ASID */
++    uint32_t hint;   /* UC_VITA_COST_HINT_SHIFT */
++    uint32_t tag;    /* what stands for the line in seen */
++    int64_t left;    /* of the run's cost, before the instruction */
++} uc_vita_touched_t;
++
++#define UC_VITA_SEEN 1024 /* a power of 2 */
++
++/*
++ VitaEMU: what the host has for each core. An access is told only if its line is not in seen, at its address
++ by 32 modulo UC_VITA_SEEN: the host puts the tag there while a further access would change nothing and
++ cost nothing, and takes it away. All of it is cleared when translations of addresses go.
++*/
++typedef struct uc_vita_memory {
++    uint32_t *seen[3]; /* for loads, stores and code */
++    /* Both answer what is taken off the count of the run, now. */
++    uint32_t (*touch)(const uc_vita_touched_t *touched, void *user_data);
++    /* A block at `to` runs after the branch at `from`; bit 0 of `from`: Thumb; `next`: what is behind it */
++    uint32_t (*branch)(uc_vita_branch what, uint32_t from, uint32_t next, uint32_t to, void *user_data);
++    void *user_data;
++} uc_vita_memory_t;
++
++/*
++ VitaEMU: the current core's accesses, fetches and branches are told from now on; NULL: no longer. The
++ structure stays the host's and is to stay. A change drops all translated code. Not from inside a run.
++*/
++UNICORN_EXPORT
++uc_err uc_vita_set_memory(uc_engine *uc, const uc_vita_memory_t *memory);
++
+ /*
+  VitaEMU: translate code so that it counts, or no longer. A change drops all
+  translated code. Not from inside a run.
+diff --git a/qemu/accel/tcg/cpu-exec.c b/qemu/accel/tcg/cpu-exec.c
+index dadb1804..ec1c988a 100644
+--- a/qemu/accel/tcg/cpu-exec.c
++++ b/qemu/accel/tcg/cpu-exec.c
+@@ -495,6 +495,13 @@ static inline int64_t vita_settle(CPUState *cpu)
+         left = MAX(all - (int64_t)uc->vita_beyond, 0);
+         uc->vita_spare = MAX(all - left, 0);
+         uc->vita_debt = MAX(-all, 0);
++    } else if (left < 0) {
++        /* The last block waited for the memory, for longer than there was left */
++        const int64_t more = MIN(-left, (int64_t)uc->vita_spare);
++
++        uc->vita_spare -= more;
++        uc->vita_debt -= left + more;
++        left = 0;
+     }
+     uc->vita_begun += (uint32_t)cpu_neg(cpu)->vita_count;
+     cpu_neg(cpu)->vita_count = 0;
+diff --git a/qemu/accel/tcg/cputlb.c b/qemu/accel/tcg/cputlb.c
+index 5038e884..ce82c6fe 100644
+--- a/qemu/accel/tcg/cputlb.c
++++ b/qemu/accel/tcg/cputlb.c
+@@ -65,6 +65,18 @@
+  * target_ulong even on 32 bit builds */
+ QEMU_BUILD_BUG_ON(sizeof(target_ulong) > sizeof(run_on_cpu_data));
+ 
++/* VitaEMU: nothing is known any more of what an access would do to the caches */
++static void vita_forget_seen(CPUState *cpu)
++{
++    if (cpu->vita_memory) {
++        int i;
++
++        for (i = 0; i < 3; ++i) {
++            memset(cpu->vita_memory->seen[i], 0, UC_VITA_SEEN * sizeof(uint32_t));
++        }
++    }
++}
++
+ /* We currently can't handle more than 16 bits in the MMUIDX bitmask.
+  */
+ QEMU_BUILD_BUG_ON(NB_MMU_MODES > 16);
+@@ -293,6 +305,7 @@ void vita_space_enter(CPUState *cpu, const uint32_t key[VITA_SPACE_KEY])
+     tlb->d = to->d;
+     cpu->vita_space = to;
+     to->turn = ++cpu->vita_space_turns;
++    vita_forget_seen(cpu);
+ 
+     if (i == VITA_SPACES) { /* a new space */
+         memcpy(to->key, key, sizeof(to->key));
+@@ -421,6 +434,7 @@ static void tlb_flush_by_mmuidx_async_work(CPUState *cpu, run_on_cpu_data data)
+         tlb_flush_one_mmuidx_locked(env, mmu_idx, now);
+     }
+ 
++    vita_forget_seen(cpu);
+     vita_space_drop_others(cpu);
+ 
+     if (to_clean == ALL_MMUIDX_BITS) {
+@@ -556,6 +570,7 @@ static void tlb_flush_page_by_mmuidx_async_0(CPUState *cpu,
+     }
+ 
+     tb_flush_jmp_cache(cpu, addr);
++    vita_forget_seen(cpu);
+     vita_space_drop_others(cpu);
+ }
+ 
+@@ -1073,6 +1088,7 @@ void tlb_set_page_with_attrs(CPUState *cpu, target_ulong vaddr,
+     /* Now calculate the new entry */
+     tn.addend = addend - vaddr_page;
+     tn.paddr = paddr_page;
++    tn.vita_memory = cpu->vita.memory;
+     if (prot & PAGE_READ) {
+         tn.addr_read = address;
+         if (wp_flags & BP_MEM_READ) {
+@@ -1552,6 +1568,12 @@ bool tlb_vaddr_to_paddr(CPUArchState *env, abi_ptr addr,
+     return true;
+ }
+ 
++/* VitaEMU: the attributes of what tlb_vaddr_to_paddr() has just found */
++uint32_t vita_memory_of(CPUArchState *env, target_ulong addr, int mmu_idx)
++{
++    return tlb_entry(env, mmu_idx, addr)->vita_memory;
++}
++
+ void *tlb_vaddr_to_host(CPUArchState *env, abi_ptr addr,
+                         MMUAccessType access_type, int mmu_idx)
+ {
+diff --git a/qemu/accel/tcg/translator.c b/qemu/accel/tcg/translator.c
+index ae37283e..3b8aaf33 100644
+--- a/qemu/accel/tcg/translator.c
++++ b/qemu/accel/tcg/translator.c
+@@ -116,6 +116,7 @@ void translator_loop(const TranslatorOps *ops, DisasContextBase *db,
+     while (true) {
+         db->num_insns++;
+         db->vita_insn_cost = 1;
++        db->vita_insn_hint = 0;
+ 
+         ops->insn_start(db, cpu);
+         tcg_debug_assert(db->is_jmp == DISAS_NEXT);  /* no early exit */
+diff --git a/qemu/include/exec/cpu-defs.h b/qemu/include/exec/cpu-defs.h
+index 8db36253..55bb07a8 100644
+--- a/qemu/include/exec/cpu-defs.h
++++ b/qemu/include/exec/cpu-defs.h
+@@ -112,6 +112,7 @@ typedef struct CPUTLBEntry {
+             target_ulong addr_read;
+             target_ulong addr_write;
+             target_ulong addr_code;
++            uint32_t vita_memory; /* VitaEMU: UC_VITA_MEMORY_... */
+             hwaddr paddr;
+             /* Addend to virtual address to get host address.  IO accesses
+                use the corresponding iotlb value.  */
+@@ -230,6 +231,7 @@ typedef struct CPUNegativeOffsetState {
+      * upper half, and how many instructions have begun, in the lower one; see gen_vita_start().
+      */
+     uint64_t vita_count;
++    uint64_t vita_count_before; /* it before the block that runs, less what that waited for since; only with uc_vita_set_memory() */
+ } CPUNegativeOffsetState;
+ 
+ #endif
+diff --git a/qemu/include/exec/exec-all.h b/qemu/include/exec/exec-all.h
+index 6d706a79..442b2f69 100644
+--- a/qemu/include/exec/exec-all.h
++++ b/qemu/include/exec/exec-all.h
+@@ -509,6 +509,9 @@ address_space_translate_for_iotlb(CPUState *cpu, int asidx, hwaddr addr,
+ hwaddr memory_region_section_get_iotlb(CPUState *cpu,
+                                        MemoryRegionSection *section);
+ 
++/* VitaEMU: UC_VITA_MEMORY_... of an address that tlb_vaddr_to_paddr() has just found */
++uint32_t vita_memory_of(CPUArchState *env, target_ulong addr, int mmu_idx);
++
+ static inline bool uc_mem_hook_installed(struct uc_struct *uc, hwaddr paddr)
+ {
+     if (HOOK_EXISTS_BOUNDED(uc, UC_HOOK_MEM_FETCH_UNMAPPED, paddr))
+diff --git a/qemu/include/exec/gen-icount.h b/qemu/include/exec/gen-icount.h
+index 349fc758..95dea623 100644
+--- a/qemu/include/exec/gen-icount.h
++++ b/qemu/include/exec/gen-icount.h
+@@ -77,6 +77,9 @@ static inline void gen_vita_start(TCGContext *tcg_ctx)
+     count = tcg_temp_new_i64(tcg_ctx);
+     change = tcg_temp_new_i64(tcg_ctx);
+     tcg_gen_ld_i64(tcg_ctx, count, tcg_ctx->cpu_env, VITA_COUNT_AT);
++    if (((struct uc_struct *)tcg_ctx->uc)->vita_touches) {
++        tcg_gen_st_i64(tcg_ctx, count, tcg_ctx->cpu_env, VITA_COUNT_AT + sizeof(uint64_t));
++    }
+     tcg_gen_movi_i64(tcg_ctx, change, 0x7eadbeef);
+     tcg_ctx->vita_count_insn[1] = tcg_last_op(tcg_ctx);
+     tcg_gen_add_i64(tcg_ctx, count, count, change);
+diff --git a/qemu/include/exec/translator.h b/qemu/include/exec/translator.h
+index 42c6d436..f30d5dd1 100644
+--- a/qemu/include/exec/translator.h
++++ b/qemu/include/exec/translator.h
+@@ -74,6 +74,7 @@ typedef struct DisasContextBase {
+     int num_insns;
+     uint32_t vita_cost; /* VitaEMU: of those before the current one */
+     uint32_t vita_insn_cost; /* of the current one, from translate_insn */
++    uint32_t vita_insn_hint; /* the same, see UC_VITA_COST_HINT_SHIFT */
+     int max_insns;
+     bool singlestep_enabled;
+ } DisasContextBase;
+diff --git a/qemu/include/hw/core/cpu.h b/qemu/include/hw/core/cpu.h
+index 8085cd44..16379515 100644
+--- a/qemu/include/hw/core/cpu.h
++++ b/qemu/include/hw/core/cpu.h
+@@ -337,7 +337,10 @@ struct CPUState {
+         } sections[VITA_SECTIONS];
+         uint32_t section_next;
+         uint64_t counts[16]; /* UC_VITA_COUNTS of them */
++        uint32_t memory;     /* the attributes of what get_phys_addr_v6() found last */
++        uint32_t from, from_what, from_next; /* the last branch, till the block after it: see helper_vita_fetch() */
+     } vita;
++    const struct uc_vita_memory *vita_memory; /* see uc_vita_set_memory() */
+ 
+     QTAILQ_ENTRY(CPUState) node;
+ 
+diff --git a/qemu/target/arm/helper.c b/qemu/target/arm/helper.c
+index 4f614951..3f40fee3 100644
+--- a/qemu/target/arm/helper.c
++++ b/qemu/target/arm/helper.c
+@@ -9047,6 +9047,7 @@ void arm_cpu_do_interrupt(CPUState *cs)
+     unsigned int new_el = env->exception.target_el;
+ 
+     assert(!arm_feature(env, ARM_FEATURE_M));
++    cs->vita.from_what = 0; /* VitaEMU: that branch went nowhere */
+ 
+     if (arm_is_psci_call(cpu, cs->exception_index)) {
+         arm_handle_psci_call(cpu);
+@@ -9780,6 +9781,49 @@ static void vita_keep_section(CPUARMState *env, uint32_t address, bool secure,
+     cs->vita.sections[i].descriptor = descriptor;
+ }
+ 
++/* VitaEMU: UC_VITA_MEMORY_... of a page, or, with the MMU off, of everything */
++static uint32_t vita_attributes(CPUARMState *env, ARMMMUIdx mmu_idx, bool walked, uint32_t tex,
++                                uint32_t cb, uint32_t pages)
++{
++    const uint32_t sctlr = regime_sctlr(env, mmu_idx);
++    uint32_t all = pages, inner, outer;
++
++    if (sctlr & SCTLR_C) {
++        all |= UC_VITA_MEMORY_DATA_ON;
++    }
++    if (sctlr & SCTLR_I) {
++        all |= UC_VITA_MEMORY_FETCH_ON;
++    }
++    if (!walked) {
++        return all; /* strongly ordered */
++    }
++    all |= UC_VITA_MEMORY_WALKED;
++    if (sctlr & SCTLR_TRE) {
++        const int n = (tex & 1) << 2 | cb;
++        const bool secure = regime_is_secure(env, mmu_idx);
++        const uint32_t prrr = (uint32_t)(secure ? env->cp15.mair0_s : env->cp15.mair0_ns);
++        const uint32_t nmrr = (uint32_t)(secure ? env->cp15.mair1_s : env->cp15.mair1_ns);
++
++        if (((prrr >> 2 * n) & 3) != 2) {
++            return all;
++        }
++        inner = (nmrr >> 2 * n) & 3;
++        outer = (nmrr >> (2 * n + 16)) & 3;
++    } else if (tex & 4) {
++        inner = cb;
++        outer = tex & 3;
++    } else if (tex == 0 && cb < 2) {
++        return all;
++    } else if (tex == 0) {
++        inner = outer = cb == 2 ? 2 : 3;
++    } else if (tex == 1 && (cb == 0 || cb == 3)) {
++        inner = outer = cb == 3 ? 1 : 0;
++    } else {
++        return all; /* a device, or kept for later */
++    }
++    return all | UC_VITA_MEMORY_NORMAL | inner | outer << 2;
++}
++
+ static bool get_phys_addr_v6(CPUARMState *env, uint32_t address,
+                              MMUAccessType access_type, ARMMMUIdx mmu_idx,
+                              hwaddr *phys_ptr, MemTxAttrs *attrs, int *prot,
+@@ -9920,6 +9964,19 @@ static bool get_phys_addr_v6(CPUARMState *env, uint32_t address,
+             goto do_fault;
+         }
+     }
++    if (level == 1) {
++        cs->vita.memory = vita_attributes(env, mmu_idx, true, (desc >> 12) & 7, (desc >> 2) & 3,
++                                          (*page_size == 0x1000000 ? 3 : 2) << UC_VITA_MEMORY_PAGE_SHIFT |
++                                          (desc & (1 << 16) ? UC_VITA_MEMORY_SHARED : 0) |
++                                          (desc & (1 << 17) ? 0 : UC_VITA_MEMORY_GLOBAL));
++    } else {
++        const bool large = (desc & 3) == 1;
++
++        cs->vita.memory = vita_attributes(env, mmu_idx, true, (desc >> (large ? 12 : 6)) & 7, (desc >> 2) & 3,
++                                          (large ? 1 : 0) << UC_VITA_MEMORY_PAGE_SHIFT |
++                                          (desc & (1 << 10) ? UC_VITA_MEMORY_SHARED : 0) |
++                                          (desc & (1 << 11) ? 0 : UC_VITA_MEMORY_GLOBAL));
++    }
+     if (level == 1 && env->uc->vita_system &&
+         !(desc & (1 << 17 | 1 << 18))) { /* a section, and global */
+         vita_keep_section(env, address, regime_is_secure(env, mmu_idx), desc);
+@@ -11387,6 +11444,7 @@ bool get_phys_addr(CPUARMState *env, target_ulong address,
+         *phys_ptr = address;
+         *prot = PAGE_READ | PAGE_WRITE | PAGE_EXEC;
+         *page_size = TARGET_PAGE_SIZE;
++        env_cpu(env)->vita.memory = vita_attributes(env, mmu_idx, false, 0, 0, 0);
+         return 0;
+     }
+ 
+diff --git a/qemu/target/arm/helper.h b/qemu/target/arm/helper.h
+index cf630213..852a7bf0 100644
+--- a/qemu/target/arm/helper.h
++++ b/qemu/target/arm/helper.h
+@@ -54,6 +54,8 @@ DEF_HELPER_1(setend, void, env)
+ DEF_HELPER_2(wfi, void, env, i32)
+ DEF_HELPER_1(wfe, void, env)
+ DEF_HELPER_1(vita_sev, void, env)
++DEF_HELPER_FLAGS_3(vita_touch, TCG_CALL_NO_RWG, void, env, i32, i32)
++DEF_HELPER_FLAGS_3(vita_fetch, TCG_CALL_NO_RWG, void, env, i32, i32)
+ DEF_HELPER_1(yield, void, env)
+ DEF_HELPER_1(pre_hvc, void, env)
+ DEF_HELPER_2(pre_smc, void, env, i32)
+diff --git a/qemu/target/arm/internals.h b/qemu/target/arm/internals.h
+index 7a6779ac..db57852a 100644
+--- a/qemu/target/arm/internals.h
++++ b/qemu/target/arm/internals.h
+@@ -1228,4 +1228,11 @@ bool get_phys_addr(CPUARMState *env, target_ulong address,
+ 
+ void arm_log_exception(int idx);
+ 
++/* VitaEMU: the second number that helper_vita_touch() and helper_vita_fetch() get */
++#define VITA_TOUCH_OFFSET_BITS 13 /* what the instructions before it in the block cost, or as much of it as has room */
++#define VITA_TOUCH_INDEX_SHIFT 13 /* the MMU's index, 4 bits */
++#define VITA_TOUCH_WHAT_SHIFT 17  /* uc_vita_touch, UC_VITA_TOUCH_WAY with no hint for a barrier; for a fetch 1: the first of a block */
++#define VITA_TOUCH_SIZE_SHIFT 20  /* 2 bits, by powers of 2 */
++#define VITA_TOUCH_HINT_SHIFT 22
++
+ #endif
+diff --git a/qemu/target/arm/op_helper.c b/qemu/target/arm/op_helper.c
+index 8fbbbea5..2405451a 100644
+--- a/qemu/target/arm/op_helper.c
++++ b/qemu/target/arm/op_helper.c
+@@ -310,6 +310,103 @@ void HELPER(wfi)(CPUARMState *env, uint32_t insn_len)
+     cpu_loop_exit(cs);
+ }
+ 
++/*
++ * VitaEMU: what reaches the memory (uc_vita_set_memory()). What it takes goes off the count of the run at
++ * once, so the run is over after this block if there is no more left.
++ */
++static void vita_waited(CPUState *cs, uint32_t cost)
++{
++    vita_count_back(cs, -(int32_t)cost, 0);
++    /* what the count was before the block is beside it */
++    cs->vita_count_ptr[1] -= (uint64_t)cost << 32;
++}
++
++static int64_t vita_left_at(CPUState *cs, uint32_t info)
++{
++    struct uc_struct *uc = cs->uc;
++
++    return (int32_t)(cs->vita_count_ptr[1] >> 32) + cs->icount_extra + (int64_t)uc->vita_spare - uc->vita_debt -
++           (int64_t)(info & ((1u << VITA_TOUCH_OFFSET_BITS) - 1));
++}
++
++static inline uint32_t vita_seen_tag(uint32_t address, uint32_t info)
++{
++    return ((address >> 5 << 4) | ((info >> VITA_TOUCH_INDEX_SHIFT) & 0xf)) + 1;
++}
++
++static void vita_tell(CPUARMState *env, uint32_t address, uint32_t info, uc_vita_touch what, uint32_t size)
++{
++    CPUState *cs = env_cpu(env);
++    const uc_vita_memory_t *memory = cs->vita_memory;
++    const int mmu_idx = (info >> VITA_TOUCH_INDEX_SHIFT) & 0xf;
++    uc_vita_touched_t touched;
++
++    touched.address = address;
++    touched.what = what;
++    touched.size = size;
++    touched.physical = 0;
++    touched.memory = 0;
++    if (what != UC_VITA_TOUCH_WAY) {
++        const MMUAccessType access = what == UC_VITA_TOUCH_FETCH ? MMU_INST_FETCH :
++                                     what == UC_VITA_TOUCH_STORE ? MMU_DATA_STORE : MMU_DATA_LOAD;
++
++        if (!tlb_vaddr_to_paddr(env, address, access, mmu_idx, &touched.physical)) {
++            return; /* the access itself takes the exception */
++        }
++        touched.memory = vita_memory_of(env, address, mmu_idx);
++    }
++    touched.space = env->cp15.contextidr_el[arm_is_secure(env) && !arm_el_is_aa64(env, 3) ? 3 : 1] & 0xff;
++    touched.hint = info >> VITA_TOUCH_HINT_SHIFT;
++    if (what == UC_VITA_TOUCH_WAY && !touched.hint) {
++        touched.what = UC_VITA_TOUCH_BARRIER;
++    }
++    touched.tag = vita_seen_tag(address, info);
++    touched.left = vita_left_at(cs, info);
++    vita_waited(cs, memory->touch(&touched, memory->user_data));
++}
++
++void HELPER(vita_touch)(CPUARMState *env, uint32_t address, uint32_t info)
++{
++    const uc_vita_memory_t *memory = env_cpu(env)->vita_memory;
++    const uc_vita_touch what = (uc_vita_touch)((info >> VITA_TOUCH_WHAT_SHIFT) & 7);
++    const uint32_t size = 1u << ((info >> VITA_TOUCH_SIZE_SHIFT) & 3);
++
++    if (!memory) {
++        return;
++    }
++    if (what > UC_VITA_TOUCH_STORE ||
++        memory->seen[what][(address >> 5) % UC_VITA_SEEN] != vita_seen_tag(address, info)) {
++        vita_tell(env, address, info, what, MIN(size, 32 - (address & 31)));
++    }
++    if (unlikely((address & 31) + size > 32) && what <= UC_VITA_TOUCH_STORE) {
++        const uint32_t behind = (address & 31) + size - 32;
++
++        address = (address | 31) + 1;
++        if (memory->seen[what][(address >> 5) % UC_VITA_SEEN] != vita_seen_tag(address, info)) {
++            vita_tell(env, address, info, what, behind);
++        }
++    }
++}
++
++void HELPER(vita_fetch)(CPUARMState *env, uint32_t address, uint32_t info)
++{
++    CPUState *cs = env_cpu(env);
++    const uc_vita_memory_t *memory = cs->vita_memory;
++
++    if (!memory) {
++        return;
++    }
++    if (((info >> VITA_TOUCH_WHAT_SHIFT) & 1) && cs->vita.from_what) {
++        const uc_vita_branch what = (uc_vita_branch)cs->vita.from_what;
++
++        cs->vita.from_what = UC_VITA_BRANCH_NONE;
++        vita_waited(cs, memory->branch(what, cs->vita.from, cs->vita.from_next, address, memory->user_data));
++    }
++    if (memory->seen[2][(address >> 5) % UC_VITA_SEEN] != vita_seen_tag(address, info)) {
++        vita_tell(env, address, info, UC_VITA_TOUCH_FETCH, 0);
++    }
++}
++
+ /* VitaEMU: system mode's sev. */
+ void HELPER(vita_sev)(CPUARMState *env)
+ {
+diff --git a/qemu/target/arm/translate.c b/qemu/target/arm/translate.c
+index 427d86c4..0610bc06 100644
+--- a/qemu/target/arm/translate.c
++++ b/qemu/target/arm/translate.c
+@@ -263,6 +263,58 @@ static void vita_count_jump(DisasContext *s)
+     vita_count(s, UC_VITA_COUNT_BRANCHES);
+ }
+ 
++/* VitaEMU: the host is told of an access, if its caches do not have the line for certain. */
++static uint32_t vita_touch_word(DisasContext *s, uint32_t what, uint32_t size, uint32_t hint, uint32_t index)
++{
++    return MIN(s->base.vita_cost, (1u << VITA_TOUCH_OFFSET_BITS) - 1) |
++           index << VITA_TOUCH_INDEX_SHIFT | what << VITA_TOUCH_WHAT_SHIFT |
++           size << VITA_TOUCH_SIZE_SHIFT | hint << VITA_TOUCH_HINT_SHIFT;
++}
++
++static void vita_touch(DisasContext *s, TCGv_i32 address, uc_vita_touch what, int index, MemOp opc)
++{
++    TCGContext *tcg_ctx = s->uc->tcg_ctx;
++
++    if (s->uc->vita_touches) {
++        TCGv_i32 word = tcg_const_i32(tcg_ctx, vita_touch_word(s, what, opc & MO_SIZE, s->base.vita_insn_hint, index));
++
++        gen_helper_vita_touch(tcg_ctx, tcg_ctx->cpu_env, address, word);
++        tcg_temp_free_i32(tcg_ctx, word);
++    }
++}
++
++/* VitaEMU: and of a fetch, at the first instruction of a block and of a line; the last branch is told with the first. */
++static void vita_fetch(DisasContext *s, uint32_t branch)
++{
++    TCGContext *tcg_ctx = s->uc->tcg_ctx;
++    const bool first = s->base.num_insns == 1;
++    const uint32_t line = s->pc_curr >> 5;
++
++    if (!s->uc->vita_touches) {
++        return;
++    }
++    if (first || line != s->vita_line) {
++        TCGv_i32 at = tcg_const_i32(tcg_ctx, s->pc_curr);
++        TCGv_i32 word = tcg_const_i32(tcg_ctx, vita_touch_word(s, first, 0, 0, get_mem_index(s)));
++
++        gen_helper_vita_fetch(tcg_ctx, tcg_ctx->cpu_env, at, word);
++        tcg_temp_free_i32(tcg_ctx, word);
++        tcg_temp_free_i32(tcg_ctx, at);
++        s->vita_line = line;
++    }
++    if (branch != UC_VITA_BRANCH_NONE) {
++#define VITA_PLACE(WHAT) (offsetof(ARMCPU, parent_obj.vita.WHAT) - offsetof(ARMCPU, env))
++        TCGv_i32 n = tcg_const_i32(tcg_ctx, s->pc_curr | (s->thumb ? 1 : 0));
++
++        tcg_gen_st_i32(tcg_ctx, n, tcg_ctx->cpu_env, VITA_PLACE(from));
++        tcg_gen_movi_i32(tcg_ctx, n, branch);
++        tcg_gen_st_i32(tcg_ctx, n, tcg_ctx->cpu_env, VITA_PLACE(from_what));
++        tcg_gen_movi_i32(tcg_ctx, n, s->base.pc_next);
++        tcg_gen_st_i32(tcg_ctx, n, tcg_ctx->cpu_env, VITA_PLACE(from_next));
++        tcg_temp_free_i32(tcg_ctx, n);
++    }
++}
++
+ /* What the instruction takes off the count of the run. */
+ static void vita_cost(DisasContext *s, uint32_t insn, uc_vita_code code)
+ {
+@@ -272,7 +324,13 @@ static void vita_cost(DisasContext *s, uint32_t insn, uc_vita_code code)
+         /* no block has an instruction that begins on a second page */
+         const uc_vita_instruction_t it = {insn, code, s->pc_curr, !IS_USER(s), uc->vita_code_page};
+ 
+-        s->base.vita_insn_cost = uc->vita_cost(&it, uc->vita_cost_user);
++        const uint32_t answer = uc->vita_cost(&it, uc->vita_cost_user);
++
++        s->base.vita_insn_cost = answer & 0xfff;
++        s->base.vita_insn_hint = (answer >> UC_VITA_COST_HINT_SHIFT) & 0x3ff;
++        vita_fetch(s, (answer >> UC_VITA_COST_BRANCH_SHIFT) & 7);
++    } else {
++        vita_fetch(s, UC_VITA_BRANCH_NONE);
+     }
+ }
+ 
+@@ -1037,6 +1095,7 @@ static void gen_aa32_ld_i32(DisasContext *s, TCGv_i32 val, TCGv_i32 a32,
+         opc |= MO_ALIGN;
+     }
+ 
++    vita_touch(s, a32, UC_VITA_TOUCH_LOAD, index, opc);
+     addr = gen_aa32_addr(s, a32, opc);
+     tcg_gen_qemu_ld_i32(tcg_ctx, val, addr, index, opc);
+     tcg_temp_free(tcg_ctx, addr);
+@@ -1055,6 +1114,7 @@ static void gen_aa32_st_i32(DisasContext *s, TCGv_i32 val, TCGv_i32 a32,
+         opc |= MO_ALIGN;
+     }
+ 
++    vita_touch(s, a32, UC_VITA_TOUCH_STORE, index, opc);
+     addr = gen_aa32_addr(s, a32, opc);
+     tcg_gen_qemu_st_i32(tcg_ctx, val, addr, index, opc);
+     tcg_temp_free(tcg_ctx, addr);
+@@ -1092,6 +1152,7 @@ static void gen_aa32_ld_i64(DisasContext *s, TCGv_i64 val, TCGv_i32 a32,
+     TCGv addr = gen_aa32_addr(s, a32, opc);
+ 
+     vita_count_access(s, UC_VITA_COUNT_LOADS);
++    vita_touch(s, a32, UC_VITA_TOUCH_LOAD, index, opc);
+     tcg_gen_qemu_ld_i64(tcg_ctx, val, addr, index, opc);
+     gen_aa32_frob64(s, val);
+     tcg_temp_free(tcg_ctx, addr);
+@@ -1110,6 +1171,7 @@ static void gen_aa32_st_i64(DisasContext *s, TCGv_i64 val, TCGv_i32 a32,
+     TCGv addr = gen_aa32_addr(s, a32, opc);
+ 
+     vita_count_access(s, UC_VITA_COUNT_STORES);
++    vita_touch(s, a32, UC_VITA_TOUCH_STORE, index, opc);
+ 
+     /* Not needed for user-mode BE32, where we use MO_BE instead.  */
+     // Unicorn: By default UC_MODE_BIG_MODE is BE32 mode, which in fact qemu-usermode.
+@@ -7384,6 +7446,18 @@ static int disas_coproc_insn(DisasContext *s, uint32_t insn)
+         /* Handle special cases first */
+         switch (ri->type & ~(ARM_CP_FLAG_MASK & ~ARM_CP_SPECIAL)) {
+         case ARM_CP_NOP:
++            if (s->uc->vita_touches && cpnum == 15 && !is64 && crn == 7 && opc1 == 0 && !isread &&
++                (opc2 == 1 || opc2 == 2) && (crm == 6 || crm == 10 || crm == 11 || crm == 14)) {
++                /* VitaEMU: the data cache is told to clean or drop a line */
++                TCGv_i32 of = load_reg(s, rt);
++
++                if (opc2 == 2) {
++                    s->base.vita_insn_hint = crm == 6 ? 2 : crm == 10 ? 1 : 3;
++                }
++                vita_touch(s, of, opc2 == 2 ? UC_VITA_TOUCH_WAY : crm == 6 ? UC_VITA_TOUCH_DROP :
++                                  crm == 14 ? UC_VITA_TOUCH_CLEAN_DROP : UC_VITA_TOUCH_CLEAN, get_mem_index(s), MO_8);
++                tcg_temp_free_i32(tcg_ctx, of);
++            }
+             return 0;
+         case ARM_CP_WFI:
+             if (isread) {
+@@ -7613,6 +7687,7 @@ static void gen_load_exclusive(DisasContext *s, int rt, int rt2,
+          */
+         TCGv taddr = gen_aa32_addr(s, addr, opc);
+ 
++        vita_touch(s, addr, UC_VITA_TOUCH_LOAD, get_mem_index(s), opc);
+         tcg_gen_qemu_ld_i64(tcg_ctx, t64, taddr, get_mem_index(s), opc);
+         tcg_temp_free(tcg_ctx, taddr);
+         tcg_gen_mov_i64(tcg_ctx, tcg_ctx->cpu_exclusive_val, t64);
+@@ -7664,6 +7739,7 @@ static void gen_store_exclusive(DisasContext *s, int rd, int rt, int rt2,
+     tcg_gen_brcond_i64(tcg_ctx, TCG_COND_NE, extaddr, tcg_ctx->cpu_exclusive_addr, fail_label);
+     tcg_temp_free_i64(tcg_ctx, extaddr);
+ 
++    vita_touch(s, addr, UC_VITA_TOUCH_STORE, get_mem_index(s), opc);
+     taddr = gen_aa32_addr(s, addr, opc);
+     t0 = tcg_temp_new_i32(tcg_ctx);
+     t1 = load_reg(s, rt);
+@@ -9414,6 +9490,7 @@ static bool op_swp(DisasContext *s, arg_SWP *a, MemOp opc)
+     vita_count_access(s, UC_VITA_COUNT_STORES);
+     opc |= s->be_data;
+     addr = load_reg(s, a->rn);
++    vita_touch(s, addr, UC_VITA_TOUCH_STORE, get_mem_index(s), opc);
+     taddr = gen_aa32_addr(s, addr, opc);
+     tcg_temp_free_i32(tcg_ctx, addr);
+ 
+@@ -10963,6 +11040,13 @@ static bool trans_DSB(DisasContext *s, arg_DSB *a)
+         return false;
+     }
+     vita_count(s, a ? UC_VITA_COUNT_DSB : UC_VITA_COUNT_DMB);
++    if (s->uc->vita_touches) {
++        TCGv_i32 nowhere = tcg_const_i32(tcg_ctx, 0);
++
++        s->base.vita_insn_hint = 0;
++        vita_touch(s, nowhere, UC_VITA_TOUCH_WAY, get_mem_index(s), MO_8);
++        tcg_temp_free_i32(tcg_ctx, nowhere);
++    }
+     tcg_gen_mb(tcg_ctx, TCG_MO_ALL | TCG_BAR_SC);
+     return true;
+ }
+@@ -11025,13 +11109,53 @@ static bool trans_SETEND(DisasContext *s, arg_SETEND *a)
+  * All are nops, contingent on the appropriate arch level.
+  */
+ 
++/* VitaEMU: but the host's caches are told. The decoder drops the address, so it is taken apart here. */
++static void vita_preload(DisasContext *s)
++{
++    TCGContext *tcg_ctx = s->uc->tcg_ctx;
++    const uint32_t insn = s->insn;
++    const int rn = extract32(insn, 16, 4);
++    TCGv_i32 address, by;
++    int32_t offset = 0;
++
++    if (!s->uc->vita_touches) {
++        return;
++    }
++    address = rn == 15 ? tcg_const_i32(tcg_ctx, read_pc(s) & ~3) : load_reg(s, rn);
++    if (s->thumb && (rn == 15 || extract32(insn, 23, 1))) {
++        offset = extract32(insn, 23, 1) ? extract32(insn, 0, 12) : -(int32_t)extract32(insn, 0, 12);
++    } else if (s->thumb && extract32(insn, 8, 4) == 0xc) {
++        offset = -(int32_t)extract32(insn, 0, 8);
++    } else if (!s->thumb && !extract32(insn, 25, 1)) {
++        offset = extract32(insn, 23, 1) ? extract32(insn, 0, 12) : -(int32_t)extract32(insn, 0, 12);
++    } else {
++        by = load_reg(s, extract32(insn, 0, 4));
++        if (s->thumb) {
++            tcg_gen_shli_i32(tcg_ctx, by, by, extract32(insn, 4, 2));
++        } else {
++            gen_arm_shift_im(tcg_ctx, by, extract32(insn, 5, 2), extract32(insn, 7, 5), 0);
++        }
++        if (s->thumb || extract32(insn, 23, 1)) {
++            tcg_gen_add_i32(tcg_ctx, address, address, by);
++        } else {
++            tcg_gen_sub_i32(tcg_ctx, address, address, by);
++        }
++        tcg_temp_free_i32(tcg_ctx, by);
++    }
++    tcg_gen_addi_i32(tcg_ctx, address, address, offset);
++    vita_touch(s, address, UC_VITA_TOUCH_PRELOAD, get_mem_index(s), MO_8);
++    tcg_temp_free_i32(tcg_ctx, address);
++}
++
+ static bool trans_PLD(DisasContext *s, arg_PLD *a)
+ {
++    vita_preload(s);
+     return ENABLE_ARCH_5TE;
+ }
+ 
+ static bool trans_PLDW(DisasContext *s, arg_PLD *a)
+ {
++    vita_preload(s);
+     return arm_dc_feature(s, ARM_FEATURE_V7MP);
+ }
+ 
+diff --git a/qemu/target/arm/translate.h b/qemu/target/arm/translate.h
+index 464d32e9..2a3a9c40 100644
+--- a/qemu/target/arm/translate.h
++++ b/qemu/target/arm/translate.h
+@@ -74,6 +74,7 @@ typedef struct DisasContext {
+     bool is_ldex;
+     /* VitaEMU: which uc_vita_count this instruction has been counted as, a bit each */
+     uint32_t vita_counted;
++    uint32_t vita_line; /* VitaEMU: the line of the last fetch that was told, and 1 */
+     /* True if AccType_UNPRIV should be used for LDTR et al */
+     bool unpriv;
+     /* True if v8.3-PAuth is active.  */
+diff --git a/uc.c b/uc.c
+index 7bf5a4de..62145ba1 100644
+--- a/uc.c
++++ b/uc.c
+@@ -3311,6 +3311,30 @@ uc_err uc_vita_set_cost(uc_engine *uc, uc_vita_cost_t cost, void *user_data)
+     return UC_ERR_OK;
+ }
+ 
++UNICORN_EXPORT
++uc_err uc_vita_set_memory(uc_engine *uc, const uc_vita_memory_t *memory)
++{
++    uint32_t core;
++    bool any = false;
++
++    UC_INIT(uc);
++    if (uc->nested_level) {
++        restore_jit_state(uc);
++        return UC_ERR_ARG;
++    }
++    uc->cpu->vita_memory = memory;
++    any = memory != NULL;
++    for (core = 0; core < uc->vita_cpu_count; ++core) {
++        any |= uc->vita_cpus[core]->vita_memory != NULL;
++    }
++    if (any != uc->vita_touches) {
++        uc->vita_touches = any;
++        uc->tb_flush(uc);
++    }
++    restore_jit_state(uc);
++    return UC_ERR_OK;
++}
++
+ UNICORN_EXPORT
+ uc_err uc_vita_count_code(uc_engine *uc, int on)
+ {

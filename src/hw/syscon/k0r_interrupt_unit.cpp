@@ -12,15 +12,18 @@ constexpr std::uint32_t kEgp0 = 0xFFF38, kEgn0 = 0xFFF39, kEgp1 = 0xFFF3A, kEgn1
 
 }  // namespace
 
-K0rInterruptUnit::K0rInterruptUnit(K0rRegisters& registers, std::function<void()> hold) : registers_(registers) {
-    static constexpr const char* kNames[4][kWords] = {{"IF0", "IF1", "IF2"}, {"MK0", "MK1", "MK2"}, {"PR00", "PR01", "PR02"}, {"PR10", "PR11", "PR12"}};
+K0rInterruptUnit::K0rInterruptUnit(K0rRegisters& registers, const std::function<void()>& hold) : registers_(registers) {
+    static constexpr const char* kNames[4][kWords] = {
+        {"IF0", "IF1", "IF2"}, {"MK0", "MK1", "MK2"}, {"PR00", "PR01", "PR02"}, {"PR10", "PR11", "PR12"}};
     const std::uint32_t* const addresses[4] = {kIf, kMk, kPr0, kPr1};
-    for (unsigned kind = 0; kind < 4; ++kind)
-        for (unsigned word = 0; word < kWords; ++word)
+    for (unsigned kind = 0; kind < 4; ++kind) {
+        for (unsigned word = 0; word < kWords; ++word) {
             registers_.add(addresses[kind][word], {.name = kNames[kind][word],
                                                    .size = 2,
                                                    .reset = static_cast<std::uint16_t>(kind ? 0xFFFF : 0),
                                                    .write = [hold](std::uint16_t, std::uint16_t) { hold(); }});
+        }
+    }
     for (unsigned word = 0; word < kWords; ++word) {
         requests_[word] = &registers_.stored(kIf[word]);
         masks_[word] = &registers_.stored(kMk[word]);
@@ -69,13 +72,14 @@ bool K0rInterruptUnit::pending() const { return waiting(0) || waiting(1) || wait
 
 std::optional<K0rInterrupt> K0rInterruptUnit::highest() const {
     std::optional<K0rInterrupt> best;
-    for (unsigned word = 0; word < kWords; ++word)
+    for (unsigned word = 0; word < kWords; ++word) {
         for (std::uint16_t left = waiting(word); left; left &= left - 1) {
-            const unsigned bit = static_cast<unsigned>(std::countr_zero(left));
+            const auto bit = static_cast<unsigned>(std::countr_zero(left));
             const unsigned level = (*levels_high_[word] >> bit & 1u) << 1 | (*levels_low_[word] >> bit & 1u);
             if (!best || level < best->level)
                 best = K0rInterrupt{static_cast<std::uint16_t>(4 + 2 * (16 * word + bit)), level};
         }
+    }
     return best;
 }
 

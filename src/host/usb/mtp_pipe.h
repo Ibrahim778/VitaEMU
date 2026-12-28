@@ -18,10 +18,11 @@ public:
     enum class Step { Wait, Moved, Done, Failed };  // Wait: the device said Nak
 
     // `packet_size` is endpoint 0's.
-    void start(std::uint8_t type, std::uint8_t request, std::uint16_t value, std::uint16_t index,
-               std::uint16_t length, unsigned packet_size = 64);
+    void start(std::uint8_t type, std::uint8_t request, std::uint16_t value, std::uint16_t index, std::uint16_t length,
+               unsigned packet_size = 64);
     Step step(UsbLink& device);
     const Bytes& data() const { return data_; }
+    std::size_t moved() const { return moved_; }  // the bytes of the last packet
 
 private:
     enum class Stage { Setup, DataIn, StatusIn, StatusOut };
@@ -29,6 +30,7 @@ private:
     std::array<std::uint8_t, 8> setup_{};
     Stage stage_ = Stage::Setup;
     unsigned length_ = 0, packet_size_ = 64;
+    std::size_t moved_ = 0;
     Bytes data_, packet_;
 };
 
@@ -55,16 +57,17 @@ public:
 
     // Moves at most one packet. `done` and MtpProgram::event are called from here.
     Step step();
+    std::size_t moved() const { return moved_; }  // the bytes of the last packet
     // The link is over: tells the program, once. A transaction under way is dropped.
     void detach();
 
 private:
     enum class Phase {
-        Command,   // the command container is going out
-        DataOut,   // the data container is going out
-        Answer,    // waiting for a data or response container
-        DataIn,    // inside a data container
-        DataZlp,   // it ended on a full packet: an empty one is due
+        Command,  // the command container is going out
+        DataOut,  // the data container is going out
+        Answer,   // waiting for a data or response container
+        DataIn,   // inside a data container
+        DataZlp,  // it ended on a full packet: an empty one is due
     };
     enum class Recovery { None, Status, Clear };
 
@@ -89,7 +92,7 @@ private:
     MtpMessage command_;
     Phase phase_ = Phase::Command;
     Bytes send_, send_data_;  // the container going out, and the one after it (or empty)
-    std::size_t sent_ = 0;
+    std::size_t sent_ = 0, moved_ = 0;
     Bytes packet_, data_;
     std::uint64_t data_length_ = 0;  // of the data container, its header included; 0: not said
     bool had_data_ = false, cut_short_ = false;

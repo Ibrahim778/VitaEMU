@@ -1,6 +1,6 @@
 // KIRK, the PSP side's crypto engine, with keys and a curve that are made up here.
 #include <algorithm>
-#include <cstdio>
+#include <format>
 #include <map>
 #include <memory>
 #include <string>
@@ -10,7 +10,7 @@
 #include "hw/psp/kirk.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 
@@ -55,15 +55,17 @@ struct Toy {
     static std::int64_t mod(std::int64_t v, std::int64_t m) { return (v % m + m) % m; }
     static std::int64_t power(std::int64_t v, std::int64_t e, std::int64_t m) {
         std::int64_t out = 1;
-        for (v = mod(v, m); e; e >>= 1, v = v * v % m)
+        for (v = mod(v, m); e; e >>= 1, v = v * v % m) {
             if (e & 1)
                 out = out * v % m;
+        }
         return out;
     }
     static bool prime(std::int64_t v) {
-        for (std::int64_t d = 2; d * d <= v; d++)
+        for (std::int64_t d = 2; d * d <= v; d++) {
             if (v % d == 0)
                 return false;
+        }
         return v > 1;
     }
     Toy() {
@@ -86,7 +88,7 @@ struct Toy {
                 return;
         }
     }
-    P add(P u, P v) const {
+    static P add(P u, P v) {
         if (u.none)
             return v;
         if (v.none)
@@ -102,11 +104,12 @@ struct Toy {
         const std::int64_t x = mod(slope * slope - u.x - v.x, p);
         return {x, mod(slope * (u.x - x) - u.y, p), false};
     }
-    P times(std::int64_t d, P point) const {
+    static P times(std::int64_t d, P point) {
         P out;
-        for (; d; d >>= 1, point = add(point, point))
+        for (; d; d >>= 1, point = add(point, point)) {
             if (d & 1)
                 out = add(out, point);
+        }
         return out;
     }
     P g() const { return {gx, gy, false}; }
@@ -131,7 +134,8 @@ struct Toy {
             bits++;
         const std::int64_t e = (value(ByteSpan(digest).first((bits + 7) / 8)) >> ((bits + 7) / 8 * 8 - bits)) % n;
         for (std::int64_t k = 1234;; k++) {
-            const std::int64_t r = times(k, g()).x % n, s = power(k, n - 2, n) * mod(e + r * d, n) % n;
+            const std::int64_t r = times(k, g()).x % n;
+            const std::int64_t s = power(k, n - 2, n) * mod(e + r * d, n) % n;
             if (r && s)
                 return join({number(r), number(s)});
         }
@@ -148,16 +152,14 @@ const Toy& toy() {
 std::string line(const std::string& name, ByteSpan value) {
     std::string out = name + " = binascii.a2b_hex('";
     for (std::uint8_t byte : value) {
-        char digits[3];
-        std::snprintf(digits, sizeof digits, "%02x", byte);
-        out += digits;
+        out += std::format("{:02x}", byte);
     }
     return out + "')\n";
 }
 
 std::map<std::string, Bytes> made_keys() {
-    std::map<std::string, Bytes> keys = {{"KIRK1_KEY", made(16, 0x10)}, {"KIRK7_KEY_05", made(16, 0x20)},
-                                         {"KIRK7_KEY_C3", made(16, 0x30)}};
+    std::map<std::string, Bytes> keys = {
+        {"KIRK1_KEY", made(16, 0x10)}, {"KIRK7_KEY_05", made(16, 0x20)}, {"KIRK7_KEY_C3", made(16, 0x30)}};
     for (const char* prefix : {"KIRK_CURVE", "KIRK1_CURVE"}) {
         const std::string p = prefix;
         keys[p + "_P"] = Toy::number(Toy::p);
@@ -168,7 +170,7 @@ std::map<std::string, Bytes> made_keys() {
     }
     keys["KIRK2_KEY"] = made(16, 0x18);
     for (int n = 1; n <= 3; n++)  // of whoever signs blocks of mode n: private number 776 + n
-        keys["KIRK" + std::to_string(n) + "_PUBLIC"] = Toy::point(toy().times(776 + n, toy().g()));
+        keys["KIRK" + std::to_string(n) + "_PUBLIC"] = Toy::point(Toy::times(776 + n, toy().g()));
     return keys;
 }
 
@@ -192,13 +194,19 @@ struct Rig {
     Kirk kirk;
 
     explicit Rig(const std::map<std::string, Bytes>& keys = made_keys(), std::uint8_t console = 1)
-        : kirk(bus, [this](bool level) { irq = level; changes++; }, store_of(keys), seed_of(console), diag) {
+        : kirk(
+              bus,
+              [this](bool level) {
+                  irq = level;
+                  changes++;
+              },
+              store_of(keys), seed_of(console), diag) {
         bus.map_ram(kRam, ram, 0, 0x10000, "ram");
     }
     void reg(Addr offset, std::uint32_t value) { kirk.write(offset, 4, value); }
     std::uint32_t reg(Addr offset) { return kirk.read(offset, 4); }
     void put_at(Addr at, const Bytes& data) { CHECK(bus.write_block(at, data)); }
-    Bytes at(Addr from, std::size_t size) {
+    Bytes at(Addr from, std::size_t size) const {
         Bytes out(size);
         CHECK(bus.read_block(from, out));
         return out;
@@ -222,9 +230,8 @@ struct Rig {
 
 // Whether `f` stops the run, and with these words in the report.
 template <typename F>
-bool stops(Rig& rig, F&& f, const std::string& words) {
-    return throws<UnmappedOffset>(f) && rig.diag.stopped() &&
-           rig.diag.report().detail.find(words) != std::string::npos;
+bool stops(Rig& rig, const F& f, const std::string& words) {
+    return throws<UnmappedOffset>(f) && rig.diag.stopped() && rig.diag.report().detail.find(words) != std::string::npos;
 }
 
 // Commands 4 to 9: the header in front of the data.
@@ -234,12 +241,16 @@ Bytes framed(std::uint32_t mode, std::uint32_t code, const Bytes& data) {
 
 // The key that the keys of a block of this mode are wrapped with, on console 1.
 Bytes master_of(std::uint32_t mode) {
-    return mode == 3 ? kirk_own_key(seed_of(1), KirkOwnKey::Block) : made_keys()["KIRK" + std::to_string(mode) + "_KEY"];
+    return mode == 3 ? kirk_own_key(seed_of(1), KirkOwnKey::Block)
+                     : made_keys()["KIRK" + std::to_string(mode) + "_KEY"];
 }
 
 // A block of command 1, 2 or 3 around `plain`, with `gap` bytes between the header and the data.
 Bytes block_of(const Bytes& plain, std::uint32_t gap, bool sign, std::uint32_t mode = 1) {
-    const Bytes master = master_of(mode), body_key = made(16, 0x40), mac_key = made(16, 0x50), zero(16);
+    const Bytes master = master_of(mode);
+    const Bytes body_key = made(16, 0x40);
+    const Bytes mac_key = made(16, 0x50);
+    const Bytes zero(16);
     Bytes padded = plain;
     padded.resize((plain.size() + 15) / 16 * 16);
     Bytes block(0x90 + gap);
@@ -249,7 +260,8 @@ Bytes block_of(const Bytes& plain, std::uint32_t gap, bool sign, std::uint32_t m
     block[0x64] = sign ? 1 : 0;
     put(block, 0x70, le32(static_cast<std::uint32_t>(plain.size())));
     put(block, 0x74, le32(gap));
-    const Bytes head = part(block, 0x60, 0x30), rest = part(block, 0x60, block.size() - 0x60);
+    const Bytes head = part(block, 0x60, 0x30);
+    const Bytes rest = part(block, 0x60, block.size() - 0x60);
     if (sign) {
         put(block, 0x00, aes_cbc_encrypt(master, zero, body_key));
         put(block, 0x10, toy().sign(776 + mode, sha1(head)));
@@ -264,7 +276,7 @@ Bytes block_of(const Bytes& plain, std::uint32_t gap, bool sign, std::uint32_t m
 
 // ---------------------------------------------------------------- tests
 
-void kirk_phases_and_interrupt() {
+TEST(kirk_phases_and_interrupt) {
     Rig rig;
     rig.put_at(kSrc, join({le32(3), Bytes{'a', 'b', 'c'}}));
     // Polled: the status is there, the line stays down.
@@ -297,7 +309,7 @@ void kirk_phases_and_interrupt() {
     CHECK(stops(third, [&] { third.reg(0x0C, 3); }, "phase register"));
 }
 
-void kirk_hash_and_random() {
+TEST(kirk_hash_and_random) {
     Rig rig;
     rig.put_at(kSrc, join({le32(3), Bytes{'a', 'b', 'c'}}));
     CHECK(rig.command(11) == 0);
@@ -309,17 +321,20 @@ void kirk_hash_and_random() {
         CHECK(from.command(14, 0, kDst) == 0);
         return from.at(kDst, 20);
     };
-    Rig same, other(made_keys(), 2);
-    const Bytes first = draw(rig), second = draw(rig);
+    Rig same;
+    Rig other(made_keys(), 2);
+    const Bytes first = draw(rig);
+    const Bytes second = draw(rig);
     CHECK(first != second && draw(same) == first && draw(other) != first);
     CHECK(rig.command(15) == 0);
     rig.kirk.reset();
     CHECK(draw(rig) == first);
 }
 
-void kirk_key_commands() {
+TEST(kirk_key_commands) {
     Rig rig;
-    const Bytes plain = made(64, 0x60), zero(16);
+    const Bytes plain = made(64, 0x60);
+    const Bytes zero(16);
     // 4 encrypts under the key of its code and leaves a block that 7 takes back.
     rig.put_at(kSrc, framed(4, 0x05, plain));
     CHECK(rig.command(4) == 0);
@@ -351,8 +366,9 @@ void kirk_key_commands() {
     CHECK(rig.command(7) == 0x10);
 }
 
-void kirk_command1() {
-    const Bytes plain = made(100, 0x70), untouched(100, 0xAA);
+TEST(kirk_command1) {
+    const Bytes plain = made(100, 0x70);
+    const Bytes untouched(100, 0xAA);
     for (std::uint32_t gap : {0u, 0x30u}) {
         Rig rig;
         rig.put_at(kSrc, block_of(plain, gap, false));
@@ -372,11 +388,11 @@ void kirk_command1() {
         CHECK(rig.at(kDst, 100) == untouched);
         return result;
     };
-    CHECK(with(0x20) == 3);   // the header's CMAC
-    CHECK(with(0x78) == 3);   // the header
-    CHECK(with(0x30) == 4);   // the data's CMAC
-    CHECK(with(0x95) == 4);   // the gap is covered
-    CHECK(with(0xA5) == 4);   // and the data
+    CHECK(with(0x20) == 3);  // the header's CMAC
+    CHECK(with(0x78) == 3);  // the header
+    CHECK(with(0x30) == 4);  // the data's CMAC
+    CHECK(with(0x95) == 4);  // the gap is covered
+    CHECK(with(0xA5) == 4);  // and the data
     Rig rig;
     Bytes block = block_of(plain, 0, false);
     put(block, 0x60, le32(2));
@@ -388,7 +404,7 @@ void kirk_command1() {
     CHECK(rig.command(1) == 0x10);
 }
 
-void kirk_command1_signed() {
+TEST(kirk_command1_signed) {
     const Bytes plain = made(48, 0x71);
     const auto run = [&](std::size_t flip, Bytes* out) {
         Rig rig;
@@ -410,8 +426,9 @@ void kirk_command1_signed() {
 }
 
 // Command 3 is command 1 under a key of this console's.
-void kirk_command3() {
-    const Bytes plain = made(90, 0x72), untouched(96, 0xAA);
+TEST(kirk_command3) {
+    const Bytes plain = made(90, 0x72);
+    const Bytes untouched(96, 0xAA);
     const auto run = [&](const Bytes& block, std::uint8_t console, std::uint32_t wanted) {
         Rig rig(made_keys(), console);
         rig.put_at(kSrc, block);
@@ -439,8 +456,9 @@ void kirk_command3() {
 }
 
 // Command 2 opens a block that is the same for all consoles and binds it to this one.
-void kirk_command2() {
-    const Bytes plain = made(80, 0x73), zero(16);
+TEST(kirk_command2) {
+    const Bytes plain = made(80, 0x73);
+    const Bytes zero(16);
     for (const std::uint32_t gap : {0u, 0x30u}) {
         const Bytes block = block_of(plain, gap, false, 2);
         Rig rig;
@@ -453,7 +471,8 @@ void kirk_command2() {
         CHECK(part(out, 0x60, 4) == le32(3) && part(out, 0x64, 0x2C + gap) == part(block, 0x64, 0x2C + gap));
         CHECK(part(out, 0x40, 0x20) == Bytes(0x20));
         const Bytes keys = aes_cbc_decrypt(master_of(3), zero, part(out, 0, 32));
-        const Bytes body_key = part(keys, 0, 16), mac_key = part(keys, 16, 16);
+        const Bytes body_key = part(keys, 0, 16);
+        const Bytes mac_key = part(keys, 16, 16);
         CHECK(body_key != mac_key && body_key != made(16, 0x40) && mac_key != made(16, 0x50));
         CHECK(aes_cmac(mac_key, part(out, 0x60, 0x30)) == part(out, 0x20, 16));
         CHECK(aes_cmac(mac_key, part(out, 0x60, out.size() - 0x60)) == part(out, 0x30, 16));
@@ -492,8 +511,8 @@ void kirk_command2() {
 }
 
 // Command 10 looks at the header of a block of command 1, 2 or 3, and writes nothing.
-void kirk_command10() {
-    for (const std::uint32_t mode : {1u, 2u, 3u})
+TEST(kirk_command10) {
+    for (const std::uint32_t mode : {1u, 2u, 3u}) {
         for (const bool sign : {false, true}) {
             const auto run = [&](std::size_t flip) {
                 Rig rig;
@@ -509,12 +528,13 @@ void kirk_command10() {
             CHECK(run(0) == 0);
             CHECK(run(0x7C) == 3);
             CHECK(run(sign ? 0x23 : 0x20) == 3);
-            CHECK(run(0x95) == 0);              // the data is not looked at
+            CHECK(run(0x95) == 0);                // the data is not looked at
             CHECK(run(sign ? 0x4B : 0x30) == 0);  // nor its code
             Rig none;
             none.put_at(kSrc, block_of({}, 0, sign, mode));
             CHECK(none.command(10) == 0x10);
         }
+    }
     Rig rig;
     rig.put_at(kSrc, Bytes(0x100));
     CHECK(rig.command(10) == 2);
@@ -523,9 +543,11 @@ void kirk_command10() {
 }
 
 // Command 16 signs with a private number that only this console can unwrap.
-void kirk_command16() {
+TEST(kirk_command16) {
     const Toy& c = toy();
-    const Bytes zero(16), digest = sha1(made(30, 0x12)), pub = Toy::point(c.times(888, c.g()));
+    const Bytes zero(16);
+    const Bytes digest = sha1(made(30, 0x12));
+    const Bytes pub = Toy::point(Toy::times(888, c.g()));
     const auto wrapped = [&](const Bytes& number, std::uint8_t console) {
         Bytes padded = number;
         padded.resize(32);
@@ -544,7 +566,7 @@ void kirk_command16() {
         return rig.command(17, kDst, 0);
     };
     CHECK(verify(pub, digest) == 0);
-    CHECK(verify(Toy::point(c.times(889, c.g())), digest) == 5);
+    CHECK(verify(Toy::point(Toy::times(889, c.g())), digest) == 5);
     CHECK(verify(pub, sha1(made(30, 0x13))) == 5);
     Rig same;
     same.put_at(kSrc, join({wrapped(Toy::number(888), 1), digest}));
@@ -560,7 +582,7 @@ void kirk_command16() {
 
 // Command 18 looks at a code that only this console can make over a certificate. It says
 // nothing of the signature inside, which is another's to check.
-void kirk_command18() {
+TEST(kirk_command18) {
     const auto sealed = [](std::uint8_t console) {
         Bytes out = made(0xA8, 0x75);
         const Bytes key = kirk_own_key(seed_of(console), KirkOwnKey::Certificate);
@@ -588,22 +610,24 @@ void kirk_command18() {
 }
 
 // The keys of a console: one for each use, and others on another console.
-void kirk_own_keys() {
+TEST(kirk_own_keys) {
     std::vector<Bytes> seen;
-    for (const std::uint8_t console : {std::uint8_t{1}, std::uint8_t{2}})
-        for (const KirkOwnKey use : {KirkOwnKey::Cipher, KirkOwnKey::Block, KirkOwnKey::PrivateKey, KirkOwnKey::Certificate}) {
+    for (const std::uint8_t console : {std::uint8_t{1}, std::uint8_t{2}}) {
+        for (const KirkOwnKey use :
+             {KirkOwnKey::Cipher, KirkOwnKey::Block, KirkOwnKey::PrivateKey, KirkOwnKey::Certificate}) {
             const Bytes key = kirk_own_key(seed_of(console), use);
             CHECK(key.size() == 16 && std::ranges::find(seen, key) == seen.end());
             CHECK(kirk_own_key(seed_of(console), use) == key);
             seen.push_back(key);
         }
+    }
     Rig rig;
     const Bytes plain = made(32, 0x61);
     rig.put_at(kSrc, framed(5, 0x100, aes_cbc_encrypt(kirk_own_key(seed_of(1), KirkOwnKey::Cipher), Bytes(16), plain)));
     CHECK(rig.command(8) == 0 && rig.at(kDst, 32) == plain);
 }
 
-void kirk_elliptic() {
+TEST(kirk_elliptic) {
     Rig rig;
     const Toy& c = toy();
     Bytes last;
@@ -612,15 +636,16 @@ void kirk_elliptic() {
         const Bytes pair = rig.at(kDst, 60);
         const std::int64_t d = Toy::value(part(pair, 0, 20));
         CHECK(d > 0 && d < c.n && pair != last);
-        CHECK(part(pair, 20, 40) == Toy::point(c.times(d, c.g())));
+        CHECK(part(pair, 20, 40) == Toy::point(Toy::times(d, c.g())));
         last = pair;
     }
-    const Toy::P base = c.times(99, c.g());
+    const Toy::P base = Toy::times(99, c.g());
     rig.put_at(kSrc, join({Toy::number(4321), Toy::point(base)}));
     CHECK(rig.command(13) == 0);
-    CHECK(rig.at(kDst, 40) == Toy::point(c.times(4321, base)));
+    CHECK(rig.at(kDst, 40) == Toy::point(Toy::times(4321, base)));
 
-    const Bytes digest = sha1(made(30, 0x11)), pub = Toy::point(c.times(555, c.g()));
+    const Bytes digest = sha1(made(30, 0x11));
+    const Bytes pub = Toy::point(Toy::times(555, c.g()));
     const Bytes signature = c.sign(555, digest);
     rig.put_at(kSrc, join({pub, digest, signature}));
     CHECK(rig.command(17) == 0);
@@ -628,7 +653,7 @@ void kirk_elliptic() {
     wrong[39] ^= 1;
     rig.put_at(kSrc, join({pub, digest, wrong}));
     CHECK(rig.command(17) == 5);
-    rig.put_at(kSrc, join({Toy::point(c.times(556, c.g())), digest, signature}));
+    rig.put_at(kSrc, join({Toy::point(Toy::times(556, c.g())), digest, signature}));
     CHECK(rig.command(17) == 5);
 
     Rig off;
@@ -636,7 +661,22 @@ void kirk_elliptic() {
     CHECK(stops(off, [&] { off.start(13); }, "not of the curve"));
 }
 
-void kirk_missing_keys() {
+TEST(curve_multiplies_short_points) {
+    // A point whose halves are one byte each, where the curve's numbers have two.
+    const Toy& c = toy();
+    const auto two_bytes = [](std::int64_t v) { return part(Toy::number(v), 18, 2); };
+    const EcCurve curve{two_bytes(Toy::p), two_bytes(Toy::p - 3), two_bytes(c.b), two_bytes(c.n),
+                        join({two_bytes(c.gx), two_bytes(c.gy)})};
+    Toy::P small = c.g();
+    while (small.x > 255 || small.y > 255)
+        small = Toy::add(small, c.g());
+    CHECK(!small.none);
+    const Toy::P product = Toy::times(1234, small);
+    const Bytes point = {static_cast<std::uint8_t>(small.x), static_cast<std::uint8_t>(small.y)};
+    CHECK(ec_multiply(curve, two_bytes(1234), point) == join({two_bytes(product.x), two_bytes(product.y)}));
+}
+
+TEST(kirk_missing_keys) {
     const auto without = [](std::uint32_t command, const Bytes& input, const std::string& name) {
         std::map<std::string, Bytes> keys = made_keys();
         CHECK(keys.erase(name) == 1 || name.find("KIRK7") == 0);
@@ -677,7 +717,7 @@ void kirk_missing_keys() {
     CHECK(stops(none, [&] { none.start(17); }, "no curve"));
 }
 
-void kirk_stops() {
+TEST(kirk_stops) {
     for (std::uint32_t command : {0u, 19u, 31u}) {  // five bits, of which 1 to 18 are commands
         Rig rig;
         CHECK(rig.command(command) == 0xD);
@@ -722,19 +762,4 @@ void kirk_stops() {
 
 }  // namespace
 
-void register_kirk_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["kirk_phases_and_interrupt"] = kirk_phases_and_interrupt;
-    tests["kirk_hash_and_random"] = kirk_hash_and_random;
-    tests["kirk_key_commands"] = kirk_key_commands;
-    tests["kirk_command1"] = kirk_command1;
-    tests["kirk_command1_signed"] = kirk_command1_signed;
-    tests["kirk_command2"] = kirk_command2;
-    tests["kirk_command3"] = kirk_command3;
-    tests["kirk_command10"] = kirk_command10;
-    tests["kirk_command16"] = kirk_command16;
-    tests["kirk_command18"] = kirk_command18;
-    tests["kirk_own_keys"] = kirk_own_keys;
-    tests["kirk_elliptic"] = kirk_elliptic;
-    tests["kirk_missing_keys"] = kirk_missing_keys;
-    tests["kirk_stops"] = kirk_stops;
-}
+}  // namespace vitaemu

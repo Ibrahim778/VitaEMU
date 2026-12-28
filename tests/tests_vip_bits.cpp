@@ -10,7 +10,7 @@
 #include "hw/vip/vip_slice_data.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 
@@ -38,9 +38,7 @@ struct Writer {
             n++;
         return u(0, n).u(value + 1, n + 1);
     }
-    Writer& se(int value) {
-        return ue(static_cast<std::uint32_t>(value > 0 ? 2 * value - 1 : -2 * value));
-    }
+    Writer& se(int value) { return ue(static_cast<std::uint32_t>(value > 0 ? 2 * value - 1 : -2 * value)); }
     Data end() {
         bit(1);
         used = 0;
@@ -70,8 +68,9 @@ struct Rig {
     std::deque<int> events;  // 0 finished, 1 + half read, 3 + half write
     std::size_t cursor = 0, start = 0, length = 0;
     unsigned refills = 0, drains = 0;
-    VipBits bits{bank, [this] { events.push_back(0); },
-                 [this](bool write_stream, unsigned half) { events.push_back(1 + 2 * write_stream + static_cast<int>(half)); }};
+    VipBits bits{
+        bank, [this] { events.push_back(0); },
+        [this](bool write_stream, unsigned half) { events.push_back(1 + 2 * write_stream + static_cast<int>(half)); }};
 
     std::uint8_t& core(std::size_t at) { return bank[at ^ 7]; }
     std::uint32_t word(std::size_t at) {
@@ -155,8 +154,11 @@ struct Rig {
     // cavlcStopped and cabacStopped: the last half's words after the drained ones, and the
     // slice data's size in bytes.
     std::size_t end_data(bool cabac) {
-        const std::uint32_t status = r(0x7003), written = r(0x7021), last = status & 31;
-        const std::size_t half = written >> 7 & 1, words = (written & 0x7f) + 1;
+        const std::uint32_t status = r(0x7003);
+        const std::uint32_t written = r(0x7021);
+        const std::uint32_t last = status & 31;
+        const std::size_t half = written >> 7 & 1;
+        const std::size_t words = (written & 0x7f) + 1;
         CHECK(half == drains % 2);
         for (std::size_t i = 0; i < 4 * words; i++)
             out.push_back(core(0x400 + 512 * half + i));
@@ -186,10 +188,10 @@ struct Scan {
         CHECK(scanner.read(0x9001) == 0);
         return scanner.read(0x9010);
     }
-    std::uint32_t at() { return scanner.read(0x9003); }
+    std::uint32_t at() const { return scanner.read(0x9003); }
 };
 
-void vip_scanner() {
+TEST(vip_scanner) {
     {
         Scan s;  // a start code, three zeros, and a range without either
         s.put(0x10, {5, 0, 0, 1, 0x67, 9, 0, 0, 0, 0, 1, 1, 7});
@@ -225,8 +227,9 @@ void vip_scanner() {
         CHECK(s.run(2, 0x100, 0x105) == 1 && s.byte(0x904) == 0xe0 && s.scanner.read(0x9005) == 0x905);
     }
     {
-        Data other(0x2000), ram(0x400);  // fw2: a code with the byte after it, then the next code
-        VipScanner s{other, ram, {}};     // bit 16 of a place chooses the second window
+        Data other(0x2000);
+        Data ram(0x400);               // fw2: a code with the byte after it, then the next code
+        VipScanner s{other, ram, {}};  // bit 16 of a place chooses the second window
         std::uint32_t at = 0;
         for (int b : {9, 0, 0, 0, 1, 0x68, 4, 0, 0, 1, 0x65, 0, 0, 0, 2})
             ram[at++ ^ 7] = static_cast<std::uint8_t>(b);
@@ -266,7 +269,10 @@ void vip_scanner() {
         }
         // A code's header that is in the next piece.
         s.write(0x9011, 0x10);
-        ram[0x20 ^ 7] = 0, ram[0x21 ^ 7] = 0, ram[0x22 ^ 7] = 1, ram[0x40 ^ 7] = 0x41;
+        ram[0x20 ^ 7] = 0;
+        ram[0x21 ^ 7] = 0;
+        ram[0x22 ^ 7] = 1;
+        ram[0x40 ^ 7] = 0x41;
         s.write(0x9002, 0x34);
         s.write(0x9003, 0x10020);
         s.write(0x9004, 0x10023);
@@ -294,14 +300,17 @@ void vip_scanner() {
         s.write(0x9006, 2);
         CHECK(throws<UnmappedOffset>([&] { s.write(0x9001, 1); }));
         s.write(0x9006, 1);
-        CHECK(throws<UnmappedOffset>([&] { s.write(0x9002, 6), s.write(0x9001, 1); }));
+        CHECK(throws<UnmappedOffset>([&] {
+            s.write(0x9002, 6);
+            s.write(0x9001, 1);
+        }));
         CHECK(throws<UnmappedOffset>([&] { s.read(0x9012); }));
     }
 }
 
 // ---- the bitstream unit
 
-void vip_bits_reads() {
+TEST(vip_bits_reads) {
     Rig rig;
     Writer w;
     w.u(0x5a, 8).u(0x12345678, 32).ue(0).ue(300).se(-7).u(0, 32).u(0xfeed, 16);
@@ -353,7 +362,7 @@ Data sps() {
     return unit(0x67, w.end());
 }
 
-void vip_bits_parameters() {
+TEST(vip_bits_parameters) {
     Rig rig;
     rig.open(sps(), 3);
     rig.run(9);
@@ -363,7 +372,7 @@ void vip_bits_parameters() {
     CHECK(rig.parsed(2) == static_cast<std::uint32_t>(-3) && rig.parsed(3) == 2);
     CHECK(rig.parsed(4) == (4u << 27 | 44u << 16 | 35u << 8 | 1u << 3 | 1u << 2 | 2 | 1));
     CHECK(rig.parsed(5) == (1u << 21 | 2u << 5) && rig.parsed(6) == (3u << 21 | 4u << 5));
-    CHECK(rig.parsed(7) == 3u << 30);                          // lists 0 and 1 are there
+    CHECK(rig.parsed(7) == 3u << 30);  // lists 0 and 1 are there
     CHECK(rig.parsed(8) == (8u << 24 | 0xf0u << 16) && rig.parsed(9) == 0 && rig.parsed(12) == 0xf8u << 24);
     CHECK(rig.parsed(64) == 100 && rig.parsed(65) == static_cast<std::uint32_t>(-100) && rig.parsed(318) == 0);
     CHECK(rig.read(8) == 0x80);  // the VUI's first bits are next
@@ -381,7 +390,8 @@ void vip_bits_parameters() {
     rig.open(unit(0x68, high.end()), 6);
     rig.run(0xa);
     CHECK(rig.parsed(0) >> 31 == 1 && rig.parsed(2) == 1u << 25);
-    CHECK(rig.parsed(1) == (1u << 31 | 1u << 29 | 0x3cu << 23 | 0x1eu << 18 | 1u << 17 | 1u << 16 | 1u << 15 | 5u << 10));
+    CHECK(rig.parsed(1) ==
+          (1u << 31 | 1u << 29 | 0x3cu << 23 | 0x1eu << 18 | 1u << 17 | 1u << 16 | 1u << 15 | 5u << 10));
     CHECK(rig.parsed(2 + 1 + 24) == 0xf8u << 24);
 }
 
@@ -391,13 +401,13 @@ std::uint32_t setup(bool cabac) {
     return 1u << 27 | 1u << 22 | (cabac ? 1u << 28 : 0) | 3u << 9 | 1u << 4 | 1u << 3 | 1u << 1 | 1;
 }
 
-void vip_bits_slice_header() {
+TEST(vip_bits_slice_header) {
     Rig rig;
     Writer w;
-    w.ue(11).ue(6).ue(5).u(9, 4).u(3, 4).u(1, 1);  // a B slice, spatial direct
-    w.u(1, 1).ue(1).ue(0);                         // two references and one
-    w.u(1, 1).ue(0).ue(4).ue(2).ue(0).ue(3);       // list 0's changes
-    w.u(1, 1).ue(1).ue(0).ue(3);                   // list 1's
+    w.ue(11).ue(6).ue(5).u(9, 4).u(3, 4).u(1, 1);                                // a B slice, spatial direct
+    w.u(1, 1).ue(1).ue(0);                                                       // two references and one
+    w.u(1, 1).ue(0).ue(4).ue(2).ue(0).ue(3);                                     // list 0's changes
+    w.u(1, 1).ue(1).ue(0).ue(3);                                                 // list 1's
     w.ue(5).ue(6).u(1, 1).se(-100).se(7).u(1, 1).se(1).se(-1).se(127).se(-128);  // the first of list 0
     w.u(0, 1).u(0, 1).u(1, 1).se(3).se(4).u(0, 1);                               // the second; list 1
     w.u(1, 1).ue(1).ue(9).ue(2).ue(3).ue(3).ue(1).ue(2).ue(4).ue(5).ue(6).ue(7).ue(5).ue(0);  // marking
@@ -421,7 +431,7 @@ void vip_bits_slice_header() {
         CHECK((entry(0, 0).weight == std::array{-100, 1, 127} && entry(0, 0).offset == std::array{7, -1, -128}));
         CHECK((entry(0, 1).weight == std::array{32, 64, 64} && entry(0, 1).offset == std::array{0, 0, 0}));
         CHECK(entry(1, 0).weight[0] == 3 && entry(1, 0).offset[0] == 4 && entry(1, 31).weight[1] == 64);
-        const unsigned marking = static_cast<unsigned>(weights + 128);
+        const auto marking = static_cast<unsigned>(weights + 128);
         CHECK(rig.parsed(marking) == (1u << 29 | 9u << 11) && rig.parsed(marking + 1) == (2u << 29 | 3u << 11));
         CHECK(rig.parsed(marking + 2) == (3u << 29 | 1u << 11 | 2u << 6));
         CHECK(rig.parsed(marking + 3) == (4u << 29 | 5u << 1) && rig.parsed(marking + 4) == (6u << 29 | 7u << 6));
@@ -477,11 +487,11 @@ void header(Rig& rig, const Data& nal, bool cabac, unsigned offset) {
     CHECK(rig.r(0x7003) == 0);
 }
 
-void vip_bits_slice_data() {
+TEST(vip_bits_slice_data) {
     Rig rig;
     // Lengths about a byte, a half's end and several halves, with runs of zeros so that
     // emulation prevention lies on the halves' edges.
-    for (std::size_t count : {1u, 8u, 9u, 32u, 4095u, 4096u, 4097u, 8192u, 40000u})
+    for (std::size_t count : {1u, 8u, 9u, 32u, 4095u, 4096u, 4097u, 8192u, 40000u}) {
         for (unsigned kind = 0; kind < 2; kind++) {
             std::vector<bool> bits(count);
             for (std::size_t i = 0; i < count; i++)
@@ -490,7 +500,8 @@ void vip_bits_slice_data() {
             header(rig, i_slice(false, bits, {}, qp), false, static_cast<unsigned>(count % 8));
             rig.run(3);
             CHECK((rig.r(0x7003) & 0x40) == 0);
-            const std::size_t size = rig.end_data(false), total = size * 8 + (rig.r(0x7003) & 7);
+            const std::size_t size = rig.end_data(false);
+            const std::size_t total = size * 8 + (rig.r(0x7003) & 7);
             const std::size_t from = vip_cavlc_start(rig.out[0]);
             CHECK(total == from + count);
             for (std::size_t i = from; i < total; i++)
@@ -498,6 +509,7 @@ void vip_bits_slice_data() {
             // As far into a byte as in the unit, where macroblocks of plain samples count from.
             CHECK(from % 8 == (qp == 0 ? 2 : qp == 1 ? 4 : qp == 2 ? 6 : 0) && from);
         }
+    }
     // No write half is reported filled for data that ends at its last word.
     header(rig, i_slice(false, std::vector<bool>(4094, true)), false, 0);
     rig.run(3);
@@ -532,7 +544,7 @@ void vip_bits_slice_data() {
     CHECK(rig.r(0x7003) == 0 && rig.drains == 0);
 }
 
-void vip_bits_stops() {
+TEST(vip_bits_stops) {
     Rig rig;
     rig.open(unit(0x67, {0x80}));
     CHECK(throws<UnmappedOffset>([&] { rig.r(0x7004); }));
@@ -541,7 +553,10 @@ void vip_bits_stops() {
     CHECK(throws<UnmappedOffset>([&] { rig.w(0x7001, 0xc); }));
     CHECK(throws<UnmappedOffset>([&] { rig.w(0x7002, 1); }));
     CHECK(throws<UnmappedOffset>([&] { rig.w(0x701c, 2); }));
-    CHECK(throws<UnmappedOffset>([&] { rig.w(0x7000, 0), rig.w(0x7001, 2); }));
+    CHECK(throws<UnmappedOffset>([&] {
+        rig.w(0x7000, 0);
+        rig.w(0x7001, 2);
+    }));
     // A broken SPS is a status, not a stop.
     rig.open(unit(0x67, {122, 0, 41, 0x80}));
     rig.run(9);
@@ -550,11 +565,4 @@ void vip_bits_stops() {
 
 }  // namespace
 
-void register_vip_bits_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["vip_scanner"] = vip_scanner;
-    tests["vip_bits_reads"] = vip_bits_reads;
-    tests["vip_bits_parameters"] = vip_bits_parameters;
-    tests["vip_bits_slice_header"] = vip_bits_slice_header;
-    tests["vip_bits_slice_data"] = vip_bits_slice_data;
-    tests["vip_bits_stops"] = vip_bits_stops;
-}
+}  // namespace vitaemu

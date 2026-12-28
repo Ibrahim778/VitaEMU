@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cstring>
 #include <utility>
 #include <vector>
 
@@ -21,14 +20,17 @@ namespace vitaemu {
 namespace {
 
 constexpr Addr kFlash = 0x08000000, kProgram = 0x08003000, kRam = 0x20000000;
-constexpr std::uint32_t kRamSize = 0x5000;  // docs/STANDINS.md, 208
-constexpr std::uint32_t kLoaderInfo = 0x200;          // all of the loader that is there: 207
-constexpr Picoseconds kScanStep = 62'500'000;         // the console's movement goes on in these
+constexpr std::uint32_t kRamSize = 0x5000;                // docs/STANDINS.md, 208
+constexpr std::uint32_t kLoaderInfo = 0x200;              // all of the loader that is there: 207
+constexpr Picoseconds kScanStep = 62'500'000;             // the console's movement goes on in these
 constexpr std::uint64_t kSettled = 32000, kShake = 4000;  // steps: two seconds, and a period of the shaking
 constexpr unsigned kA = 0, kB = 1, kC = 2;
+constexpr Picoseconds kSupplyToReset = 2'500'000'000;  // its reset goes on so long after the supply is there
+constexpr Picoseconds kWakes = 3'600'000, kWakesLowPower = 5'400'000;  // from STOP, by its regulator's mode
 
 // Of the loader's 12 KiB only its version, the board and the type can be read.
-struct LoaderArea : Device {
+class LoaderArea : public Device {
+public:
     explicit LoaderArea(ByteSpan flash) : flash_(flash) {}
     const char* name() const override { return "motion chip loader"; }
     std::uint32_t read(Addr offset, unsigned size) override {
@@ -39,12 +41,17 @@ struct LoaderArea : Device {
             value |= std::uint32_t{flash_[offset + i]} << 8 * i;
         return value;
     }
-    void write(Addr offset, unsigned, std::uint32_t) override { throw UnmappedOffset(name(), offset); }
+    void write(Addr offset, unsigned /*size*/, std::uint32_t /*value*/) override {
+        throw UnmappedOffset(name(), offset);
+    }
+
+private:
     ByteSpan flash_;
 };
 
 // The rest of the flash: the processor reads it directly, and a write programs it.
-struct FlashArray : Device {
+class FlashArray : public Device {
+public:
     FlashArray(ByteSpan flash, Stm32Flash& controller) : flash_(flash), controller_(controller) {}
     const char* name() const override { return "motion chip flash"; }
     std::uint32_t read(Addr offset, unsigned size) override {
@@ -55,7 +62,11 @@ struct FlashArray : Device {
             value |= std::uint32_t{flash_[kProgram - kFlash + offset + i]} << 8 * i;
         return value;
     }
-    void write(Addr offset, unsigned size, std::uint32_t value) override { controller_.program(kProgram + offset, size, value); }
+    void write(Addr offset, unsigned size, std::uint32_t value) override {
+        controller_.program(kProgram + offset, size, value);
+    }
+
+private:
     ByteSpan flash_;
     Stm32Flash& controller_;
 };
@@ -73,8 +84,10 @@ struct MotionBoard::Chip {
         Chip& c;
         explicit Host(Chip& chip) : c(chip) {}
         void begin() override {
-            if (c.loader)
-                c.diag.stop("motion chip", "a frame for the loader, which is not there: port 27 was low at the end of the reset");
+            if (c.loader) {
+                c.diag.stop("motion chip",
+                            "a frame for the loader, which is not there: port 27 was low at the end of the reset");
+            }
             c.pins.set_external(kB, 12, false);
         }
         std::uint32_t exchange(std::uint32_t word) override {
@@ -101,8 +114,7 @@ struct MotionBoard::Chip {
     CortexM3 cpu{{kProgram, std::span(flash).subspan(kProgram - kFlash)}, {kRam, ram->bytes()}, bus, diag};
 
     Stm32Clocks clocks;
-    Stm32Wires wires{diag, scheduler, clocks,
-                     [this](unsigned line, bool level) { irq(line, level); },
+    Stm32Wires wires{diag, scheduler, clocks, [this](unsigned line, bool level) { irq(line, level); },
                      [this](std::function<void()> fn) {
                          if (!in_run) {
                              fn();
@@ -123,8 +135,8 @@ struct MotionBoard::Chip {
     std::shared_ptr<Stm32Exti> exti = std::make_shared<Stm32Exti>(wires);
     std::shared_ptr<Stm32Afio> afio = std::make_shared<Stm32Afio>(wires, pins);
     std::array<std::shared_ptr<Stm32Gpio>, Stm32Pins::kPorts> gpio;
-    std::shared_ptr<Stm32Dma> dma = std::make_shared<Stm32Dma>(
-        wires, [this](Addr a, unsigned size, bool write) { return memory(a, size, write); });
+    std::shared_ptr<Stm32Dma> dma =
+        std::make_shared<Stm32Dma>(wires, [this](Addr a, unsigned size, bool write) { return memory(a, size, write); });
     std::shared_ptr<Stm32Dma2> dma2 = std::make_shared<Stm32Dma2>(wires);
     std::shared_ptr<Stm32Adc> adc = std::make_shared<Stm32Adc>(wires, *dma);
     std::shared_ptr<Stm32Adc2> adc2 = std::make_shared<Stm32Adc2>(wires);
@@ -141,11 +153,17 @@ struct MotionBoard::Chip {
     std::uint64_t lines = 0;  // of the processor's interrupts
     bool power = false, held = true, program_select = false;
     bool loader = false;  // the chip is in it, and waits for frames
+    bool timed = false;
+    std::uint64_t waking = 0;  // the event at the end of it
+    Picoseconds supplied = 0;
     bool in_run = false, started = false, stopped = false, compass_on = false, host_high = false;
     std::function<void(bool)> on_host_line;
 
     Chip(Bytes image, Diagnostics& d)
-        : diag(d), flash(checked(std::move(image))), board_type(flash[kLoaderInfo + 3] == 6 ? 6 : 7), sensors(SensorScale{}, board_type),
+        : diag(d),
+          flash(checked(std::move(image))),
+          board_type(flash[kLoaderInfo + 3] == 6 ? 6 : 7),
+          sensors(SensorScale{}, board_type),
           ak(scheduler, [this] { return field(); }, [this](bool ready) { pins.set_external(kB, 8, ready); }) {
         for (unsigned port = 0; port < gpio.size(); ++port)
             gpio[port] = std::make_shared<Stm32Gpio>(wires, pins, port, port > 3);  // E to G are not on this package
@@ -201,15 +219,16 @@ struct MotionBoard::Chip {
         flash_control->on_changed = [this](Addr a, std::uint32_t size) { cpu.flash_changed(a, size); };
         iwdg->on_expire = [this] { restart(Stm32Rcc::kWatchdogReset | Stm32Rcc::kPinReset); };
         ak.on_unknown = [this](std::uint8_t reg, bool write) {
-            diag.stop("motion chip", std::string("compass: register ") + std::to_string(reg) + (write ? " written" : " read") +
-                                         ", which it does not have");
+            diag.stop("motion chip", std::string("compass: register ") + std::to_string(reg) +
+                                         (write ? " written" : " read") + ", which it does not have");
         };
     }
 
     void map() {
         bus.map_ram(kRam, ram, 0, kRamSize, "motion chip RAM");
         bus.map_device(kFlash, kProgram - kFlash, std::make_shared<LoaderArea>(flash));
-        bus.map_device(kProgram, static_cast<Addr>(kFlashSize - (kProgram - kFlash)), std::make_shared<FlashArray>(flash, *flash_control));
+        bus.map_device(kProgram, static_cast<Addr>(kFlashSize - (kProgram - kFlash)),
+                       std::make_shared<FlashArray>(flash, *flash_control));
         bus.map_device(0x40003000, 0x400, iwdg);
         bus.map_device(0x40003800, 0x400, spi);
         bus.map_device(0x40005400, 0x400, i2c);
@@ -281,9 +300,12 @@ struct MotionBoard::Chip {
     }
 
     void reset_block(Stm32Gate gate) {
-        const unsigned n = static_cast<unsigned>(gate), port = n - static_cast<unsigned>(Stm32Gate::GpioA);
-        if (port < gpio.size())
-            return gpio[port]->reset();
+        const auto n = static_cast<unsigned>(gate);
+        const unsigned port = n - static_cast<unsigned>(Stm32Gate::GpioA);
+        if (port < gpio.size()) {
+            gpio[port]->reset();
+            return;
+        }
         switch (gate) {
         case Stm32Gate::Afio: afio->reset(); break;
         case Stm32Gate::Adc1: adc->reset(); break;
@@ -299,6 +321,7 @@ struct MotionBoard::Chip {
     // Everything but the flash, as after a reset and the loader: docs/STANDINS.md, 207.
     void reset_blocks() {
         later.clear();
+        scheduler.cancel(std::exchange(waking, 0));
         stopped = started = false;
         rcc->reset();
         exti->reset();
@@ -313,7 +336,7 @@ struct MotionBoard::Chip {
         pwr->reset();
         pins.reset_ports();
         afio->reset();
-        std::memset(ram->bytes().data(), 0, kRamSize);
+        std::ranges::fill(ram->bytes(), std::uint8_t{0});
         cpu.reset();
         lines = 0;
     }
@@ -324,9 +347,12 @@ struct MotionBoard::Chip {
     }
 
     void set_lines(bool next_power, bool next_held) {
-        const bool was = power && !held, was_powered = power;
-        if (next_power && !was_powered)
+        const bool was = power && !held;
+        const bool was_powered = power;
+        if (next_power && !was_powered) {
             rcc->set_reset_flags(Stm32Rcc::kPowerReset);
+            supplied = scheduler.now();
+        }
         power = next_power;
         held = next_held;
         const bool on = power && !held;
@@ -342,15 +368,30 @@ struct MotionBoard::Chip {
     }
 
     void enter_stop() {
-        if (pwr->standby())
-            return diag.stop("motion chip", "PWR: standby instead of STOP");
+        if (pwr->standby()) {
+            diag.stop("motion chip", "PWR: standby instead of STOP");
+            return;
+        }
         tim->halt();  // every clock but the watchdog's stands
         stopped = true;
         if (exti->pending())
-            wake();
+            awake();
     }
 
     void wake() {
+        if (waking)
+            return;
+        if (!stopped || !timed) {
+            awake();
+            return;
+        }
+        waking = scheduler.schedule(pwr->low_power() ? kWakesLowPower : kWakes, [this] {
+            waking = 0;
+            awake();
+        });
+    }
+
+    void awake() {
         if (stopped) {
             stopped = false;
             rcc->leave_stop();
@@ -358,7 +399,9 @@ struct MotionBoard::Chip {
         cpu.wake_event();
     }
 
-    static std::uint64_t cycles(Picoseconds time, Picoseconds cycle) { return std::max<std::uint64_t>((time + cycle - 1) / cycle, 1); }
+    static std::uint64_t cycles(Picoseconds time, Picoseconds cycle) {
+        return std::max<std::uint64_t>((time + cycle - 1) / cycle, 1);
+    }
 
     bool run_until(Picoseconds time) {
         while (!diag.stopped() && scheduler.now() < time) {
@@ -373,6 +416,10 @@ struct MotionBoard::Chip {
                 continue;
             }
             if (!started) {
+                if (timed && scheduler.now() < supplied + kSupplyToReset) {
+                    scheduler.advance(std::min(next, supplied + kSupplyToReset - scheduler.now()));
+                    continue;
+                }
                 started = true;
                 cpu.start(kProgram);
             }
@@ -382,7 +429,8 @@ struct MotionBoard::Chip {
                     enter_stop();
                     continue;
                 }
-                const std::uint64_t n = std::max<std::uint64_t>(std::min(cycles(next, cycle), cpu.cycles_to_systick()), 1);
+                const std::uint64_t n =
+                    std::max<std::uint64_t>(std::min(cycles(next, cycle), cpu.cycles_to_systick()), 1);
                 cpu.pass(n);
                 scheduler.advance(n * cycle);
                 continue;
@@ -391,8 +439,8 @@ struct MotionBoard::Chip {
             const RunResult result = cpu.run(cycles(next, cycle));
             in_run = false;
             scheduler.advance(result.cycles * cycle);
-            for (std::size_t i = 0; i < later.size(); ++i)
-                later[i]();
+            for (auto& i : later)
+                i();
             later.clear();
             if (cpu.reset_requested())
                 restart(Stm32Rcc::kSoftwareReset | Stm32Rcc::kPinReset);
@@ -401,12 +449,20 @@ struct MotionBoard::Chip {
     }
 };
 
-MotionBoard::MotionBoard(Bytes flash, Diagnostics& diagnostics) : chip_(std::make_unique<Chip>(std::move(flash), diagnostics)) {}
+MotionBoard::MotionBoard(Bytes flash, Diagnostics& diagnostics)
+    : chip_(std::make_unique<Chip>(std::move(flash), diagnostics)) {}
 MotionBoard::~MotionBoard() = default;
 
+void MotionBoard::take_time() {
+    chip_->timed = true;
+    chip_->rcc->take_time();
+    chip_->adc->take_time();
+}
 bool MotionBoard::run_until(Picoseconds time) { return chip_->run_until(time); }
 Picoseconds MotionBoard::now() const { return chip_->scheduler.now(); }
-bool MotionBoard::idle() const { return !chip_->running() || (chip_->stopped && !chip_->iwdg->running()); }
+bool MotionBoard::idle() const {
+    return !chip_->running() || (chip_->stopped && !chip_->waking && !chip_->iwdg->running());
+}
 void MotionBoard::set_power(bool on) { chip_->set_lines(on, chip_->held); }
 void MotionBoard::set_reset(bool held) { chip_->set_lines(chip_->power, held); }
 void MotionBoard::set_program_select(bool high) { chip_->program_select = high; }

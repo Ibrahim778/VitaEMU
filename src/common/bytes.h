@@ -6,6 +6,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace vitaemu {
@@ -18,10 +19,17 @@ struct FormatError : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
 
+// The bytes a text is made of, and the text that bytes are.
+inline ByteSpan bytes_in(std::string_view text) {
+    return {reinterpret_cast<const std::uint8_t*>(text.data()), text.size()};
+}
+inline std::string_view text_in(ByteSpan bytes) { return {reinterpret_cast<const char*>(bytes.data()), bytes.size()}; }
+
 inline ByteSpan sub(ByteSpan data, std::uint64_t off, std::uint64_t size) {
-    if (off > data.size() || size > data.size() - off)
+    if (off > data.size() || size > data.size() - off) {
         throw FormatError("read of " + std::to_string(size) + " bytes at offset " + std::to_string(off) +
                           " is outside a " + std::to_string(data.size()) + "-byte buffer");
+    }
     return data.subspan(static_cast<std::size_t>(off), static_cast<std::size_t>(size));
 }
 
@@ -55,13 +63,6 @@ inline void wr32(Bytes& out, std::size_t off, std::uint32_t v) {
 inline void wr64(Bytes& out, std::size_t off, std::uint64_t v) {
     for (int i = 0; i < 8; i++)
         out.at(off + i) = static_cast<std::uint8_t>(v >> (8 * i));
-}
-
-// The bytes the other way round.
-constexpr std::uint64_t swapped(std::uint64_t v) {
-    v = (v & 0x00FF'00FF'00FF'00FF) << 8 | (v >> 8 & 0x00FF'00FF'00FF'00FF);
-    v = (v & 0x0000'FFFF'0000'FFFF) << 16 | (v >> 16 & 0x0000'FFFF'0000'FFFF);
-    return v << 32 | v >> 32;
 }
 
 }  // namespace vitaemu

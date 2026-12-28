@@ -72,8 +72,10 @@ std::uint32_t Bignum::read(Addr offset, unsigned size) {
         throw UnmappedOffset(name(), offset);
     if (event_ && offset != kStatus)
         throw UnmappedOffset(name(), offset);  // what it works with, whatever the address
-    if (offset == kStatus)
-        return (event_ ? kBusy : 0) | (wants_exponent_ ? kNeedExponent : 0) | (error_ ? kError : 0) | (std::uint32_t{result_words_} << 16);
+    if (offset == kStatus) {
+        return (event_ ? kBusy : 0) | (wants_exponent_ ? kNeedExponent : 0) | (error_ ? kError : 0) |
+               (std::uint32_t{result_words_} << 16);
+    }
     if (const int i = word_of(offset, kResult); i >= 0 && static_cast<unsigned>(i) < result_words_)
         return result_[i];
     throw UnmappedOffset(name(), offset);
@@ -108,11 +110,15 @@ void Bignum::write(Addr offset, unsigned size, std::uint32_t value) {
         if (exponent_.size() < exp_words_)
             return;
         wants_exponent_ = false;
-        if (!scheduler_)
-            return finish();
-        const std::uint64_t hz = clock_hz_(), n = clocks();
+        if (!scheduler_) {
+            finish();
+            return;
+        }
+        const std::uint64_t hz = clock_hz_();
+        const std::uint64_t n = clocks();
         constexpr Picoseconds kSecond = 1'000'000'000'000;
-        const Picoseconds clock = scheduler_->now(), ends = now_() + n * (kSecond / hz) + n * (kSecond % hz) / hz;
+        const Picoseconds clock = scheduler_->now();
+        const Picoseconds ends = now_() + n * (kSecond / hz) + n * (kSecond % hz) / hz;
         event_ = scheduler_->schedule(std::max(ends, clock) - clock, [this] {
             event_ = 0;
             finish();
@@ -131,7 +137,8 @@ void Bignum::finish() {
         exponent[4 * i + 2] = static_cast<std::uint8_t>(exponent_[i] >> 8);
         exponent[4 * i + 3] = static_cast<std::uint8_t>(exponent_[i]);
     }
-    const Bytes base = to_bytes(base_.data(), mod_words_), modulus = to_bytes(modulus_.data(), mod_words_);
+    const Bytes base = to_bytes(base_.data(), mod_words_);
+    const Bytes modulus = to_bytes(modulus_.data(), mod_words_);
     Bytes out;
     try {
         out = mod_exp(base, exponent, modulus);
@@ -141,7 +148,8 @@ void Bignum::finish() {
     }
     for (unsigned i = 0; i < mod_words_; i++) {
         const std::size_t at = out.size() - 4 * (std::size_t{i} + 1);
-        result_[i] = (std::uint32_t{out[at]} << 24) | (std::uint32_t{out[at + 1]} << 16) | (std::uint32_t{out[at + 2]} << 8) | out[at + 3];
+        result_[i] = (std::uint32_t{out[at]} << 24) | (std::uint32_t{out[at + 1]} << 16) |
+                     (std::uint32_t{out[at + 2]} << 8) | out[at + 3];
     }
     result_words_ = mod_words_;
     operations_++;

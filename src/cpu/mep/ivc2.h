@@ -14,9 +14,9 @@ namespace vitaemu {
 class Ivc2 {
 public:
     enum class Slot {
-        P0Short, // the 20-bit slot beside a 16-bit core instruction
-        P0,      // the 28-bit first slot of a bundle without a core instruction
-        P1,      // the 28-bit second slot of every bundle; core mode has these too
+        P0Short,  // the 20-bit slot beside a 16-bit core instruction
+        P0,       // the 28-bit first slot of a bundle without a core instruction
+        P1,       // the 28-bit second slot of every bundle; core mode has these too
     };
 
     // Control registers, as cmovc numbers them.
@@ -33,7 +33,7 @@ public:
         struct {
             unsigned number;
             std::uint32_t value;
-        } control[17];
+        } control[17]{};
         void set_control(unsigned number, std::uint32_t v) { control[controls++] = {number, v}; }
     };
 

@@ -25,6 +25,7 @@ public:
 
     std::function<void(bool level)> on_interrupt;      // the controller's line
     std::function<void(bool level)> on_dma_interrupt;  // the endpoint DMA's line
+    std::function<void()> on_pull_up;                  // the driver has switched it on: the unit is ready for a host
     // The cable, which the unit's reset leaves as it is.
     void set_cable(bool in);
 
@@ -37,7 +38,7 @@ public:
     void begin_bus_reset() override;
     void end_bus_reset() override;
     bool wants_frames() const override;
-    void start_of_frame(unsigned number) override;
+    void start_of_frame(unsigned frame) override;
     Answer setup(std::span<const std::uint8_t, 8> packet) override;
     Answer in(unsigned endpoint, Bytes& packet) override;
     Answer out(unsigned endpoint, ByteSpan packet) override;
@@ -46,8 +47,8 @@ private:
     static constexpr unsigned kEndpoints = 8;
     struct Endpoint {
         std::uint32_t packet_size = 0;
-        std::uint32_t config = 0;    // what the driver writes of the status: direction, type, FIFO side
-        std::uint32_t state = 0;     // 0 ready, 3 stalled, 7 invalid
+        std::uint32_t config = 0;  // what the driver writes of the status: direction, type, FIFO side
+        std::uint32_t state = 0;   // 0 ready, 3 stalled, 7 invalid
         bool disabled = false, toggle = false;
     };
     struct Dma {
@@ -57,7 +58,7 @@ private:
     // Endpoint 0's transfer: what of it the host still has to do.
     enum class Stage { Idle, DataIn, DataOut, StatusIn, StatusOut };
 
-    std::uint32_t status_of(const Endpoint& e) const;
+    static std::uint32_t status_of(const Endpoint& e);
     std::uint32_t fifo_read();
     void fifo_write(unsigned bytes, std::uint32_t value);
     void command(std::uint32_t value);

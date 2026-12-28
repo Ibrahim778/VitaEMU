@@ -24,6 +24,7 @@ struct SysconProfile {
     Bytes wakeup_factor = {0x14, 0xFF};        // command 0x0010: a cold boot
     Bytes usb_state = {0x40, 0x00};            // command 0x0800
     Bytes controls_info = {0, 0, 0, 0};        // command 0x0100
+    std::uint32_t multi_connector_info = 0;    // command 0x0103
     Bytes sleep_factor = {0, 0, 0, 0};         // command 0x0003
     std::uint32_t snvs_version = 0x00003600;   // command 0x1100
     Bytes hardware_info2;                      // command 0x0006: 16 bytes, or empty on a board without it
@@ -79,7 +80,7 @@ private:
     };
     Handshake handshakes_[2];
     Bytes snvs_session_;  // set when the 0xF handshake's last round succeeds
-    Bytes reply(std::uint8_t result, ByteSpan data) const;
+    Bytes reply(std::uint8_t result, ByteSpan data, bool report_pending = true) const;
 
     SysconInputs in_;
     Random& random_;

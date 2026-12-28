@@ -19,7 +19,7 @@ struct SysconKeyset {
     Bytes key_a, key_b, master, data;
 };
 
-class KeysPage {
+class KeysPage {  // NOLINT(bugprone-exception-escape): MSVC's std::map allocates when moved
 public:
     // Throws KeyError when the file is missing or is not the page's wikitext.
     static KeysPage load(const std::filesystem::path& file);

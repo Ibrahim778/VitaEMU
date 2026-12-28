@@ -1,7 +1,10 @@
 #include "hw/emmc/card.h"
 
-#include <cstdio>
+#include <algorithm>
+#include <iterator>
 #include <string>
+
+#include "common/numbers.h"
 
 namespace vitaemu {
 
@@ -12,18 +15,13 @@ namespace {
 void put_bits(std::array<std::uint8_t, 16>& reg, unsigned offset, unsigned count, std::uint32_t value) {
     for (unsigned i = 0; i < count; i++) {
         const unsigned bit = offset + i;
-        const std::uint8_t mask = static_cast<std::uint8_t>(1u << (bit % 8));
-        if ((value >> i) & 1)
+        const auto mask = static_cast<std::uint8_t>(1u << (bit % 8));
+        if ((value >> i) & 1) {
             reg[bit / 8] |= mask;
-        else
+        } else {
             reg[bit / 8] &= static_cast<std::uint8_t>(~mask);
+        }
     }
-}
-
-std::string hex32(std::uint32_t v) {
-    char buf[12];
-    std::snprintf(buf, sizeof buf, "%08x", v);
-    return buf;
 }
 
 }  // namespace
@@ -36,33 +34,33 @@ EmmcCard::EmmcCard(BlockDevice& device, Diagnostics& diag) : device_(device), di
     const char name[] = "VEMMC0";
     for (unsigned i = 0; i < 6; i++)
         put_bits(cid_, 96 - 8 * i, 8, static_cast<std::uint8_t>(name[i]));
-    put_bits(cid_, 48, 8, 0x10);        // product revision 1.0
-    put_bits(cid_, 16, 32, 0x00C0FFEE); // serial number
-    put_bits(cid_, 8, 8, 0x1F);         // manufacturing date
+    put_bits(cid_, 48, 8, 0x10);         // product revision 1.0
+    put_bits(cid_, 16, 32, 0x00C0FFEE);  // serial number
+    put_bits(cid_, 8, 8, 0x1F);          // manufacturing date
 
     // CSD of a high-capacity MMC 4.x card; the capacity itself is in EXT_CSD.
-    put_bits(csd_, 126, 2, 3);     // CSD_STRUCTURE: see EXT_CSD
-    put_bits(csd_, 122, 4, 4);     // SPEC_VERS 4
-    put_bits(csd_, 115, 4, 0x4);   // TAAC 2.0 * 10 ms (a table entry either way)
+    put_bits(csd_, 126, 2, 3);    // CSD_STRUCTURE: see EXT_CSD
+    put_bits(csd_, 122, 4, 4);    // SPEC_VERS 4
+    put_bits(csd_, 115, 4, 0x4);  // TAAC 2.0 * 10 ms (a table entry either way)
     put_bits(csd_, 112, 3, 0x7);
-    put_bits(csd_, 104, 8, 1);     // NSAC
-    put_bits(csd_, 99, 4, 0x6);    // TRAN_SPEED 2.6 * 10 MHz
+    put_bits(csd_, 104, 8, 1);   // NSAC
+    put_bits(csd_, 99, 4, 0x6);  // TRAN_SPEED 2.6 * 10 MHz
     put_bits(csd_, 96, 3, 0x2);
-    put_bits(csd_, 84, 12, 0x0F5); // CCC
-    put_bits(csd_, 80, 4, 9);      // READ_BL_LEN: 512
-    put_bits(csd_, 62, 12, 0xFFF); // C_SIZE: more than 2 GiB
-    put_bits(csd_, 47, 3, 7);      // C_SIZE_MULT
-    put_bits(csd_, 26, 3, 2);      // R2W_FACTOR
-    put_bits(csd_, 22, 4, 9);      // WRITE_BL_LEN
+    put_bits(csd_, 84, 12, 0x0F5);  // CCC
+    put_bits(csd_, 80, 4, 9);       // READ_BL_LEN: 512
+    put_bits(csd_, 62, 12, 0xFFF);  // C_SIZE: more than 2 GiB
+    put_bits(csd_, 47, 3, 7);       // C_SIZE_MULT
+    put_bits(csd_, 26, 3, 2);       // R2W_FACTOR
+    put_bits(csd_, 22, 4, 9);       // WRITE_BL_LEN
 
     const std::uint64_t sectors = device_.sector_count();
     for (unsigned i = 0; i < 4; i++)
         ext_csd_[212 + i] = static_cast<std::uint8_t>(sectors >> (8 * i));  // SEC_COUNT
-    ext_csd_[192] = 5;  // EXT_CSD_REV: 4.41
-    ext_csd_[194] = 2;  // CSD_STRUCTURE
-    ext_csd_[196] = 3;  // CARD_TYPE: 26 and 52 MHz
-    ext_csd_[224] = 1;  // HC_ERASE_GRP_SIZE: 512 KiB
-    ext_csd_[221] = 8;  // HC_WP_GRP_SIZE: 8 of those, 4 MiB
+    ext_csd_[192] = 5;                                                      // EXT_CSD_REV: 4.41
+    ext_csd_[194] = 2;                                                      // CSD_STRUCTURE
+    ext_csd_[196] = 3;                                                      // CARD_TYPE: 26 and 52 MHz
+    ext_csd_[224] = 1;                                                      // HC_ERASE_GRP_SIZE: 512 KiB
+    ext_csd_[221] = 8;                                                      // HC_WP_GRP_SIZE: 8 of those, 4 MiB
 }
 
 void EmmcCard::power_on() {
@@ -94,17 +92,18 @@ void EmmcCard::take(ByteSpan data) {
 
 bool EmmcCard::command(unsigned index, std::uint32_t argument, Reply& reply) {
     reply = Reply{};
-    diag_.event(Channel::Emmc, "emmc CMD" + std::to_string(index) + " " + hex32(argument));
-    const std::uint16_t rca = static_cast<std::uint16_t>(argument >> 16);
+    diag_.event(Channel::Emmc, "emmc CMD" + std::to_string(index) + " " + hex_digits(argument));
+    const auto rca = static_cast<std::uint16_t>(argument >> 16);
     const auto r1 = [&](Kind kind = Kind::R1) {
         reply.kind = kind;
         reply.word = status();
         return true;
     };
     const auto read = [&](std::uint32_t lba, std::uint32_t count) {
-        if (std::uint64_t{lba} + count > device_.sector_count())
+        if (std::uint64_t{lba} + count > device_.sector_count()) {
             return stop(index, "a read of " + std::to_string(count) + " sectors at sector " + std::to_string(lba) +
                                    " runs past the end of the device");
+        }
         Bytes data(std::size_t{count} * kSectorSize);
         device_.read(lba, count, data);
         r1();
@@ -115,13 +114,16 @@ bool EmmcCard::command(unsigned index, std::uint32_t argument, Reply& reply) {
         return true;
     };
     const auto write = [&](std::uint32_t lba, std::uint32_t count) {
-        if (std::uint64_t{lba} + count > device_.sector_count())
+        if (std::uint64_t{lba} + count > device_.sector_count()) {
             return stop(index, "a write of " + std::to_string(count) + " sectors at sector " + std::to_string(lba) +
                                    " runs past the end of the device");
+        }
         r1();
         write_at_ = lba;
         write_count_ = count;
         reply.wants = std::size_t{count} * kSectorSize;
+        if (slow_)
+            reply.writing = reply.wants * kWrittenByte;
         return true;
     };
 
@@ -166,8 +168,7 @@ bool EmmcCard::command(unsigned index, std::uint32_t argument, Reply& reply) {
         if ((state_ != State::Standby && state_ != State::Transfer) || rca != rca_)
             return stop(index, "sent to a card that has no such address");
         return r1();
-    default:
-        break;
+    default: break;
     }
 
     // The questions that find an SD card (CMD8, CMD55) or an SDIO card (CMD5), before the
@@ -176,20 +177,22 @@ bool EmmcCard::command(unsigned index, std::uint32_t argument, Reply& reply) {
         return false;
 
     // Everything else needs the card selected.
-    static constexpr unsigned known[] = {6, 8, 12, 16, 17, 18, 23, 24, 25, 30};
-    bool modelled = false;
-    for (unsigned k : known)
-        modelled = modelled || k == index;
-    if (!modelled)
-        return stop(index, "this command is not modelled (argument " + hex32(argument) + ")");
+    static constexpr unsigned kKnown[] = {6, 8, 12, 16, 17, 18, 23, 24, 25, 30};
+    if (std::ranges::find(kKnown, index) == std::end(kKnown))
+        return stop(index, "this command is not modelled (argument " + hex_digits(argument) + ")");
     if (state_ != State::Transfer)
         return stop(index, "sent to a card that is not selected");
 
     switch (index) {
     case 6: {  // SWITCH: write one EXT_CSD byte
-        const unsigned access = (argument >> 24) & 3, field = (argument >> 16) & 0xFF, value = (argument >> 8) & 0xFF;
-        if (access != 3 || (field != 175 && field != 183 && field != 185))
-            return stop(index, "a switch other than a write of the erase group size, the bus width or the timing (argument " + hex32(argument) + ")");
+        const unsigned access = (argument >> 24) & 3;
+        const unsigned field = (argument >> 16) & 0xFF;
+        const unsigned value = (argument >> 8) & 0xFF;
+        if (access != 3 || (field != 175 && field != 183 && field != 185)) {
+            return stop(index,
+                        "a switch other than a write of the erase group size, the bus width or the timing (argument " +
+                            hex_digits(argument) + ")");
+        }
         r1(Kind::R1b);
         ext_csd_[field] = static_cast<std::uint8_t>(value);
         return true;
@@ -230,10 +233,11 @@ bool EmmcCard::command(unsigned index, std::uint32_t argument, Reply& reply) {
         return true;
     case 23:  // SET_BLOCK_COUNT
         if ((argument & 0xFFFF) == 0 || (argument >> 16) != 0)
-            return stop(index, "a block count of " + hex32(argument));
+            return stop(index, "a block count of " + hex_digits(argument));
         r1();
         block_count_ = argument;
         return true;
+    default: break;
     }
     return stop(index, "this command is not modelled");
 }

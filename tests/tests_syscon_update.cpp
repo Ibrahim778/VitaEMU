@@ -3,7 +3,6 @@
 #include <cstdio>
 #include <filesystem>
 #include <functional>
-#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -18,7 +17,7 @@
 
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 
@@ -43,7 +42,8 @@ const KeyIv& made_key() {
 // encrypts differently.
 Made made_update() {
     Made made;
-    Bytes vectors = counting(kSysconBlockSize, 0x05), info = counting(kSysconBlockSize, 0x50);
+    Bytes vectors = counting(kSysconBlockSize, 0x05);
+    Bytes info = counting(kSysconBlockSize, 0x50);
     for (std::size_t n = 0; n < 64; n++)
         wr16(vectors, 2 * n, static_cast<std::uint16_t>(0xC000 + 2 * n));
     wr32(info, 0x300, made.hardware_info);
@@ -66,15 +66,17 @@ Bytes packet(std::uint8_t type, std::uint8_t offset, std::uint16_t size, std::ui
 
 // The package as its packets, so that a test can spoil one.
 std::vector<Bytes> made_packets(const Made& made, const KeyIv& key = made_key()) {
-    std::vector<Bytes> packets = {packet(0x01, 0x10, 0, made.version, made.hardware_info), packet(0x02, 0x10, 0, 0, made.firmware_type)};
+    std::vector<Bytes> packets = {packet(0x01, 0x10, 0, made.version, made.hardware_info),
+                                  packet(0x02, 0x10, 0, 0, made.firmware_type)};
     Bytes plain;
     for (const auto& [number, data] : made.blocks)
         plain.insert(plain.end(), data.begin(), data.end());
     const Bytes secret = plain.empty() ? Bytes{} : aes_cbc_encrypt(key.key, key.iv, plain);
     std::size_t at = 0;
     for (const auto& [number, data] : made.blocks) {
-        Bytes p = packet(0x10, 0x10, static_cast<std::uint16_t>(data.size()), number, static_cast<std::uint32_t>(data.size()));
-        p.insert(p.end(), secret.begin() + at, secret.begin() + at + data.size());
+        Bytes p = packet(0x10, 0x10, static_cast<std::uint16_t>(data.size()), number,
+                         static_cast<std::uint32_t>(data.size()));
+        p.insert(p.end(), secret.data() + at, secret.data() + at + data.size());
         at += data.size();
         packets.push_back(std::move(p));
     }
@@ -105,7 +107,7 @@ std::string said(const std::function<void()>& f) {
     return "";
 }
 
-void syscon_update_decrypts() {
+TEST(syscon_update_decrypts) {
     const Made made = made_update();
     const Bytes package = made_package(made);
     CHECK(package.size() == 0x20 + 4 * 0x410 + 0x18);
@@ -119,7 +121,7 @@ void syscon_update_decrypts() {
         CHECK(u.blocks.at(number) == data);
 }
 
-void syscon_update_wrong_key() {
+TEST(syscon_update_wrong_key) {
     const Bytes package = made_package(made_update());
     const auto refused = [&](const Bytes& file, const KeyIv& key) {
         const std::string what = said<KeyError>([&] { (void)decrypt_syscon_update(file, key); });
@@ -145,19 +147,20 @@ void syscon_update_wrong_key() {
     refused(damaged, made_key());
 }
 
-void syscon_update_bad_layout() {
+TEST(syscon_update_bad_layout) {
     const std::vector<Bytes> good = made_packets(made_update());
     const auto refused = [](const Bytes& file, const char* why) {
         CHECK(said<FormatError>([&] { (void)decrypt_syscon_update(file, made_key()); }).find(why) != std::string::npos);
     };
     const auto without = [&](std::size_t first, std::size_t count) {
         std::vector<Bytes> p = good;
-        p.erase(p.begin() + first, p.begin() + first + count);
+        const auto from = p.begin() + static_cast<std::ptrdiff_t>(first);
+        p.erase(from, from + static_cast<std::ptrdiff_t>(count));
         return joined(p);
     };
     const auto with = [&](std::size_t at, const Bytes& extra) {
         std::vector<Bytes> p = good;
-        p.insert(p.begin() + at, extra);
+        p.insert(p.begin() + static_cast<std::ptrdiff_t>(at), extra);
         return joined(p);
     };
     // The second block's packet, number 0, changed.
@@ -167,7 +170,7 @@ void syscon_update_bad_layout() {
         return joined(p);
     };
     const Bytes whole = joined(good);
-    const auto cut = [&](std::size_t bytes) { return Bytes(whole.begin(), whole.end() - bytes); };
+    const auto cut = [&](std::size_t bytes) { return Bytes(whole.data(), whole.data() + whole.size() - bytes); };
 
     refused({}, "too short");
     refused({1, 0x10, 0}, "too short");
@@ -215,13 +218,13 @@ void syscon_update_bad_layout() {
     CHECK(syscon_update_header(cut(0x500)).version == 0x01020304);
 }
 
-void syscon_flash_image_built() {
+TEST(syscon_flash_image_built) {
     const SysconUpdate u = decrypt_syscon_update(made_package(made_update()), made_key());
     const Bytes image = syscon_flash_image(u);
     CHECK(image.size() == 0x40000);
     for (std::uint32_t b = 0; b < 0x100; b++) {
         const Bytes got(image.begin() + b * 0x400, image.begin() + (b + 1) * 0x400);
-        CHECK(got == (u.blocks.count(b) ? u.blocks.at(b) : Bytes(0x400, 0xFF)));
+        CHECK(got == (u.blocks.contains(b) ? u.blocks.at(b) : Bytes(0x400, 0xFF)));
     }
     const auto refused = [&](const std::function<void(SysconUpdate&)>& change, const char* why) {
         SysconUpdate changed = u;
@@ -239,8 +242,9 @@ void syscon_flash_image_built() {
 }
 
 // The 3.65 update: numbers and sizes only, never contents.
-void syscon_update_real() {
-    const std::filesystem::path firmware = env_or_skip("VITAEMU_FW_365"), keys = env_or_skip("VITAEMU_KEYS");
+TEST(syscon_update_real) {
+    const std::filesystem::path firmware = env_or_skip("VITAEMU_FW_365");
+    const std::filesystem::path keys = env_or_skip("VITAEMU_KEYS");
     const KeysPage page = KeysPage::load(keys / "keys_page.txt");
     const PupImages pup = unpack_pup_to_memory(firmware / "PSP2UPDAT.PUP", KeyStore::load_sceutils_dir(keys));
     CHECK(pup.report.failures.empty());
@@ -265,16 +269,12 @@ void syscon_update_real() {
             CHECK(u.blocks.count(rd16(image, 2 * n) / 0x400u) == 1);
         CHECK(rd16(image, 0) >= 0xC000);
     }
-    CHECK(seen == (std::vector<Row>{{0x00102603, 0x01000306, 146}, {0x00415200, 0x0100060D, 145},
-                                    {0x00416000, 0x0100060D, 145}, {0x00601000, 0x0100060B, 144}}));
+    CHECK(seen == (std::vector<Row>{{0x00102603, 0x01000306, 146},
+                                    {0x00415200, 0x0100060D, 145},
+                                    {0x00416000, 0x0100060D, 145},
+                                    {0x00601000, 0x0100060B, 144}}));
 }
 
 }  // namespace
 
-void register_syscon_update_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["syscon_update_decrypts"] = syscon_update_decrypts;
-    tests["syscon_update_wrong_key"] = syscon_update_wrong_key;
-    tests["syscon_update_bad_layout"] = syscon_update_bad_layout;
-    tests["syscon_flash_image_built"] = syscon_flash_image_built;
-    tests["syscon_update_real"] = syscon_update_real;
-}
+}  // namespace vitaemu

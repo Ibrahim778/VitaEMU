@@ -63,6 +63,9 @@ them is in the plan of milestone 5, stage 3. What it does with them:
   triangle, circle, cross, square; P5.0 to P5.3 select, L, R, start; P11.2 and P11.3 volume;
   P11.5 the PS button. Commands `0x0100`, `0x0101` and `0x0104` carry them to the SoC,
   asked at every picture.
+- **The headphones' socket** is P14.2, low with a plug in it. The same commands carry it, turned over: bit 3 of
+  their fourth byte is set while headphones are in. Command `0x0899` switches the supply for a remote in the cable (bit 11
+  of the power controller's register `0xA2`).
 - **The sticks** sit turned in the case: left x is ANI14 and left y ANI15, right x ANI12 and right y ANI13, and the
   voltage of ANI14 and ANI13 falls as the stick goes right or down. The chip's program turns them back: its answer is
   left x and y, right x and y, 0 left or up. It converts them only after command `0x0180` with a mode, and says `0x80`
@@ -74,7 +77,12 @@ them is in the plan of milestone 5, stage 3. What it does with them:
   on. Off (`0x00C0`, its argument the causes that may not wake it) closes the link, leaves P1.7 low
   and takes P9.5 low within half a second; then the button switches it on again. With the button up
   from the start none of these comes; it sleeps between ticks, and in 6 s runs 1.6 million instructions.
-- **Sleep** is `0x00C0` as well, with 1 or `0x11` in front: [board-power.md](board-power.md#sleep).
+- **A PS TV** (3.74's firmware for board `0x00703030`) listens to the button from between 0.5 and 1 s on and goes on when it is
+  let go: board power on 12 ms later, P1.7 92 ms after that. Held down it never does. 14 s down switches it off, as on a handheld.
+- **After a cold reset** it keeps the SoC's request (INTP5) masked, counted from P1.7 rising: 35 ms on a handheld, 84 ms on a PS TV, both with
+  3.74. A request that comes before is lost: unmasking clears it.
+- **Sleep** is `0x00C0` as well, with 1 or `0x11` in front: [board-power.md](board-power.md#sleep). Asleep, the
+  emulator can write its whole state to a file: [between two runs](board-power.md#between-two-runs).
 
 ### The flash library
 
@@ -90,6 +98,20 @@ complement, value.
 | 6 | verifies a block | 0 |
 | 8 | blank check | 0, or `0x1B` |
 | `0x17` | writes up to 64 words of 4 bytes | 0 |
+
+With `--device-times` the calls take what NEC's application note U19484EE2V0AN00 gives as the shortest time
+of the functions around them (table 7-17; 7-18 with FSEL of OSMC clear), at the firmware's 8 MHz:
+
+| Command | Clocks and time | At 8 MHz | An interrupt waits at most |
+|---|---|---|---|
+| 3 | 39758 + 8068 us | 13.0 ms | 19240 clocks + 80 us |
+| 6 | 71833 + 1244 us | 10.2 ms | 1397 + 30 us |
+| 8 | 33892 + 17 us | 4.3 ms | 1272 + 27 us |
+| `0x17` | 6921 + 388 a word, 26 us + 29 a word | 1.3 ms for 8 words | 1506 + 57 us |
+
+700 clocks are taken off, which the function's own instructions around the call need: those are in the firmware and run
+anyway. The longest times, after many tries, are 25 times those of an erase. The firmware lets interrupts in while
+it writes, and what it has written in the end is the same with and without these times (`ernie_real_flash_times`).
 
 ### The NVS journal
 
@@ -115,7 +137,7 @@ one that is off but running: a button that is down from the start does nothing, 
 
 ## In the machine
 
-The syscon runs alone from its power-on until 50 ms after P1.7 rises, 2.29 s; that moment is 0 on the machine's clock.
+The syscon runs alone from its power-on until 100 ms after P1.7 rises, 2.34 s; that moment is 0 on the machine's clock.
 After that it is brought up to a processor's time before that processor's slice and before its request line changes, so
 no slice length changes what anybody sees (`VitaMachine::run_syscon`). SPI 0 gives and takes the bytes, GPIO 0 pin 3 is
 the request and pin 4 the inverted P5.7. Its instructions do not count towards `--max-instructions`, and its register
@@ -123,10 +145,10 @@ accesses are not in the trace. What it writes to its NVS is lost at the end of t
 
 ## What is around it
 
-- **A/D converter**, `K0rAdc`: 10 bits, 264 clocks for each conversion, then interrupt vector
+- **A/D converter**, `K0rAdc`: 10 bits, 264 clocks for each conversion (342 with `--device-times`), then interrupt vector
   `0x34`, over and over. Channel 11 is the multi connector, and the sticks are four more
   (`docs/STANDINS.md`, 104). A channel with nothing on it stops the run.
-- **Multiplier and divider**, `K0rMultiplier`: at once (105).
+- **Multiplier and divider**, `K0rMultiplier`: at once, a division then requests vector `0x5E` (105).
 - **Serial channel 2**, `K0rSerial`: the touch panels ([touch.md](touch.md)).
 
 ## The link

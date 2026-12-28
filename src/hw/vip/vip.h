@@ -13,6 +13,7 @@
 #include "core/cpu.h"
 #include "core/device.h"
 #include "core/diagnostics.h"
+#include "cpu/mep/mep_turns.h"
 
 namespace vitaemu {
 
@@ -26,6 +27,13 @@ class Vip : public Device {
 public:
     static constexpr unsigned kCores = 2;
     static constexpr std::uint64_t kClockHz = 222'000'000;
+    // The clocks that 16 instructions take on average, with what the cores wait for: measured on a dev
+    // kit (docs/hardware/vip.md, "Time").
+    static constexpr std::uint64_t kClocksOf16 = 28;
+    // Before the cores are let go: they wait for memory and for their results, and the motion unit takes time. Then
+    // what run() and instructions() count are clocks.
+    void take_time() { timed_ = true; }
+    std::uint64_t clocks_of_16() const { return timed_ ? 16 : kClocksOf16; }  // of what they count
     struct Memory {
         Addr base = 0;
         std::shared_ptr<Ram> ram;
@@ -39,7 +47,7 @@ public:
     std::function<VipWindows()> windows;                          // asked for as the cores are let go
     std::function<void(unsigned core, bool level)> on_interrupt;  // to the ARM
     std::function<void()> on_work;                                // the cores have something to do
-    std::function<std::uint64_t()> clock;                         // the time in clocks of the cores, as a turn begins
+    std::function<std::uint64_t()> clock;  // the time as a turn begins, as instructions() counts, at kClockHz
 
     void hold(bool held);  // in reset
     bool held() const { return !running_; }
@@ -47,7 +55,8 @@ public:
     // One turn: both cores run up to `count` instructions, side by side.
     RunResult run(std::uint64_t count);
     bool stays_asleep() const;
-    std::uint64_t instructions() const { return instructions_; }
+    std::uint64_t instructions() const { return instructions_ + turns_.passed(); }
+    void end_turn() { turns_.end_turn(); }  // from inside `run`: another processor has something to do
     std::uint32_t pc(unsigned core) const;
 
     // Eight words, 1000 apart, that one of the ARM and the cores can have: who reads 0 has it, and
@@ -73,7 +82,9 @@ private:
     std::shared_ptr<Device> locks_;
     std::unique_ptr<std::array<std::unique_ptr<Core>, kCores>> running_;
     std::array<std::uint32_t, kCores> from_ = {}, to_ = {};
-    std::uint64_t instructions_ = 0;
+    bool timed_ = false;
+    std::uint64_t instructions_ = 0;  // before this turn
+    MepTurns turns_;
 };
 
 }  // namespace vitaemu

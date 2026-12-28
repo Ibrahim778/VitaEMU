@@ -14,8 +14,26 @@
 namespace vitaemu::mepasm {
 
 enum Reg { r0, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, tp, gp, sp };
-enum Csr { c_pc = 0, c_lp = 1, c_sar = 2, c_rpb = 4, c_rpe = 5, c_rpc = 6, c_hi = 7, c_lo = 8, c_psw = 16, c_id = 17,
-           c_tmp = 18, c_epc = 19, c_exc = 20, c_cfg = 21, c_npc = 23, c_opt = 26, c_rcfg = 27, c_ccfg = 28 };
+enum Csr {
+    c_pc = 0,
+    c_lp = 1,
+    c_sar = 2,
+    c_rpb = 4,
+    c_rpe = 5,
+    c_rpc = 6,
+    c_hi = 7,
+    c_lo = 8,
+    c_psw = 16,
+    c_id = 17,
+    c_tmp = 18,
+    c_epc = 19,
+    c_exc = 20,
+    c_cfg = 21,
+    c_npc = 23,
+    c_opt = 26,
+    c_rcfg = 27,
+    c_ccfg = 28
+};
 
 class Asm {
 public:
@@ -25,7 +43,10 @@ public:
     void label(const std::string& name) { labels_[name] = here(); }
     std::uint32_t address_of(const std::string& name) const { return labels_.at(name); }
     void w(std::uint32_t word) { words_.push_back(static_cast<std::uint16_t>(word)); }
-    void w2(std::uint32_t a, std::uint32_t b) { w(a); w(b); }
+    void w2(std::uint32_t a, std::uint32_t b) {
+        w(a);
+        w(b);
+    }
     void org(std::uint32_t address) {  // pads with nop up to address
         if (address < here() || (address & 1))
             throw std::logic_error("org goes backwards");
@@ -42,7 +63,10 @@ public:
     void movh(int n, std::uint32_t imm) { w2(0xC021 | n << 8, imm & 0xFFFF); }
     void movu24(int n, std::uint32_t imm) { w2(0xD000 | n << 8 | (imm & 0xFF), (imm >> 8) & 0xFFFF); }
     // any 32-bit constant, in two instructions (8 bytes)
-    void li(int n, std::uint32_t value) { movh(n, value >> 16); or3(n, n, value & 0xFFFF); }
+    void li(int n, std::uint32_t value) {
+        movh(n, value >> 16);
+        or3(n, n, value & 0xFFFF);
+    }
     void addi(int n, int imm6) { w(0x6000 | n << 8 | (imm6 & 0x3F) << 2); }
     void add3(int l, int n, int m) { w(0x9000 | n << 8 | m << 4 | l); }
     void add3sp(int n, int imm7) { w(0x4000 | n << 8 | (imm7 & 0x7C)); }
@@ -111,24 +135,63 @@ public:
     void lw_abs(int n, std::uint32_t a) { w2(0xE003 | n << 8 | (a & 0xFC), (a >> 8) & 0xFFFF); }
 
     // control flow; targets are labels
-    void bra(const std::string& t) { fix(t, 12); w(0xB000); }
-    void bsr12(const std::string& t) { fix(t, 12); w(0xB001); }
-    void beqz(int n, const std::string& t) { fix(t, 8); w(0xA000 | n << 8); }
-    void bnez(int n, const std::string& t) { fix(t, 8); w(0xA001 | n << 8); }
-    void beqi(int n, int i, const std::string& t) { fix(t, 17); w2(0xE000 | n << 8 | (i & 15) << 4, 0); }
-    void bnei(int n, int i, const std::string& t) { fix(t, 17); w2(0xE004 | n << 8 | (i & 15) << 4, 0); }
-    void bgei(int n, int i, const std::string& t) { fix(t, 17); w2(0xE008 | n << 8 | (i & 15) << 4, 0); }
-    void blti(int n, int i, const std::string& t) { fix(t, 17); w2(0xE00C | n << 8 | (i & 15) << 4, 0); }
-    void beq(int n, int m, const std::string& t) { fix(t, 17); w2(0xE001 | n << 8 | m << 4, 0); }
-    void bne(int n, int m, const std::string& t) { fix(t, 17); w2(0xE005 | n << 8 | m << 4, 0); }
-    void bsr24(const std::string& t) { fix(t, 24); w2(0xD809, 0); }
+    void bra(const std::string& t) {
+        fix(t, 12);
+        w(0xB000);
+    }
+    void bsr12(const std::string& t) {
+        fix(t, 12);
+        w(0xB001);
+    }
+    void beqz(int n, const std::string& t) {
+        fix(t, 8);
+        w(0xA000 | n << 8);
+    }
+    void bnez(int n, const std::string& t) {
+        fix(t, 8);
+        w(0xA001 | n << 8);
+    }
+    void beqi(int n, int i, const std::string& t) {
+        fix(t, 17);
+        w2(0xE000 | n << 8 | (i & 15) << 4, 0);
+    }
+    void bnei(int n, int i, const std::string& t) {
+        fix(t, 17);
+        w2(0xE004 | n << 8 | (i & 15) << 4, 0);
+    }
+    void bgei(int n, int i, const std::string& t) {
+        fix(t, 17);
+        w2(0xE008 | n << 8 | (i & 15) << 4, 0);
+    }
+    void blti(int n, int i, const std::string& t) {
+        fix(t, 17);
+        w2(0xE00C | n << 8 | (i & 15) << 4, 0);
+    }
+    void beq(int n, int m, const std::string& t) {
+        fix(t, 17);
+        w2(0xE001 | n << 8 | m << 4, 0);
+    }
+    void bne(int n, int m, const std::string& t) {
+        fix(t, 17);
+        w2(0xE005 | n << 8 | m << 4, 0);
+    }
+    void bsr24(const std::string& t) {
+        fix(t, 24);
+        w2(0xD809, 0);
+    }
     void jmp24(std::uint32_t target) { w2(0xD808 | ((target >> 1) & 0x7F) << 4, (target >> 8) & 0xFFFF); }
     void jmp(int m) { w(0x100E | m << 4); }
     void jsr(int m) { w(0x100F | m << 4); }
     void ret() { w(0x7002); }
     void reti() { w(0x7012); }
-    void repeat(int n, const std::string& t) { fix(t, 17); w2(0xE009 | n << 8, 0); }
-    void erepeat(const std::string& t) { fix(t, 17); w2(0xE019, 0); }
+    void repeat(int n, const std::string& t) {
+        fix(t, 17);
+        w2(0xE009 | n << 8, 0);
+    }
+    void erepeat(const std::string& t) {
+        fix(t, 17);
+        w2(0xE019, 0);
+    }
 
     // system
     void stc(int n, int csr) { w(0x7008 | n << 8 | (csr & 15) << 4 | (csr >> 4)); }
@@ -190,7 +253,7 @@ public:
             const std::int64_t limit = std::int64_t{1} << (f.bits - 1);
             if (d < -limit || d >= limit || (d & 1))
                 throw std::logic_error("branch to " + f.target + " is out of range");
-            const std::uint32_t u = static_cast<std::uint32_t>(d);
+            const auto u = static_cast<std::uint32_t>(d);
             switch (f.bits) {
             case 8: out[f.index] |= u & 0xFE; break;
             case 12: out[f.index] |= u & 0xFFE; break;
@@ -199,6 +262,7 @@ public:
                 out[f.index] |= ((u >> 1) & 0x7F) << 4;
                 out[f.index + 1] = static_cast<std::uint16_t>(u >> 8);
                 break;
+            default: break;
             }
         }
         Bytes b;

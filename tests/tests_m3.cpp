@@ -1,29 +1,34 @@
-// Milestone 3 tests. Registered from tests.cpp through register_m3_tests.
+// Milestone 3 tests.
+#include <cstdio>
+#include <filesystem>
+#include <string>
+#include <vector>
+
+#include "test_firmware.h"
 #include "test_util.h"
 
 #include "boot/image_constants.h"
 #include "boot/install.h"
+#include "common/io.h"
 #include "console/console.h"
 #include "console/console_data.h"
 #include "core/bus.h"
 #include "core/cpu.h"
 #include "core/diagnostics.h"
 #include "core/scheduler.h"
-#include "common/io.h"
 #include "crypto/crypto.h"
 #include "firmware/installer.h"
 #include "firmware/keys.h"
 #include "firmware/keys_page.h"
 
 #ifdef _WIN32
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
 #include <windows.h>
+
 #include <psapi.h>
 #endif
 
-using namespace vitaemu;
+namespace vitaemu {
+
 namespace fs = std::filesystem;
 
 namespace {
@@ -35,23 +40,16 @@ Bytes ramp3(std::size_t n, std::uint8_t start) {
     return out;
 }
 
-std::string hex_of(ByteSpan data) {
-    static const char* digits = "0123456789abcdef";
-    std::string out;
-    for (std::uint8_t b : data) {
-        out += digits[b >> 4];
-        out += digits[b & 15];
-    }
-    return out;
+Bytes slice(const Bytes& b, std::size_t off, std::size_t n) {
+    const ByteSpan part = ByteSpan(b).subspan(off, n);
+    return {part.begin(), part.end()};
 }
-
-Bytes slice(const Bytes& b, std::size_t off, std::size_t n) { return Bytes(b.begin() + off, b.begin() + off + n); }
 
 // ---- Task 1: constants from the loader image ----
 
-void image_constants_lookup() {
+TEST(image_constants_lookup) {
     const Bytes body = ramp3(0x400, 3);
-    const std::string hash = hex_of(sha256(body));
+    const std::string hash = hex_text(sha256(body));
     const std::vector<KnownImage> table = {
         {hash.c_str(), "test", {{"slot204_seed", 0x100, 16}, {"snvs_seeds", 0x120, 0x60}, {"snvs_iv", 0x180, 16}}}};
     const ConsoleSeeds seeds = console_seeds_from(body, table);
@@ -60,13 +58,13 @@ void image_constants_lookup() {
     CHECK(seeds.snvs_iv == slice(body, 0x180, 16));
 }
 
-void image_constants_unknown() {
+TEST(image_constants_unknown) {
     Bytes body = ramp3(0x400, 3);
-    const std::string hash = hex_of(sha256(body));
+    const std::string hash = hex_text(sha256(body));
     const std::vector<KnownImage> table = {
         {hash.c_str(), "test", {{"slot204_seed", 0x100, 16}, {"snvs_seeds", 0x120, 0x60}, {"snvs_iv", 0x180, 16}}}};
     body[5] ^= 1;
-    const std::string other = hex_of(sha256(body));
+    const std::string other = hex_text(sha256(body));
     try {
         console_seeds_from(body, table);
         CHECK(!"an unknown image must be refused");
@@ -87,28 +85,38 @@ void image_constants_unknown() {
     CHECK(throws<FormatError>([&] { console_seeds_from(body, wrong); }));
 }
 
-void image_constants_real_365() {
+TEST(image_constants_real_365) {
     const fs::path fw = env_or_skip("VITAEMU_FW_365");
     const Bytes body = read_file(fw / "SLB2_dec" / "second_loader.bin");
     const ConsoleSeeds seeds = console_seeds_from(body);
-    const auto nonzero = [](const Bytes& b) {
-        for (std::uint8_t v : b)
-            if (v)
-                return true;
-        return false;
-    };
+    const auto nonzero = [](const Bytes& b) { return std::ranges::any_of(b, [](std::uint8_t v) { return v != 0; }); };
     CHECK(seeds.slot204_seed.size() == 16 && nonzero(seeds.slot204_seed));
     CHECK(seeds.snvs_seeds.size() == 0x60 && nonzero(seeds.snvs_seeds));
     CHECK(seeds.snvs_iv.size() == 16 && nonzero(seeds.snvs_iv));
 }
 
+// The consumer firmware that Sony gave for development kits: another build of the loader, with the
+// same constants at the same places. VITAEMU_FW_365_CEX is a folder with its PSP2UPDAT.PUP.
+TEST(image_constants_real_cex) {
+    const fs::path cex = env_or_skip("VITAEMU_FW_365_CEX");
+    const fs::path fw = env_or_skip("VITAEMU_FW_365");
+    const fs::path key_dir = env_or_skip("VITAEMU_KEYS");
+    const testfw::RealFirmware consumer(cex, key_dir);
+    const testfw::RealFirmware kit(fw, key_dir);
+    const ConsoleSeeds a = console_seeds_for(consumer.pup, consumer.console, consumer.keys.loader);
+    const ConsoleSeeds b = console_seeds_for(kit.pup, kit.console, kit.keys.loader);
+    CHECK(a.slot204_seed == b.slot204_seed && a.snvs_seeds == b.snvs_seeds && a.snvs_iv == b.snvs_iv);
+    CHECK(consumer.pup.version == kit.pup.version);
+}
+
 // ---- Task 2: AES-CMAC and XTS (published vectors) ----
 
-void aes_cmac_vectors() {
+TEST(aes_cmac_vectors) {
     // RFC 4493, AES-128.
     const Bytes k = hex("2b7e151628aed2a6abf7158809cf4f3c");
-    const Bytes m = hex("6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e51"
-                        "30c81c46a35ce411e5fbc1191a0a52eff69f2445df4f9b17ad2b417be66c3710");
+    const Bytes m =
+        hex("6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e51"
+            "30c81c46a35ce411e5fbc1191a0a52eff69f2445df4f9b17ad2b417be66c3710");
     CHECK(aes_cmac(k, ByteSpan(m).first(0)) == hex("bb1d6929e95937287fa37d129b756746"));
     CHECK(aes_cmac(k, ByteSpan(m).first(16)) == hex("070a16b46b4d4144f79bdd9dd04a287c"));
     CHECK(aes_cmac(k, ByteSpan(m).first(40)) == hex("dfa66747de9ae63030ca32611497c827"));
@@ -120,14 +128,17 @@ void aes_cmac_vectors() {
     CHECK(throws<std::invalid_argument>([&] { aes_cmac(ByteSpan(k).first(8), m); }));
 }
 
-void aes_xts_vectors() {
+TEST(aes_xts_vectors) {
     // IEEE 1619-2007 vector 1.
-    const Bytes zero16(16, 0), zero32(32, 0);
+    const Bytes zero16(16, 0);
+    const Bytes zero32(32, 0);
     const Bytes c1 = hex("917cf69ebd68b2ec9b9fe9a3eadda692cd43d2f59598ed858c02c2652fbf922e");
     CHECK(aes_xts128_encrypt(zero16, zero16, zero16, zero32) == c1);
     CHECK(aes_xts128_decrypt(zero16, zero16, zero16, c1) == zero32);
     // Vector 2.
-    const Bytes k1(16, 0x11), k2(16, 0x22), p(32, 0x44);
+    const Bytes k1(16, 0x11);
+    const Bytes k2(16, 0x22);
+    const Bytes p(32, 0x44);
     Bytes tweak = hex("33333333330000000000000000000000");
     const Bytes c2 = hex("c454185e6a16936e39334038acef838bfb186fff7480adc4289382ecd6d394f0");
     CHECK(aes_xts128_encrypt(k1, k2, tweak, p) == c2);
@@ -136,16 +147,16 @@ void aes_xts_vectors() {
     CHECK(throws<std::invalid_argument>([&] { aes_xts128_encrypt(k1, k2, ByteSpan(tweak).first(8), p); }));
 }
 
-
 // ---- Task 3: console format 2 ----
 
 ConsoleSeeds fake_seeds(std::uint8_t tag = 0) {
-    return ConsoleSeeds{ramp3(16, static_cast<std::uint8_t>(0x31 + tag)), ramp3(0x60, static_cast<std::uint8_t>(0x47 + tag)),
+    return ConsoleSeeds{ramp3(16, static_cast<std::uint8_t>(0x31 + tag)),
+                        ramp3(0x60, static_cast<std::uint8_t>(0x47 + tag)),
                         ramp3(16, static_cast<std::uint8_t>(0x59 + tag))};
 }
 
-Console seeded_console(const char* seed) {
-    Random random = Random::from_seed({reinterpret_cast<const std::uint8_t*>(seed), std::strlen(seed)});
+Console seeded_console(std::string_view seed) {
+    Random random = Random::from_seed(bytes_in(seed));
     return Console::create(random);
 }
 
@@ -158,7 +169,7 @@ const Console& m3_console_b() {
     return c;
 }
 
-void console_keys_derive() {
+TEST(console_keys_derive) {
     const Console& a = m3_console_a();
     const Console& b = m3_console_b();
     const DerivedConsoleKeys ka = derive_console_keys(a, fake_seeds());
@@ -168,14 +179,15 @@ void console_keys_derive() {
     // Definitions, checked against the primitives directly.
     CHECK(ka.leaf_mac_key == aes_ecb_encrypt(a.slot(0x204).first(16), fake_seeds().slot204_seed));
     const Bytes all = aes_cbc_encrypt(a.slot(0x216), fake_seeds().snvs_iv, fake_seeds().snvs_seeds);
-    CHECK(ka.snvs_data == slice(all, 0, 32) && ka.snvs_tweak == slice(all, 32, 32) && ka.snvs_cmac == slice(all, 64, 32));
+    CHECK(ka.snvs_data == slice(all, 0, 32) && ka.snvs_tweak == slice(all, 32, 32) &&
+          ka.snvs_cmac == slice(all, 64, 32));
     const DerivedConsoleKeys kb = derive_console_keys(b, fake_seeds());
     CHECK(kb.leaf_mac_key != ka.leaf_mac_key && kb.snvs_data != ka.snvs_data);
     const DerivedConsoleKeys other_seeds = derive_console_keys(a, fake_seeds(1));
     CHECK(other_seeds.leaf_mac_key != ka.leaf_mac_key && other_seeds.snvs_cmac != ka.snvs_cmac);
 }
 
-void leaf_section_roundtrip() {
+TEST(leaf_section_roundtrip) {
     const Console& a = m3_console_a();
     const DerivedConsoleKeys ka = derive_console_keys(a, fake_seeds());
     const Bytes first = ramp3(16, 0x90);
@@ -185,7 +197,8 @@ void leaf_section_roundtrip() {
         CHECK(section[i] == 0);
     for (std::size_t i = 0xE8; i < 0x100; i++)
         CHECK(section[i] == 0);
-    CHECK(slice(section, 0xD8, 16) == aes_ecb_encrypt(ka.leaf_mac_key, aes_cmac(a.slot(0x212), ByteSpan(section).first(0xD8))));
+    CHECK(slice(section, 0xD8, 16) ==
+          aes_ecb_encrypt(ka.leaf_mac_key, aes_cmac(a.slot(0x212), ByteSpan(section).first(0xD8))));
     CHECK(verify_leaf_section(section, a, ka));
     for (std::size_t at : {std::size_t{0}, std::size_t{0xD7}, std::size_t{0xD8}, std::size_t{0xE7}}) {
         Bytes bad = section;
@@ -201,21 +214,34 @@ void leaf_section_roundtrip() {
 }
 
 // The versions of what went onto storage are where the updater keeps them.
-void snvs_package_versions() {
+TEST(snvs_package_versions) {
     Console console = m3_console_a();
     seal_console_data(console, fake_seeds(), 0x03650000, {{0x0A, 0x03650001}, {0x17, 0x01000010}});
     const DerivedConsoleKeys k = derive_console_keys(console, fake_seeds());
     const auto word = [&](std::uint32_t sector, std::size_t n) {
-        return rd32(open_snvs_sector(sector, ByteSpan(console.nvs()).subspan(sector * kSnvsSectorSize, kSnvsSectorSize), k), 4 * n);
+        return rd32(
+            open_snvs_sector(sector, ByteSpan(console.nvs()).subspan(sector * kSnvsSectorSize, kSnvsSectorSize), k),
+            4 * n);
     };
     constexpr std::uint32_t kUnset = 0xDEADBEEF;
     CHECK(word(1, 0) == 0x03650000 && word(1, 3) == 0x03650000 && word(1, 4) == kUnset);
     CHECK(word(2, 0) == 0x03650001 && word(2, 1) == kUnset);
     CHECK(word(3, 0) == kUnset && word(3, 2) == 0x01000010 && word(3, 3) == kUnset);
-    CHECK(word(4, 0) == kUnset && word(20, 7) == kUnset);
+    CHECK(word(4, 0) == kUnset && word(4, 2) == kUnset && word(5, 0) == kUnset && word(20, 7) == kUnset);
+
+    // The syscon's, the motion chip's and the communication processor's are kept too, pd0's takes back the version of
+    // what changes it later, and the digest of the boot banks is there once for each.
+    const Bytes digest = ramp3(32, 0x40);
+    seal_console_data(console, fake_seeds(), 0x03650000,
+                      {{0x08, 0x0100060D}, {0x0B, 0x01030001}, {0x0C, 0x1010}, {0x18, 0x03650002}}, digest);
+    CHECK(word(2, 0) == kUnset && word(2, 1) == 0x0100060D && word(2, 2) == 0x1010 && word(2, 3) == 0x01030001);
+    CHECK(word(3, 3) == 0x03650002 && word(4, 1) == kUnset && word(4, 2) == 0 && word(4, 3) == kUnset);
+    for (std::uint32_t n = 0; n < 8; n++)
+        CHECK(word(5, n) == rd32(digest, 4 * n) && word(6, n) == rd32(digest, 4 * n) && word(7, n) == kUnset);
+    CHECK(throws<std::invalid_argument>([&] { seal_console_data(console, fake_seeds(), 0x03650000, {}, Bytes(20)); }));
 }
 
-void snvs_seal_open() {
+TEST(snvs_seal_open) {
     const DerivedConsoleKeys k = derive_console_keys(m3_console_a(), fake_seeds());
     const Bytes plain = ramp3(32, 0x21);
     for (std::uint32_t index : {1u, 21u}) {
@@ -243,10 +269,11 @@ void snvs_seal_open() {
     CHECK(!snvs_management_ok(mgmt, derive_console_keys(m3_console_b(), fake_seeds())));
 }
 
-void console_format2() {
+TEST(console_format2) {
     const fs::path dir = scratch_dir("console_format2");
     Console c = seeded_console("m3 format2");
-    const Bytes pscode = c.ps_code(), openpsid = c.open_psid();
+    const Bytes pscode = c.ps_code();
+    const Bytes openpsid = c.open_psid();
     CHECK(pscode.size() == 16 && openpsid.size() == 16);
     CHECK(slice(pscode, 0, 8) == hex("0000000101010010"));  // the high byte of each field first
     CHECK(c.scratchpad().size() == 0x100);
@@ -256,7 +283,11 @@ void console_format2() {
     const SmiKeys smi{ramp3(32, 1), ramp3(16, 2), ramp3(16, 3), ramp3(32, 4), ramp3(16, 5), ramp3(16, 6)};
     PupImages pup;
     pup.version = 0x03650000;
-    adopt_firmware(c, pup, smi, fake_seeds());
+    pup.cp_version = 0x01040002;
+    adopt_firmware(c, pup, smi, fake_seeds(), LoaderKeys{});
+    CHECK(c.cp_firmware() == 0x01040002u);
+    CHECK(rd32(open_snvs_sector(2, ByteSpan(c.nvs()).subspan(0x40, 0x20), derive_console_keys(c, fake_seeds())), 12) ==
+          0x01040002);
     const ConsoleDataReport report = verify_console_data(c, fake_seeds());
     CHECK(report.pscode_ok && report.openpsid_ok && report.snvs_management_ok);
     CHECK(report.os_version == 0x03650000);
@@ -271,7 +302,8 @@ void console_format2() {
     // Other seeds (another loader build) do not verify.
     CHECK(!verify_console_data(c, fake_seeds(1)).pscode_ok);
     // Sector 1: four version words, then four unset.
-    const Bytes versions = open_snvs_sector(1, ByteSpan(c.nvs()).subspan(0x20, 0x20), derive_console_keys(c, fake_seeds()));
+    const Bytes versions =
+        open_snvs_sector(1, ByteSpan(c.nvs()).subspan(0x20, 0x20), derive_console_keys(c, fake_seeds()));
     for (int i = 0; i < 4; i++)
         CHECK(rd32(versions, i * 4) == 0x03650000 && rd32(versions, 16 + i * 4) == 0xDEADBEEF);
 
@@ -287,7 +319,7 @@ void console_format2() {
     fs::remove_all(dir);
 }
 
-void console_format1_refused() {
+TEST(console_format1_refused) {
     const fs::path dir = scratch_dir("console_format1");
     seeded_console("m3 format1").save(dir / "c");
     const Bytes json = read_file(dir / "c" / "console.json");
@@ -295,7 +327,7 @@ void console_format1_refused() {
     const std::size_t at = text.find("\"format\": 2");
     CHECK(at != std::string::npos);
     text[at + 10] = '1';
-    write_file(dir / "c" / "console.json", ByteSpan(reinterpret_cast<const std::uint8_t*>(text.data()), text.size()));
+    write_file(dir / "c" / "console.json", bytes_in(text));
     std::map<std::string, Bytes> before;
     for (const auto& item : fs::directory_iterator(dir / "c"))
         before[item.path().filename().string()] = read_file(item.path());
@@ -313,16 +345,18 @@ void console_format1_refused() {
     fs::remove_all(dir);
 }
 
-
 // A loader build the constants table does not know is refused before anything changes.
-void install_unknown_loader() {
+TEST(install_unknown_loader) {
     const fs::path fw = env_or_skip("VITAEMU_FW_365");
     const fs::path keys_dir = env_or_skip("VITAEMU_KEYS");
     const KeysPage page = KeysPage::load(keys_dir / "keys_page.txt");
     const LoaderKeys keys = loader_keys_from(page);
-    const PupImages pup = unpack_pup_to_memory(fw / "PSP2UPDAT.PUP", KeyStore::load_sceutils_dir(keys_dir.string(), nullptr));
+    const PupImages pup =
+        unpack_pup_to_memory(fw / "PSP2UPDAT.PUP", KeyStore::load_sceutils_dir(keys_dir.string(), nullptr));
     const Console c = seeded_console("m3 unknown loader");
-    const Bytes idstorage = c.idstorage().bytes(), nvs = c.nvs();
+    const Bytes idstorage = c.idstorage().bytes();
+    // NOLINTNEXTLINE(performance-unnecessary-copy-initialization): a copy, to see that nothing changes it
+    const Bytes nvs = c.nvs();
     const std::vector<KnownImage> empty;
     try {
         console_seeds_for(pup, c, keys, empty);
@@ -335,25 +369,34 @@ void install_unknown_loader() {
     CHECK(throws<FormatError>([&] { console_seeds_for(none, c, keys, empty); }));
 }
 
-void console_data_real_365() {
+TEST(console_data_real_365) {
     const fs::path fw = env_or_skip("VITAEMU_FW_365");
     const fs::path keys_dir = env_or_skip("VITAEMU_KEYS");
     const KeysPage page = KeysPage::load(keys_dir / "keys_page.txt");
     const LoaderKeys keys = loader_keys_from(page);
-    const PupImages pup = unpack_pup_to_memory(fw / "PSP2UPDAT.PUP", KeyStore::load_sceutils_dir(keys_dir.string(), nullptr));
+    const PupImages pup =
+        unpack_pup_to_memory(fw / "PSP2UPDAT.PUP", KeyStore::load_sceutils_dir(keys_dir.string(), nullptr));
     Console c = seeded_console("m3 real 365");
     const ConsoleSeeds seeds = console_seeds_for(pup, c, keys);
-    adopt_firmware(c, pup, smi_keys_from(page), seeds);
+    adopt_firmware(c, pup, smi_keys_from(page), seeds, keys);
     const ConsoleDataReport report = verify_console_data(c, seeds);
     CHECK(report.pscode_ok && report.openpsid_ok && report.snvs_management_ok);
     CHECK(report.os_version == 0x03650000);
+    // What the update has for this console's syscon and motion chip.
+    const Bytes others = open_snvs_sector(2, ByteSpan(c.nvs()).subspan(2 * kSnvsSectorSize, kSnvsSectorSize),
+                                          derive_console_keys(c, seeds));
+    CHECK(rd32(others, 0) == 0x03650000 && rd32(others, 4) == 0x0100060D && rd32(others, 8) == 0x1010);
 }
-
 
 // ---- Task 4: bus, devices, scheduler ----
 
 struct CountingDevice : Device {
-    struct Call { Addr offset; unsigned size; bool write; std::uint32_t value; };
+    struct Call {
+        Addr offset;
+        unsigned size;
+        bool write;
+        std::uint32_t value;
+    };
     std::vector<Call> calls;
     std::uint32_t next = 0x11223344;
     const char* name() const override { return "counting"; }
@@ -380,7 +423,7 @@ std::size_t working_set() {
 #endif
 
 // A gigabyte the guest never touches is not taken from the PC.
-void ram_costs_what_it_uses() {
+TEST(ram_costs_what_it_uses) {
     Ram three(3);
     CHECK(three.bytes().size() == 3 && three.bytes()[0] == 0 && three.bytes()[2] == 0);
     // More than any PC has: an error that says what was wanted.
@@ -404,7 +447,7 @@ void ram_costs_what_it_uses() {
 #endif
 }
 
-void bus_ram_alias() {
+TEST(bus_ram_alias) {
     Bus bus;
     auto ram = std::make_shared<Ram>(0x1000);
     bus.map_ram(0x40000, ram, 0, 0x1000, "sram");
@@ -419,14 +462,15 @@ void bus_ram_alias() {
     CHECK(bus.write(0x800011, 1, 0x5A, &fault));
     CHECK(bus.read(0x40010, 4, v, &fault) && v == 0xA1B25AD4);
     CHECK(ram->bytes()[0x10] == 0xD4);
-    CHECK(std::string(bus.region_name(0x800010)) == "sram alias" && std::string(bus.region_name(0x900000)) == "unmapped");
+    CHECK(std::string(bus.region_name(0x800010)) == "sram alias" &&
+          std::string(bus.region_name(0x900000)) == "unmapped");
     // A window into the middle of a RAM.
     bus.map_ram(0x900000, ram, 0x800, 0x100, "window");
     CHECK(bus.write(0x900000, 2, 0xBEEF, &fault) && ram->bytes()[0x800] == 0xEF && ram->bytes()[0x801] == 0xBE);
     CHECK(throws<std::logic_error>([&] { bus.map_ram(0xA00000, ram, 0xF80, 0x100, "past the end"); }));
 }
 
-void bus_device() {
+TEST(bus_device) {
     Bus bus;
     auto dev = std::make_shared<CountingDevice>();
     bus.map_device(0xE0000000, 0x1000, dev);
@@ -437,7 +481,8 @@ void bus_device() {
     CHECK(bus.write(0xE0000003, 1, 0x7F, &fault));
     CHECK(dev->calls.size() == 3);
     CHECK(dev->calls[0].offset == 0x24 && dev->calls[0].size == 4 && !dev->calls[0].write);
-    CHECK(dev->calls[1].offset == 0x2C && dev->calls[1].size == 2 && dev->calls[1].write && dev->calls[1].value == 0xABCD);
+    CHECK(dev->calls[1].offset == 0x2C && dev->calls[1].size == 2 && dev->calls[1].write &&
+          dev->calls[1].value == 0xABCD);
     CHECK(dev->calls[2].offset == 3 && dev->calls[2].size == 1 && dev->calls[2].value == 0x7F);
     // An offset the device does not model is a fault carrying the full address.
     CHECK(!bus.read(0xE0000200, 4, v, &fault));
@@ -446,7 +491,7 @@ void bus_device() {
     CHECK(std::string(bus.region_name(0xE0000200)) == "counting");
 }
 
-void bus_unmapped() {
+TEST(bus_unmapped) {
     Bus bus;
     auto ram = std::make_shared<Ram>(0x100);
     bus.map_ram(0x1000, ram, 0, 0x100, "a");
@@ -466,16 +511,18 @@ void bus_unmapped() {
 }
 
 // The bus tries the mapping of the last access first: it must be the right one, and still be there.
-void bus_last_mapping() {
+TEST(bus_last_mapping) {
     Bus bus;
-    auto low = std::make_shared<Ram>(0x100), high = std::make_shared<Ram>(0x100);
+    auto low = std::make_shared<Ram>(0x100);
+    auto high = std::make_shared<Ram>(0x100);
     low->bytes()[0xFF] = 1;
     high->bytes()[0] = 2;
     high->bytes()[0xFF] = 3;
     bus.map_ram(0x2000, high, 0, 0x100, "high");
     std::uint32_t v = 0;
     CHECK(bus.read(0x2000, 1, v) && v == 2);
-    CHECK(bus.window(0x2080).has(0x20FC, 4) && !bus.window(0x2080).has(0x20FE, 4) && !bus.window(0x2080).has(0x1FFF, 1));
+    CHECK(bus.window(0x2080).has(0x20FC, 4) && !bus.window(0x2080).has(0x20FE, 4) &&
+          !bus.window(0x2080).has(0x1FFF, 1));
     CHECK(!bus.window(0x20FF).has(0xFFFFFFFE, 4) && !bus.window(0x1000).bytes);
     const std::size_t mappings = bus.mappings();
     bus.map_ram(0x1000, low, 0, 0x100, "low");  // it takes the place of the other in the list
@@ -489,7 +536,7 @@ void bus_last_mapping() {
     CHECK(!bus.window(0x3000).bytes);  // a device is asked every time
 }
 
-void bus_overlap_throws() {
+TEST(bus_overlap_throws) {
     Bus bus;
     bus.map_ram(0x1000, std::make_shared<Ram>(0x100), 0, 0x100, "a");
     CHECK(throws<std::logic_error>([&] { bus.map_ram(0x10FF, std::make_shared<Ram>(0x100), 0, 0x100, "b"); }));
@@ -499,7 +546,7 @@ void bus_overlap_throws() {
     bus.map_device(0x1100, 0x100, std::make_shared<CountingDevice>());  // adjacent is fine
 }
 
-void bus_blocks() {
+TEST(bus_blocks) {
     Bus bus;
     auto ram = std::make_shared<Ram>(0x200);
     bus.map_ram(0x1000, ram, 0, 0x200, "ram");
@@ -514,7 +561,7 @@ void bus_blocks() {
     CHECK(bus.read_block(0x1000, std::span<std::uint8_t>()));
 }
 
-void scheduler_order() {
+TEST(scheduler_order) {
     Scheduler s;
     std::string log;
     s.schedule(300, [&] { log += "c"; });
@@ -539,7 +586,7 @@ void scheduler_order() {
 }
 
 // When the first event is due is kept beside the list of them.
-void scheduler_first_due() {
+TEST(scheduler_first_due) {
     Scheduler s;
     unsigned fired = 0;
     const std::uint64_t first = s.schedule(100, [&] { fired += 1; });
@@ -562,7 +609,7 @@ void scheduler_first_due() {
 
 // ---- Task 5: diagnostics ----
 
-void diag_mask() {
+TEST(diag_mask) {
     Diagnostics d;
     std::vector<std::string> lines;
     d.set_sink([&](const std::string& line) { lines.push_back(line); });
@@ -591,7 +638,7 @@ void diag_mask() {
 }
 
 // One read of a device, then a long computation: not a wait.
-void diag_stale_read() {
+TEST(diag_stale_read) {
     Diagnostics d;
     d.set_stuck_window(1000);
     d.on_access(0x800200, 0xE0050024, 4, false, 1);
@@ -617,7 +664,7 @@ void diag_stale_read() {
 }
 
 // An access is masked if any byte of it is in a masked range.
-void diag_mask_straddle() {
+TEST(diag_mask_straddle) {
     Diagnostics d;
     std::vector<std::string> lines;
     d.set_sink([&](const std::string& line) { lines.push_back(line); });
@@ -634,7 +681,7 @@ void diag_mask_straddle() {
     CHECK(d.masked(0xE0000002, 4) && !d.masked(0xE0000000, 4) && !d.masked(0xE0000008, 2));
 }
 
-void diag_stuck_wait() {
+TEST(diag_stuck_wait) {
     const auto run = [](const std::function<void(Diagnostics&, std::uint64_t)>& step) {
         Diagnostics d;
         d.set_stuck_window(1000);
@@ -652,13 +699,14 @@ void diag_stuck_wait() {
     CHECK(one.stopped() && one.report().kind == "stuck wait");
     CHECK(one.report().detail.find("e0050024") != std::string::npos);
     // Two registers.
-    Diagnostics two = run([](Diagnostics& d, std::uint64_t i) {
-        d.on_access(0x800200, i % 2 ? 0xE0030028 : 0xE003002C, 4, false, 0);
-    });
+    Diagnostics two = run(
+        [](Diagnostics& d, std::uint64_t i) { d.on_access(0x800200, i % 2 ? 0xE0030028 : 0xE003002C, 4, false, 0); });
     CHECK(two.stopped() && two.report().detail.find("e0030028") != std::string::npos &&
           two.report().detail.find("e003002c") != std::string::npos);
     // Three addresses: progress.
-    CHECK(!run([](Diagnostics& d, std::uint64_t i) { d.on_access(0x800200, 0xE0000000 + 4 * (i % 3), 4, false, 0); }).stopped());
+    CHECK(!run([](Diagnostics& d, std::uint64_t i) {
+               d.on_access(0x800200, 0xE0000000 + 4 * (i % 3), 4, false, 0);
+           }).stopped());
     // A write now and then: progress.
     CHECK(!run([](Diagnostics& d, std::uint64_t i) {
                d.on_access(0x800200, 0xE0050024, 4, false, 1);
@@ -683,7 +731,7 @@ void diag_stuck_wait() {
 }
 
 // With several processors on one list, each access says whose it was.
-void diag_accesses_name_processor() {
+TEST(diag_accesses_name_processor) {
     const auto access = [](Diagnostics& d) {
         for (const unsigned processor : {0u, 1u, 3u}) {
             d.select_processor(processor);
@@ -719,7 +767,7 @@ void diag_accesses_name_processor() {
 
 // Another processor at work excuses a wait, but not for ever: it may be at work on
 // something else altogether.
-void diag_stuck_wait_bounded() {
+TEST(diag_stuck_wait_bounded) {
     const auto rig = [] {
         Diagnostics d;
         d.set_stuck_window(1000);
@@ -761,7 +809,7 @@ void diag_stuck_wait_bounded() {
 
 // A processor that works with devices is busy also when each of its turns happens to
 // end just after a read, which alone looks like the start of a wait.
-void diag_busy_between_looks() {
+TEST(diag_busy_between_looks) {
     Diagnostics d;
     d.set_stuck_window(1000);
     d.name_processor(2, "core 1");
@@ -785,7 +833,7 @@ void diag_busy_between_looks() {
 
 // One that read a device, got on and has read nothing since is busy at every look, not only at
 // the first one after that.
-void diag_busy_without_reads() {
+TEST(diag_busy_without_reads) {
     Diagnostics d;
     d.set_stuck_window(1000);
     d.name_processor(2, "core 1");
@@ -803,7 +851,7 @@ void diag_busy_without_reads() {
     CHECK(d.report().detail.ends_with("; core 1 was busy all along"));
 }
 
-void diag_stop_report() {
+TEST(diag_stop_report) {
     Diagnostics d;
     for (std::uint32_t i = 0; i < 20; i++)
         d.on_access(0x800000 + i, 0xE0000000 + 4 * i, 4, false, i);
@@ -831,36 +879,4 @@ void diag_stop_report() {
 
 }  // namespace
 
-void register_m3_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["image_constants_lookup"] = image_constants_lookup;
-    tests["image_constants_unknown"] = image_constants_unknown;
-    tests["image_constants_real_365"] = image_constants_real_365;
-    tests["aes_cmac_vectors"] = aes_cmac_vectors;
-    tests["aes_xts_vectors"] = aes_xts_vectors;
-    tests["console_keys_derive"] = console_keys_derive;
-    tests["leaf_section_roundtrip"] = leaf_section_roundtrip;
-    tests["snvs_package_versions"] = snvs_package_versions;
-    tests["snvs_seal_open"] = snvs_seal_open;
-    tests["console_format2"] = console_format2;
-    tests["console_format1_refused"] = console_format1_refused;
-    tests["install_unknown_loader"] = install_unknown_loader;
-    tests["console_data_real_365"] = console_data_real_365;
-    tests["ram_costs_what_it_uses"] = ram_costs_what_it_uses;
-    tests["bus_ram_alias"] = bus_ram_alias;
-    tests["bus_device"] = bus_device;
-    tests["bus_unmapped"] = bus_unmapped;
-    tests["bus_overlap_throws"] = bus_overlap_throws;
-    tests["bus_blocks"] = bus_blocks;
-    tests["scheduler_order"] = scheduler_order;
-    tests["scheduler_first_due"] = scheduler_first_due;
-    tests["bus_last_mapping"] = bus_last_mapping;
-    tests["diag_mask"] = diag_mask;
-    tests["diag_stuck_wait"] = diag_stuck_wait;
-    tests["diag_stale_read"] = diag_stale_read;
-    tests["diag_accesses_name_processor"] = diag_accesses_name_processor;
-    tests["diag_stuck_wait_bounded"] = diag_stuck_wait_bounded;
-    tests["diag_busy_between_looks"] = diag_busy_between_looks;
-    tests["diag_mask_straddle"] = diag_mask_straddle;
-    tests["diag_stop_report"] = diag_stop_report;
-    tests["diag_busy_without_reads"] = diag_busy_without_reads;
-}
+}  // namespace vitaemu

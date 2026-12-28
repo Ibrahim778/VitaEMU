@@ -10,8 +10,8 @@
 #include <string>
 
 #include "core/scheduler.h"
-#include "host/usb/mtp_link.h"
 #include "host/net/net_socket.h"
+#include "host/usb/mtp_link.h"
 
 namespace vitaemu {
 
@@ -25,6 +25,10 @@ public:
     QcmaBridge(Scheduler& scheduler, UsbLog log, Ports ports);
     QcmaBridge(Scheduler& scheduler, UsbLog log) : QcmaBridge(scheduler, std::move(log), Ports{}) {}
     ~QcmaBridge() override;
+    QcmaBridge(const QcmaBridge&) = delete;
+    QcmaBridge& operator=(const QcmaBridge&) = delete;
+    QcmaBridge(QcmaBridge&&) = delete;
+    QcmaBridge& operator=(QcmaBridge&&) = delete;
 
     void attached(MtpLink& link) override;
     void detached() override;
@@ -32,14 +36,14 @@ public:
 
 private:
     enum class Stage {
-        Off,        // no console on the cable: nothing is scheduled
-        Waiting,    // to try again, after some of the host's time
-        Connecting, // to QCMA's port
-        Asked,      // CONNECT sent
-        Standby,    // STANDBY sent; QCMA closes the connection
-        Calling,    // QCMA has yet to open its two connections to us
-        Session,    // PTP/IP packets
-        Refused,    // QCMA does not know this console: nothing more until the cable is out
+        Off,         // no console on the cable: nothing is scheduled
+        Waiting,     // to try again, after some of the host's time
+        Connecting,  // to QCMA's port
+        Asked,       // CONNECT sent
+        Standby,     // STANDBY sent; QCMA closes the connection
+        Calling,     // QCMA has yet to open its two connections to us
+        Session,     // PTP/IP packets
+        Refused,     // QCMA does not know this console: nothing more until the cable is out
     };
     struct Channel {
         NetStream stream;
@@ -74,7 +78,7 @@ private:
     std::uint64_t timer_ = 0;
     std::uint64_t generation_ = 0;  // answers to what an earlier connection asked are dropped
     Stage stage_ = Stage::Off;
-    Clock::time_point deadline_;    // Waiting: when to try; before Session: when to give up
+    Clock::time_point deadline_;  // Waiting: when to try; before Session: when to give up
     bool told_absent_ = false;
 
     Channel control_, commands_, events_;
@@ -84,15 +88,15 @@ private:
     std::optional<Command> collecting_;  // its data is still coming from QCMA
     bool data_announced_ = false;
     std::uint64_t expected_ = 0;
-    std::optional<Command> ready_;       // for the console, once the link is free
-    bool waiting_ = false;               // the console has a command of ours
-    Bytes incoming_;                     // data from the console, going out in packets
+    std::optional<Command> ready_;  // for the console, once the link is free
+    bool waiting_ = false;          // the console has a command of ours
+    Bytes incoming_;                // data from the console, going out in packets
     std::size_t incoming_at_ = 0;
-    Bytes response_;                     // its response packet, after that data
-    std::uint32_t transaction_ = 0;      // of the data, and the last one seen
-    std::uint16_t op_ = 0;               // QCMA's last operation
-    bool session_open_ = false;          // the console's MTP session
-    bool close_session_ = false;         // to be closed, because QCMA went away without doing it
+    Bytes response_;                 // its response packet, after that data
+    std::uint32_t transaction_ = 0;  // of the data, and the last one seen
+    std::uint16_t op_ = 0;           // QCMA's last operation
+    bool session_open_ = false;      // the console's MTP session
+    bool close_session_ = false;     // to be closed, because QCMA went away without doing it
 };
 
 }  // namespace vitaemu

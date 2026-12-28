@@ -5,7 +5,8 @@
 
 namespace vitaemu::net {
 
-// PlayStation Network, its sign-in, shop, activation and updates: nothing here answers for them, and nothing goes there.
+// PlayStation Network, its sign-in, shop, activation and updates: nothing here answers for them, and nothing goes
+// there.
 bool name_refused(const std::string& name);
 
 }  // namespace vitaemu::net

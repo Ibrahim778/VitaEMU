@@ -10,23 +10,28 @@
 #include "core/cpu.h"
 #include "core/device.h"
 #include "core/diagnostics.h"
+#include "cpu/mep/mep_turns.h"
 
 namespace vitaemu {
 
 // Where the cores see what of the memory: pervasive2's registers, as the ARM's driver
 // writes them before it lets the cores go.
 struct VeneziaWindows {
-    Addr image = 0;                         // at 0x00800000, 8 MiB
+    Addr image = 0;                          // at 0x00800000, 8 MiB
     std::array<Addr, 4> public_memory = {};  // at 0xC0000000, 128 MiB each
     std::array<Addr, 4> uncached = {};       // at 0xF0000000, 32 MiB each
 };
 
-class MepCpu;
-
 class Venezia : public Device {
 public:
     static constexpr unsigned kCores = 8, kSlots = 16;
-    static constexpr std::uint64_t kClockHz = 266'700'000;
+    // The clocks that 16 instructions or bundles take on average, with what waits for the caches and for
+    // results: measured on a dev kit (docs/hardware/venezia.md, "Time").
+    static constexpr std::uint64_t kClocksOf16 = 21;
+    // Before the cores are let go: each has a data cache, and waits for memory and for its results. Then what
+    // run(), instructions() and `clock` count are clocks.
+    void take_time() { timed_ = true; }
+    std::uint64_t clocks_of_16() const { return timed_ ? 16 : kClocksOf16; }  // of what they count
     struct Memory {
         Addr base = 0;
         std::shared_ptr<Ram> ram;
@@ -41,7 +46,7 @@ public:
     std::function<void(unsigned slot, bool level)> on_interrupt;  // to the ARM
     std::function<void()> on_work;                                // the ARM gave the cores something to do
 
-    std::function<std::uint64_t()> clock;                         // the time in clocks of the cores, as a turn begins
+    std::function<std::uint64_t()> clock;  // the time as a turn begins, in instructions of a core
 
     // Held in reset, they do nothing; let go, all begin at the start of the image.
     void hold(bool held);
@@ -50,8 +55,9 @@ public:
     // One turn: every core that is awake runs up to `count` instructions, side by side.
     // The result's cycles are the time that takes, in instructions of one core.
     RunResult run(std::uint64_t count);
-    bool stays_asleep() const;                                    // all of them, and nothing would wake one
-    std::uint64_t instructions() const { return instructions_; }  // in the same measure
+    bool stays_asleep() const;  // all of them, and nothing would wake one
+    std::uint64_t instructions() const { return instructions_ + turns_.passed(); }  // in the same measure
+    void end_turn() { turns_.end_turn(); }  // from inside `run`: another processor has something to do
 
     const char* name() const override { return "venezia's doorbells"; }
     std::uint32_t read(Addr offset, unsigned size) override;
@@ -73,9 +79,10 @@ private:
     std::shared_ptr<Ram> work_;
     std::unique_ptr<Cores> running_;
     std::array<std::uint32_t, kSlots> ring_ = {}, back_ = {};
-    std::uint64_t instructions_ = 0;
-    const MepCpu* turn_of_ = nullptr;  // the core that runs now
-    std::uint64_t turn_began_ = 0;     // the time as its own count of instructions was 0
+    bool timed_ = false;
+    std::uint64_t instructions_ = 0;  // before this turn
+    MepTurns turns_;
+    std::uint64_t turn_began_ = 0;  // the time as the count of the core that runs now was 0
 };
 
 }  // namespace vitaemu
