@@ -32,7 +32,7 @@ kernel's driver - EHCI lists - adapter - NetLink - router - the test host
   It reads the hardware address from the adapter's EEPROM. VitaEMU puts one there that belongs to nobody (locally
   administered), made from the console's own secrets, so each console keeps its own.
 - An address is asked for only when a connection profile is started. The kit's Settings have one for the adapter, "USB Ethernet",
-  behind the entry for saving an access point by hand; a console with a released one's switches (`console new --release`) does not show it. "Connect" in Settings and the connection test stay grey: before they look
+  behind the entry for saving an access point by hand; a console in release mode (`console new --release`) does not show it until `vitaemu-fw console mode` changes that. "Connect" in Settings and the connection test stay grey: before they look
   at any profile they ask the Wi-Fi driver for its state, and it has no chip. An application that wants the network starts
   the saved profile all the same: the Browser does. From then on the console connects by itself as it starts.
 - It then asks for two names of PlayStation Network. They are refused, and it goes on without.

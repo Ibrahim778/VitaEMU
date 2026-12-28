@@ -788,13 +788,29 @@ TEST(console_cp_words) {
     // Release mode: only 159 is another.
     Random random = Random::from_seed(Bytes(32, 5));
     Console c = Console::create(random);
-    c.set_release_mode();
+    c.set_development_mode(false);
     CHECK(is(c.scratchpad(), {0, 0x00041301, 0, 0, 1, 0, 0, 0}) && !c.dip_switch(159) && c.dip_switch(128));
     // A console made with --dip 32 before there was --release stays in it.
     Bytes old(kScratchpadSize, 0);
     wr32(old, kDipSwitchOffset + 4, 1);
     Console::give_cp_words(old, 5, 5);
     CHECK(is(old, {5, 0x00041301, 5, 0, 0, 0, 0, 0}));
+}
+
+TEST(console_mode) {
+    Console c = console_a();
+    CHECK(c.development_mode() && !c.dip_switch(159));  // from the first start on, and asking changes nothing
+    c.set_development_mode(false);
+    CHECK(!c.development_mode());
+    c.set_development_mode(true);
+    CHECK(c.development_mode() && c.dip_switch(128) && c.dip_switch(159));
+    // Made with switches 32, 197 and 203: in release mode, and 203 would keep the loader from setting its own.
+    Console old = console_a();
+    for (const unsigned n : {32, 197, 203})
+        old.set_dip_switch(n, true);
+    CHECK(!old.development_mode());
+    old.set_development_mode(true);
+    CHECK(old.development_mode() && old.dip_switch(128) && old.dip_switch(197) && !old.dip_switch(203));
 }
 
 // Switch 152 counts in development mode, which a new console has once it was switched on.
@@ -804,7 +820,7 @@ TEST(console_plays_ps_tv) {
     c.set_dip_switch(152, true);
     CHECK(c.plays_ps_tv());
     CHECK(!c.dip_switch(159));  // asking changes nothing
-    c.set_release_mode();
+    c.set_development_mode(false);
     CHECK(!c.plays_ps_tv());
     c.set_dip_switch(159, true);
     CHECK(c.plays_ps_tv());

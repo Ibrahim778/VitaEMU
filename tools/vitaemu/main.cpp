@@ -624,6 +624,11 @@ int run(const Options& options) {
     if (syscon_firmware && console.motion_flash().empty())
         std::printf("this console has no motion sensor chip: vitaemu-fw console motion gives it one\n");
     if (syscon_firmware)
+    if (request.network && !console.development_mode()) {
+        std::printf(
+            "this console is in release mode, whose Settings do not offer the network's adapter: vitaemu-fw console "
+            "mode changes that\n");
+    }
         request.motion_flash = console.motion_flash();
     if (request.machine.scene && request.motion_flash.empty()) {
         throw UsageError(

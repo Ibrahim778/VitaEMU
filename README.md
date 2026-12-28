@@ -215,6 +215,7 @@ vitaemu-fw syscon  <PSP2UPDAT.PUP> [--keys <dir>]
 vitaemu-fw console new <console-dir> [--seed <text>] [--release] [--dip <n>]...
 vitaemu-fw console import <console-dir> <backup-dir> [--release] [--dip <n>]...
 vitaemu-fw console card <console-dir> on|off
+vitaemu-fw console mode <console-dir> development|release
 vitaemu-fw console motion <console-dir> <PSP2UPDAT.PUP> [--keys <dir>]
 vitaemu-fw install <PSP2UPDAT.PUP> --console <dir> (--image <file> | --overlay <file>) [--keys <dir>]
 vitaemu-fw patch   <PSP2UPDAT.PUP> --console <dir> (--image <file> | --overlay <file>) [--keys <dir>]
@@ -457,7 +458,8 @@ like the kind. To copy a whole folder, open it and use "Select All". Games, save
 While a PC is connected the console stays awake.
 
 **Network.** This needs a console in development mode, as `console new` makes them without `--release`: the others do not offer the
-adapter. Start it with `--window --network internet --keep-writes`. Once: open Settings, Network, Wi-Fi Settings, scroll to the
+adapter. `vitaemu-fw console mode D:\vita\console1 development` puts one of them into it, among them those made before 2026-12-24 with
+`--dip 32`; the console must not be running, nor sleep in a file of `--resume`, which is to be deleted first. Start it with `--window --network internet --keep-writes`. Once: open Settings, Network, Wi-Fi Settings, scroll to the
 end, "Save Access Point Manually", choose "USB Ethernet", and tick "Wi-Fi" on the page behind. "Connect" there stays grey, because the
 console has no Wi-Fi chip; open the Browser instead, and it connects. From then on the console connects by itself as it
 starts, and shows the sign of a wired network in the bar at the top. Pages have to be ones a browser of its age can show.

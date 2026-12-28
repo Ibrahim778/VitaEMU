@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "boot/install.h"
+#include "common/held_file.h"
 #include "common/io.h"
 #include "common/numbers.h"
 #include "console/backup.h"
@@ -43,6 +44,7 @@ void usage(std::FILE* to) {
         "  vitaemu-fw console new <console-dir> [--seed <text>] [--release] [--dip <n>]...\n"
         "  vitaemu-fw console import <console-dir> <backup-dir> [--release] [--dip <n>]...\n"
         "  vitaemu-fw console card <console-dir> on|off\n"
+        "  vitaemu-fw console mode <console-dir> development|release\n"
         "  vitaemu-fw console motion <console-dir> <PSP2UPDAT.PUP> [--keys <dir>]\n"
         "  vitaemu-fw install <PSP2UPDAT.PUP> --console <dir> (--image <file> | --overlay <file>) [--keys <dir>]\n"
         "  vitaemu-fw patch   <PSP2UPDAT.PUP> --console <dir> (--image <file> | --overlay <file>) [--keys <dir>]\n"
@@ -66,6 +68,9 @@ void usage(std::FILE* to) {
         "             Its keys are made here all the same. Keep the new folder to yourself.\n"
         "console card gives a console its memory card, or takes it away: 992 MiB of the eMMC,\n"
         "             which install lays out and formats either way.\n"
+        "console mode puts a console into development mode or release mode afterwards. It counts\n"
+        "             from the next time the console is switched on, and the console must not be\n"
+        "             running. Its storage is not touched.\n"
         "console motion gives a console that was installed before VitaEMU had it the motion\n"
         "             sensor chip of an update. Its storage is not touched.\n"
         "install      puts an update on a console. --image writes a complete eMMC image.\n"
@@ -240,7 +245,7 @@ int console_new(const std::string& dir, const Options& options, bool release, co
     std::printf("generating keys...\n");
     Console console = backup ? Console::create_from(random, *backup) : Console::create(random);
     if (release)
-        console.set_release_mode();
+        console.set_development_mode(false);
     for (unsigned n : switches)
         console.set_dip_switch(n, true);
     console.save(dir);
@@ -280,6 +285,18 @@ int console_card(const std::string& dir, const std::string& what) {
     console.set_memory_card(what == "on");
     console.save_state(dir);
     std::printf("the memory card of %s is %s\n", dir.c_str(), what.c_str());
+    return 0;
+}
+
+int console_mode(const std::string& dir, const std::string& what) {
+    if (what != "development" && what != "release")
+        throw UsageError("console mode takes development or release; \"" + what + "\" is neither");
+    const HeldFile ours(std::filesystem::path(dir) / "keyring.bin");  // a run would write its own switches over these
+    Console console = Console::load(dir);
+    console.set_development_mode(what == "development");
+    console.save_state(dir);
+    std::printf("%s is in %s mode from the next time it is switched on\n", dir.c_str(), what.c_str());
+    std::printf("note: one that sleeps in a file (vitaemu run --resume) wakes as it was: delete that file first\n");
     return 0;
 }
 
@@ -507,6 +524,8 @@ int program(int argc, char** argv) {
         return console_new(positional[2], options, release, dips, positional[3]);
     if (command == "console" && positional.size() == 4 && positional[1] == "card")
         return console_card(positional[2], positional[3]);
+    if (command == "console" && positional.size() == 4 && positional[1] == "mode")
+        return console_mode(positional[2], positional[3]);
     if (command == "console" && positional.size() == 4 && positional[1] == "motion")
         return console_motion(positional[2], positional[3], keys_dir);
     if (command == "install" && positional.size() == 2)

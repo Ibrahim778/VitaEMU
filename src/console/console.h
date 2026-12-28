@@ -98,7 +98,9 @@ public:
     // has never heard of one also gets the switches a CP is shipped with: development mode
     // and the memory size.
     static void give_cp_words(Bytes& scratchpad, std::uint32_t time, std::uint32_t seconds);
-    void set_release_mode();  // as if its CP had been told so
+    // Development mode or release mode, as if its CP had been told so.
+    void set_development_mode(bool on);
+    bool development_mode() const;  // as it starts the next time
     // The kit does as a PS TV does, in development mode only (switch 152): it hears wireless controllers
     // and not its own buttons.
     bool plays_ps_tv() const;
