@@ -85,7 +85,7 @@ struct MachineOptions {
         kit_debug_links = false;
     }
     // From the SoC's reset to its first instruction here: what its boot ROM and first loader take.
-    std::uint64_t boot_rom_ps = 50'000'000'000;
+    std::uint64_t boot_rom_ps = 100'000'000'000;
     bool arm_fresh = false;                     // ArmCore::set_fresh, on every core: slow, for checking
     std::shared_ptr<const Scene> scene;         // what the cameras see; without it, a test card
     CpClock cp_clock;                           // the communication processor's, as the machine begins

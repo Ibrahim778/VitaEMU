@@ -127,7 +127,16 @@ power button puts it to sleep and wakes it, with controller and network. The con
 `tools/try-apps.py tv|handheld --console <dir> --image <file> --out <new dir>` opens each application of the home screen in a run of its own, writes
 nothing to the console, and puts all pictures on one sheet; a person says whether they are right. With 3.74 and the test network all 16 of a PS TV and
 all 18 of a handheld come to their first screen (2026-12-28). PS Store and the calendar say there that they find no server (`NW-9741-1`), as that network
-knows none; Friends, Messages and Party ask for an account. What comes after the first screen was not tried.
+knows none; Friends, Messages and Party ask for an account. What comes after the first screen was
+tried on the PS TV for four: the Browser showed `http://info.cern.ch/` (`--network internet`), and Music, Photos and Videos played an MP3, a
+JPEG and an H.264 film.
+
+Those files were copied with `vitaemu-fw put` (`music/`, `picture/`, `video/`), and the applications list them only after the database was
+rebuilt in Safe Mode. The README says that Videos does not list such a file even then; on this PS TV with 3.74 it did.
+
+**Safe Mode.** Switch the console off, then hold the power button for about 7 s (PS TV; it shows in 480p and the controller works), or start
+with power, R and PS held for 9 s (handheld). With `--input`, for the latter: `0 press power`, `0 press ps`, `0 press r`, and their `release` at 9000.
+Option 2 rebuilds the database, and needs `--keep-writes`. Options 3 and 4 erase.
 
 ## What does not work
 
