@@ -140,10 +140,10 @@ bool handle_faults() {
 bool map_twice(std::size_t size, std::uint8_t*& outside, std::uint8_t*& inside) {
     static std::atomic<unsigned> count = 0;
     const std::string name = std::format("/vitaemu.{}.{}", getpid(), count++);
-    const int file = shm_open(name, O_RDWR | O_CREAT | O_EXCL, 0600);
+    const int file = shm_open(name.c_str(), O_RDWR | O_CREAT | O_EXCL, 0600);
     if (file < 0)
         return false;
-    shm_unlink(name);  // it goes with the last view
+    shm_unlink(name.c_str());  // it goes with the last view
     void *first = MAP_FAILED, *second = MAP_FAILED;
     if (ftruncate(file, static_cast<off_t>(size)) == 0) {
         first = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, file, 0);
