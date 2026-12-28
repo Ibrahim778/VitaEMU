@@ -157,6 +157,11 @@ int syscon(const std::string& pup_path, const std::string& keys_option) {
         std::fprintf(stderr, "error: this update has no syscon firmware\n");
         status = 1;
     }
+    const auto not_good = [&](const std::exception& e) {
+        std::printf("not good\n");
+        std::fprintf(stderr, "error: %s\n", e.what());
+        status = 1;
+    };
     for (const Bytes& package : pup.syscon_updates) {
         try {
             const SysconUpdateHeader h = syscon_update_header(package);
@@ -168,12 +173,11 @@ int syscon(const std::string& pup_path, const std::string& keys_option) {
             const SysconUpdate update = decrypt_syscon_update(package, page.syscon_update_key(h.hardware_info));
             (void)syscon_flash_image(update);  // checks the reset vector, and the board and version inside
             std::printf("%zu blocks  checksum good\n", update.blocks.size());
+        } catch (const KeyError& e) {
+            not_good(e);
+            std::fprintf(stderr, "look at the board's \"Ernie Update AES128CBC Key\" section in keys_page.txt\n");
         } catch (const std::exception& e) {
-            std::printf("not good\n");
-            std::fprintf(stderr, "error: %s\n", e.what());
-            if (dynamic_cast<const KeyError*>(&e))
-                std::fprintf(stderr, "look at the board's \"Ernie Update AES128CBC Key\" section in keys_page.txt\n");
-            status = 1;
+            not_good(e);
         }
     }
     return status;
