@@ -19,7 +19,7 @@ namespace {
 struct Host {
     CodeMemory memory{1 << 20};
     std::uint8_t* at = memory.begin();
-    std::uint64_t data[8] = {};
+    alignas(16) std::uint64_t data[8] = {};  // as an instruction such as paddb wants its operand in memory
 
     // Runs what `body` writes: with rbx at `data`; the result is eax and r15d as they are at its end.
     template <class F>

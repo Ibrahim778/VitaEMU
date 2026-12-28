@@ -129,7 +129,7 @@ TEST(gpu_eight_code_each) {
         const std::uint32_t any = shaders.below(1 << 16) << 16 | shaders.below(1 << 16);
         const unsigned kind = shaders.below(4);
         return small       ? shaders.below(40)
-               : kind == 0 ? kSpecial[shaders.below(std::size(kSpecial))]
+               : kind == 0 ? kSpecial[shaders.below(static_cast<unsigned>(std::size(kSpecial)))]
                : kind == 1 ? (any & 0x81FF'FFFF) | 0x3E00'0000
                            : any;
     };

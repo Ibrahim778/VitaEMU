@@ -1,5 +1,7 @@
 #include "hw/gpu/workers.h"
 
+#include "common/simd.h"
+
 namespace vitaemu {
 
 Workers::Workers(unsigned count) {
@@ -95,8 +97,8 @@ void Crew::pause(unsigned& times) {
         return std::this_thread::yield();
 #if defined(__aarch64__)
     __asm__ volatile("isb");
-#elif defined(__x86_64__)
-    __builtin_ia32_pause();
+#elif defined(__x86_64__) || defined(_M_X64)
+    _mm_pause();
 #endif
 }
 
