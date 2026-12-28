@@ -1727,6 +1727,28 @@ TEST(install_system_data) {
     const MasterBlock mb = write_firmware(fw.pup, console, fake_loader_keys(), dev).layout;
     CHECK(partition_bytes(dev, *mb.find(PartCode::Sa0, false), 0x3000) == Bytes(0x3000, 0x5A));
     CHECK(partition_bytes(dev, *mb.find(PartCode::Pd0, false), 0x2000) == Bytes(0x2000, 0x7D));
+
+    // An exFAT image cut off after its last cluster in use: the partition is as large as the volume.
+    Bytes& pd0 = fw.pup.images.at("pd0");
+    const std::string_view name = "EXFAT   ";
+    std::ranges::copy(name, pd0.begin() + 3);
+    wr64(pd0, 0x48, 0x98000);
+    pd0[0x6C] = 9;
+    pd0[0x1FE] = 0x55;
+    pd0[0x1FF] = 0xAA;
+    const auto pd0_sectors = [&] {
+        MemoryBlockDevice storage(required_sectors(fw.pup));
+        return write_firmware(fw.pup, console, fake_loader_keys(), storage).layout.find(PartCode::Pd0, false)->size;
+    };
+    CHECK(pd0_sectors() == 0x98000);
+    wr64(pd0, 0x48, 0x98000 / 8);  // sectors of 4096 bytes
+    pd0[0x6C] = 12;
+    CHECK(pd0_sectors() == 0x98000);
+    pd0[0x6C] = 13;  // no such size: the image's own is left
+    CHECK(pd0_sectors() == 0x2000 / 512);
+    pd0[0x6C] = 9;
+    wr64(pd0, 0x48, 0x100000000);
+    CHECK(throws<FormatError>([&] { required_sectors(fw.pup); }));
 }
 
 // The kit's syscon firmware if an update has it, else the first handhelds'.
