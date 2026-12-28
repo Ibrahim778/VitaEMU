@@ -104,7 +104,8 @@ private:
     };
     struct Draw {
         State state;
-        std::vector<float> vertices;  // stride floats each: x, y, z, w, then what is interpolated
+        std::vector<float> vertices;               // stride floats each: x, y, z, w, then what is interpolated
+        std::vector<std::array<float, 2>> places;  // of the vertices in the picture, about: for measure()
         unsigned stride = 0;
         unsigned values = 0;                 // how many are interpolated: those after the place
         unsigned size_at = 0;                // of a point's size among them, if they have one
@@ -145,8 +146,17 @@ private:
     struct Hand;  // what a thread that draws pictures has for itself
 
     static void state_block(GpuView& memory, State& state, std::uint32_t at, unsigned count);
+    // The vertices of a draw that are still to be worked out, with all that is needed for it.
+    struct Vertices;
+    struct Same {  // for all vertices of the draws between two changes
+        UsseMachine::Uniforms uniforms;
+        Elsewhere elsewhere;
+    };
     void draw(GpuView& memory, const CodeBases& bases, Target& target, const std::array<std::uint32_t, 6>& words,
-              GeometryTime::Draw& work);
+              Vertices& vertices);
+    // A few of them, on one of the machines
+    void work_out(Target& target, const Vertices& of, unsigned worker, std::size_t group, Addr directory);
+    void place(Draw& draw, std::size_t first, std::size_t count) const;
     // Of the last draw or of any; pages: gets those that it needs
     void measure(Target& target, std::size_t number, std::vector<Page>* pages);
     // Takes those that come before a part's end from a target
@@ -181,7 +191,6 @@ private:
     std::unique_ptr<Workers> corner_workers_;
     std::vector<std::unique_ptr<Corners>> corner_machines_;  // one for each worker
     std::vector<std::uint32_t> known_;                       // of draw
-    std::vector<std::array<float, 2>> places_;               // of measure
     // Of draw_picture: what was drawn before at each tile of the largest picture there can be, and
     // the numbers of what the tiles of a picture share
     static constexpr unsigned kTilesAcross = 4096 / kTile;
