@@ -575,3 +575,9 @@ other.
 
 QEMU's decoder has Thumb's `pld` and `pldw` with the hints that do nothing. They now go to the hook of patch 0031 as ARM's do, so that
 a program's preloads are known where the caches are.
+
+### 0043-count-written-once.patch
+
+The count that a chain of blocks is given is known when `vita_grant()` writes it: whoever calls that has just made it 0. It was
+added to the 0 in memory, though, and then read again for `vita_granted`, at every turn, and the processor waited for these. Now
+both are written, and nothing is read.
