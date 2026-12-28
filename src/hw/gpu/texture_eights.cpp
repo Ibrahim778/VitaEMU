@@ -2,6 +2,7 @@
 // takes, so that every bit of what comes out is the same.
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <cstring>
 
 #include "hw/gpu/lanes.h"
@@ -198,6 +199,140 @@ VITAEMU_AVX2 unsigned from_level_on(const float* levels, float from) {
     return static_cast<unsigned>(
         _mm256_movemask_ps(_mm256_cmp_ps(_mm256_loadu_ps(levels), _mm256_set1_ps(from), _CMP_GE_OQ)));
 }
+
+#ifdef __ARM_FEATURE_FP16_VECTOR_ARITHMETIC
+#define VITAEMU_TEXTURES_NEON 1
+// The same for most textures, bytes that end or begin again at the edges, with what only ARM64 has. The general way
+// took a fifth of the drawing threads' time.
+class Near {
+public:
+    Near(const Texture& t, Texture::As as, const Texture::Share& share)
+        : pixels_(t.pixels.data()),
+          wide_(static_cast<float>(t.width)),
+          high_(static_cast<float>(t.height)),
+          width_(t.width),
+          as_(as),
+          words_((share.count + 1u) / 2) {
+        good_ = as != Texture::As::Float && turns(t.width, t.u, across_) && turns(t.height, t.v, down_);
+        // Which bytes of eight pixels a register has, two for each, and what stands for 1
+        for (unsigned w = 0; w < words_ && as == Texture::As::Half; w++)
+            for (unsigned n = 0; n < 16; n++) {
+                const unsigned c = 2 * w + n % 2;
+                bytes_[w][n] = c < share.count ? static_cast<std::uint8_t>(share.of[c] + n / 2 * 4) : 255;
+                const float most = c < share.count ? t.most[share.of[c]] : 1.0f;
+                good_ &= most >= 1.0f && most <= 1024.0f &&
+                         most == std::floor(most);  // then the quotient is not rounded twice
+                if (n < 8)
+                    most_[w][n] = static_cast<float16_t>(most);
+            }
+    }
+    explicit operator bool() const { return good_; }
+    // false: nothing is done, for one of them is at an edge of the texture
+    VITAEMU_ALWAYS bool read(const float* at_u, const float* at_v, bool smooth, std::uint32_t (*out)[64],
+                             unsigned lane) const {
+        uint8x16x2_t eight;
+        if (smooth) {
+            const Places low(*this, at_u, at_v), high(*this, at_u + 4, at_v + 4);
+            if (vminvq_u32(vandq_u32(low.beside, high.beside)) == 0)
+                return false;
+            eight = {mixed(low), mixed(high)};
+        } else {
+            eight = {nearest(at_u, at_v), nearest(at_u + 4, at_v + 4)};
+        }
+        if (as_ == Texture::As::Stored) {
+            vst1q_u8_x2(reinterpret_cast<std::uint8_t*>(out[0] + lane), eight);
+            return true;
+        }
+        for (unsigned w = 0; w < words_; w++) {
+            const uint8x16_t bytes = vqtbl2q_u8(eight, vld1q_u8(bytes_[w]));
+            const float16x8_t most = vld1q_f16(most_[w]);
+            const float16x8x2_t halves{vdivq_f16(vcvtq_f16_u16(vmovl_u8(vget_low_u8(bytes))), most),
+                                       vdivq_f16(vcvtq_f16_u16(vmovl_high_u8(bytes)), most)};
+            vst1q_f16_x2(reinterpret_cast<float16_t*>(out[w] + lane), halves);
+        }
+        return true;
+    }
+
+private:
+    struct Turn {
+        std::int32_t mask, last;
+    };
+    static bool turns(unsigned size, Texture::Outside mode, Turn& turn) {
+        turn = {mode == Texture::Outside::Clamp ? -1 : static_cast<std::int32_t>(size) - 1,
+                static_cast<std::int32_t>(size) - 1};
+        return mode == Texture::Outside::Clamp || (mode == Texture::Outside::Repeat && std::has_single_bit(size));
+    }
+    VITAEMU_ALWAYS static int32x4_t inside(int32x4_t at, const Turn& turn) {
+        return vminq_s32(vmaxq_s32(vandq_s32(at, vdupq_n_s32(turn.mask)), vdupq_n_s32(0)), vdupq_n_s32(turn.last));
+    }
+    VITAEMU_ALWAYS static float32x4_t place(const float* at, float size) {
+        const float32x4_t v = vmulq_n_f32(vld1q_f32(at), size),
+                          held = vmaxq_f32(vminq_f32(v, vdupq_n_f32(1e6f)), vdupq_n_f32(-1e6f));
+        return vreinterpretq_f32_u32(vandq_u32(vreinterpretq_u32_f32(held), vceqq_f32(v, v)));
+    }
+    // Four places: the first of the pixels to be mixed in the upper and the lower line, whether the second one
+    // is beside it, and how many of 64 parts are of the second one and of the lower line, for each byte
+    struct Places {
+        VITAEMU_ALWAYS Places(const Near& t, const float* at_u, const float* at_v) {
+            const float32x4_t half = vdupq_n_f32(0.5f), x = vsubq_f32(place(at_u, t.wide_), half),
+                              y = vsubq_f32(place(at_v, t.high_), half);
+            const float32x4_t left = vrndmq_f32(x), top = vrndmq_f32(y);
+            const int32x4_t one = vdupq_n_s32(1), x0 = vcvtq_s32_f32(left), y0 = vcvtq_s32_f32(top);
+            const int32x4_t first = inside(x0, t.across_);
+            beside = vceqq_s32(inside(vaddq_s32(x0, one), t.across_), vaddq_s32(first, one));
+            upper = vmlaq_n_u32(vreinterpretq_u32_s32(first), vreinterpretq_u32_s32(inside(y0, t.down_)), t.width_);
+            lower = vmlaq_n_u32(vreinterpretq_u32_s32(first),
+                                vreinterpretq_u32_s32(inside(vaddq_s32(y0, one), t.down_)), t.width_);
+            across = parts(vsubq_f32(x, left));
+            down = parts(vsubq_f32(y, top));
+        }
+        VITAEMU_ALWAYS static uint8x16_t parts(float32x4_t of) {
+            return vreinterpretq_u8_u32(vmulq_n_u32(vreinterpretq_u32_s32(vcvtq_n_s32_f32(of, 6)), 0x0101'0101));
+        }
+        uint32x4_t upper, lower, beside;
+        uint8x16_t across, down;
+    };
+    VITAEMU_ALWAYS static uint8x16_t mix(uint8x16_t a, uint8x16_t b, uint8x16_t of_a, uint8x16_t of_b) {
+        const uint16x8_t low = vmlal_u8(vmull_u8(vget_low_u8(a), vget_low_u8(of_a)), vget_low_u8(b), vget_low_u8(of_b));
+        return vrshrn_high_n_u16(vrshrn_n_u16(low, 6), vmlal_high_u8(vmull_high_u8(a, of_a), b, of_b), 6);
+    }
+    VITAEMU_ALWAYS uint8x16_t line(uint32x4_t at, uint8x16_t across) const {
+        const auto two = [&](std::uint64_t both) {  // the pixels at two places, and those beside them
+            const uint32x2_t one = vld1_u32(pixels_ + static_cast<std::uint32_t>(both)),
+                             other = vld1_u32(pixels_ + (both >> 32));
+            return vcombine_u32(one, other);
+        };
+        const uint64x2_t places = vreinterpretq_u64_u32(at);
+        const uint32x4_t a = two(vgetq_lane_u64(places, 0)), b = two(vgetq_lane_u64(places, 1));
+        return mix(vreinterpretq_u8_u32(vuzp1q_u32(a, b)), vreinterpretq_u8_u32(vuzp2q_u32(a, b)),
+                   vsubq_u8(vdupq_n_u8(64), across), across);
+    }
+    VITAEMU_ALWAYS uint8x16_t mixed(const Places& at) const {
+        return mix(line(at.upper, at.across), line(at.lower, at.across), vsubq_u8(vdupq_n_u8(64), at.down), at.down);
+    }
+    VITAEMU_ALWAYS uint8x16_t nearest(const float* at_u, const float* at_v) const {
+        const int32x4_t x = inside(vcvtmq_s32_f32(place(at_u, wide_)), across_),
+                        y = inside(vcvtmq_s32_f32(place(at_v, high_)), down_);
+        const uint64x2_t at =
+            vreinterpretq_u64_u32(vmlaq_n_u32(vreinterpretq_u32_s32(x), vreinterpretq_u32_s32(y), width_));
+        const std::uint64_t low = vgetq_lane_u64(at, 0), high = vgetq_lane_u64(at, 1);
+        uint32x4_t out = vld1q_dup_u32(pixels_ + static_cast<std::uint32_t>(low));
+        out = vld1q_lane_u32(pixels_ + (low >> 32), out, 1);
+        out = vld1q_lane_u32(pixels_ + static_cast<std::uint32_t>(high), out, 2);
+        return vreinterpretq_u8_u32(vld1q_lane_u32(pixels_ + (high >> 32), out, 3));
+    }
+
+    const std::uint32_t* pixels_;
+    float wide_, high_;
+    std::uint32_t width_;
+    Turn across_{}, down_{};
+    Texture::As as_;
+    unsigned words_;
+    bool good_;
+    alignas(16) std::uint8_t bytes_[2][16];
+    alignas(16) float16_t most_[2][8];
+};
+#endif
 }  // namespace
 
 bool Texture::eight_alike(const float* levels, bool& smooth) const {
@@ -254,9 +389,16 @@ unsigned Texture::read(As as, const Share& share, const float* at_u, const float
                        std::uint32_t (*out)[64], unsigned count) const {
     const bool plain = floats.empty() && sides.empty() && (as != As::Stored || raw == Raw::Byte);
     const unsigned words = registers(as, share.count);
+#ifdef VITAEMU_TEXTURES_NEON
+    const Near near(*this, as, share);
+#endif
     for (unsigned n = 0; n < count; n += 8) {
         const float* const level = levels ? levels + n : nullptr;
         if (bool smooth; plain && n + 8 <= count && eight_alike(level, smooth)) {
+#ifdef VITAEMU_TEXTURES_NEON
+            if (near && near.read(at_u + n, at_v + n, smooth, out, n))
+                continue;
+#endif
             read_eight(as, share, at_u + n, at_v + n, smooth, out, n);
             continue;
         }
