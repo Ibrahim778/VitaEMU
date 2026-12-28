@@ -75,7 +75,7 @@ void Workers::run(std::size_t jobs, const std::function<void(unsigned, std::size
         std::rethrow_exception(std::exchange(failure_, nullptr));
 }
 
-Crew::Crew(unsigned count) {
+Crew::Crew(unsigned count, std::atomic<unsigned>& urgent) : urgent_(urgent) {
     for (unsigned n = 1; n < count; n++)
         threads_.emplace_back([this, n] { work(n); });
 }
@@ -125,6 +125,7 @@ void Crew::begin(const std::function<bool(unsigned)>& step) {
         step_ = &step;
         open_ = true;
     }
+    urgent_++;
     start_.notify_all();
 }
 
@@ -133,6 +134,7 @@ void Crew::end(bool wait) {
         const std::lock_guard lock(mutex_);  // nobody begins after this
         open_ = false;
     }
+    urgent_--;
     for (unsigned idle = 0; wait && busy_;)
         pause(idle);
 }

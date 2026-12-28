@@ -634,14 +634,14 @@ Renderer::Renderer(Bus& bus, unsigned workers) : bus_(bus) {
     hands_ = {
         std::make_unique<Hand>(workers ? workers : std::clamp(threads * 3 / 4, 1u, kMost)),
         std::make_unique<Hand>(workers ? std::min(workers, kMostSmall) : std::clamp(threads / 2, 1u, kMostSmall))};
-    corner_workers_ =
-        std::make_unique<Crew>(workers ? workers : std::clamp(std::thread::hardware_concurrency() * 2 / 5, 1u, 8u));
+    corner_workers_ = std::make_unique<Crew>(
+        workers ? workers : std::clamp(std::thread::hardware_concurrency() * 2 / 5, 1u, 8u), urgent_);
     for (unsigned n = 0; n < corner_workers_->count(); n++)
         corner_machines_.push_back(std::make_unique<Corners>());
     line_ = std::make_unique<Line>(*this);
     for (const auto& hand : hands_)
-        hand->workers.give_way(corner_workers_->at_work());
-    textures_.wait = [this](std::uint64_t picture) { wait_for(std::min(picture, handed_)); };
+        hand->workers.give_way(urgent_);
+    textures_.wait = [this](std::uint64_t picture) { wait_for_one(std::min(picture, handed_)); };
 }
 Renderer::~Renderer() {
     {
@@ -2327,6 +2327,7 @@ void Renderer::hand_over(std::unique_ptr<Job> job) {
             if (!other->done && job->follows(*other))
                 job->after.push_back(other->number);
         }
+        urgent_ += job->quick;
         jobs_.push_back(std::move(job));
         released.swap(released_);
     }
@@ -2356,6 +2357,7 @@ void Renderer::draw_jobs(bool quick) {
         ram_gate::open(job->closed);
         lock.lock();
         job->done = true;
+        urgent_ -= job->quick;
         if (failure && (!failure_ || job->number < failed_)) {
             failure_ = failure;
             failed_ = job->number;
@@ -2381,6 +2383,16 @@ void Renderer::draw_jobs(bool quick) {
 void Renderer::wait_for(std::uint64_t picture) {
     std::unique_lock lock(mutex_);
     drawn_.wait(lock, [&] { return finished_ >= picture; });
+}
+
+// Those before it may be large ones that have nothing to do with it.
+void Renderer::wait_for_one(std::uint64_t picture) {
+    std::unique_lock lock(mutex_);
+    drawn_.wait(lock, [&] {
+        return finished_ >= picture || std::any_of(jobs_.begin(), jobs_.end(), [&](const auto& job) {
+                   return job->number == picture && job->done;
+               });
+    });
 }
 
 void Renderer::frame() {

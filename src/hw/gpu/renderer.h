@@ -189,7 +189,8 @@ private:
     static void prepare(Job& job, Hand& hand);  // its triangles, from the vertices
     void draw_picture(Job& job, Hand& hand);
     void hand_over(std::unique_ptr<Job> job);
-    void wait_for(std::uint64_t picture);
+    void wait_for(std::uint64_t picture);  // and all before it
+    void wait_for_one(std::uint64_t picture);
     void draw_jobs(bool quick);  // what the other threads do
     void number_looks(Job& job);
     void draw_tile(Picture& picture, unsigned x, unsigned y, Tile& tile, KeptTiles* kept) const;
@@ -201,6 +202,7 @@ private:
     // For vertices, on threads of their own: others may be drawing meanwhile. The first is
     // also for what is the same for all of a draw.
     struct Corners;
+    std::atomic<unsigned> urgent_{0};  // what the console's thread will soon wait for: vertices and small pictures
     std::unique_ptr<Line> line_;
     std::unique_ptr<Crew> corner_workers_;                   // which look at that
     std::vector<std::unique_ptr<Corners>> corner_machines_;  // one for each worker
