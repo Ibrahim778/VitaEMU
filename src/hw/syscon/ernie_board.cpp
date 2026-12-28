@@ -107,12 +107,6 @@ constexpr const char* kPortNames[kPorts] = {"P0", "P1", "P2", "P3",  "P4",  "P5"
 constexpr const char* kModeNames[kPorts] = {"PM0", "PM1", "PM2", "PM3",  "PM4",  "PM5",  "PM6",  "PM7",
                                             "PM8", "PM9", "",    "PM11", "PM12", "PM13", "PM14", "PM15"};
 
-Scheduler begun_at(Picoseconds time) {
-    Scheduler s;
-    s.advance(time);
-    return s;
-}
-
 ErnieConfig checked(ErnieConfig config) {
     if (config.flash.size() != K0rCpu::kFlashSize)
         throw FormatError("the syscon's flash has " + std::to_string(config.flash.size()) + " bytes, not 262144");
@@ -129,7 +123,7 @@ struct ErnieBoard::Parts {
     Diagnostics& diag;
     ErnieConfig config;
     Bytes ram = Bytes(K0rCpu::kRamSize);
-    Scheduler scheduler = begun_at(config.from);
+    Scheduler scheduler{config.from};
     K0rRegisters registers{diag};
     Bus bus;
     K0rCpu cpu{config.flash, ram, bus, diag};

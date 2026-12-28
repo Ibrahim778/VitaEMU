@@ -13,6 +13,8 @@ using Picoseconds = std::uint64_t;
 
 class Scheduler {
 public:
+    explicit Scheduler(Picoseconds now = 0) : now_(now) {}
+
     Picoseconds now() const { return now_; }
     // Moves the clock forward, firing every event that falls due, in time order and,
     // for equal times, in the order they were scheduled. An event may schedule others.
@@ -43,7 +45,7 @@ private:
     void fire(Picoseconds end);
     void look();
 
-    Picoseconds now_ = 0;
+    Picoseconds now_;
     Picoseconds next_ = UINT64_MAX;  // when the first event is due; asked for at every turn of a processor
     std::uint64_t next_id_ = 1;
     std::map<std::pair<Picoseconds, std::uint64_t>, std::function<void()>> events_;
