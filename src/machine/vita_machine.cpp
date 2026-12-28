@@ -982,10 +982,11 @@ void VitaMachine::set_memory_stick(bool in) {
     cmep.pervasive().set_memory_card(in);
 }
 
-void VitaMachine::attach_hdmi() {
+void VitaMachine::attach_hdmi(bool pretend_hdcp) {
     if (hdmi_)
         throw std::logic_error("VitaMachine: there is an HDMI transmitter already");
     hdmi_ = std::make_unique<HdmiTransmitter>(cmep.diag, scheduler);
+    hdmi_->pretends_hdcp = pretend_hdcp;
     hdmi_->attach(*i2c_[1]);
     hdmi_->on_interrupt = [this](bool level) { cmep.gpio(0).set_input(kHdmiLine, level); };
     hdmi_->on_alarm_set = [this] { wake_ends_slice(); };

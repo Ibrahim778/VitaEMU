@@ -110,6 +110,7 @@ struct RunRequest {  // NOLINT(bugprone-exception-escape): MSVC's std::map alloc
     std::optional<std::filesystem::path> picture_file;
     // A monitor on HDMI, in from the start. Without it there is no transmitter either, and the firmware
     // finds none. It needs `syscon`. And where the last picture on it goes, if anywhere.
+    bool pretend_hdcp = false;  // with hdmi: HdmiTransmitter::pretends_hdcp
     bool hdmi = false;
     std::optional<std::filesystem::path> hdmi_file;
     // What an ordinary Memory Stick holds, in the memory card slot from the start; none: the slot

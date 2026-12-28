@@ -231,6 +231,35 @@ TEST(hdmi_without_hdcp) {
     CHECK(!t.asks() && !t.diag.stopped());
 }
 
+// Only when it is asked to: the answer is made up, with nobody's number.
+TEST(hdmi_pretends_hdcp) {
+    Rig t;
+    CHECK(!t.chip.pretends_hdcp);
+    t.chip.pretends_hdcp = true;
+    t.start();
+    t.chip.plug(hdmi_monitor_edid());
+    t.power();
+    t.scheduler.advance(100 * kMs);
+    t.clear();
+    t.w(kMain, 0x95, 0xFF);
+    CHECK(t.r(kMain, 0xC8) == 0 && t.r(kMain, 0xB8) == 0);
+    t.w(kMain, 0xAF, 0x86);
+    t.scheduler.advance(10 * kMs);
+    CHECK(t.asks() && t.r(kMain, 0x97) == 0x40 && t.r(kMain, 0xBF, 5) == std::vector<unsigned>(5, 0x0F));
+    CHECK(t.r(kMain, 0x96) == 0 && t.r(kMain, 0xC8) == 0);
+    t.w(kMain, 0x97, 0x40);
+    CHECK(!t.asks());
+    t.scheduler.advance(100 * kMs);
+    CHECK(t.asks() && t.r(kMain, 0x96) == 0x02 && t.r(kMain, 0xC8) == 0x04 && t.r(kMain, 0xB8) == 0x40);
+    t.w(kMain, 0xAF, 0x06);
+    CHECK(t.r(kMain, 0xC8) == 0 && t.r(kMain, 0xB8) == 0 && t.r(kMain, 0xBF, 5) == std::vector<unsigned>(5, 0));
+    t.w(kMain, 0xAF, 0x86);
+    t.scheduler.advance(110 * kMs);
+    CHECK(t.r(kMain, 0xC8) == 0x04);
+    t.chip.unplug();
+    CHECK(t.r(kMain, 0xC8) == 0 && t.r(kMain, 0xB8) == 0 && !t.diag.stopped());
+}
+
 TEST(hdmi_shows) {
     Rig t;
     const auto why = [&] { return std::string(t.chip.dark() ? t.chip.dark() : ""); };

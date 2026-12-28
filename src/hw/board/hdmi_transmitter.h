@@ -40,6 +40,8 @@ public:
     std::function<void(bool)> on_interrupt;  // it asks, or does no longer
     std::function<void()> on_alarm_set;      // an access has made something due
     std::function<bool()> stream;            // is there a picture on DSI
+    // Says that the monitor has HDCP and took it. There is no key and nothing is encrypted: only the answer is made up.
+    bool pretends_hdcp = false;
 
     void plug(const Edid& monitor);
     void unplug();
@@ -67,6 +69,7 @@ private:
     void sense();  // power or plug has changed
     void read_edid();
     void authenticate();
+    void forget_hdcp();
     void later(std::uint64_t& event, Picoseconds delay, std::function<void()> what);
     void forget(std::uint64_t& event);
     void raise(std::uint8_t at, std::uint8_t bits);

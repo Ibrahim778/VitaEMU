@@ -253,7 +253,7 @@ vitaemu run --console <dir> (--image <file> | --pup <PUP> --overlay <file>)
             [--kit-port <n>] [--usb qcma|<folder>]
             [--network test|internet|<recording> [--network-lan] [--network-imported] [--network-record <file>]
              [--network-adapter smsc|realtek] [--usb-hub] [--retail-network]]
-            [--battery <percent>] [--hdmi [<file>]] [--scene room]
+            [--battery <percent>] [--hdmi [<file>]] [--pretend-hdcp] [--scene room]
             [--sd-card <file> | --memory-stick <file> [--memory-card <file>] |
              --sd-adapter <file> [--sd-driver] [--sd-wiring <wires>]]
 ```
