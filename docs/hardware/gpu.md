@@ -773,8 +773,11 @@ long the host does. Its geometry is read when that part begins, its picture is i
 moment that part begins, and both are told when they end. On the host it is drawn while the console
 goes on (`src/hw/gpu/renderer.cpp`), and nobody can tell:
 
-- The thread that runs the console reads the commands, runs the vertex programs (large draws
-  in groups of 64 on up to 8 threads, unless they write memory) and looks up what the pixels need.
+- The thread that runs the console reads the commands and looks up what the pixels need. While it still reads,
+  up to 8 threads, itself among them once it is through, number the vertices of the draws so far, run the vertex
+  programs in groups of 64, and measure the shapes; what depends on the draws before is done in their order
+  (`Renderer::Line`). A draw whose program writes memory is done alone. The threads that draw pictures give way
+  between two tiles meanwhile: without that the others came 1 to 2 ms late to scenes that take 2 or 3 in all.
 - Another thread sets up the triangles and shares the tiles out among up to 24 workers. A third one
   does that with up to 4 workers for pictures of up to four tiles, so that they need not wait for a large
   one: the home screen makes shapes from what a picture of 64 x 64 holds. Each takes its pictures in the order

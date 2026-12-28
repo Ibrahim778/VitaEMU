@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstring>
 #include <format>
+#include <functional>
 #include <iterator>
 #include <numeric>
 #include <optional>
@@ -446,7 +447,9 @@ struct Renderer::Vertices {
     struct Number {
         std::uint32_t vertex, copy;
     };
-    std::size_t draw = 0;
+    Draw draw;
+    bool begun = false;  // whether there is a draw at all, if its command is wrong
+    std::array<std::uint32_t, 6> words{};
     std::vector<Number> numbers;
     PdsProgram fetch;
     std::shared_ptr<const UsseProgram> program;
@@ -455,13 +458,173 @@ struct Renderer::Vertices {
     std::vector<unsigned> halves;  // the values that are kept as 16-bit floats
     std::array<bool, UsseMachine::kRegisters> loaded{};
     GeometryTime::Draw work;
-    std::size_t before = 0;  // groups of the draws before this one
+    std::uint32_t shapes_before = 0;  // when the first of those began that are worked out together with it
     std::size_t groups() const { return (numbers.size() + kLanes - 1) / kLanes; }
+
+    // Of the line that it is in
+    std::vector<InPicture> shapes;
+    std::size_t next = 0, left = 0;  // of its groups: the next one, and how many are not done
+    bool numbered = false, measured = false;
+    std::exception_ptr failure;  // of the first group that failed
+    std::size_t failed = SIZE_MAX;
 };
 
 struct Renderer::Corners {
     UsseMachine machine;
     std::optional<GpuView> view;  // of the geometry at hand
+    // Of number()
+    std::vector<std::uint8_t> raw;
+    std::vector<std::uint32_t> known, order;
+};
+
+// The draws of a geometry command. While the thread that runs the console still reads the later ones, others work on
+// those before, and last of all each is taken into the target, in their order: that comes out as if one had done it
+// all.
+struct Renderer::Line {
+    Renderer& renderer;
+    Target* target = nullptr;
+    std::vector<Page>* pages = nullptr;
+    Addr directory = 0;
+    GeometryTime time;
+    const std::function<bool(unsigned)> on = [this](unsigned worker) { return step(worker); };
+    std::mutex mutex;                                         // of all that follows
+    std::deque<Vertices> draws;                               // which stay where they are
+    std::size_t to_number = 0, to_work_out = 0, to_take = 0;  // the first ones for which that is still to do
+    bool taking = false;
+    std::atomic<bool> done{true};
+    std::exception_ptr failure;  // of the first draw that failed, after which none is taken
+    std::size_t corners = 0;
+    bool others = false;  // whether other threads have begun
+
+    // There is one for all commands: another thread may still look whether there is something to do when all is done.
+    explicit Line(Renderer& of) : renderer(of) {}
+    void begin(Target& of, std::vector<Page>* needs, Addr where) {
+        target = &of, pages = needs, directory = where, time = {};
+    }
+    std::uint64_t clocks() const {
+        return time.clocks((target->screen & 0xFFF) + 1, (target->screen >> 12 & 0xFFF) + 1,
+                           samples_of(target->samples));
+    }
+
+    void add(Vertices&& of) {
+        constexpr std::size_t kFew = 1024;  // corners that are done before another thread is awake
+        corners += of.words[0] & 0x3F'FFFF;
+        {
+            const std::lock_guard lock(mutex);
+            draws.push_back(std::move(of));
+            done = false;
+        }
+        if (!others && corners > kFew && renderer.corner_workers_->count() > 1) {
+            others = true;
+            renderer.corner_workers_->begin(on);
+        }
+    }
+    // Does something for one of the draws, if there is anything to do just now
+    bool step(unsigned worker) {
+        std::unique_lock lock(mutex);
+        if (done)
+            return false;
+        if (to_number < draws.size()) {
+            Vertices& of = draws[to_number++];
+            lock.unlock();
+            try {
+                renderer.number(of, worker, directory);
+            } catch (...) {
+                of.failure = std::current_exception();
+            }
+            lock.lock();
+            of.numbered = true;
+            of.next = of.failure ? of.groups() : 0;
+            of.left = of.groups() - of.next;
+            if (!of.left)
+                finish(of, lock);
+            return true;
+        }
+        for (std::size_t n = to_work_out; n < to_number; n++) {
+            Vertices& of = draws[n];
+            if (!of.numbered)
+                continue;
+            if (of.next == of.groups()) {
+                to_work_out += n == to_work_out;
+                continue;
+            }
+            constexpr std::size_t kAtOnce = 4;
+            const std::size_t first = of.next, count = std::min(kAtOnce, of.groups() - first);
+            of.next += count;
+            lock.unlock();
+            std::exception_ptr failed;
+            std::size_t group = first;
+            try {
+                for (; group < first + count; group++)
+                    renderer.work_out(of, worker, group, directory);
+            } catch (...) {
+                failed = std::current_exception();
+            }
+            lock.lock();
+            if (failed && group < of.failed)
+                of.failure = failed, of.failed = group;
+            if (!(of.left -= count))
+                finish(of, lock);
+            return true;
+        }
+        return false;
+    }
+    // Whoever does the last vertices of a draw also measures it, and takes what is ready by then.
+    void finish(Vertices& of, std::unique_lock<std::mutex>& lock) {
+        if (!of.failure) {
+            lock.unlock();
+            measure(*target, of.draw, pages ? &of.shapes : nullptr);
+            lock.lock();
+        }
+        of.measured = true;
+        if (taking)
+            return;
+        taking = true;
+        while (!failure && to_take < draws.size() && draws[to_take].measured) {
+            Vertices& first = draws[to_take];
+            lock.unlock();
+            take(first);
+            lock.lock();
+            failure = first.failure;
+            to_take++;
+        }
+        taking = false;
+        done = failure || to_take == draws.size();
+    }
+    void take(Vertices& of) {
+        const std::size_t number = target->draws.size(), so_far = pages ? pages->size() : 0;
+        Draw& draw = target->draws.emplace_back(std::move(of.draw));
+        if (of.failure)
+            return;
+        if (pages)
+            take_memory(*target, number, of.shapes, *pages);
+        of.work.tiles = draw.tiles;
+        draw.began = clocks();
+        time.draw(of.work);
+        draw.ended = clocks();
+        for (std::size_t p = so_far; pages && p < pages->size(); p++)
+            (*pages)[p].clocks = draw.at((*pages)[p].shape);
+    }
+    // Returns when all so far are in the target, or throws what was thrown for the first that failed.
+    void catch_up() {
+        for (unsigned idle = 0; !done;)
+            if (step(0))
+                idle = 0;
+            else
+                Crew::pause(idle);
+        const std::exception_ptr failed = failure;
+        drop();
+        if (failed)
+            std::rethrow_exception(failed);
+    }
+    void drop() {
+        if (std::exchange(others, false))
+            renderer.corner_workers_->end(failure || !done);  // or nobody has anything in hand
+        const std::lock_guard lock(mutex);
+        draws.clear();
+        to_number = to_work_out = to_take = corners = 0;
+        taking = false, done = true, failure = nullptr;
+    }
 };
 
 Renderer::Renderer(Bus& bus, unsigned workers) : bus_(bus) {
@@ -472,9 +635,12 @@ Renderer::Renderer(Bus& bus, unsigned workers) : bus_(bus) {
         std::make_unique<Hand>(workers ? workers : std::clamp(threads * 3 / 4, 1u, kMost)),
         std::make_unique<Hand>(workers ? std::min(workers, kMostSmall) : std::clamp(threads / 2, 1u, kMostSmall))};
     corner_workers_ =
-        std::make_unique<Workers>(workers ? workers : std::clamp(std::thread::hardware_concurrency() * 2 / 5, 1u, 8u));
+        std::make_unique<Crew>(workers ? workers : std::clamp(std::thread::hardware_concurrency() * 2 / 5, 1u, 8u));
     for (unsigned n = 0; n < corner_workers_->count(); n++)
         corner_machines_.push_back(std::make_unique<Corners>());
+    line_ = std::make_unique<Line>(*this);
+    for (const auto& hand : hands_)
+        hand->workers.give_way(corner_workers_->at_work());
     textures_.wait = [this](std::uint64_t picture) { wait_for(std::min(picture, handed_)); };
 }
 Renderer::~Renderer() {
@@ -625,103 +791,46 @@ std::uint64_t Renderer::geometry(Addr directory, const Command& command, const C
     for (const auto& corners : corner_machines_)
         corners->view.reset();
     std::uint32_t at = command[kStream];
-    const unsigned width = (command[kScreen] & 0xFFF) + 1;
-    const unsigned height = (command[kScreen] >> 12 & 0xFFF) + 1;
-    GeometryTime time;
-    const auto clocks = [&] { return time.clocks(width, height, samples_of(command[kSamples])); };
     bool changed = false;
-    // The commands are read first, then the vertices of all draws are worked out at once, by several threads.
-    // What the draws have in common is measured and timed at the end, in their order.
-    std::vector<Vertices> waiting;
+    Line& line = *line_;
+    line.begin(target, pages, directory);
+    const struct Leave {
+        Line& line;
+        ~Leave() { line.drop(); }  // after an exception others may still be at it
+    } leave{line};
     std::shared_ptr<Same> same;
-    const auto catch_up = [&] {
-        if (waiting.empty())
-            return;
-        constexpr std::size_t kFew = 4;  // groups that are done before another thread is awake
-        // Whoever does the last vertices of a draw also measures it.
-        struct Rest {
-            std::atomic<std::size_t> groups;
-            std::vector<InPicture> shapes;
-        };
-        std::vector<Rest> rests(waiting.size());
-        for (std::size_t n = 0; n < waiting.size(); n++)
-            rests[n].groups = waiting[n].groups();
-        const auto measure_one = [&](std::size_t n) {
-            measure(target, target.draws[waiting[n].draw], pages ? &rests[n].shapes : nullptr);
-        };
-        const std::size_t groups = waiting.back().before + waiting.back().groups();
-        std::atomic<std::size_t> failed = waiting.size();
-        const auto group = [&](unsigned worker, std::size_t number) {
-            const auto of = std::prev(std::upper_bound(waiting.begin(), waiting.end(), number,
-                                                       [](std::size_t n, const Vertices& v) { return n < v.before; }));
-            try {
-                work_out(target, *of, worker, number - of->before, directory);
-                if (const auto mine = static_cast<std::size_t>(of - waiting.begin());
-                    rests[mine].groups.fetch_sub(1) == 1)
-                    measure_one(mine);
-            } catch (...) {
-                const auto mine = static_cast<std::size_t>(of - waiting.begin());
-                for (std::size_t first = failed; mine < first && !failed.compare_exchange_weak(first, mine);) {
-                }
-                throw;
-            }
-        };
-        std::exception_ptr failure;
-        try {
-            if (groups > kFew && !waiting.back().program->writes)  // which go to memory in the vertices' order
-                corner_workers_->run(groups, group);
-            else
-                for (std::size_t n = 0; n < groups; n++)
-                    group(0, n);
-        } catch (...) {
-            failure = std::current_exception();
-        }
-        for (std::size_t n = 0; n < failed; n++) {
-            Vertices& of = waiting[n];
-            const std::size_t so_far = pages ? pages->size() : 0;
-            if (!of.groups())
-                measure_one(n);
-            if (pages)
-                take_memory(target, of.draw, rests[n].shapes, *pages);
-            Draw& draw = target.draws[of.draw];
-            of.work.tiles = draw.tiles;
-            draw.began = clocks();
-            time.draw(of.work);
-            draw.ended = clocks();
-            for (std::size_t p = so_far; pages && p < pages->size(); p++)
-                (*pages)[p].clocks = draw.at((*pages)[p].shape);
-        }
-        if (failure) {
-            target.draws.resize(waiting[failed].draw + 1);
-            std::rethrow_exception(failure);
-        }
-        waiting.clear();
-    };
+    std::uint32_t shapes_before = target.size.shapes();
     const auto next_draw = [&] {
-        Vertices of{.draw = target.draws.size(), .same = same};
+        Vertices of{.same = same};
         of.work.changed = std::exchange(changed, false);
         try {
             draw(memory, bases, target, memory.words<6>(at), of);
         } catch (...) {
-            catch_up();  // one before it may have failed as well
+            line.catch_up();  // one before it may have failed as well
+            if (of.begun)
+                target.draws.push_back(std::move(of.draw));
             throw;
         }
         same = of.same;
+        of.shapes_before = shapes_before;
         // What it leaves in memory is not for those before it, and it is there for those that follow.
-        const bool alone = of.program->writes;
-        if (alone)
-            catch_up();
-        of.before = waiting.empty() ? 0 : waiting.back().before + waiting.back().groups();
-        waiting.push_back(std::move(of));
-        if (alone)
-            catch_up();
+        if (!of.program->writes)
+            return line.add(std::move(of));
+        line.catch_up();
+        of.shapes_before = target.size.shapes();
+        number(of, 0, directory);
+        for (std::size_t n = 0; n < of.groups(); n++)
+            work_out(of, 0, n, directory);
+        measure(target, of.draw, pages ? &of.shapes : nullptr);
+        line.take(of);
+        shapes_before = target.size.shapes();
     };
     constexpr unsigned kLongest = 1'000'000;
     for (unsigned n = 0; n < kLongest; n++) {
         const std::uint32_t word = memory.word(at);
         if (word == 0xC000'0000) {
-            catch_up();
-            return clocks();
+            line.catch_up();
+            return line.clocks();
         }
         switch (word >> 28) {
         case 0x0:
@@ -768,9 +877,12 @@ std::uint64_t Renderer::geometry(Addr directory, const Command& command, const C
     throw GpuUnknown("a geometry stream without an end");
 }
 
+namespace {
+enum DrawnShape { Triangles = 0, Lines = 1, Points = 2, Strip = 3, Fan = 4, Marked = 5 };
+}
+
 void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, const std::array<std::uint32_t, 6>& words,
                     Vertices& of) {
-    enum Shape { Triangles = 0, Lines = 1, Points = 2, Strip = 3, Fan = 4, Marked = 5 };
     const unsigned shape = words[0] >> 26 & 15;
     const unsigned count = words[0] & 0x3F'FFFF;
     const State& state = target.state;
@@ -801,7 +913,9 @@ void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, con
                          hex_number(state.outputs) + " and " + hex_number(state.cull));
     }
 
-    Draw& draw = target.draws.emplace_back();
+    Draw& draw = of.draw;
+    of.begun = true;
+    of.words = words;
     draw.state = state;
     if (any_side)  // else it is a triangle, with the three that a draw starts with
         draw.ends = shape == Lines ? 2 : 1;
@@ -831,43 +945,10 @@ void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, con
                          std::to_string(draw.stride));
     }
 
-    // Each vertex once, in the order in which they come up.
-    const bool wide = words[2] >> 24 & 1;  // 32 bits each, of which 24 count
-    std::vector<std::uint8_t> raw(std::size_t{std::min(count, each)} * (wide ? 4 : 2));
-    memory.read(words[1], raw.data(), raw.size());
-    using Number = Vertices::Number;
-    // For each number one more than the place of its vertex, or 0. Those of the copies before are
-    // not above where the copy at hand began.
-    known_.clear();
-    std::vector<Number>& numbers = of.numbers;
-    std::vector<std::uint32_t> order;
-    order.reserve(count);
-    std::uint32_t began = 0;
-    for (unsigned all = 0; all < count; all++) {
-        const unsigned n = all % each;
-        const Number number{wide ? static_cast<std::uint32_t>(raw[4 * n]) | raw[4 * n + 1] << 8 | raw[4 * n + 2] << 16
-                                 : static_cast<std::uint32_t>(raw[2 * n] | raw[2 * n + 1] << 8),
-                            all / each};
-        if (n == 0)
-            began = static_cast<std::uint32_t>(numbers.size());
-        if (shape == Marked && n % 4 == 3) {  // no vertex, but which sides are there
-            if (number.vertex & ~0x700u)
-                throw GpuUnknown("a triangle whose sides are marked by " + hex_number(number.vertex));
-            draw.sides.push_back(static_cast<std::uint8_t>(number.vertex >> 8));
-            continue;
-        }
-        if (number.vertex >= known_.size())
-            known_.resize(number.vertex + 1);
-        std::uint32_t& found = known_[number.vertex];  // one more than its place
-        if (found <= began) {
-            numbers.push_back(number);
-            found = static_cast<std::uint32_t>(numbers.size());
-        }
-        order.push_back(found - 1);
-    }
-    const auto corners = static_cast<unsigned>(order.size());
-    const unsigned corners_each = shape == Marked ? each / 4 * 3 : each;
-
+    // Its corners are read by whoever numbers them.
+    const std::uint32_t size = std::min(count, each) * (words[2] >> 24 & 1 ? 4 : 2);
+    for (std::uint32_t done = 0; done < size; done += GpuView::kPage - (words[1] + done) % GpuView::kPage)
+        memory.page(words[1] + done);
     of.fetch = read_pds(memory, (words[4] & 0x0FFF'FFFF) << 4, words[5] & 0xFF);
     const PdsProgram& fetch = of.fetch;
     if (!fetch.has_shader || !fetch.inputs.empty())
@@ -885,8 +966,6 @@ void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, con
     of.textures = textures_of(memory, program, target.uniforms, target.elsewhere, nullptr);
     if (!of.same)
         of.same = std::make_shared<Same>(Same{target.uniforms, target.elsewhere});
-    draw.vertices.resize(numbers.size() * draw.stride);
-    draw.places.resize(numbers.size());
     // Registers that nothing is loaded into are 0, whoever had the machine before.
     for (const PdsLoad& load : fetch.loads) {
         if (load.reg + load.words > UsseMachine::kRegisters)
@@ -899,6 +978,55 @@ void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, con
         of.loaded[number.reg] = true;
     }
 
+    of.work.instructions = static_cast<std::uint32_t>(program.instructions.size() - program.added);
+}
+
+void Renderer::number(Vertices& of, unsigned worker, Addr directory) {
+    Corners& scratch = *corner_machines_[worker];
+    if (!scratch.view)
+        scratch.view.emplace(bus_, directory);
+    const std::array<std::uint32_t, 6>& words = of.words;
+    Draw& draw = of.draw;
+    const unsigned shape = words[0] >> 26 & 15, count = words[0] & 0x3F'FFFF, each = words[3] ? words[3] : count;
+    // Each vertex once, in the order in which they come up.
+    const bool wide = words[2] >> 24 & 1;  // 32 bits each, of which 24 count
+    std::vector<std::uint8_t>& raw = scratch.raw;
+    raw.resize(std::size_t{std::min(count, each)} * (wide ? 4 : 2));
+    scratch.view->read(words[1], raw.data(), raw.size());
+    using Number = Vertices::Number;
+    // For each number one more than the place of its vertex, or 0. Those of the copies before are
+    // not above where the copy at hand began.
+    std::vector<std::uint32_t>&known = scratch.known, &order = scratch.order;
+    known.clear();
+    order.clear();
+    std::vector<Number>& numbers = of.numbers;
+    order.reserve(count);
+    std::uint32_t began = 0;
+    for (unsigned all = 0; all < count; all++) {
+        const unsigned n = all % each;
+        const Number number{wide ? static_cast<std::uint32_t>(raw[4 * n]) | raw[4 * n + 1] << 8 | raw[4 * n + 2] << 16
+                                 : static_cast<std::uint32_t>(raw[2 * n] | raw[2 * n + 1] << 8),
+                            all / each};
+        if (n == 0)
+            began = static_cast<std::uint32_t>(numbers.size());
+        if (shape == Marked && n % 4 == 3) {  // no vertex, but which sides are there
+            if (number.vertex & ~0x700u)
+                throw GpuUnknown("a triangle whose sides are marked by " + hex_number(number.vertex));
+            draw.sides.push_back(static_cast<std::uint8_t>(number.vertex >> 8));
+            continue;
+        }
+        if (number.vertex >= known.size())
+            known.resize(number.vertex + 1);
+        std::uint32_t& found = known[number.vertex];  // one more than its place
+        if (found <= began) {
+            numbers.push_back(number);
+            found = static_cast<std::uint32_t>(numbers.size());
+        }
+        order.push_back(found - 1);
+    }
+    const unsigned corners = static_cast<unsigned>(order.size()), corners_each = shape == Marked ? each / 4 * 3 : each;
+    draw.vertices.resize(numbers.size() * draw.stride);
+    draw.places.resize(numbers.size());
     for (unsigned first = 0; first < corners; first += corners_each) {  // each copy is a shape of its own
         if (const unsigned many = std::min(corners_each, corners - first); shape == Points) {
             draw.corners.insert(draw.corners.end(), order.begin() + first, order.begin() + first + many);
@@ -916,11 +1044,10 @@ void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, con
     }
     of.work.shapes = static_cast<std::uint32_t>(draw.corners.size() / draw.ends);
     of.work.vertices = vertices_fetched(order);
-    of.work.instructions = static_cast<std::uint32_t>(program.instructions.size() - program.added);
 }
 
-void Renderer::work_out(Target& target, const Vertices& of, unsigned worker, std::size_t number, Addr directory) {
-    Draw& draw = target.draws[of.draw];
+void Renderer::work_out(Vertices& of, unsigned worker, std::size_t number, Addr directory) {
+    Draw& draw = of.draw;
     const UsseProgram& program = *of.program;
     Corners& corners = *corner_machines_[worker];
     if (!corners.view)
@@ -969,7 +1096,8 @@ void Renderer::work_out(Target& target, const Vertices& of, unsigned worker, std
     // The cores take turns after so many shapes, counted here as if each vertex began one, and in a core the
     // pipes after so many vertices as go through this machine at once.
     const std::size_t pipe =
-        target.size.core_of(static_cast<std::uint32_t>(first)) * UsseMachine::kPipes + number % UsseMachine::kPipes;
+        GeometrySize::core_of(of.shapes_before, static_cast<std::uint32_t>(first)) * UsseMachine::kPipes +
+        number % UsseMachine::kPipes;
     machine.run(program, of.same->elsewhere.empty() || !pipe ? of.same->uniforms : of.same->elsewhere[pipe - 1],
                 of.textures, lanes, &view, false);
     for (const UsseMachine::Write& what : machine.writes())

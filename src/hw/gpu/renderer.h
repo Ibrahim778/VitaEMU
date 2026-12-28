@@ -27,6 +27,7 @@
 
 namespace vitaemu {
 
+class Crew;
 class Workers;
 
 class Renderer {
@@ -152,10 +153,13 @@ private:
         UsseMachine::Uniforms uniforms;
         Elsewhere elsewhere;
     };
+    // A draw goes through these one after the other: its command is read; which vertices it has; the vertices, a few at
+    // a time; then what follows from their places. The last three can be on any thread, each with a machine of its own.
     void draw(GpuView& memory, const CodeBases& bases, Target& target, const std::array<std::uint32_t, 6>& words,
               Vertices& vertices);
-    // A few of them, on one of the machines
-    void work_out(Target& target, const Vertices& of, unsigned worker, std::size_t group, Addr directory);
+    void number(Vertices& of, unsigned worker, Addr directory);
+    void work_out(Vertices& of, unsigned worker, std::size_t group, Addr directory);
+    struct Line;  // all draws on their way
     void place(Draw& draw, std::size_t first, std::size_t count) const;
     // Of what a draw covers in the picture; shapes: gets those that the tiler takes memory for
     struct InPicture {
@@ -197,9 +201,9 @@ private:
     // For vertices, on threads of their own: others may be drawing meanwhile. The first is
     // also for what is the same for all of a draw.
     struct Corners;
-    std::unique_ptr<Workers> corner_workers_;
+    std::unique_ptr<Line> line_;
+    std::unique_ptr<Crew> corner_workers_;                   // which look at that
     std::vector<std::unique_ptr<Corners>> corner_machines_;  // one for each worker
-    std::vector<std::uint32_t> known_;                       // of draw
     // Of draw_picture: what was drawn before at each tile of the largest picture there can be, and
     // the numbers of what the tiles of a picture share
     static constexpr unsigned kTilesAcross = 4096 / kTile;
