@@ -498,6 +498,27 @@ Other hosts have what they had. `arm_singles_alike` compares the two ways.
 - `qemu/tcg/aarch64/vita-float.inc.c` (new), `tcg-target.inc.c`, `tcg-target.h`, `qemu/tcg/tcg.c`, `qemu/include/tcg/tcg.h`,
   `tcg-opc.h`, `qemu/target/arm/translate.c`, `translate-vfp.inc.c`.
 
+### 0038-compact-code.patch
+
+On an M1, whose counters say so, the emulator's thread spent two fifths of a heavy scene waiting for instructions to come
+from memory: nothing in translated code is hot, thousands of blocks take their turn. So what a block takes there matters more
+than how many instructions it runs.
+
+- What is known about a block (its `TranslationBlock`, what `encode_search()` made, the source of 0012) lies at the other end of
+  the buffer, and the code of the blocks one after the other. It was half of the 800 bytes that a block took. Before the
+  code of each is a pointer to its `TranslationBlock`.
+- On ARM64 a block begins with 5 instructions instead of 9 (`vita_start`), and one that ends with a jump to an address from a
+  register does so with 2 instead of 4 and a constant (`vita_next`).
+- An instruction that may let interrupts in, such as `cpsie`, ended the chain of blocks for the main loop to look. Now a helper
+  looks whether one waits (`helper_vita_next`), and if not the chain goes on: a third of the ways into translated code were this.
+  Whatever else stops a chain does so where the next block begins.
+- The way out of translated code was a `BL`, after which an ARM64 processor expects this return and those that follow
+  at the wrong places. QEMU had that until version 6.
+
+- `qemu/tcg/tcg.c`, `tcg-op.c`, `qemu/tcg/aarch64/tcg-target.inc.c`, `tcg-target.h`, `qemu/include/tcg/tcg.h`, `tcg-op.h`, `tcg-opc.h`,
+  `qemu/include/exec/exec-all.h`, `gen-icount.h`, `tb-lookup.h`, `qemu/accel/tcg/translate-all.c`, `tcg-runtime.c`, `tcg-runtime.h`,
+  `qemu/target/arm/translate.c`, and the names in `qemu/*.h`.
+
 ### What 0025 to 0027 brought
 
 Measured on the first 7 seconds of a start, side by side on a loaded PC, CPU seconds of the emulator's thread, means of
