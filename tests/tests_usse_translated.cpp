@@ -61,10 +61,14 @@ struct Both {
         };
         same(translated->output, plain->output, "output ");
         same(translated->primary, plain->primary, "primary ");
-        if (program.splits)  // else nobody asks for them once it is done
+        if (program.branches)  // else nobody asks for them once it is done
             same(translated->temporary, plain->temporary, "temporary ");
-        for (unsigned n = 0; n < lanes; n++)
+        for (unsigned n = 0; n < lanes; n++) {
             CHECK(translated->killed(n) == plain->killed(n));
+            float depths[2] = {};
+            CHECK(translated->replaced(n, depths[0]) == plain->replaced(n, depths[1]) &&
+                  gpu_test::bits(depths[0]) == gpu_test::bits(depths[1]));
+        }
     }
 };
 
@@ -72,7 +76,7 @@ void add_some(UsseProgram& program, RandomShaders& shaders, bool halves, unsigne
               bool unless = false) {
     for (unsigned k = 0; k < count; k++) {
         UsseInstruction i = shaders.instruction(halves, k && program.instructions.back().with_next, k + 1 < count);
-        if (k && program.instructions.back().with_next && i.operation > Operation::Exp2)
+        if (k && program.instructions.back().with_next && !RandomShaders::computes(i))
             program.instructions.back().with_next = false;  // only what computes is one of a pair
         i.when = static_cast<std::int8_t>(when);
         i.unless = unless;
@@ -240,6 +244,9 @@ TEST(gpu_usse_translated) {
             }
         } else {
             add_some(program, shaders, halves, 1 + shaders.below(shaders.below(8) ? 6 : 40));
+            if (shaders.below(3) == 0)
+                shaders.make_choosy(program);
+            RandomShaders::finish(program);
         }
         both.run(program, shaders.below(3) ? 16 * (1 + shaders.below(4)) : 1 + shaders.below(64),
                  "program " + std::to_string(round));
@@ -273,8 +280,14 @@ TEST(gpu_usse_translated) {
     }
     for (unsigned w = 0; w < kAll; w++)
         program.instructions.push_back(copy_of(kBanks[w / kUsed], w % kUsed, Bank::Primary, kUsed + kAll + w));
-    for (const bool splits : {false, true}) {
-        program.splits = splits;
+    for (const bool branches : {false, true}) {
+        if (branches) {  // to what comes next
+            UsseInstruction on{};
+            on.operation = Operation::Branch;
+            on.offset = static_cast<std::uint32_t>(program.instructions.size() + 1);
+            program.instructions.push_back(on);
+            program.splits = true;
+        }
         before = both.code;
         both.run(program, 64, "more than fits");
         CHECK(both.code > before + 1);
@@ -371,6 +384,7 @@ TEST(gpu_usse_translated_apart) {
             default: break;
             }
         }
+        RandomShaders::finish(program);
         both.run(program, shaders.below(3) ? 16 * (1 + shaders.below(4)) : 1 + shaders.below(64),
                  "program " + std::to_string(round));
     }
@@ -446,7 +460,7 @@ TEST(gpu_usse_translated_when) {
         both.translated->run(program, both.uniforms, {}, 16);
     CHECK(UsseTranslator::made().programs == before + 1 && UsseTranslator::made().bytes > 0);
     // Nothing in it that could be: it stays as it is.
-    program.instructions[0].operation = Operation::Depth;
+    program.instructions[0].operation = Operation::SlopeX;
     UsseMachine::prepare(program);
     for (unsigned n = 0; n < 2 * UsseRuns::patience_by_default; n++)
         both.translated->run(program, both.uniforms, {}, 16);

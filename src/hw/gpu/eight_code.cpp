@@ -248,6 +248,8 @@ VITAEMU_AVX2 Words EightCode::work_out(EightOp op, const Words& first, const Wor
         switch (number) {
         case _CMP_UNORD_Q: parts(_mm256_cmp_ps(floats(a), floats(b), _CMP_UNORD_Q)); break;
         case _CMP_EQ_OQ: parts(_mm256_cmp_ps(floats(a), floats(b), _CMP_EQ_OQ)); break;
+        case _CMP_ORD_Q: parts(_mm256_cmp_ps(floats(a), floats(b), _CMP_ORD_Q)); break;
+        case _CMP_GT_OQ: parts(_mm256_cmp_ps(floats(a), floats(b), _CMP_GT_OQ)); break;
         case _CMP_LT_OQ: parts(_mm256_cmp_ps(floats(a), floats(b), _CMP_LT_OQ)); break;
         case _CMP_GE_OQ: parts(_mm256_cmp_ps(floats(a), floats(b), _CMP_GE_OQ)); break;
         case _CMP_NGE_UQ: parts(_mm256_cmp_ps(floats(a), floats(b), _CMP_NGE_UQ)); break;
