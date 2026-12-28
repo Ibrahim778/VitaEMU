@@ -4,7 +4,6 @@
 #include <bit>
 #include <format>
 
-
 namespace vitaemu {
 
 static_assert(kChannels == static_cast<int>(Channel::Net) + 1);  // Net is the last one
