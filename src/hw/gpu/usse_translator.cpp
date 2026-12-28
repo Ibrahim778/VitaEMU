@@ -140,16 +140,18 @@ std::unique_ptr<EightCode> UsseWriter::note(const UsseTranslation::Piece& piece,
     auto code = std::make_unique<EightCode>(place(machine.spare_), static_cast<unsigned>(machine.spare_.size()));
     const UsseRecorder recorder(*code, program_.sames, place(machine.same_));
     std::vector<std::uint32_t> kept_in_vain;  // registers that are 0 at first and that nobody asks for at the end
-    kept_in_vain.reserve(std::min(program_.temporaries, kUsseRegisters));
+    kept_in_vain.reserve(std::min(program_.temporaries, kUsseRegisters) + machine.predicate_.size());
     for (unsigned n = 0; n < std::min(program_.temporaries, kUsseRegisters); n++)
         kept_in_vain.push_back(place(machine.temporary[n]));
+    for (const auto& predicate : machine.predicate_)
+        kept_in_vain.push_back(place(predicate));
     if (program_.internals) {
         for (const auto& reg : machine.internal_) {
             for (const auto& channel : reg)
                 kept_in_vain.push_back(place(channel));
         }
     }
-    if (!program_.splits && !piece.first) {
+    if (!program_.branches && !piece.first) {
         for (const std::uint32_t at : kept_in_vain)
             code->starts_as(at, code->same(0));
     }
@@ -162,9 +164,9 @@ std::unique_ptr<EightCode> UsseWriter::note(const UsseTranslation::Piece& piece,
             const UsseInstruction& op = program_.instructions[n];
             Value active = all ? EightCode::kNone : code->load(place(machine.active_), true);
             if (op.when >= 0) {
-                const Value no = code->make(
-                    EightOp::Equal32, code->load(place(machine.predicate_[static_cast<std::uint8_t>(op.when)]), true),
-                    code->same(0));
+                const Value no = code->make(EightOp::Equal32,
+                                            code->there(place(machine.predicate_[static_cast<std::uint8_t>(op.when)])),
+                                            code->same(0));
                 const Value where = op.unless ? no : code->make(EightOp::Xor, no, code->same(~0u));
                 active = all ? where : code->make(EightOp::And, active, where);
             }
@@ -176,7 +178,7 @@ std::unique_ptr<EightCode> UsseWriter::note(const UsseTranslation::Piece& piece,
             }
         }
     }
-    if (!program_.splits && piece.end == size_) {
+    if (!program_.branches && piece.end == size_) {
         for (const std::uint32_t at : kept_in_vain) {
             const bool asked = std::ranges::any_of(
                 program_.results, [&](const UsseProgram::Result& r) { return !r.same && !r.untouched && r.at == at; });
@@ -193,7 +195,7 @@ std::unique_ptr<EightCode> UsseWriter::note(const UsseTranslation::Piece& piece,
 std::unique_ptr<const UsseTranslation> UsseWriter::write() {
     auto out = std::make_unique<UsseTranslation>();
     divide(*out);
-    out->whole = out->pieces.size() == 1 && !program_.splits && has_code(0);
+    out->whole = out->pieces.size() == 1 && !program_.branches && has_code(0);
     struct Noted {
         std::unique_ptr<EightCode> code;
         const std::uint8_t** at;
@@ -205,12 +207,12 @@ std::unique_ptr<const UsseTranslation> UsseWriter::write() {
         if (!has_code(piece.first))
             continue;
         for (const bool some : {false, true}) {
-            if (!some || program_.splits)
+            if (!some || program_.branches)
                 noted.push_back({note(piece, !some, out->whole), &piece.code[some]});
         }
     }
     if (noted.empty())
-        return program_.splits ? std::move(out) : nullptr;
+        return program_.branches ? std::move(out) : nullptr;
     out->memory = shelf().add([&](x64::Emitter& to, const CodeMemory& memory) {
         for (const Noted& each : noted)
             *each.at = each.code->write(to, memory.leave());

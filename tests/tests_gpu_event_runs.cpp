@@ -166,9 +166,11 @@ struct Random {
         }
         case 3:
         case 4: {
-            const std::uint32_t what = one_in(3) ? 1u << 18 | (one_in(2) ? 7u : 10u) << 14 : 3u << 18 | below(5) << 14;
+            const std::uint32_t what = one_in(3) ? 1u << 18 | std::array<std::uint32_t, 3>{7, 10, 14}[below(3)] << 14
+                                                 : 3u << 18 | below(5) << 14;
+            const std::uint32_t sign = what == event_code::kTestSame ? 0 : below(3);
             return join({group(9, when()),
-                         {1u << 7 | below(3) << 8 | below(3) << 10 | below(4) << 2, what | below(2) << 20},
+                         {1u << 7 | below(3) << 8 | sign << 10 | below(4) << 2, what | below(2) << 20},
                          to(),
                          second(),
                          third()});

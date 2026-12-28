@@ -52,21 +52,7 @@ float largest(UsseFormat format) {
     default: return 1.0f;
     }
 }
-bool whole(UsseFormat format) { return format != UsseFormat::F16 && format != UsseFormat::F32; }
-bool is_signed(UsseFormat format) {
-    return format == UsseFormat::S8 || format == UsseFormat::S16 || format == UsseFormat::C10;
-}
-unsigned width_of(UsseFormat format) {
-    switch (format) {
-    case UsseFormat::C10: return 10;
-    case UsseFormat::U8:
-    case UsseFormat::S8: return 8;
-    case UsseFormat::F32:
-    case UsseFormat::S32:
-    case UsseFormat::U32: return 32;
-    default: return 16;
-    }
-}
+bool whole(UsseFormat format) { return !is_float(format); }
 // Where a channel of a narrow format is: in which register, from which bit. Not of 10-bit fixed
 // point, whose fourth is in two registers: the four lie one behind the other in 40 bits.
 struct Place {
@@ -183,7 +169,6 @@ void to_shader_halves(const float* values, std::uint32_t* out, unsigned count) {
 }
 
 namespace {
-constexpr std::int32_t kMostOfTen = 510;  // no number of 10-bit fixed point counts for more, with either sign
 std::int32_t ten_of(std::uint32_t low, std::uint32_t high, unsigned channel) {
     const std::uint32_t v = channel == 3 ? low >> 30 | high << 2 : low >> (10 * channel);
     return std::clamp(static_cast<std::int32_t>(v << 22) >> 22, -kMostOfTen, kMostOfTen);
@@ -392,18 +377,17 @@ void UsseMachine::store(const UsseInstruction& op, const Results& results) {
     }
 }
 
+UsseInstruction::Range UsseInstruction::range() const {
+    const float up = whole(from) && normalize ? 1.0f / largest(from) : 1.0f;
+    const float down = whole(to) && (normalize || (to == UsseFormat::C10 && from != to)) ? largest(to) : 1.0f;
+    const bool fixed = to == UsseFormat::C10;
+    const float most = fixed ? static_cast<float>(kMostOfTen) : largest(to);
+    const float least = fixed || normalize ? -most : -most - 1;
+    return {up * down, vitaemu::is_signed(to) ? least : 0.0f, most};
+}
+
 void UsseMachine::pack(const UsseInstruction& op) {
-    const float up = whole(op.from) && op.normalize ? 1.0f / largest(op.from) : 1.0f;
-    const float down =
-        whole(op.to) && (op.normalize || (op.to == UsseFormat::C10 && op.from != op.to)) ? largest(op.to) : 1.0f;
-    const bool fixed = op.to == UsseFormat::C10;
-    const float most = fixed ? static_cast<float>(kMostOfTen) : largest(op.to);
-    const float scale = up * down;
-    const float least = [&] {
-        if (!is_signed(op.to))
-            return 0.0f;
-        return fixed || op.normalize ? -most : -most - 1;
-    }();
+    const auto [scale, least, most] = op.range();
     for (unsigned c = 0; c < 4; c++) {
         if (!(op.mask >> c & 1))
             continue;
@@ -1511,6 +1495,7 @@ void UsseMachine::run(const UsseProgram& program, Uniforms& secondary, const std
         killed_.fill(0);
         deep_.fill(0);
     }
+    marked_ = program.marks;
     const UsseTranslation* const translation =
         translated_by_default && program.runs ? program.runs->again(program) : nullptr;
     const auto fill_sames = [&](bool registers_only) {

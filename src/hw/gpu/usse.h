@@ -36,6 +36,22 @@ struct UsseOperand {
 
 // The first eight are numbered as a pack writes them.
 enum class UsseFormat : std::uint8_t { U8, S8, O8, U16, S16, F16, F32, C10, S32, U32 };
+constexpr bool is_float(UsseFormat format) { return format == UsseFormat::F16 || format == UsseFormat::F32; }
+constexpr bool is_signed(UsseFormat format) {
+    return format == UsseFormat::S8 || format == UsseFormat::S16 || format == UsseFormat::C10;
+}
+constexpr unsigned width_of(UsseFormat format) {
+    switch (format) {
+    case UsseFormat::C10: return 10;
+    case UsseFormat::U8:
+    case UsseFormat::S8: return 8;
+    case UsseFormat::F32:
+    case UsseFormat::S32:
+    case UsseFormat::U32: return 32;
+    default: return 16;
+    }
+}
+inline constexpr std::int32_t kMostOfTen = 510;  // no number of 10-bit fixed point counts for more, with either sign
 
 struct UsseInstruction {
     enum class Operation : std::uint8_t {
@@ -164,6 +180,12 @@ struct UsseInstruction {
         return (operation == Operation::Move || operation == Operation::Choose) && from == UsseFormat::F16 &&
                to == UsseFormat::F16;
     }
+    // What a pack multiplies by, and the least and the most that whole numbers of its target can be
+    struct Range {
+        float scale, least, most;
+    };
+    Range range() const;
+
     // Whether a pack finds its third and fourth channel in the second source: two registers have
     // room for two 32-bit floats. An internal register has all four of them.
     bool two_sources() const {
@@ -180,8 +202,9 @@ struct UsseEights {
     using Kernel = void (*)(std::byte* machine, const UsseEights& op, const std::uint32_t* active, unsigned lanes);
     struct From {
         std::uint32_t at = 0;
-        std::uint8_t step = 4;               // bytes from a lane to the next; 0: the same eight words for all
-        std::uint8_t half = 0;               // 0: whole words; 1, 2: 16-bit floats in the low, the high halves; or Twos
+        std::uint8_t step = 4;  // bytes from a lane to the next; 0: the same eight words for all
+        std::uint8_t half = 0;  // 0: whole words; 1, 2: 16-bit floats in the low, the high halves; or Twos. Of a whole
+                                // number, its first bit
         std::uint32_t keep = ~0u, flip = 0;  // the bits that stay, then those that change
     };
     struct To {
@@ -192,7 +215,26 @@ struct UsseEights {
     Kernel kernel = nullptr;  // none: not one of those that can be done so
     // Which one that is, for whoever translates it (usse_recorder.h): floats channel by channel or two 16-bit
     // ones at once, bits, bytes of floats in both ways, a blend; and chip: 32-bit floats the chip's way.
-    enum class Kind : std::uint8_t { Each, Twos, Bits, Bytes, BytesTwos, Blend } kind = Kind::Each;
+    // Those from Test on find in `what` how it is done: a test, the same written as a mask, a choice of floats
+    // or of whole numbers, shifts of halves, a * b + c of whole numbers, the same of four at once or one of the
+    // rarer blends, a pack of any formats, and what is noted down about a pixel: that it is not drawn, or its depth.
+    enum class Kind : std::uint8_t {
+        Each,
+        Twos,
+        Bits,
+        Bytes,
+        BytesTwos,
+        Blend,
+        Test,
+        Mask,
+        Choose,
+        Select,
+        Shifts,
+        Whole,
+        Fours,
+        Pack,
+        Note
+    } kind = Kind::Each;
     UsseInstruction::Operation of = UsseInstruction::Operation::Move;
     bool chip = false;
     bool apart = false;     // one of a pair: it is only computed
@@ -203,10 +245,11 @@ struct UsseEights {
     std::array<To, 4> to{};
     std::array<To, 4> later{};  // of one of a pair, where it goes once both have read; so many of them
     std::uint8_t stored_later = 0;
-    std::uint32_t bits = 0;  // that are written, of bytes
-    float scale = 1.0f;
+    std::uint32_t bits = 0;                                           // that are written, of bytes
+    float scale = 1.0f, least = 0.0f, most = 0.0f;                    // of a pack
     std::array<std::array<UsseInstruction::Factor, 2>, 2> factors{};  // of a blend: colour, alpha
     std::array<std::uint8_t, 2> meets{};
+    UsseInstruction what;
 };
 
 inline constexpr unsigned kUsseRegisters = 128 + 20;  // room for what starts at the last one
@@ -234,6 +277,8 @@ struct UsseProgram {
     unsigned primaries = kUsseRegisters;  // and none from this one on
     unsigned textures = 0;                // how many of its instructions read one
     bool splits = false;                  // it branches, or does something only for some of the lanes
+    bool branches = false;                // the lanes may be at different places (UsseMachine::prepare finds out)
+    bool marks = false;                   // it leaves pixels out, or gives them a depth (the same)
     bool asks_where = false;              // it reads the number of the pipe or of the core that it runs on
     bool asks_sample = false;             // or for which of a pixel's samples it runs
     bool asks_side = false;               // or whether it sees a triangle's back
@@ -332,6 +377,7 @@ public:
 
 private:
     friend class UsseWriter;
+    class Lookup;
     using Values = std::array<float, kLanes>;
     using Results = std::array<Values, 4>;
     void step(const UsseProgram& program, std::size_t number, const std::vector<const Texture*>& textures);
@@ -339,7 +385,7 @@ private:
     void run_code(const UsseTranslation& translation, const std::uint8_t* code);
     void run_pieces(const UsseProgram& program, const UsseTranslation& translation,
                     const std::vector<const Texture*>& textures);
-    static bool look_up(UsseProgram& program, std::size_t number, UsseEights& out);
+    static UsseEights look_up(UsseProgram& program, std::size_t number);  // without a kernel if there is none for it
     static void find_results(UsseProgram& program, bool leaves_out);
     static std::uint32_t same_word(const UsseOperand& operand, unsigned offset);  // of a constant
     void load(const UsseOperand& operand, UsseFormat format, unsigned channel, float* out) const;
@@ -373,7 +419,8 @@ private:
     void store_four(const UsseOperand& operand, unsigned mask, const Fours& from);
     void texture(const UsseInstruction& op, const Texture& from);
 
-    static constexpr unsigned kSames = 64;
+    // Room for all uniforms, and as many constants as a long program has
+    static constexpr unsigned kSames = 256;
     alignas(32) std::array<std::array<std::uint32_t, 8>, kSames> same_{};
     alignas(32) std::array<std::array<std::uint32_t, 8>, 64> spare_{};  // for what translated code has no register for
     alignas(32) std::array<std::array<Values, 4>, 4> internal_{};
