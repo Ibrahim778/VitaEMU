@@ -14,10 +14,10 @@ The interpreter is the reference: whatever is translated has to do the same, to 
 | Cortex-M3 | the motion sensor chip | yes | `motion` |
 | Allegrex | the PSP's processor, with its FPU and vector unit | yes | `psp` |
 | USSE, for the microkernel | the GPU's own control program | yes | `gpu` |
-| USSE, for shader programs | the GPU's shader cores | yes, with AVX2 | `gpu` |
+| USSE, for shader programs | the GPU's shader cores | yes, with AVX2 or on ARM64 | `gpu` |
 
 `--interpreter all` is for every one that has the choice. Translated code needs a PC with 64-bit
-Windows; elsewhere everything but the ARM is interpreted.
+Windows, or a Mac with Apple silicon; elsewhere everything but the ARM is interpreted.
 
 ## The same, to the last register
 
@@ -179,15 +179,15 @@ interpreted, on a PC that was busy with other things.
 ## How a shader is translated
 
 `src/hw/gpu/usse_translator.cpp`. A shader does the same for many pixels or vertices, up to 64 lanes at a time. Interpreted, one instruction after
-the other goes over all lanes, eight at a time with AVX2, and leaves what it gives in memory. Translated, the whole program goes over eight lanes before the next
+the other goes over all lanes, eight at a time with AVX2 (on ARM64 four and four with NEON), and leaves what it gives in memory. Translated, the whole program goes over eight lanes before the next
 eight, and what one instruction hands to the next stays in the PC's registers.
 
 **One description for both.** What an instruction does is written once (`usse_kernels.inc`, `chip_eights.inc`, `lane_eights.inc`), with the
-compiler's functions for AVX2. The interpreter includes these files as they are. The translator includes them a second time (`usse_recorder.cpp`) with functions of the same names that
+compiler's functions for AVX2, which `eight_neon.h` has for ARM64. The interpreter includes these files as they are. The translator includes them a second time (`usse_recorder.cpp`) with functions of the same names that
 compute nothing and note down which instruction it would have been. So the chip's own rounding, of which there is much, is there only once.
 
 **From the notes to machine code** (`eight_code.cpp`): what follows from constants is worked out, the same value is made only once, and what is written over
-before anybody reads it is left out. Then values get the PC's 16 registers; where there are too few, the one that is needed again last goes to memory. Cases that hardly ever
+before anybody reads it is left out. Then values get the PC's registers, 16 of them on x86-64; where there are too few, the one that is needed again last goes to memory. Cases that hardly ever
 occur, such as an infinity, are written behind the program and jumped to.
 
 **When.** A program is translated once it has run a hundred times, by whichever thread draws with it then. It makes no difference to the picture when that is.
