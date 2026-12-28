@@ -9,7 +9,8 @@
 namespace vitaemu {
 
 // How many vertices are fetched for these corners: one that was among the last twelve is not again.
-std::uint32_t vertices_fetched(std::span<const std::uint32_t> corners);
+// when: a place for each number that a corner can have, all of them 0
+std::uint32_t vertices_fetched(std::span<const std::uint32_t> corners, std::span<std::uint32_t> when);
 
 // A command's geometry. Four cores share it in portions of 1,024 shapes, across draws.
 class GeometryTime {

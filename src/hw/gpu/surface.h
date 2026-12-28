@@ -56,6 +56,10 @@ public:
             work(page);
     }
 
+    // Of its first page what lies before it is not its own, nor of its last what lies from here on
+    unsigned before() const { return at_ % GpuView::kPage; }
+    unsigned end() const { return (at_ + size_ - 1) % GpuView::kPage + 1; }
+
 private:
     enum Layout : unsigned { kLinear = 0, kTiled = 1, kSwizzled = 2 };
     bool written_ = false;
@@ -68,6 +72,7 @@ private:
     unsigned stride_ = 0;                                   // pixels from a line, or a line of tiles, to the next
     unsigned width_ = 0, height_ = 0;                       // of the whole surface
     unsigned left_ = 0, top_ = 0, right_ = 0, bottom_ = 0;  // what is written: from, and up to before
+    std::uint32_t size_ = 0;                                // bytes
     std::vector<std::uint8_t*> pages_;
 
     void put(std::size_t at, const std::uint8_t* from, std::size_t size) const;

@@ -27,6 +27,7 @@
 
 namespace vitaemu {
 
+class Crew;
 class Workers;
 
 class Renderer {
@@ -104,7 +105,8 @@ private:
     };
     struct Draw {
         State state;
-        std::vector<float> vertices;  // stride floats each: x, y, z, w, then what is interpolated
+        std::vector<float> vertices;               // stride floats each: x, y, z, w, then what is interpolated
+        std::vector<std::array<float, 2>> places;  // of the vertices in the picture, about: for measure()
         unsigned stride = 0;
         unsigned values = 0;                 // how many are interpolated: those after the place
         unsigned size_at = 0;                // of a point's size among them, if they have one
@@ -139,16 +141,38 @@ private:
     };
     struct Shading;
     struct Triangle;
+    struct Portion;
     struct Picture;
     struct Tile;
     struct Job;
     struct Hand;  // what a thread that draws pictures has for itself
 
     static void state_block(GpuView& memory, State& state, const PdsProgram& from);
+    // The vertices of a draw that are still to be worked out, with all that is needed for it.
+    struct Vertices;
+    struct Same {  // for all vertices of the draws between two changes
+        UsseMachine::Uniforms uniforms;
+        Elsewhere elsewhere;
+    };
+    // A draw goes through these one after the other: its command is read; which vertices it has; the vertices, a few at
+    // a time; then what follows from their places. The last three can be on any thread, each with a machine of its own.
     void draw(GpuView& memory, const CodeBases& bases, Target& target, const std::array<std::uint32_t, 6>& words,
-              GeometryTime::Draw& work);
-    // Of the last draw or of any; pages: gets those that it needs
-    void measure(Target& target, std::size_t number, std::vector<Page>* pages);
+              Vertices& vertices);
+    void number(Vertices& of, unsigned worker, Addr directory);
+    void work_out(Vertices& of, unsigned worker, std::size_t group, Addr directory);
+    struct Line;  // all draws on their way
+    void place(Draw& draw, std::size_t first, std::size_t count) const;
+    // Of what a draw covers in the picture; shapes: gets those that the tiler takes memory for
+    struct InPicture {
+        std::uint32_t corner;                   // the first of its corners
+        std::int16_t left, top, right, bottom;  // in the tiler's tiles
+        bool several;  // whether it is a triangle in more than one tile each way: `at` says where
+        std::array<std::array<float, 2>, 3> at;
+    };
+    static void measure(const Target& target, Draw& draw, std::vector<InPicture>* shapes);
+    // The memory for them, which depends on those before: gives the pages that they need.
+    static void take_memory(Target& target, std::size_t draw, const std::vector<InPicture>& shapes,
+                            std::vector<Page>& pages);
     // Takes those that come before a part's end from a target
     std::vector<Draw> first_draws(Target& target, const Part& part);
     // each_tile: gets the program if it asks for the tile, so that it has to run again for each
@@ -162,11 +186,13 @@ private:
                     TextureCache::Later& later, const Picture* own = nullptr, const Background* background = nullptr,
                     bool behind = false, unsigned samples = 1);
     // depth_step: the unit of a depth bias
-    static void set_up(const Draw& draw, unsigned number, Picture& picture, Hand& hand);
-    static void prepare(Job& job, Hand& hand);  // its triangles, from the vertices
+    static void set_up(const Draw& draw, unsigned number, const Picture& picture, Portion& portion);
+    void prepare(Job& job, Hand& hand);  // its triangles, from the vertices
+    static void prepare(Job& job, Portion& portion);
     void draw_picture(Job& job, Hand& hand);
     void hand_over(std::unique_ptr<Job> job);
-    void wait_for(std::uint64_t picture);
+    void wait_for(std::uint64_t picture);  // and all before it
+    void wait_for_loads(std::uint64_t picture);
     void draw_jobs(bool quick);  // what the other threads do
     void number_looks(Job& job);
     void draw_tile(Picture& picture, unsigned x, unsigned y, Tile& tile, KeptTiles* kept) const;
@@ -178,10 +204,10 @@ private:
     // For vertices, on threads of their own: others may be drawing meanwhile. The first is
     // also for what is the same for all of a draw.
     struct Corners;
-    std::unique_ptr<Workers> corner_workers_;
+    std::atomic<unsigned> urgent_{0};  // what the console's thread will soon wait for: vertices and small pictures
+    std::unique_ptr<Line> line_;
+    std::unique_ptr<Crew> corner_workers_;                   // which look at that
     std::vector<std::unique_ptr<Corners>> corner_machines_;  // one for each worker
-    std::vector<std::uint32_t> known_;                       // of draw
-    std::vector<std::array<float, 2>> places_;               // of measure
     // Of draw_picture: what was drawn before at each tile of the largest picture there can be, and
     // the numbers of what the tiles of a picture share
     static constexpr unsigned kTilesAcross = 4096 / kTile;

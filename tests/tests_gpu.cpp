@@ -447,7 +447,7 @@ TEST(gpu_texture_eight_agree) {
         return n < 56 ? 0.49f : -1.0f;
     };
     for (const auto& [width, height] :
-         {std::pair{8u, 4u}, std::pair{5u, 3u}, std::pair{1u, 1u}, std::pair{960u, 544u}}) {
+         {std::pair{8u, 4u}, std::pair{5u, 3u}, std::pair{1u, 1u}, std::pair{960u, 544u}, std::pair{64u, 32u}}) {
         for (const Outside outside : {Outside::Repeat, Outside::Mirror, Outside::Clamp, Outside::MirrorOnce}) {
             for (unsigned kind = 0; kind < 8; kind++) {
                 Texture t;
@@ -462,7 +462,8 @@ TEST(gpu_texture_eight_agree) {
                 } else if (outside == Outside::Mirror) {
                     t.kind = Texture::Kind::Words;
                 }
-                t.most = {kind == 7 ? 127.0f : 255.0f, 255.0f, 255.0f, 255.0f};
+                const bool other = height == 32 && kind > 3;  // no format of bytes that are given as stored has another
+                t.most = {kind == 7 ? 127.0f : 255.0f, other ? 31.0f : 255.0f, 255.0f, other ? 1.0f : 255.0f};
                 t.smooth_large = kind & 1;
                 t.smooth_small = kind & 2;
                 for (unsigned n = 0; n < width * height; n++) {
@@ -476,6 +477,12 @@ TEST(gpu_texture_eight_agree) {
                 for (unsigned n = 0; n < 64; n++) {
                     u[n] = static_cast<float>(random() % 8000) / 1000.0f - 4.0f;
                     v[n] = static_cast<float>(random() % 8000) / 1000.0f - 4.0f;
+                    if (height == 32) {  // most eights with none at an edge, some a turn further
+                        u[n] = (static_cast<float>(random() % 6000) + 200.0f) / 6400.0f +
+                               (n < 16 && outside == Outside::Repeat ? -3.0f : 0.0f);
+                        v[n] = (static_cast<float>(random() % 2900) + 100.0f) / 3200.0f +
+                               (n < 24 && t.v == Outside::Repeat ? 2.0f : 0.0f);
+                    }
                     levels[n] = level_of(n);
                 }
                 t.mixes = kind & 4;
@@ -515,7 +522,7 @@ TEST(gpu_texture_eight_agree) {
                                                        Texture::Share{2, {1, 0}}, Texture::Share{}}) {
                         for (const float* const by :
                              {static_cast<const float*>(nullptr), static_cast<const float*>(levels)}) {
-                            if (as == As::Stored && kind == 7)
+                            if (as == As::Stored && (kind == 7 || other))
                                 continue;
                             std::uint32_t at_once[4][64];
                             std::uint32_t apart[4][64];
@@ -680,7 +687,7 @@ TEST(gpu_texture_levels) {
     // taken from it; so is the shorter part of a way. As a dev kit has them, in steps of 1/64.
     Texture square;
     square.width = square.height = 256;
-    const auto steps = [&](const float(&u)[3], const float(&v)[3]) {
+    const auto steps = [&](const float (&u)[3], const float (&v)[3]) {
         return static_cast<int>(square.level_between(u, v) * 64.0f);
     };
     CHECK(steps({1.30573249f, 1.39820623f, 0.336100608f}, {0.0361824036f, 0.0363731384f, 0.050655365f}) == 508);

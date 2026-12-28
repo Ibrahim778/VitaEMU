@@ -12,18 +12,18 @@ constexpr double kPipes = 15;                               // instructions a cl
 unsigned tiles(unsigned size) { return (size + kTile - 1) / kTile; }
 }  // namespace
 
-std::uint32_t vertices_fetched(std::span<const std::uint32_t> corners) {
-    std::array<std::uint32_t, 12> last{};
-    last.fill(UINT32_MAX);
-    std::uint32_t fetched = 0;
+std::uint32_t vertices_fetched(std::span<const std::uint32_t> corners, std::span<std::uint32_t> when) {
+    // The one that goes is the one that came first, so one is there until so many others have come. The count begins
+    // where those that never came are not.
+    constexpr std::uint32_t kKept = 12;
+    std::uint32_t fetched = kKept;
     for (const std::uint32_t corner : corners) {
-        bool there = false;
-        for (const std::uint32_t one : last)
-            there |= one == corner;
-        if (!there)
-            last[fetched++ % last.size()] = corner;
+        const std::uint32_t came = when[corner];
+        const bool there = fetched - came < kKept;
+        fetched += !there;
+        when[corner] = there ? came : fetched;
     }
-    return fetched;
+    return fetched - kKept;
 }
 
 void GeometryTime::draw(const Draw& draw) {

@@ -133,14 +133,33 @@ TEST(gpu_time_as_measured) {
 }
 
 TEST(gpu_time_vertices_fetched) {
-    CHECK(vertices_fetched({}) == 0);
-    CHECK(vertices_fetched(Words{0, 1, 2, 0, 1, 2, 2, 1, 3}) == 4);
+    const auto fetched = [](const Words& corners) {
+        Words when(64);
+        return vertices_fetched(corners, when);
+    };
+    CHECK(fetched({}) == 0);
+    CHECK(fetched({0, 1, 2, 0, 1, 2, 2, 1, 3}) == 4);
     Words order(13);
     for (std::uint32_t n = 0; n < 13; n++)
         order[n] = n;
     order.push_back(1);  // still there: twelve are kept
     order.push_back(0);  // not any more
-    CHECK(vertices_fetched(order) == 14);
+    CHECK(fetched(order) == 14);
+
+    // As with twelve places that are filled in turn
+    std::uint32_t random = 1;
+    for (unsigned numbers = 8; numbers <= 64; numbers += 7) {
+        Words corners(2000);
+        Words places(12, UINT32_MAX);
+        std::uint32_t come = 0;
+        for (std::uint32_t& corner : corners) {
+            random = random * 1'103'515'245 + 12'345;
+            corner = (random >> 16) % numbers;
+            if (std::ranges::find(places, corner) == places.end())
+                places[come++ % places.size()] = corner;
+        }
+        CHECK(fetched(corners) == come);
+    }
 }
 
 TEST(gpu_parts_together) {

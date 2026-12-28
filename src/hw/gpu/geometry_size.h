@@ -156,7 +156,9 @@ public:
         }
     }
     // Which core has the shape that is so many after the last one
-    unsigned core_of(std::uint32_t after) const { return (shapes_ + after) / kPortion % kCores; }
+    unsigned core_of(std::uint32_t after) const { return core_of(shapes_, after); }
+    static unsigned core_of(std::uint32_t shapes, std::uint32_t after) { return (shapes + after) / kPortion % kCores; }
+    std::uint32_t shapes() const { return shapes_; }  // so far
     // All is drawn: whatever comes starts pages of its own.
     void forget() {
         parts_ = {};
