@@ -40,6 +40,8 @@ public:
     ~EventCore();
     void reset();
 
+    static constexpr std::uint64_t kClocks = 4;  // that an instruction takes: STANDINS row 389
+
     // Whether the program is translated for the PC where that is possible, or interpreted.
     static inline bool translated_by_default = true;
     void translated(bool on);                                          // between two runs
@@ -107,18 +109,5 @@ private:
     bool translated_ = translated_by_default;
     std::unique_ptr<EventTranslator> translator_;
 };
-
-// What a PDS program does that events start: it computes with the two words of events and branches.
-struct EventStart {
-    struct Give {
-        std::uint32_t reg, value;
-    };
-    std::vector<Give> given;
-    std::vector<PdsLoad> loads;
-    std::uint32_t shader = 0;
-    bool starts = false;
-};
-EventStart read_event_program(EventCore::World& world, std::uint32_t at, unsigned rows,
-                              std::array<std::uint32_t, 2> events);
 
 }  // namespace vitaemu

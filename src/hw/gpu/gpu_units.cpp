@@ -458,11 +458,11 @@ void GpuUnits::run() {
             done = core_.run(kAhead);
         }
         instructions_ += done;
-        free_ = now + done * kInstruction * clock();
+        free_ = now + done * EventCore::kClocks * clock();
     }
 }
 
-Picoseconds GpuUnits::time() const { return now_() + (runs_ ? core_.done() * kInstruction * clock() : 0); }
+Picoseconds GpuUnits::time() const { return now_() + (runs_ ? core_.done() * EventCore::kClocks * clock() : 0); }
 std::uint64_t GpuUnits::spent() const { return (time() - began_) / clock(); }
 
 void GpuUnits::answer(Addr status, std::uint32_t bit) { answers_.push_back({time() + kAnswer * clock(), status, bit}); }
@@ -687,7 +687,7 @@ void GpuUnits::begin(GpuPart part, std::uint64_t clocks, std::uint64_t before, A
 namespace {
 // What is left of the time that was measured for all of it
 std::uint64_t less(std::uint64_t clocks, std::uint64_t before, std::uint64_t after) {
-    const std::uint64_t others = before + after * GpuUnits::kInstruction;
+    const std::uint64_t others = before + after * EventCore::kClocks;
     return clocks > others ? clocks - others : 0;
 }
 }  // namespace

@@ -47,6 +47,10 @@ void GeometryTime::draw(const Draw& draw) {
     }
 }
 
+void GeometryTime::fence(std::uint64_t clocks) {
+    cores_.fill(*std::ranges::max_element(cores_) + static_cast<double>(clocks));
+}
+
 std::uint64_t GeometryTime::clocks(unsigned width, unsigned height, unsigned samples) const {
     // The tiler has a place for each tile of the next larger power of two.
     const auto places = [](unsigned size) { return std::max(std::bit_ceil(size), kTile) / kTile; };
