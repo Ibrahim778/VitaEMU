@@ -300,7 +300,7 @@ TEST(gpu_usse_eights_agree) {
         }
         // What comes after a pair's first is one that computes, and only what computes is a pair's.
         for (unsigned k = 1; k < count; k++) {
-            if (program.instructions[k - 1].with_next && program.instructions[k].operation > Operation::Exp2)
+            if (program.instructions[k - 1].with_next && !RandomShaders::computes(program.instructions[k]))
                 program.instructions[k - 1].with_next = false;
         }
         if (below(4) == 0) {  // some of the lanes only
@@ -313,6 +313,7 @@ TEST(gpu_usse_eights_agree) {
             for (std::size_t k = 1; k < program.instructions.size(); k++)
                 program.instructions[k].when = 0;
         }
+        RandomShaders::finish(program);
         const unsigned lanes = below(3) ? 16 * (1 + below(4)) : 1 + below(64);
         plain->run(program, uniforms, {}, lanes);
         allow_eights(false);
@@ -337,6 +338,12 @@ TEST(gpu_usse_eights_agree) {
                                  other->primary[reg].begin()) &&
                       std::equal(plain->output[reg].begin(), plain->output[reg].begin() + lanes,
                                  other->output[reg].begin()));
+            }
+            for (unsigned n = 0; n < lanes; n++) {
+                CHECK(plain->killed(n) == other->killed(n));
+                float depths[2] = {};
+                CHECK(plain->replaced(n, depths[0]) == other->replaced(n, depths[1]) &&
+                      bits(depths[0]) == bits(depths[1]));
             }
         }
     }
@@ -363,7 +370,17 @@ TEST(gpu_usse_eights_agree) {
                                   Operation::ShiftLeft,
                                   Operation::RotateLeft,
                                   Operation::ShiftRight,
-                                  Operation::ShiftRightSigned})
+                                  Operation::ShiftRightSigned,
+                                  Operation::Test,
+                                  Operation::CompareMask,
+                                  Operation::Choose,
+                                  Operation::Select,
+                                  Operation::Kill,
+                                  Operation::Depth,
+                                  Operation::Mad32,
+                                  Operation::Mad16,
+                                  Operation::MadShort,
+                                  Operation::MadFour})
             CHECK(of[static_cast<unsigned>(o)] > 100);
     }
 }

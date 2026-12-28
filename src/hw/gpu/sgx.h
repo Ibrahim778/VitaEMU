@@ -48,8 +48,9 @@ private:
     void kick();
     void commands();
     template <typename Work>
-    void attempt(const Work& work);  // which may stop the machine, or hang the GPU
-    void hang(const GpuFault& fault);
+    void attempt(const Work& work);             // which may stop the machine, or hang the GPU
+    void hang(const GpuFault& fault);           // of the microkernel, or of what answers in its place
+    void picture_fault(const GpuFault& fault);  // of one that was drawn on another thread
     void command(std::uint32_t function, const std::array<std::uint32_t, 8>& words);
     void misc_info(std::uint32_t at);
     void tell_host();

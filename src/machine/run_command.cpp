@@ -246,7 +246,8 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
     MixerCore::translated_by_default = !request.interpreted.mixers;
     CortexM3::translated_by_default = !request.interpreted.motion;
     Allegrex::translated_by_default = !request.interpreted.psp;
-    EventCore::translated_by_default = UsseMachine::translated_by_default = !request.interpreted.gpu;
+    EventCore::translated_by_default = UsseMachine::translated_by_default = PdsProgram::together_by_default =
+        !request.interpreted.gpu;
     if (request.arm_slice && *request.arm_slice == 0)
         throw std::invalid_argument("--arm-slice takes a number of instructions, at least 1");
     const auto say = [&](const std::string& line) {

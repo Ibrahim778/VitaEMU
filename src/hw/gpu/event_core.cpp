@@ -52,18 +52,21 @@ void EventCore::unknown(const Task& task, std::uint32_t high, std::uint32_t low,
 
 void EventCore::event(std::uint32_t program, unsigned rows, std::array<std::uint32_t, 2> events, unsigned pipe,
                       bool shared) {
-    const EventStart start = read_event_program(world_, program, rows, events);
+    const PdsProgram start =
+        run_pds_for_event([this](std::uint32_t at) { return world_.word(at); }, program, rows, events);
+    if (!start.inputs.empty())
+        throw GpuUnknown("an event's program that asks for a pixel");
     Task& task = tasks_.emplace_back();
     task.pipe = pipe;
     task.shares = shared;
     std::array<std::uint32_t, 128>& given = shared ? shared_[pipe] : task.primary;
-    for (const EventStart::Give& g : start.given)
-        given[g.reg & 127] = g.value;
+    for (const PdsGiven& g : start.given)
+        given[g.reg & 127] = g.value.known();
     for (const PdsLoad& load : start.loads) {
         for (unsigned n = 0; n < load.words; n++)
-            given[(load.reg + n) & 127] = world_.word(load.at + 4 * n);
+            given[(load.reg + n) & 127] = world_.word(load.at.known() + 4 * n);
     }
-    if (!start.starts) {
+    if (!start.has_shader) {
         tasks_.pop_back();
         return;
     }
@@ -275,6 +278,9 @@ bool EventCore::step(Task& task) {
             v = ((a - b) & 0xFFFF) | ((a >> 16) - (b >> 16)) << 16;
             seen = what == 7 ? std::int64_t{static_cast<std::int16_t>(a)} - static_cast<std::int16_t>(b)
                              : std::int64_t{a & 0xFFFF} - (b & 0xFFFF);
+        } else if (unit == 1 && what == 14 && !h(11, 10)) {  // of 32 bits, which is only asked whether it is nothing
+            v = a - b;
+            seen = v;
         } else {
             fail("what it tests");
         }
@@ -504,96 +510,6 @@ bool EventCore::step(Task& task) {
     default: fail();
     }
     return true;
-}
-
-EventStart read_event_program(EventCore::World& world, std::uint32_t at, unsigned rows,
-                              std::array<std::uint32_t, 2> events) {
-    constexpr unsigned kLoad = 3;
-    constexpr unsigned kShader = 5;
-    constexpr unsigned kGive = 6;  // where a move sends its words
-    // The data are two banks: words 0 and 1 of every row, and words 2 and 3. Behind them, free places.
-    std::array<std::array<std::uint32_t, 64>, 2> data{};
-    if (rows > 24)
-        throw GpuUnknown("a PDS program with too much data");
-    for (unsigned n = 0; n < rows; n++) {
-        for (unsigned k = 0; k < 4; k++)
-            data[k / 2][2 * n + k % 2] = world.word(at + 16 * n + 4 * k);
-    }
-
-    EventStart start;
-    bool predicate = false;
-    const std::uint32_t code_at = at + 16 * rows;
-    std::uint32_t next = 0;
-    for (unsigned done = 0; done < 1000; done++) {
-        const std::uint32_t code = world.word(code_at + 4 * next++);
-        const std::uint32_t group = code >> 27;
-        const std::uint32_t when = code >> 24 & 7;
-        const auto fail = [&] { throw GpuUnknown("PDS instruction " + hex_number(code) + " of an event's program"); };
-        if (when && when != 7)
-            fail();
-        const bool now = when == 7 || predicate;
-        // A word of the first bank, or one of the events
-        const auto first = [&]() -> std::uint32_t {
-            if (!(code >> 23 & 1))
-                return data[0][code >> 17 & 63];
-            if ((code >> 17 & 63) >= 2)
-                fail();
-            return events[code >> 17 & 1];
-        };
-        switch (group) {
-        case 0x00: {
-            // Two words of each bank are at hand; of the second one's, numbers from 32 on are the events
-            const auto moved = [&](unsigned word) -> std::uint32_t {
-                const std::uint32_t which = code >> (10 - 2 * word) & 3;
-                const std::uint32_t number = which & 2 ? code >> 12 & 63 : code >> 18 & 63;
-                if (which & 2 && number >= 32) {
-                    if (number >= 34)
-                        fail();
-                    return events[number - 32];
-                }
-                if (number >= 32)
-                    fail();
-                return data[which >> 1][2 * number + (which & 1)];
-            };
-            if (!now)
-                break;
-            const std::uint32_t a = moved(0);
-            const std::uint32_t b = moved(1);
-            if ((code & 15) == kGive && !(b & ~0xFF00u)) {
-                start.given.push_back({b >> 8, a});
-            } else if ((code & 15) == kLoad && !(b >> 16)) {
-                start.loads.push_back({a, (b & 0xFF) + 1, b >> 8 & 0xFF});
-            } else if ((code & 15) == kShader) {
-                start.shader = a;
-                start.starts = true;
-            } else {
-                fail();
-            }
-            break;
-        }
-        case 0x10:  // whether a word is nothing
-            if (now)
-                predicate = !(code >> 8 & 1 ? data[1][code >> 10 & 63] : first());
-            break;
-        case 0x12:
-            if (now)
-                next = code & 0xFFFF;
-            break;
-        case 0x15: return start;
-        case 0x19:
-        case 0x1A: {
-            if (code & 0x0001'8180)
-                fail();
-            const std::uint32_t a = first();
-            const std::uint32_t b = data[1][code >> 9 & 63];
-            if (now)
-                data[code >> 6 & 1][code & 63] = group == 0x19 ? a & b : a ^ b;
-            break;
-        }
-        default: fail();
-        }
-    }
-    throw GpuUnknown("a PDS program of an event that does not end");
 }
 
 }  // namespace vitaemu

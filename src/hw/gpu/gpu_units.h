@@ -28,20 +28,22 @@ public:
     GpuUnits& operator=(GpuUnits&&) = delete;
 
     void reset();
-    void hang();  // nothing goes on until the next reset or start, and all look at work
+    // Memory that is not there. Who asked for it waits for good: one of the parts, or the microkernel, and then all.
+    // The registers tell of it, and only a reset ends it; for the microkernel a start does so too.
+    void fault(const GpuFault& fault, GpuPart part);
+    void fault(const GpuFault& fault);
     void set_clock(std::uint64_t hz);
 
-    // The driver's side. Writing may run the microkernel: throws GpuUnknown and GpuFault then.
+    // The driver's side. Writing may run the microkernel: throws GpuUnknown then, and GpuFault for a fault of its own.
     std::uint32_t read(Addr offset) const;
     void write(Addr offset, std::uint32_t value);
     bool interrupt() const;
 
+    std::function<void(const std::string&)> on_event = [](const std::string&) {};  // for the log
     // Something that ends later went wrong, or something has changed: whoever holds this is to look
     std::function<void(std::function<void()> work)> on_later = [](const std::function<void()>& work) { work(); };
 
     std::uint64_t instructions() const { return instructions_; }
-    // How long an instruction of the microkernel takes: STANDINS row 389
-    static constexpr std::uint64_t kInstruction = 4;
 
 private:
     std::uint32_t read_register(std::uint32_t offset) override;
@@ -52,7 +54,12 @@ private:
     const std::uint8_t* code(std::uint32_t at) override { return view().page(at) + at % GpuView::kPage; }
     bool timed(std::uint32_t offset) const override;
 
-    void drop_work();                                       // whatever was begun, or was to come
+    void drop_work();    // whatever was begun, or was to come
+    void reset_units();  // but for most of the registers
+    template <typename Work>
+    void attempt(GpuPart part, const Work& work);           // begins what a part does, or finds that it cannot
+    void note(const GpuFault& fault);                       // in the registers for it
+    std::uint32_t looked_into(Addr bank) const;             // what a register shows that looks into a core
     void raise(std::uint32_t first, std::uint32_t second);  // events, by their bits in the two words of the PDS
     void run();                                             // the microkernel, as far as its time has come
     bool more() const { return core_.stopped() || waiting_ || !copy_.empty(); }  // for it to do
@@ -94,6 +101,7 @@ private:
     EventCore core_{*this};
     std::vector<std::uint32_t> regs_;
     std::vector<bool> known_;  // the registers that something is known of
+    bool faulted_ = false;     // since the last reset: the driver saves all registers then, whatever they are
     // As the microkernel sees the memory. Like the chip it goes by the pages that it has found until it
     // is told that the tables have changed.
     std::vector<std::unique_ptr<GpuView>> views_;  // one for each directory

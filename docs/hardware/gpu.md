@@ -31,9 +31,23 @@ A directory of 1,024 entries, 4 MiB each: bit 0 valid, bits 3:1 the size of its 
 4 MiB in steps of four), and where the table of pages is. An entry of that table: bit 0 valid,
 and the page.
 
-What asks for a page that is not there waits for good, and the GPU hangs until its reset or the next start of the
-microkernel (`docs/STANDINS.md`, 401). The output names the address. After a kernel crash, which wipes the page tables while the GPU
-draws, the restart of the console follows.
+What asks for a page that is not there waits for good (`docs/STANDINS.md`, 401). The output names the address, and two
+registers of the memory unit tell the driver of it: `0xC04` of a core, or `0x4C04` for what the cores share, has a bit
+for the unit that asked (1 textures, 3 the control stream or the indices, 4 copies, 5 the picture, 9 depths and the
+counts of what is visible, 10 the shaders' memory and what the PDS loads, 12 shaders, 13 programs of the PDS), bit 16 for
+a page that is missing, and bit 18 if the directory already has nothing there. `0xC08` beside it has the page's address,
+which address space it was (bits 3:0) and what of the unit asked (bits 8:4).
+
+Only the part that asked stands still: the geometry, the picture or the copy. The microkernel goes on. From one tick of
+its timer to the next it compares counters of all three, and tells the driver of one that is busy and does not change.
+The driver then saves all registers, a thousand and more that nothing else is known of: from a fault on those read as 0
+instead of ending the run. What follows is the firmware's own doing. A dev kit in development mode shows a screen that
+says that the GPU has crashed, writes a core dump, which takes it half a minute, and switches itself off; a console in
+release mode starts anew after three seconds. That was tried with a fault made up in the picture of the home screen.
+
+If the microkernel itself asks for such a page, all of the GPU stands still. The driver counts how many tasks there were
+and finds that none comes any more. So it is after a kernel crash, which wipes the page tables while the GPU draws. With
+`--gpu-model` nothing tells the parts apart, and each fault is one of this kind.
 
 ## The microkernel
 
@@ -160,7 +174,7 @@ picture the pixel back end, the bias of the scene (`0xE9`), the two
 measures of a triangle that stands on edge, and the tiler's samples, which must be the
 picture's.
 
-Of the state: words 9 and 13 are 0; a region has tiles and a mode only; the cull word has the
+Of the state: words 9 and 13 are 0, but a block of 13 alone names the tiles that the end of a scene covers, for the tiler; a region has tiles and a mode only; the cull word has the
 side, the least *w* and what the depth is made from only; a vertex has no other values than those named below; bit 10 of the
 depth word is 0. A picture starts at its corner.
 
@@ -175,7 +189,6 @@ What libgxm lets a program ask for and VitaEMU cannot do, so that the run stops 
 
 | | Why |
 |---|---|
-| The fence that a program can put between vertices, after which earlier ones have written what later ones read | its program works on all pipes at once, takes locks, and reads and writes registers of the GPU |
 | Sums of products of `fixed` numbers (`19`) | how they are rounded |
 | Dither on `S5S5U6`, the mean of 32-bit floats | the library refuses both |
 | A cube map that does not clamp; more copies than the size allows; Y, Cb and Cr in three planes with copies of less than 16 pixels a line | what is outside; the library lets these through unchecked or has them only for programs of older SDKs |
@@ -192,7 +205,7 @@ A stream of words, by the top four bits of each:
 | | |
 |---|---|
 | `0`-`3` | goes on at that address over 4 |
-| `4`, `6` | runs a small program (PDS) that loads state, or constants for the vertices |
+| `4`, `6` | runs a small program (PDS) that loads state, or constants for the vertices; with bit 18 of the second word [a fence](#the-fence) |
 | `8`-`B` | draws: 22 bits of count, bits 29:26 the shape (0 triangles, 1 lines, 2 points, 3 a strip, 4 a fan, 5 triangles with marked edges), the indices, and the PDS program that loads a vertex |
 | `C` | ends |
 
@@ -210,6 +223,21 @@ repeats the last of them twice, which changes nothing.
 Triangles with marked edges take four indices each: three corners, and which sides are there (`0x100` from the
 first corner to the second, `0x200` from there to the third, `0x400` back). It only matters where the sides
 are drawn as lines, or the corners as points.
+
+### The fence
+
+A program can put a fence between draws, after which later vertices read what earlier ones have written to memory. The
+library makes a command of the stream for it whose PDS program starts the same small program on all 16 pipes, and the
+stream waits. Each pipe takes a lock and counts itself in a register of the first core (`0x8B7C`). The last one has two
+caches written back (`0x808` and `0x810`), waits for the bits that tell that it is done (26 of `0x12C`, 7 of `0x118`),
+and clears them and the count. Then each gives the lock back, writes a byte of its own to memory, waits until that is
+there and lets the stream go on (`0x4390`).
+
+`src/hw/gpu/fence.cpp` runs that program, with the processor that has the microkernel, 16 times beside each other. The
+renderer draws the vertices of one command before it looks at the next, and memory always has what was written to it, so
+all that is left to do is to look at textures again, and the time that it takes. What is assumed is in `docs/STANDINS.md`, 403.
+
+### State
 
 The rectangle of tiles has its mode in the top two bits: 0 it does not count, 1 nothing is drawn, 2 nothing
 outside of it, 3 nothing inside.
@@ -238,7 +266,29 @@ points and lines less one.
 
 **PDS** programs copy: memory to registers for a vertex or for constants, interpolated values
 and textures for a pixel, and then they start a USSE program. Their data come first, in two
-banks of two words in turns.
+banks of two words in turns: words 0 and 1 of every four are the first bank's, 2 and 3 the second's.
+
+They run on a processor of their own, `src/hw/gpu/pds.cpp`, which is the same for vertices, pixels, state and the
+microkernel's events. An instruction has 32 bits. The top five say what it does:
+
+| | |
+|---|---|
+| `00` | a move: bits 3:0 say to whom (2 a value for the pixel, 3 a load from memory, 4 a texture, 5 the start of a shader, 6 a register), and four fields of two bits each choose among two words of either bank |
+| `05` | the same for a load, whose address is the sum of two of them |
+| `08`, `0C` | a sum; a product of 16 bits by 16 |
+| `10` | tests for zero, for the predicate |
+| `12`, `15` | a branch; the end |
+| `19`, `1A`, `1E` | and; exclusive or; a shift to the left |
+
+Bits 26:24 are the condition: 7 always, 0 the predicate, 3 the last vertex of those that go on together. What computes
+leaves its result in the banks, behind the data. In the place of two words of a bank there can be one of two numbers: that
+of the vertex and of its copy, or the two words of what has happened. Any other instruction, a bit that nothing is known
+of, or a word that was never written stops the run.
+
+A program runs for each vertex. All that the library's programs work out of the two numbers are sums and products, so
+that one run with both left open gives the addresses of all vertices as a sum: a constant, and so many times each half of
+each number. That is what happens if nothing is said. A program that branches by the number, or tests it, runs for each
+vertex, and with `--interpreter gpu` every program does. Both give the same.
 
 What a pixel is given is one word each: bits 15:12 the value (0-9 texture coordinates, 10 and 11
 the colours, 12 the fog, 13 the pixel's place on the screen, 15 none), bits 23:22 how many channels less one,
