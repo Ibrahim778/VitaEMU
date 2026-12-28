@@ -92,7 +92,7 @@ this page, it is a bug.
 | 87 | A bit on the syscon's I2C bus takes `IICWL + IICWH` clocks, and the two chips there acknowledge every byte they know | Chips that may hold the clock | `src/hw/syscon/k0r_i2c.cpp` | A trace of the bus |
 | 88 | Pins of the syscon that nobody drives read high. A byte sent on a serial port other than the link's and the touch panels' stops the run | What is on the board | `src/hw/syscon/ernie_board.cpp` | What a real board does |
 | 89 | The syscon's NVS journal and kept RAM are made from `nvs.bin` and the scratchpad. The last `0x420` bytes of the NVS are erased; the firmware fills in 64 of them at a first start. What it writes is lost at the end of a run | The console's own | `src/hw/syscon/nvs_journal.cpp` | A dump of a console's syscon |
-| 90 | The Cmep starts, and the machine's clock is 0, 50 ms after the syscon raises P1.7. When P1.7 falls the SoC is in reset and the run ends; `vitaemu fw` then starts a new machine with the same syscon and storage once it rises. A syscon that has not raised it after 5 s stops the run | The SoC's reset line, and the time its boot ROM and first loader take. P1.7 rises 23 ms after the link opens, falls for 15 ms on a cold reset and stays low when the console is off; the syscon answers a frame only 30 ms after a cold reset ends | `VitaMachine::attach_ernie`, `power_on_syscon`, `MachineOptions::boot_rom_ps` | A board schematic, or a capture of the pins at power-on |
+| 90 | The Cmep starts, and the machine's clock is 0, 100 ms after the syscon raises P1.7. When P1.7 falls the SoC is in reset and the run ends; `vitaemu fw` then starts a new machine with the same syscon and storage once it rises. A syscon that has not raised it after 5 s stops the run | The SoC's reset line, and the time its boot ROM and first loader take. P1.7 rises 23 ms after the link opens, falls for 15 ms on a cold reset and stays low when the console is off; after a cold reset ends the syscon keeps INTP5 masked for 35 ms on a handheld and 84 ms on a PS TV (3.74), and forgets what was asked before: with 50 ms `second_loader` waited for ever on a PS TV that restarted. So it is more than 82 ms on a real one; 100 is a guess | `VitaMachine::attach_ernie`, `power_on_syscon`, `MachineOptions::boot_rom_ps` | A board schematic, or a capture of the pins at power-on |
 | 91 | GPIO 0 pin 4 is the syscon's P5.7 inverted: high during a frame, falling at its end | The wiring between the two chips. The SoC waits for a falling edge and the firmware raises its pin at the end of a frame, so something inverts it | `VitaMachine::attach_ernie` | A board schematic, or a capture |
 | 92 | A timer interrupts one count after its limit; one that repeats, when it returns to 0 | When the hardware compares. With "at the limit" a sleeper in the secure world is never woken, with "at or past it" the interrupt never ends | `SocTimer::arrange` (`src/hw/soc/soc_timer.cpp`); `docs/hardware/timers.md` | A measurement on a console |
 | 93 | Of a timer's control word, bit 0 runs it, bit 1 interrupts when a word timer is full, bits 2 and 3 together interrupt at the limit, and bit 4 starts again from 0 there. Which of bits 2 and 3 does what is not known, nor what bits 5 to 7 mean: a word with one of them alone, or with the others, stops the run | The fields of the control word | `src/hw/soc/soc_timer.cpp`; `docs/hardware/timers.md`. That is how the kernel's timer module uses them | A driver that starts a timer in another way |
@@ -229,7 +229,7 @@ this page, it is a bug.
 | 234 | The HDMI transmitter feels a monitor 1 ms after it has a plug and its power, has read the EDID after 70 ms, and gives HDCP up 10 ms after it was asked for. Registers that the driver has and whose effect is not known are kept and do nothing; the values after a reset are those the driver or the wiki names, and 0 | The chip's times and its other registers. 70 ms is the wiki's measurement, the others are chosen | `src/hw/board/hdmi_transmitter.cpp`; `docs/hardware/hdmi.md`; `hdmi_registers`, `hdmi_hot_plug` | The chip's own programming guide, or a console with a probe on the bus |
 | 235 | The clocks of both display heads are worked out from Pervasive's words by a formula found from the firmware's own settings, and are exact; bits it does not cover stop the head | The PLLs, which take time to settle and are not exact | `src/hw/display/pixel_clock.cpp`; `pixel_clocks`, `panel_clock` | A description of the clock blocks |
 | 236 | The transmitter's line to GPIO 0 pin 13 is high while it asks. GPIO 0 pin 15, which the driver drives, and what the syscon does at its command `0x886` do not reach the transmitter | The wiring of the board | `VitaMachine::attach_hdmi` | A drawing of the board, or a probe |
-| 237 | The monitor is nobody's: its EDID is made up (maker `ZZZ`), with 1280 x 720, 720 x 480 and 1920 x 1080 in fields, at 60 Hz, and stereo sound. Neither it nor the transmitter has HDCP or a key: what is asked for fails, and nothing pretends otherwise unless it is told to (403). A picture that is sent without HDCP is shown | A television, and a transmitter that Sony has given its key | `src/hw/board/hdmi_monitor.cpp`; `hdmi_monitor`, `hdmi_without_hdcp` | Nothing planned |
+| 237 | The monitor is nobody's: its EDID is made up (maker `ZZZ`), with 1280 x 720, 720 x 480 and 1920 x 1080 in fields, at 60 Hz, and stereo sound. Neither it nor the transmitter has HDCP or a key: what is asked for fails, and nothing pretends otherwise unless it is told to (412). A picture that is sent without HDCP is shown | A television, and a transmitter that Sony has given its key | `src/hw/board/hdmi_monitor.cpp`; `hdmi_monitor`, `hdmi_without_hdcp` | Nothing planned |
 | 238 | The monitor takes black at 16 and white at 235 for its timings unless the packet about the picture says otherwise, and makes 0 to 255 of them; what comes is shown pixel by pixel. The transmitter's colour converter works on 8 bits a colour, and its first row is red's, the third blue's. Colours sent as Y, Cb and Cr stop the run | A television's own idea of the picture, and the converter's order and rounding, which the firmware's one-to-one setting does not show | `HdmiTransmitter::limited` and `sent`, `hdmi_full_range`; `hdmi_range` | A programming guide of the chip, and a way back from Y, Cb and Cr if a program sends them |
 | 239 | With `--hdmi` there is a transmitter, and without it none, though every kit has one. Sound for HDMI goes at 48,000 a second whatever the clocks of S/PDIF say, and is heard as it was sent, with the codec's, while the monitor shows a picture | The chip that is always there, the clocks at `0xE04D3000`, and the monitor's volume | `VitaMachine::attach_hdmi`, `src/machine/audio_path.cpp`; `sound_over_hdmi`, `hdmi_in_the_machine` | The transmitter always attached; a program that sends another rate |
 | 254 | The console's own microphone hears a WAV file from the run's start, on a straight line between two samples, and silence without one. Its strongest sound is 26 dB below the converter's: with the driver's settings memory gets it as loud as the file has it | The room, and the microphone's strength, which nobody has published | `src/hw/board/microphone.cpp`, `src/hw/board/audio_codec.cpp`; `docs/hardware/audio.md`; `microphone_plays_file`, `audio_codec_records` | A recording on a console of a sound of known strength |
@@ -341,10 +341,14 @@ this page, it is a bug.
 | 402 | A USB host whose lists lead where it reaches no memory halts with EHCI's host system error, and the output says so. It reaches the DRAM, the video memory and the compatibility RAM. Address 0, the secure memory, is not among them: that is assumed | What the bus answers a USB host there | `UsbHostPorts::host_error`, `VitaMachine::map_usb`; `ehci_host_error`, `network_lists_wiped` | A console whose lists are pointed there |
 | 403 | The [fence between vertices](hardware/gpu.md#the-fence) runs its program on all 16 pipes with registers of its own, which nobody else sees. The write-back of the two caches is over at once. All cores wait for the latest one and then for as long as one pipe has instructions, 4 clocks each | What the registers mean follows from the library's program alone. How long the chip takes was not measured, nor what a pixel or the microkernel sees meanwhile | `src/hw/gpu/fence.cpp`, `GeometryTime::fence`; `gpu_picture_fence` | A program on a dev kit that times draws with and without the fence, and one whose vertices read what the last draw wrote |
 | 404 | A PDS program's condition 3 holds for every vertex, and a program that gives one vertex other registers or another shader than the next stops the run | The library puts it on the start of the shader: only the last vertex of a group starts it. Which vertices make a group is not known, and shows nowhere but in the time | `PdsCore::step` in `src/hw/gpu/pds.cpp`, `Renderer::draw`; `gpu_picture_vertex_numbers`, `gpu_pds_open_numbers` | Nothing in the firmware does otherwise |
-| 412 | Only with `--pretend-hdcp`: the transmitter says that the monitor has HDCP and took it, 10 ms and 110 ms after it was asked. The receiver's number is `0F` five times, nobody's; there is no key, and nothing is encrypted | A television with HDCP, and a transmitter that Sony has given its key. The times are chosen | `HdmiTransmitter::authenticate`; `docs/hardware/hdmi.md`; `hdmi_pretends_hdcp` | Nothing planned |
 | 405 | GPIO 0's pin 5 is low from when a PC's cable comes into the connector until the driver switches the device controller's pull-up on, and else high | What drives the pin, and when. The driver has it interrupt while it is low, takes low for a cable, does nothing with it once the console is connected, and never masks it: were it low for longer, two cores would do nothing but answer it | `VitaMachine::cable_waits` | A reading of the pin on a console, with and without a cable |
 | 406 | Only with `--retail-network`: as the kernel lets the USB ports out of their reset, the jump with which its two drivers for USB network adapters leave on a shop console becomes a `nop`, in the machine's memory. The storage and everything else stay as they are | Nothing: a change of the firmware, so that a shop console can use a kit's adapter | `src/machine/network_drivers.cpp`, `VitaMachine::let_network_in`; `network_drivers_stay` | A model of the Wi-Fi chip |
+| 407 | A PS TV's thermometer on the syscon's bus, `0x98`, is an ADT7461 at 35 degrees | Which chip it is: the firmware takes any but one that says `0xFF`. It switches on the wide range, which this one has at that bit | `Thermometer`; `docs/hardware/board-power.md`; `power_chips_thermometer` | A look at the board |
+| 408 | The monitor has no CEC: a message for one address is not taken, after as many tries as the driver asked for, and one for all is just sent. The times are those of CEC's standard | A television that answers | `HdmiTransmitter::send_message`; `docs/hardware/hdmi.md`; `hdmi_cec_nobody_answers` | A model of a television's side |
+| 409 | A generated PS TV has product code `0x0105`, sub code `0x0201` and product type `VTE01016AB220000` | A real one's. The kernel knows it by bit 9 of the sub code; nothing else of the three was seen to matter | `Console::make_television`; `docs/retail-handheld.md`; `console_handheld` | An identity read from a PS TV |
 | 410 | The syscon wakes from `STOP` at once | The time its oscillator needs to be stable again | `K0rCpu::stop_clocks`; `docs/hardware/k0r.md`, "Interrupts and HALT" | The device's manual, or a measurement |
+| 411 | A PS TV's DualShock 3: its feature reports `0xF7` and `0xF8` and most of `0x01` and `0xF2` are numbers that the firmware takes and that nobody compared with a real one; its Bluetooth address is nobody's. It lies still, its buttons are pressed fully or not at all, and at rest it reports every 8 ms. Lamps and motors are not shown. A request that it does not know ends the run | A real controller's reports, how hard a button is pressed, how it is held | `src/hw/usb/dualshock3.cpp`; `docs/hardware/usb.md`; `dualshock3_*` | The reports read from a real one |
+| 412 | Only with `--pretend-hdcp`: the transmitter says that the monitor has HDCP and took it, 10 ms and 110 ms after it was asked. The receiver's number is `0F` five times, nobody's; there is no key, and nothing is encrypted | A television with HDCP, and a transmitter that Sony has given its key. The times are chosen | `HdmiTransmitter::authenticate`; `docs/hardware/hdmi.md`; `hdmi_pretends_hdcp` | Nothing planned |
 | 413 | The syscon's watchdog takes what feeds it and never runs out | Its time, from the option bytes, and the reset at its end | `ErnieBoard`, `WDTE`; `docs/retail-handheld.md` | A model of its counter |
 
 ## What the open ones wait for
@@ -358,21 +362,19 @@ the row.
 21, 34, 40, 44, 45, 51, 55, 56, 60, 77, 80, 84, 85, 96-98, 102-105, 116, 135, 136, 165-168, 170,
 171, 183, 210, 214, 220, 222, 260, 262, 275, 314, 320, 321, 359.
 
-**Needs a part to measure or to copy from** (203). A development kit, a console, a card, a chip or a
-**Needs a part to measure or to copy from** (204). A development kit, a console, a card, a chip or a
+**Needs a part to measure or to copy from** (209). A development kit, a console, a card, a chip or a
 dump of one: no source we have says what the real one does.
 1, 3-11, 13, 16, 18-20, 23-27, 30, 31, 35, 36, 39, 41, 42, 50, 54, 58, 64, 65, 68, 70, 71, 73, 76,
 82, 83, 87-94, 99-101, 106, 108, 111-113, 117, 123-125, 128-130, 132, 137-139, 141, 142, 144, 151,
 153, 154, 158, 160-163, 169, 173-176, 178, 179, 181, 182, 187-190, 192, 195, 196, 199-204, 206-209,
 211-213, 216, 218, 219, 221, 227, 230, 233-236, 238, 246-256, 261, 263, 266, 268, 272, 274, 276,
 277, 280-286, 288, 292, 296-298, 304-307, 310, 315, 317-319, 323-325, 336-338, 342-345, 358,
-363-374, 377-381, 385, 387-402, 405.
-363-374, 377-381, 385, 387-402, 410, 413.
+363-374, 377-381, 385, 387-403, 405, 407, 409-411, 413.
 
-**Not described anywhere, and no program we have uses it** (30). There is nothing to build from and
+**Not described anywhere, and no program we have uses it** (31). There is nothing to build from and
 nothing to try it with yet.
 22, 28, 29, 32, 33, 38, 43, 46, 48, 53, 57, 59, 69, 72, 75, 78, 95, 114, 119-122, 127, 131, 133,
-134, 140, 145, 278, 316.
+134, 140, 145, 278, 316, 404.
 
 **Described in public, but nothing here has a use for it** (4). Transfers for USB cameras and sound
 devices (223, 269), of which the emulator has none and which it would get from the PC's own only by
@@ -380,15 +382,15 @@ the owner's decision; a trace that no tool reads (164); a way of the network ada
 driver does not take (279). Each stops the run or says so if something does ask.
 164, 223, 269, 279.
 
-**Needs a decision by the owner** (5). An activation, a model of the radio
+**Needs a decision by the owner** (6). An activation, a model of the radio
 chip, a game card or a card's certificate.
-79, 115, 194, 257, 386.
+79, 115, 194, 257, 386, 406.
 
-**Chosen, or of the PC's side, or nothing correct software can notice** (50). These stay unless a
+**Chosen, or of the PC's side, or nothing correct software can notice** (52). These stay unless a
 reason turns up.
 2, 12, 14, 15, 17, 37, 52, 61-63, 66, 67, 86, 109, 143, 155, 156, 159, 172, 177, 180, 184-186, 191, 193,
 197, 198, 205, 215, 217, 224-226, 237, 239, 264, 267, 270, 271, 322, 332-334, 360, 375, 376,
-382-384.
+382-384, 408, 412.
 
 ## Proven against Sony's files
 

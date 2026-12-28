@@ -248,12 +248,12 @@ vitaemu run --console <dir> (--image <file> | --pup <PUP> --overlay <file>)
             [--microphone <file>]
             [--seconds <n>] [--input <file>] [--keep-writes [--resume <file>]] [--measure] [--cp-time <seconds>]
             [--gpu-model] [--mixer-model] [--arm-caches] [--arm-watch] [--bus-errors] [--device-times] [--media-times]
-            [--psp-times] [--psp-exact] [--accurate] [--retail-memory]
+            [--psp-times] [--psp-exact] [--accurate] [--retail-memory | --retail-handheld | --retail-tv]
             [--interpreter <processors>]
             [--kit-port <n>] [--usb qcma|<folder>]
             [--network test|internet|<recording> [--network-lan] [--network-imported] [--network-record <file>]
              [--network-adapter smsc|realtek] [--usb-hub] [--retail-network]]
-            [--battery <percent>] [--hdmi [<file>] [--pretend-hdcp]] [--scene room]
+            [--battery <percent>] [--hdmi [<file>]] [--pretend-hdcp] [--scene room]
             [--sd-card <file> | --memory-stick <file> [--memory-card <file>] |
              --sd-adapter <file> [--sd-driver] [--sd-wiring <wires>]]
 ```
@@ -325,7 +325,7 @@ does not come back can also be the PC's own: Windows notes hardware errors in it
   window got in the last second and how fast the console ran, as in "60 FPS / 100% Speed"; a game that draws 30 pictures a second
   has 60 there too, as the panel shows each of them twice. The
   keys are the console's: arrows; `X` `C` `V` `Z` cross, circle, triangle, square; `Q` `E`
-  L and R; Enter start, Backspace select, `H` the PS button, `P` power, `+` `-` volume;
+  L and R, and for a PS TV `1` `2` `3` `4` L2, L3, R3, R2; Enter start, Backspace select, `H` the PS button, `P` power, `+` `-` volume;
   `W` `A` `S` `D` and `I` `J` `K` `L` the sticks. The mouse is a finger on the front,
   or on the pad on the back with Shift. With Ctrl there is a second finger on the opposite side of the middle: drag to zoom in
   the Browser and in Photos.
@@ -361,7 +361,7 @@ does not come back can also be the PC's own: Windows notes hardware errors in it
   in an `--input` file. It shares the connector with the USB cable: with `--usb` too, it begins out. More under "Network" below.
 - `--network-record <file>` keeps all that passes over the network in a new file, and `--network <file>` plays it back: the same run
   again, without the network. The file holds what you did there; do not give it away.
-- `--network-adapter smsc|realtek` chooses the chip in the network adapter; SMSC is the default. A recording needs the adapter it was made with. `realtek` does not go with `--usb-hub`.
+- `--network-adapter smsc|realtek` chooses the chip in the network adapter; SMSC is the default, and Realtek for a PS TV, whose drivers take no other. A recording needs the adapter it was made with. `realtek` does not go with `--usb-hub`.
 - `--retail-network` is for a shop console with `--network`: its own drivers for the adapter, which would leave there, stay. `vitaemu-fw wired on` saves the connection ([how](docs/retail-handheld.md#a-network)).
 - `--usb-hub` puts a USB 1.1 hub between the console and the network adapter, which then runs at full speed instead of high speed.
   USB keyboards, mice and storage sticks are not offered: a kit's firmware has no driver for them.

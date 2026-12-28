@@ -62,6 +62,7 @@ private:
     void write(unsigned map, std::uint8_t at, std::uint8_t value);
     void write_main(std::uint8_t at, std::uint8_t value);
     void write_cec(std::uint8_t at, std::uint8_t value);
+    void send_message();
     void unknown(unsigned map, std::uint8_t at, const char* what, int value = -1);
     bool powered() const { return !(main_[0x41] & 0x40); }
     bool locked() const { return powered() && stream && stream(); }
@@ -79,7 +80,7 @@ private:
     Map main_{}, cec_{}, packets_{}, edid_{};
     std::optional<Edid> monitor_;
     bool sensed_ = false, level_ = false;
-    std::uint64_t sensing_ = 0, reading_ = 0, authenticating_ = 0;  // events under way
+    std::uint64_t sensing_ = 0, reading_ = 0, authenticating_ = 0, sending_ = 0;  // events under way
 };
 
 }  // namespace vitaemu

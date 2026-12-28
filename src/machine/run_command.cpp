@@ -370,6 +370,7 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
     constexpr Picoseconds kDeafAfterwards = 1'000'000'000'000;
     constexpr Picoseconds kWaking = 5'000'000'000'000;
     constexpr Picoseconds kComingToRest = 5'000'000'000'000;
+    constexpr Picoseconds kBeat = 16'666'666'667;
     constexpr Picoseconds kLastPictures = 40'000'000'000;  // more than two of any screen here
     std::size_t step = 0;
     Controls user;
@@ -397,6 +398,8 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
             next = user;
             next.buttons = time() >= *leaving && time() - *leaving < 200'000'000'000 ? button::power : 0;
         }
+        if (!request.controller)
+            next.buttons = button::on_handheld(next.buttons);
         if (next.network_adapter != user.network_adapter)
             say(next.network_adapter ? "network: the adapter is in" : "network: the adapter is out");
         if (next.charger != user.charger)
@@ -465,14 +468,14 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         } else if (request.syscon) {
             ErnieConfig config = *request.syscon;
             config.device_times = request.device_times;
-            if (!console.handheld())
+            if (!console.from_shop())
                 Console::give_cp_words(config.scratchpad, told_time, cp_clock.seconds);
             if (kit)
                 Console::set_switch(config.scratchpad, kKitPortSwitch, true);
             on->attach_ernie(std::move(config));
         } else {
             SysconInputs inputs = syscon_inputs_for(console, keys);
-            if (!console.handheld())
+            if (!console.from_shop())
                 Console::give_cp_words(inputs.scratchpad, told_time, cp_clock.seconds);
             if (kit)
                 Console::set_switch(inputs.scratchpad, kKitPortSwitch, true);
@@ -511,6 +514,8 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
             on->attach_hdmi(request.pretend_hdcp);
             on->set_hdmi_cable(user.hdmi_cable);
         }
+        if (request.controller)
+            on->attach_controller();
         if (request.memory_stick) {
             if (request.memory_card) {
                 on->attach_memory_card(request.memory_stick, *request.memory_card);
@@ -569,8 +574,8 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         };
         if (leaving)
             on->scheduler.schedule(*leaving + kGoingToSleep - std::min(before, *leaving + kGoingToSleep), give_up);
-        on->on_picture = [&, give_up] {
-            last_picture = time();
+        // What the user does is looked at with each picture.
+        const auto look = [&, give_up] {
             if (request.pace && !leaving)
                 request.pace(time());
             if (time() > kLongestPiece)
@@ -587,6 +592,10 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
                 }
             }
             take_input();
+        };
+        on->on_picture = [&, look] {
+            last_picture = time();
+            look();
             if (picture_wanted()) {
                 if (monitor_wanted()) {
                     if (on->hdmi_dark())  // otherwise it has its own beat
@@ -610,6 +619,15 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
                 black_picture(out);
             });
         };
+        if (request.controller) {  // a PS TV has no panel, and its monitor may be dark
+            const auto beat = std::make_shared<std::function<void()>>();
+            *beat = [&, look, again = std::weak_ptr(beat)] {
+                look();
+                if (const auto next = again.lock())
+                    on->scheduler.schedule(kBeat, [next] { (*next)(); });
+            };
+            on->scheduler.schedule(kBeat, [beat] { (*beat)(); });
+        }
         if (request.time_limit) {
             on->scheduler.schedule(*request.time_limit - std::min(before, *request.time_limit), [&] {
                 time_is_up = true;

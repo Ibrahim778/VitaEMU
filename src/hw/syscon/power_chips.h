@@ -1,6 +1,6 @@
-// The two chips on the syscon's I2C bus: the power controller at 0xD0, and at 0xA4 the
-// charger with the battery's gauge. A register or order they do not have stops the run.
-// docs/hardware/board-power.md.
+// The chips on the syscon's I2C bus: the power controller at 0xD0, and at 0xA4 the
+// charger with the battery's gauge, or at 0x98 a PS TV's thermometer. A register or order they do not have stops the
+// run. docs/hardware/board-power.md.
 #pragma once
 
 #include <array>
@@ -84,6 +84,20 @@ public:
 private:
     BatteryChip& chip_;
     std::uint8_t first_register_;
+    bool number_next_ = false;
+};
+
+// The thermometer of a PS TV's board, which has no battery: registers of one byte, as an ADT7461 has them.
+class Thermometer : public I2cDevice {
+public:
+    void start(bool read) override;
+    void write(std::uint8_t byte) override;
+    std::uint8_t read() override;
+    void stop() override {}
+    void state(State& s);
+
+private:
+    std::uint8_t number_ = 0, settings_ = 0, rate_ = 0x08;
     bool number_next_ = false;
 };
 

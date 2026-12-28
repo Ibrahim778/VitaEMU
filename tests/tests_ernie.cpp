@@ -146,6 +146,8 @@ TEST(nvs_journal_handheld) {
     Bytes flash(0x40000, 0xFF);
     wr32(flash, 0xF00, 0x00406000);
     CHECK(&nvs_layout_of(flash) == &kHandheldNvs);
+    wr32(flash, 0xF00, 0x00703030);  // a PS TV's
+    CHECK(&nvs_layout_of(flash) == &kHandheldNvs);
     wr32(flash, 0xF00, 0x00416000);
     CHECK(&nvs_layout_of(flash) == &kKitNvs);
 }
@@ -548,6 +550,52 @@ TEST(k0r_i2c_transfer) {
 }
 
 // The chips by themselves, as their bus would use them.
+TEST(power_chips_thermometer) {
+    Thermometer chip;
+    const auto write = [&](const Bytes& bytes) {
+        chip.start(false);
+        for (const std::uint8_t b : bytes)
+            chip.write(b);
+        chip.stop();
+    };
+    const auto read = [&](std::uint8_t number) {
+        write({number});
+        chip.start(true);
+        const unsigned value = chip.read();
+        chip.stop();
+        return value;
+    };
+    CHECK(read(0xFE) == 0x41 && read(0xFF) == 0x51 && read(0x00) == 35);
+    write({0x09, 0x84});  // as the firmware does: it counts from -64 degrees
+    write({0x0A, 0x04});
+    CHECK(read(0x00) == 35 + 64);
+    CHECK(throws<UnmappedOffset>([&] { write({0x05, 1}); }) && throws<UnmappedOffset>([&] { (void)read(0x05); }));
+}
+
+// A PS TV's button is pressed for a moment once the chip listens, a handheld's from the start.
+TEST(ernie_television_button) {
+    const auto said = [](std::uint32_t board) {
+        ErnieConfig config;
+        config.flash.assign(0x40000, 0xFF);
+        wr16(config.flash, 0, 0x100);       // where it starts
+        wr16(config.flash, 0x100, 0xFEEF);  // br $
+        wr32(config.flash, 0xF00, board);
+        config.scratchpad.assign(0x100, 0);
+        std::string all;
+        Diagnostics diag;
+        diag.set_sink([&](const std::string& line) { all += line + ";"; });
+        diag.enable(Channel::Syscon, true);
+        ErnieBoard ernie(std::move(config), diag);
+        CHECK(ernie.run_until(1'400'000'000'000));
+        return all;
+    };
+    const std::string tv = said(0x00703030);
+    CHECK(tv.find("pressed at 1200000 us") != std::string::npos &&
+          tv.find("released at 1300000 us") != std::string::npos);
+    const std::string handheld = said(0x00406000);
+    CHECK(handheld.find("pressed at 0 us") != std::string::npos && handheld.find("released") == std::string::npos);
+}
+
 TEST(power_chips) {
     const auto write = [](I2cDevice& chip, const Bytes& bytes) {
         chip.start(false);

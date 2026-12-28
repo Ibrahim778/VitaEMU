@@ -325,6 +325,9 @@ TEST(vs0_unpack) {
     CHECK(pup.vs0_tars == (std::vector<Bytes>{text("every"), text("handheld")}));
     CHECK(pup.vs0_lists == std::vector<Bytes>{text("the handheld's list")});
     CHECK(pup.cp_version == 0x03650000 && pup.skipped == std::vector<std::string>{"devkit_cp"});  // only which it is
+    const PupImages tv = unpack_pup_to_memory(dir / "test.pup", testfw::update_keys(), ConsoleModel::Television);
+    CHECK(tv.vs0_tars == (std::vector<Bytes>{text("every"), text("tv")}));
+    CHECK(tv.vs0_lists == std::vector<Bytes>{text("the tv's list")});
     fs::remove_all(dir);
 }
 

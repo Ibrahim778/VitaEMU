@@ -39,7 +39,10 @@ public:
     // Makes a new console one from a shop, a European PCH-1004: product code 0x0105, its product type, and no word of a
     // communication processor, which it has not got. Its board is 0x00406000, with the same sub code as a kit's.
     void make_handheld();
-    bool handheld() const;  // not a development kit, by its product code
+    // The same for a European VTE-1016, a PS TV, whose board is 0x00703030.
+    void make_television();
+    bool from_shop() const;   // not a development kit, by its product code
+    bool television() const;  // a PS TV from a shop, by its product type
     // Sector 21 of the syscon's sealed storage, not encrypted; empty for a console without a QA
     // token. seal_console_data writes it.
     const Bytes& qa_record() const { return qa_record_; }

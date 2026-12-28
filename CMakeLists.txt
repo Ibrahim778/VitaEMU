@@ -359,7 +359,8 @@ add_library(vitaemu_hw STATIC
     src/hw/usb/ohci_lists.cpp
     src/hw/usb/rtl8152.cpp
     src/hw/usb/udc.cpp
-    src/hw/usb/usb_hub.cpp)
+    src/hw/usb/usb_hub.cpp
+    src/hw/usb/dualshock3.cpp)
 target_link_libraries(vitaemu_hw PUBLIC vitaemu_core vitaemu_crypto vitaemu_storage vitaemu_firmware)
 
 # The motion sensor chip: its processor, its peripherals and the sensors.
@@ -596,6 +597,7 @@ add_executable(vitaemu_tests
     tests/tests_devkit.cpp
     tests/tests_display.cpp
     tests/tests_dmac_driver.cpp
+    tests/tests_dualshock3.cpp
     tests/tests_ehci.cpp
     tests/tests_ernie.cpp
     tests/tests_ge.cpp

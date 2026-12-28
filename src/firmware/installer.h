@@ -41,7 +41,7 @@ struct PupImages {              // NOLINT(bugprone-exception-escape): MSVC's std
     // Packages that are not written to storage: firmware for other devices on the board.
     std::vector<std::string> skipped;
     // What the updater adds to vs0 once it is written (firmware/vs0_patch.h), in the order the
-    // PUP has them: the tar archives and the lists that are for a handheld.
+    // PUP has them: the tar archives and the lists that are for the model.
     std::vector<Bytes> vs0_tars, vs0_lists;
     // The syscon's packages with the SCE container removed, in the order the PUP has them,
     // one for each board. The blocks inside are still encrypted (firmware/syscon_update.h).
@@ -57,8 +57,12 @@ struct PupImages {              // NOLINT(bugprone-exception-escape): MSVC's std
     UnpackReport report;
 };
 
+// Which console an update's additions to vs0 are taken for.
+enum class ConsoleModel : std::uint8_t { Handheld = 1, Television = 2 };
+
 // Payloads are the same bytes unpack_pup writes to PUP_dec. A package that cannot be
 // decrypted is reported in `report.failures`. Throws only when the PUP cannot be read.
-PupImages unpack_pup_to_memory(const std::filesystem::path& pup, const KeyStore& keys);
+PupImages unpack_pup_to_memory(const std::filesystem::path& pup, const KeyStore& keys,
+                               ConsoleModel model = ConsoleModel::Handheld);
 
 }  // namespace vitaemu

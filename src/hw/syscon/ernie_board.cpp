@@ -32,6 +32,8 @@ constexpr unsigned kPsPin = 13;                                         // P11.5
 constexpr unsigned kModemPort = 12, kModemBit = 6;
 constexpr Picoseconds kHeldAfterLink = 20'000'000'000;       // 20 ms
 constexpr Picoseconds kPressedWhenKept = 1'200'000'000'000;  // 1.2 s: it listens from 0.9 s on
+// A PS TV goes on when the button is let go, a handheld while it is held.
+constexpr Picoseconds kShortPress = 100'000'000'000;  // 100 ms
 constexpr std::uint32_t kCsc = 0xFFFA1, kOsts = 0xFFFA3, kCkc = 0xFFFA4, kOsmc = 0xF00F3, kWdte = 0xFFFAB;
 constexpr unsigned kStable[] = {8,  9,  10, 11,
                                 13, 15, 17, 18};  // OSTC's bits from 7 down: after 2 to so many clocks of X1
@@ -135,6 +137,8 @@ struct ErnieBoard::Parts {
     PowerController power_controller;
     BatteryChip battery_chip;
     BatteryChipPart charger_part{battery_chip, 0xA0}, gauge_part{battery_chip, 0};  // of a handheld's board
+    Thermometer thermometer;                                                        // of a PS TV's
+    const bool television = rd32(config.flash, 0xF00) == kTelevisionSysconBoard;
     std::optional<BatteryCell> cell;  // none: the battery stays as it was set
     std::uint64_t next_second = 0;
     Picoseconds began = 0;                              // the processor's run
@@ -197,7 +201,9 @@ struct ErnieBoard::Parts {
         };
         battery_chip.on_change = [this] { light_changed(); };
         i2c.attach(0xD0, power_controller);
-        if (rd32(config.flash, 0xF00) == kRetailSysconBoard) {
+        if (television) {
+            i2c.attach(0x98, thermometer);
+        } else if (rd32(config.flash, 0xF00) == kRetailSysconBoard) {
             i2c.attach(0xA8, charger_part);
             i2c.attach(0xAA, gauge_part);
         } else {
@@ -219,6 +225,8 @@ struct ErnieBoard::Parts {
         });
         host.on_channel2 = [this](bool on) { touch_link.enable(on); };
         touch_link.on_byte = [this](std::uint8_t sent) {
+            if (television)  // it has no panels
+                return std::uint8_t{0xFF};
             const std::uint8_t a = touch[0].exchange(sent);
             const std::uint8_t b = touch[1].exchange(sent);
             return static_cast<std::uint8_t>(a & b);  // one that is not selected leaves the line high
@@ -230,13 +238,13 @@ struct ErnieBoard::Parts {
         pins[kModemPort] &= ~(1u << kModemBit);
         if (config.power_button) {
             held = true;
-            if (config.clock) {
+            if (config.clock || television) {
                 // A chip that never lost its supply was running: it is off until it sees the button go down.
+                // A PS TV's is off so after a power-on too.
                 early = true;
                 scheduler.schedule(kPressedWhenKept, [this] {
                     early = false;
-                    press();
-                    interrupts.pin_edge(kButtonPin, false);
+                    press_now();
                 });
             } else {
                 press();
@@ -261,6 +269,8 @@ struct ErnieBoard::Parts {
         i2c.state(s);
         power_controller.state(s);
         battery_chip.state(s);
+        if (television)
+            thermometer.state(s);
         bool has_cell = cell.has_value();
         s.value(has_cell);
         if (has_cell) {
@@ -289,6 +299,22 @@ struct ErnieBoard::Parts {
     void press() {
         pins[kButtonPort] &= ~(1u << kButtonBit);
         say("power button pressed");
+    }
+
+    // While the chip listens.
+    void press_now() {
+        press();
+        interrupts.pin_edge(kButtonPin, false);
+        if (television)
+            scheduler.schedule(kShortPress, [this] { let_go(); });
+    }
+
+    void let_go() {
+        if (!std::exchange(held, false) || controls.buttons & button::power)
+            return;  // somebody holds it on
+        pins[kButtonPort] |= 1u << kButtonBit;
+        say("power button released");
+        interrupts.pin_edge(kButtonPin, true);
     }
 
     void say(const char* what) {
@@ -359,14 +385,7 @@ struct ErnieBoard::Parts {
             link = !link;
             say(link ? "link open" : "link closed");
             if (link && held) {
-                held = false;
-                scheduler.schedule(kHeldAfterLink, [this] {
-                    if (controls.buttons & button::power)
-                        return;  // somebody holds it on
-                    pins[kButtonPort] |= 1u << kButtonBit;
-                    say("power button released");
-                    interrupts.pin_edge(kButtonPin, true);
-                });
+                scheduler.schedule(kHeldAfterLink, [this] { let_go(); });
             }
         }
     }
@@ -609,8 +628,7 @@ void ErnieBoard::time_passes(std::uint32_t half_seconds) {
 
 void ErnieBoard::press_power() {
     parts_->held = true;
-    parts_->press();
-    parts_->interrupts.pin_edge(kButtonPin, false);
+    parts_->press_now();
 }
 
 bool ErnieBoard::step() { return parts_->step(); }

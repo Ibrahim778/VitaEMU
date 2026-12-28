@@ -77,6 +77,10 @@ them is in the plan of milestone 5, stage 3. What it does with them:
   on. Off (`0x00C0`, its argument the causes that may not wake it) closes the link, leaves P1.7 low
   and takes P9.5 low within half a second; then the button switches it on again. With the button up
   from the start none of these comes; it sleeps between ticks, and in 6 s runs 1.6 million instructions.
+- **A PS TV** (3.74's firmware for board `0x00703030`) listens to the button from between 0.5 and 1 s on and goes on when it is
+  let go: board power on 12 ms later, P1.7 92 ms after that. Held down it never does. 14 s down switches it off, as on a handheld.
+- **After a cold reset** it keeps the SoC's request (INTP5) masked, counted from P1.7 rising: 35 ms on a handheld, 84 ms on a PS TV, both with
+  3.74. A request that comes before is lost: unmasking clears it.
 - **Sleep** is `0x00C0` as well, with 1 or `0x11` in front: [board-power.md](board-power.md#sleep). Asleep, the
   emulator can write its whole state to a file: [between two runs](board-power.md#between-two-runs).
 
@@ -133,7 +137,7 @@ one that is off but running: a button that is down from the start does nothing, 
 
 ## In the machine
 
-The syscon runs alone from its power-on until 50 ms after P1.7 rises, 2.29 s; that moment is 0 on the machine's clock.
+The syscon runs alone from its power-on until 100 ms after P1.7 rises, 2.34 s; that moment is 0 on the machine's clock.
 After that it is brought up to a processor's time before that processor's slice and before its request line changes, so
 no slice length changes what anybody sees (`VitaMachine::run_syscon`). SPI 0 gives and takes the bytes, GPIO 0 pin 3 is
 the request and pin 4 the inverted P5.7. Its instructions do not count towards `--max-instructions`, and its register

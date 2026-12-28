@@ -1002,6 +1002,12 @@ void VitaMachine::attach_hdmi(bool pretend_hdcp) {
     set_pixel_clock(1);
 }
 
+void VitaMachine::attach_controller() {
+    if (controller_)
+        throw std::logic_error("VitaMachine: there is a controller already");
+    controller_ = std::make_unique<Controller>(cmep.diag, *usb_ports_[0]);
+}
+
 void VitaMachine::set_pixel_clock(unsigned head) {
     dsi_[head]->count_clock = [&p = std::as_const(cmep.pervasive()), begin = Addr{head ? 0x3100u : 0x3180u}] {
         const auto word = [&](Addr offset) { return p.peek(begin + offset); };
@@ -1309,7 +1315,15 @@ void VitaMachine::set_controls(const Controls& controls) {
         throw std::logic_error("VitaMachine: no syscon that could see the controls");
     if (ernie_ready_)
         run_syscon(now());
-    ernie_->set_controls(controls);
+    if (controller_) {
+        controller_->pad.set_controls(controls);
+        Controls own = controls;
+        own.buttons &= button::power;
+        own.sticks = Controls{}.sticks;
+        ernie_->set_controls(own);
+    } else {
+        ernie_->set_controls(controls);
+    }
     if (motion_) {
         run_motion(now());
         motion_->set_motion(controls.motion);

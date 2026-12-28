@@ -177,6 +177,24 @@ has a hub driver inside: it switches the ports on, waits on the hub's interrupt 
 speed too: it takes smaller buffers and packets of 64 bytes. So one run with `--network test --usb-hub` uses control, bulk and interrupt transfers of the OHCI
 controller with drivers as they are. Seen with unmodified 3.65 firmware: an address by DHCP and the test host's page in the Browser. Tested by `usb_hub_*`, `network_hub`, `lan9500_full_speed` and `kernel_finds_hub`.
 
+## A PS TV's controller
+
+`src/hw/usb/dualshock3.*` is a DualShock 3 on a cable, `054C:0268`: full speed, so the companion's, with an interrupt endpoint each way. A PS TV's
+USB socket is port 0, which gets its power only once the shell runs (13.2 s); port 2 has the network, from 1.5 s on. The firmware's own `ds3`
+(3.74) takes it. It reads the feature reports `0x01`, `0xF2`, `0xF8` and `0xF7`, sets the lamps and motors (report `0x01`), writes `42 09` and then
+`42 0C` to `0xF4`, after which the controller sends its reports, and lights the lamp of player 1. The Bluetooth address of the console (`0xF5`)
+was not written in these runs. The PS button is not needed first, whatever the screen says.
+
+| Report `0x01` | |
+|---|---|
+| 2 to 4 | the buttons: select, L3, R3, start, up, right, down, left; L2, R2, L1, R1, triangle, circle, cross, square; PS |
+| 6 to 9 | the sticks |
+| 14 to 25 | how hard: up, right, down, left, L2, R2, L1, R1, triangle, circle, cross, square. Here all or nothing |
+| 29 to 31 | on a cable, the battery is full |
+| 41 to 48 | three accelerations and one turn: at rest |
+
+It sends one when something changes and otherwise every 8 frames; what is made up is in `docs/STANDINS.md`, 411. Tested by `dualshock3_*`.
+
 ## Which devices the firmware can use
 
 Read from the import tables of the 3.65 modules and the lists of modules that the kernel loads:

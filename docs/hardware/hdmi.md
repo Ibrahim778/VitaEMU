@@ -44,7 +44,7 @@ What has an effect, in the main map:
 | `0x57`, `0x58` | two bytes of the packet about the picture: which numbers are black and white (bits 2 and 3), and the number of the timing |
 | `0x92`, `0x94`, `0x95` | interrupts on, for `0x93`, `0x96` and `0x97` |
 | `0x96` | bit 7 plug, bit 6 monitor felt, bit 2 the EDID has been read, bit 1 HDCP is done; 1 clears |
-| `0x97` | bit 7 HDCP has failed, bit 6 the receiver's number is in `0xBF`-`0xC3`; 1 clears |
+| `0x97` | bit 7 HDCP has failed, bit 6 the receiver's number is in `0xBF`-`0xC3`, bit 5 a CEC message was sent, bit 3 nobody took it; 1 clears |
 | `0x9E` | bit 4: a picture comes over DSI |
 | `0xA1` | bits 2-5: outputs off |
 | `0xAF` | bit 7: begin HDCP; bit 2 is always 1 |
@@ -54,8 +54,11 @@ What has an effect, in the main map:
 
 In the other, `0x03` bit 7 switches the output on, and the numbers in `0x28`-`0x37` say what the timing is.
 The other registers that the driver has are kept, and do nothing here. Any further one stops the run, as
-do a test picture, a message over CEC, and colours sent as Y, Cb and Cr (`0x16`, `0x55`).
-The driver uses CEC only on a real PS TV, or on a kit that does as one (DIP switch 152) and has QA flags. A console made here has none.
+do a test picture and colours sent as Y, Cb and Cr (`0x16`, `0x55`).
+The driver uses CEC only on a real PS TV, or on a kit that does as one (DIP switch 152) and has QA flags; a generated kit has none.
+In the CEC map a message is at `0x70`, its size at `0x80`, `0x81` bit 0 sends it, `0x82` bits 4-6 are how often it is tried again,
+and `0x84` counts the refusals: the numbers of an ADV7511 and `0x70`. 3.74 asks first whether address 4 is taken. Nobody answers here
+(`STANDINS.md`, 408).
 
 ## The monitor
 
@@ -64,12 +67,12 @@ sound, and says it is HDMI. A picture in fields is written as the last two of th
 ([display.md](display.md#pictures-in-two-fields)). It has no HDCP, and the transmitter no key: nothing is made up for either
 (`STANDINS.md`, 237). The kit's firmware does not ask for HDCP: in a run it never sets `0xAF` bit 7, and it
 lets the picture through. A retail PlayStation TV always asks, by the wiki, and its transmitter
-shows nothing without it; such a console would stay dark here.
+shows nothing without it; such a console stays dark here. Seen with 3.74: it asks every 0.52 s, and keeps `0x4B` bit 6 set.
 
 `--pretend-hdcp` has the transmitter say that the monitor has HDCP and took it (`STANDINS.md`, 412). Only the answer is made up: there
-is no key, nothing is encrypted, and the receiver's number is nobody's. Seen with a PS TV's 3.74:
-without this it asks every 0.52 s; with it, it waits for two interrupts, `0x97` bit 6, after which it reads the number and `0xBE`, and
-`0x96` bit 1, after which it writes `0x80` to `0x4B` and the picture comes. If the second does not come it begins again after 5.1 s.
+is no key, nothing is encrypted, and the receiver's number is nobody's. 3.74 then waits for two interrupts: `0x97` bit 6, after which it reads
+the number and `0xBE`, and `0x96` bit 1, after which it writes `0x80` to `0x4B` and the picture comes. If the second
+does not come it begins again after 5.1 s.
 
 The firmware sends television colours, black at 16 and white at 235; the monitor makes the full range of
 them again (`STANDINS.md`, 238).

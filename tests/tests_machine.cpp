@@ -5312,9 +5312,11 @@ TEST(gamepad_xbox) {
     CHECK(xbox(0, 0, 0, {}) == gamepads::Pad{} && xbox(0x1000, 0, 0, {}).buttons == button::cross &&
           xbox(0x8001, 0, 0, {}).buttons == (button::triangle | button::up));
     CHECK(xbox(0x2130, 0, 0, {}).buttons == (button::circle | button::l | button::start | button::select));
-    CHECK(xbox(0, 255, 63, {}).buttons == button::l && xbox(0, 0, 64, {}).buttons == button::r);
+    CHECK(xbox(0, 255, 63, {}).buttons == button::l2 && xbox(0, 0, 64, {}).buttons == button::r2);
     CHECK(xbox(0x0400, 0, 0, {}).buttons == button::ps && xbox(0x00C0, 0, 0, {}).buttons == button::ps &&
-          xbox(0x0040, 0, 0, {}).buttons == 0);
+          xbox(0x0040, 0, 0, {}).buttons == button::l3);
+    CHECK(button::on_handheld(button::l2 | button::l3 | button::cross) == (button::l | button::cross) &&
+          button::on_handheld(button::r2 | button::r3) == button::r && button::on_handheld(button::ps) == button::ps);
     CHECK(xbox(0, 0, 0, {-32768, 32767, 100, -32768}).sticks == (std::array{-32767, -32767, 100, 32767}));
 }
 

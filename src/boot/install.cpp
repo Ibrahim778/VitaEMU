@@ -130,9 +130,11 @@ void adopt_firmware(Console& console, const PupImages& pup, const SmiKeys& keys,
                     const LoaderKeys& loader) {
     console.set_installed_version(pup.version, keys);
     std::map<std::uint32_t, std::uint32_t> versions = pup.package_versions;
-    // The kit's board if the update has it, else the first handhelds'.
+    // The kit's board if the update has it, else the first handhelds'. A PS TV takes its own alone.
+    const std::vector<std::uint32_t> boards =
+        console.television() ? std::vector{kTelevisionSysconBoard} : std::vector{kSysconBoard, kRetailSysconBoard};
     bool have_syscon = false;
-    for (const std::uint32_t board : {kSysconBoard, kRetailSysconBoard}) {
+    for (const std::uint32_t board : boards) {
         for (const Bytes& package : pup.syscon_updates) {
             if (const SysconUpdateHeader header = syscon_update_header(package);
                 !have_syscon && header.hardware_info == board) {

@@ -59,14 +59,14 @@ void usage(std::FILE* to) {
         "              [--network test|internet|<recording> [--network-lan] [--network-imported]\n"
         "               [--network-record <file>]\n"
         "               [--network-adapter smsc|realtek] [--usb-hub] [--retail-network]]\n"
-        "              [--hdmi [<file>] [--pretend-hdcp]]\n"
+        "              [--hdmi [<file>]] [--pretend-hdcp]\n"
         "              [--sd-card <file> | --memory-stick <file> [--memory-card <file>] |\n"
         "               --sd-adapter <file> [--sd-driver] [--sd-wiring <wires>]]\n"
         "              [--scene room] [--keep-writes] [--resume <file>]\n"
         "              [--cp-time <seconds>] [--kit-port <n>] [--battery <percent>]\n"
         "              [--gpu-model] [--mixer-model] [--arm-caches] [--arm-watch] [--bus-errors] [--device-times] "
         "[--media-times] [--psp-times] [--psp-exact] [--accurate]\n"
-        "              [--retail-memory | --retail-handheld] [--interpreter <processors>] [--measure]\n"
+        "              [--retail-memory | --retail-handheld | --retail-tv] [--interpreter <processors>] [--measure]\n"
         "\n"
         "run    starts the security processor where its boot ROM would hand over to\n"
         "       second_loader, goes on into the four ARM cores when second_loader releases them, and\n"
@@ -91,6 +91,7 @@ void usage(std::FILE* to) {
         "       without --max-instructions nothing else limits it. Its title has the pictures of the last\n"
         "       second, and the console's speed: at 100%% its clock goes as fast as the PC's.\n"
         "       Keys: arrows; X, C, V, Z for cross, circle, triangle, square; Q and E for L and R;\n"
+        "       for a PS TV 1, 2, 3, 4 for L2, L3, R3, R2;\n"
         "       Enter start, Backspace select, H the PS button, P power, + and - volume; WASD and\n"
         "       IJKL the sticks; U puts the USB cable in and out, N the network's adapter, O headphones.\n"
         "       With --hdmi, M goes over to the monitor's picture and back.\n"
@@ -120,8 +121,8 @@ void usage(std::FILE* to) {
         "--network-record keeps all that passes over the network in a new file, to give to --network\n"
         "       later. It holds what the console sent and got: pages, names, passwords typed.\n"
         "--network-adapter is the chip in the adapter, of the two the console has drivers for:\n"
-        "       smsc, a LAN9500 (the default), or realtek, an RTL8152. A recording needs the one it was\n"
-        "       made with.\n"
+        "       smsc, a LAN9500 (the default), or realtek, an RTL8152 (that of a PS TV, whose drivers\n"
+        "       take no other). A recording needs the one it was made with.\n"
         "--usb-hub puts a USB 1.1 hub between the console and the network adapter, which then runs\n"
         "       at full speed, 12 Mbit/s, over the console's other host controller. Not with realtek,\n"
         "       which the console's own drivers cannot use at that speed.\n"
@@ -209,6 +210,9 @@ void usage(std::FILE* to) {
         "       --psp-exact together.\n"
         "--retail-handheld is for a console from a shop (vitaemu-fw console new --retail): its 512 MiB,\n"
         "       and nobody at the kit's debug links.\n"
+        "--retail-tv is for a PS TV (vitaemu-fw console new --retail-tv): the same, with a monitor on\n"
+        "       its HDMI socket and a DualShock 3 in its USB socket, which has the buttons and sticks.\n"
+        "       --hdmi <file> writes the monitor's picture.\n"
         "--pretend-hdcp has the monitor on the HDMI socket pass for one with HDCP, which a PS TV wants\n"
         "       before it shows a picture. Only the answer is made up: there is no key, and nothing is\n"
         "       encrypted. Without it the console is told that nobody answers.\n"
@@ -273,6 +277,7 @@ const std::map<std::string, bool> kOptions = {{"console", true},
                                               {"accurate", false},
                                               {"retail-memory", false},
                                               {"retail-handheld", false},
+                                              {"retail-tv", false},
                                               {"interpreter", true},
                                               {"usb", true},
                                               {"cp-time", true},
@@ -308,6 +313,8 @@ const std::string& need(const Options& options, const char* name) {
 // file is known by its size and the time it was last written, down to the clock's tick.
 SleepsOver sleeps_over(const Options& options, const Console& console) {
     Bytes all = console.fingerprint();
+    if (options.contains("retail-tv"))
+        all.push_back(2);
     if (options.contains("retail-handheld"))
         all.push_back(1);  // distinct from snapshots with kit links
     const auto number = [&all](std::uint64_t v) {
@@ -369,12 +376,15 @@ std::uint64_t instruction_count(const std::string& option, const std::string& te
 // anything is read or written.
 RunRequest request_from(const Options& options) {
     RunRequest request;
-    if (options.contains("retail-handheld")) {
-        for (const char* name : {"kit-port", "hdmi", "cp-time", "retail-memory"}) {
+    const bool television = options.contains("retail-tv");
+    if (options.contains("retail-handheld") || television) {
+        const std::string shop = television ? "--retail-tv" : "--retail-handheld";
+        for (const char* name : {"kit-port", "cp-time", "retail-memory", television ? "retail-handheld" : "hdmi"}) {
             if (options.contains(name))
-                throw UsageError(std::string("--retail-handheld cannot be combined with --") + name);
+                throw UsageError(shop + " cannot be combined with --" + name);
         }
         request.machine.have_retail_handheld();
+        request.hdmi = request.controller = television;
     }
     if (const auto it = options.find("trace"); it != options.end()) {
         try {
@@ -443,11 +453,15 @@ RunRequest request_from(const Options& options) {
         request.usb_hub = options.contains("usb-hub");
         request.retail_network = options.contains("retail-network");
         if (request.retail_network && !options.contains("retail-handheld"))
-            throw UsageError("--retail-network is for --retail-handheld: a kit's drivers need no help");
+            throw UsageError("--retail-network is for --retail-handheld: a kit's drivers and a PS TV's need no help");
+        if (options.contains("retail-tv"))  // the one that its own drivers take
+            request.network_adapter = NetAdapter::Kind::Realtek;
         if (const auto adapter = options.find("network-adapter"); adapter != options.end()) {
             if (adapter->second == "realtek") {
                 request.network_adapter = NetAdapter::Kind::Realtek;
-            } else if (adapter->second != "smsc") {
+            } else if (adapter->second == "smsc") {
+                request.network_adapter = NetAdapter::Kind::Smsc;
+            } else {
                 throw UsageError("--network-adapter takes smsc or realtek");
             }
         }
@@ -468,7 +482,7 @@ RunRequest request_from(const Options& options) {
     if (const auto it = options.find("input"); it != options.end()) {
         Controls start;
         start.network_adapter = Plugs(options.contains("usb"), options.contains("network")).network_at_first();
-        start.hdmi_cable = options.contains("hdmi");
+        start.hdmi_cable = options.contains("hdmi") || options.contains("retail-tv");
         start.memory_stick =
             options.count("memory-stick") + options.count("sd-card") + options.count("sd-adapter") != 0;
         const Bytes text = read_file(it->second);
@@ -574,10 +588,10 @@ int run(const Options& options) {
     if (percent > 100)
         throw UsageError("--battery takes a percentage, from 1 to 100");
     request.pretend_hdcp = options.contains("pretend-hdcp");
-    if (request.pretend_hdcp && !options.contains("hdmi"))
-        throw UsageError("--pretend-hdcp needs --hdmi");
-    if (!syscon_firmware && options.contains("hdmi"))
-        throw UsageError("--hdmi needs --syscon firmware");
+    if (request.pretend_hdcp && !request.hdmi)
+        throw UsageError("--pretend-hdcp needs --hdmi or --retail-tv");
+    if (!syscon_firmware && request.hdmi)
+        throw UsageError("--hdmi and --retail-tv need --syscon firmware");
     if (!syscon_firmware && options.contains("memory-stick"))
         throw UsageError("--memory-stick needs --syscon firmware");
     if (!syscon_firmware && options.contains("sd-card"))
@@ -627,9 +641,12 @@ int run(const Options& options) {
     if (options.contains("memory-card") && !options.contains("memory-stick"))
         throw UsageError("--memory-card needs --memory-stick, the file with what is on the card");
     Console console = Console::load(need(options, "console"));
-    if (console.handheld() && !options.contains("retail-handheld"))
+    if (console.television() != options.contains("retail-tv"))
+        throw UsageError(console.television() ? "this console is a PS TV: run it with --retail-tv"
+                                              : "--retail-tv is for a console of vitaemu-fw console new --retail-tv");
+    if (console.from_shop() && !console.television() && !options.contains("retail-handheld"))
         throw UsageError("this console is one from a shop: run it with --retail-handheld");
-    if (options.contains("retail-handheld") && !console.handheld())
+    if (options.contains("retail-handheld") && !console.from_shop())
         console.set_development_mode(false);
     const std::filesystem::path keys_at = key_dir(options);
     const KeysPage page = KeysPage::load(keys_at / "keys_page.txt");
@@ -720,7 +737,8 @@ int run(const Options& options) {
     std::unique_ptr<Speaker> speaker;
     if (options.contains("window")) {
         // Nobody touches the panel of a kit that does as a PS TV, and the monitor is where one looks.
-        window = std::make_unique<Window>(request.hdmi, request.hdmi && console.plays_ps_tv());
+        window =
+            std::make_unique<Window>(request.hdmi, request.hdmi && (console.plays_ps_tv() || console.television()));
         request.monitor_wanted = [&window] { return window->monitor(); };
         request.picture_wanted = [&window] { return window->wants_more(); };
         request.show = [&window](const Picture& picture) { window->show(picture); };

@@ -94,12 +94,39 @@ TEST(hdmi_registers) {
     CHECK(stops([](Rig& r) { r.w(kMain, 0xE1, 0x78); }, "address"));
     CHECK(stops([](Rig& r) { r.w(kCec, 0xFE, 1); }, "CEC map, register 0xfe"));
     CHECK(stops([](Rig& r) { r.r(kCec, 0xFE); }, "CEC map, register 0xfe"));
-    CHECK(stops([](Rig& r) { r.w(kCec, 0x81, 1); }, "message"));
     CHECK(stops([](Rig& r) { r.w(kCec, 0x55, 0x80); }, "test picture"));
     CHECK(stops([](Rig& r) { r.w(kEdid, 0, 1); }, "EDID map"));
     Rig early;
     early.w(kCec, 0x03, 0x89);
     CHECK(early.diag.stopped());
+}
+
+// The monitor has no CEC: one address does not answer, and a message for all just goes out.
+TEST(hdmi_cec_nobody_answers) {
+    Rig t;
+    t.start();
+    t.power();
+    t.w(kMain, 0x95, 0xBF);
+    t.w(kCec, 0x82, 0x20);  // two more tries
+    t.w(kCec, 0x70, 0x44);
+    t.w(kCec, 0x80, 1);
+    t.w(kCec, 0x81, 1);
+    t.scheduler.advance(99 * kMs);
+    CHECK(t.r(kCec, 0x81) == 1 && t.r(kMain, 0x97) == 0 && !t.asks());
+    t.scheduler.advance(2 * kMs);  // 3 x 28.5 ms and 2 x 7.2 ms
+    CHECK(t.r(kCec, 0x81) == 0 && t.r(kMain, 0x97) == 0x08 && t.asks() && t.r(kCec, 0x84) == 3);
+    t.clear();
+    CHECK(!t.asks());
+    t.w(kCec, 0x70, 0x4F);
+    t.w(kCec, 0x80, 2);
+    t.w(kCec, 0x81, 1);
+    t.scheduler.advance(53 * kMs);  // 4.5 ms and 2 x 24 ms
+    CHECK(t.r(kCec, 0x81) == 0 && t.r(kMain, 0x97) == 0x20 && t.r(kCec, 0x84) == 0);
+    t.clear();
+    t.w(kCec, 0x81, 1);
+    t.w(kCec, 0x81, 0);  // not sent after all
+    t.scheduler.advance(100 * kMs);
+    CHECK(t.r(kMain, 0x97) == 0 && !t.diag.stopped());
 }
 
 TEST(hdmi_hot_plug) {
