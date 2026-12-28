@@ -68,9 +68,8 @@ An error leaves the output alone. Results: 2 mode, 3 header, 4 data, 5 signature
 | `0xBC100068` | the PLL: bits 0 to 3 a setting, bit 7 starts a change. See below |
 | `0xBC100090`, `0xBC100094` | the chip's serial number, 64 bits: made up for each console, like the key of KIRK 5 and 8 (`docs/STANDINS.md`, 298). The kernel's licence and PSID modules read it |
 | `0xBC100098` | fuses with voltage corrections: 0 |
-| `0xBE740000` | mode; +4 count; +8 count at the last sync; +0xC limit; +0x10, +0x14 compared with; +0x20 busy, 0; +0x24 go. Any use but the display driver's stops the run |
-
 | `0xBD000034`, `0xBD000040`, `0xBD000044` | the memory controller's part of a change of the PLL, below |
+| `0xBE740000` | mode; +4 count; +8 count at the last sync; +0xC limit; +0x10, +0x14 compared with; +0x20 busy, 0; +0x24 go. Any use but the display driver's stops the run |
 
 ### A change of the clock
 
