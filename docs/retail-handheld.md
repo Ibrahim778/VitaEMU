@@ -108,8 +108,9 @@ vitaemu run --console <dir>/console --image <dir>/emmc.img --retail-tv --pretend
 
 The card and the installation are as above. The keys' page needs the heading `Ernie Update AES128CBC Key 0x70/0x72 (PSTV)`. The same update
 has all that a PS TV needs: its syscon's firmware, additions of its own for vs0, and `os0:psp2config_dolce.skprx`, its own list of what the
-kernel starts. **It starts, and asks for a controller:** one is to be connected by USB. That is as far as it was taken; nothing has been tried
-with a controller, a network or `--keep-writes`. The console asks the monitor for HDCP, which there is none of here, and without it keeps the
+kernel starts. **It starts, and its first setup can be gone through** with [a DualShock 3](hardware/usb.md#a-ps-tvs-controller) that is always in
+its USB socket and has the keys, the PC's own controller and `--input`: tried up to the date and time, in Spanish. The power button puts it to
+sleep. A network's adapter may be in at the same time, but no connection was tried, nor waking up, nor `--keep-writes`. The console asks the monitor for HDCP, which there is none of here, and without it keeps the
 picture off: `--pretend-hdcp` makes the answer up ([hdmi.md](hardware/hdmi.md#the-monitor)).
 
 * **Identity.** The kernel takes a console for a PS TV by bit 9 of the product sub code (`STANDINS.md`, 409), the kernel's loader by the syscon's

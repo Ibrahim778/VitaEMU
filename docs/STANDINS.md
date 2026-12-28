@@ -346,6 +346,7 @@ this page, it is a bug.
 | 408 | The monitor has no CEC: a message for one address is not taken, after as many tries as the driver asked for, and one for all is just sent. The times are those of CEC's standard | A television that answers | `HdmiTransmitter::send_message`; `docs/hardware/hdmi.md`; `hdmi_cec_nobody_answers` | A model of a television's side |
 | 409 | A generated PS TV has product code `0x0105`, sub code `0x0201` and product type `VTE01016AB220000` | A real one's. The kernel knows it by bit 9 of the sub code; nothing else of the three was seen to matter | `Console::make_television`; `docs/retail-handheld.md`; `console_handheld` | An identity read from a PS TV |
 | 410 | The syscon wakes from `STOP` at once | The time its oscillator needs to be stable again | `K0rCpu::stop_clocks`; `docs/hardware/k0r.md`, "Interrupts and HALT" | The device's manual, or a measurement |
+| 411 | A PS TV's DualShock 3: its feature reports `0xF7` and `0xF8` and most of `0x01` and `0xF2` are numbers that the firmware takes and that nobody compared with a real one; its Bluetooth address is nobody's. It lies still, its buttons are pressed fully or not at all, and at rest it reports every 8 ms. Lamps and motors are not shown. A request that it does not know ends the run | A real controller's reports, how hard a button is pressed, how it is held | `src/hw/usb/dualshock3.cpp`; `docs/hardware/usb.md`; `dualshock3_*` | The reports read from a real one |
 
 ## What the open ones wait for
 

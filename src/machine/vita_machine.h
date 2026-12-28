@@ -45,6 +45,7 @@
 #include "hw/soc/msif.h"
 #include "hw/soc/spi_master.h"
 #include "hw/syscon/ernie_board.h"
+#include "hw/usb/dualshock3.h"
 #include "hw/usb/host_ports.h"
 #include "hw/usb/net_adapter.h"
 #include "hw/usb/net_link.h"
@@ -207,6 +208,9 @@ public:
     // Before the first `run`; without it nobody answers there, and the firmware does without HDMI.
     // `pretend_hdcp` is HdmiTransmitter::pretends_hdcp.
     void attach_hdmi(bool pretend_hdcp = false);
+    // A DualShock 3 in a PS TV's USB socket, for good. From then on it has the buttons and sticks of set_controls; the
+    // console keeps its power button. Before the first `run`.
+    void attach_controller();
     // The cable, which set_controls moves too. std::logic_error if it goes in without attach_hdmi.
     void set_hdmi_cable(bool in);
     // The codec's side of the headphones' socket; set_controls does both sides.
@@ -557,6 +561,17 @@ private:
         std::unique_ptr<UsbHub> hub;  // between the two, or nullptr
     };
     std::unique_ptr<Adapter> adapter_;  // while it is in
+    struct Controller {
+        Controller(Diagnostics& diag, UsbHostPorts& in) : port(in), pad(diag) { port.plug(&pad); }
+        ~Controller() { port.plug(nullptr); }
+        Controller(const Controller&) = delete;
+        Controller& operator=(const Controller&) = delete;
+        Controller(Controller&&) = delete;
+        Controller& operator=(Controller&&) = delete;
+        UsbHostPorts& port;
+        DualShock3 pad;
+    };
+    std::unique_ptr<Controller> controller_;
 };
 
 }  // namespace vitaemu

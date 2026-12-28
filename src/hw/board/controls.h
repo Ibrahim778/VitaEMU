@@ -9,10 +9,15 @@ namespace vitaemu {
 
 // The values that the console's own programs know them by.
 namespace button {
-inline constexpr std::uint32_t select = 1, start = 8, up = 0x10, right = 0x20, down = 0x40, left = 0x80, l = 0x400,
-                               r = 0x800, triangle = 0x1000, circle = 0x2000, cross = 0x4000, square = 0x8000,
-                               ps = 0x1'0000, volume_up = 0x10'0000, volume_down = 0x20'0000, power = 0x4000'0000;
+inline constexpr std::uint32_t select = 1, l3 = 2, r3 = 4, start = 8, up = 0x10, right = 0x20, down = 0x40, left = 0x80,
+                               l2 = 0x100, r2 = 0x200, l = 0x400, r = 0x800, triangle = 0x1000, circle = 0x2000,
+                               cross = 0x4000, square = 0x8000, ps = 0x1'0000, volume_up = 0x10'0000,
+                               volume_down = 0x20'0000, power = 0x4000'0000;
+// The handheld has one button on each shoulder and none under the sticks; a controller has all.
+constexpr std::uint32_t on_handheld(std::uint32_t buttons) {
+    return (buttons & ~(l2 | r2 | l3 | r3)) | (buttons & l2 ? l : 0) | (buttons & r2 ? r : 0);
 }
+}  // namespace button
 
 // What is in the headphones' socket.
 enum class Jack : std::uint8_t {

@@ -47,17 +47,17 @@ inline Controls with(Controls c, const Pad& pad) {
     return c;
 }
 
-// As XInput tells it. The console has one button on each shoulder: the triggers are the same ones.
+// As XInput tells it. button::on_handheld makes a handheld's buttons of them.
 inline Pad xbox(std::uint16_t held, std::uint8_t left_trigger, std::uint8_t right_trigger,
                 const std::array<std::int16_t, 4>& sticks) {
     static constexpr struct {
         std::uint16_t bit;
         std::uint32_t button;
-    } kButtons[] = {{0x0001, button::up},      {0x0002, button::down},   {0x0004, button::left},
-                    {0x0008, button::right},   {0x0010, button::start},  {0x0020, button::select},
-                    {0x0100, button::l},       {0x0200, button::r},      {0x0400, button::ps},
-                    {0x1000, button::cross},   {0x2000, button::circle}, {0x4000, button::square},
-                    {0x8000, button::triangle}};
+    } kButtons[] = {{0x0001, button::up},     {0x0002, button::down},   {0x0004, button::left},
+                    {0x0008, button::right},  {0x0010, button::start},  {0x0020, button::select},
+                    {0x0040, button::l3},     {0x0080, button::r3},     {0x0100, button::l},
+                    {0x0200, button::r},      {0x0400, button::ps},     {0x1000, button::cross},
+                    {0x2000, button::circle}, {0x4000, button::square}, {0x8000, button::triangle}};
     constexpr std::uint8_t kPressed = 64;
     constexpr std::uint16_t kBothSticks = 0x00C0;
     Pad pad;
@@ -65,9 +65,9 @@ inline Pad xbox(std::uint16_t held, std::uint8_t left_trigger, std::uint8_t righ
         if (held & b.bit)
             pad.buttons |= b.button;
     }
-    pad.buttons |= (left_trigger >= kPressed ? button::l : 0) | (right_trigger >= kPressed ? button::r : 0);
+    pad.buttons |= (left_trigger >= kPressed ? button::l2 : 0) | (right_trigger >= kPressed ? button::r2 : 0);
     if ((held & kBothSticks) == kBothSticks)  // Windows may keep the middle button to itself
-        pad.buttons |= button::ps;
+        pad.buttons = (pad.buttons & ~(button::l3 | button::r3)) | button::ps;
     const auto end = [](int v) { return std::clamp(v, -32767, 32767); };
     pad.sticks = {end(sticks[0]), end(-sticks[1]), end(sticks[2]), end(-sticks[3])};  // XInput: up is more
     return pad;
@@ -118,8 +118,9 @@ inline std::optional<Pad> sony(std::uint16_t product, std::span<const std::uint8
         std::uint32_t button;
     } kButtons[] = {{0, 0x10, button::square},   {0, 0x20, button::cross}, {0, 0x40, button::circle},
                     {0, 0x80, button::triangle}, {1, 0x01, button::l},     {1, 0x02, button::r},
-                    {1, 0x04, button::l},        {1, 0x08, button::r},     {1, 0x10, button::select},
-                    {1, 0x20, button::start},    {2, 0x01, button::ps}};
+                    {1, 0x04, button::l2},       {1, 0x08, button::r2},    {1, 0x10, button::select},
+                    {1, 0x20, button::start},    {1, 0x40, button::l3},    {1, 0x80, button::r3},
+                    {2, 0x01, button::ps}};
     for (const auto& b : kButtons) {
         if (report[buttons + b.byte] & b.bit)
             pad.buttons |= b.button;

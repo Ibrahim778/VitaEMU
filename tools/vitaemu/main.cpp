@@ -91,6 +91,7 @@ void usage(std::FILE* to) {
         "       without --max-instructions nothing else limits it. Its title has the pictures of the last\n"
         "       second, and the console's speed: at 100%% its clock goes as fast as the PC's.\n"
         "       Keys: arrows; X, C, V, Z for cross, circle, triangle, square; Q and E for L and R;\n"
+        "       for a PS TV 1, 2, 3, 4 for L2, L3, R3, R2;\n"
         "       Enter start, Backspace select, H the PS button, P power, + and - volume; WASD and\n"
         "       IJKL the sticks; U puts the USB cable in and out, N the network's adapter, O headphones.\n"
         "       With --hdmi, M goes over to the monitor's picture and back.\n"
@@ -210,7 +211,8 @@ void usage(std::FILE* to) {
         "--retail-handheld is for a console from a shop (vitaemu-fw console new --retail): its 512 MiB,\n"
         "       and nobody at the kit's debug links.\n"
         "--retail-tv is for a PS TV (vitaemu-fw console new --retail-tv): the same, with a monitor on\n"
-        "       its HDMI socket. --hdmi <file> writes the monitor's picture.\n"
+        "       its HDMI socket and a DualShock 3 in its USB socket, which has the buttons and sticks.\n"
+        "       --hdmi <file> writes the monitor's picture.\n"
         "--pretend-hdcp has the monitor on the HDMI socket pass for one with HDCP, which a PS TV wants\n"
         "       before it shows a picture. Only the answer is made up: there is no key, and nothing is\n"
         "       encrypted. Without it the console is told that nobody answers.\n"
@@ -382,7 +384,7 @@ RunRequest request_from(const Options& options) {
                 throw UsageError(shop + " cannot be combined with --" + name);
         }
         request.machine.have_retail_handheld();
-        request.hdmi = television;
+        request.hdmi = request.controller = television;
     }
     if (const auto it = options.find("trace"); it != options.end()) {
         try {

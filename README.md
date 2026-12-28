@@ -325,7 +325,7 @@ does not come back can also be the PC's own: Windows notes hardware errors in it
   window got in the last second and how fast the console ran, as in "60 FPS / 100% Speed"; a game that draws 30 pictures a second
   has 60 there too, as the panel shows each of them twice. The
   keys are the console's: arrows; `X` `C` `V` `Z` cross, circle, triangle, square; `Q` `E`
-  L and R; Enter start, Backspace select, `H` the PS button, `P` power, `+` `-` volume;
+  L and R, and for a PS TV `1` `2` `3` `4` L2, L3, R3, R2; Enter start, Backspace select, `H` the PS button, `P` power, `+` `-` volume;
   `W` `A` `S` `D` and `I` `J` `K` `L` the sticks. The mouse is a finger on the front,
   or on the pad on the back with Shift. With Ctrl there is a second finger on the opposite side of the middle: drag to zoom in
   the Browser and in Photos.

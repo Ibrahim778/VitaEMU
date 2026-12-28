@@ -46,6 +46,10 @@ constexpr struct {
     {'Z', button::square},
     {'Q', button::l},
     {'E', button::r},
+    {'1', button::l2},
+    {'2', button::l3},
+    {'3', button::r3},
+    {'4', button::r2},
     {'\r', button::start},
     {0x7F, button::select},
     {'H', button::ps},
@@ -66,7 +70,7 @@ struct Place {
     double x, y, width, height;
 };
 
-// What the controller in use holds. The console has one button on each shoulder: the triggers are the same ones.
+// What the controller in use holds. button::on_handheld makes a handheld's buttons of it.
 std::optional<gamepads::Pad> look_at_pad() {
     GCExtendedGamepad* const from = GCController.current.extendedGamepad;
     if (!from)
@@ -85,9 +89,11 @@ std::optional<gamepads::Pad> look_at_pad() {
     take(from.buttonX, button::square);
     take(from.buttonY, button::triangle);
     take(from.leftShoulder, button::l);
-    take(from.leftTrigger, button::l);
+    take(from.leftTrigger, button::l2);
+    take(from.leftThumbstickButton, button::l3);
+    take(from.rightThumbstickButton, button::r3);
     take(from.rightShoulder, button::r);
-    take(from.rightTrigger, button::r);
+    take(from.rightTrigger, button::r2);
     take(from.buttonMenu, button::start);
     take(from.buttonOptions, button::select);
     take(from.buttonHome, button::ps);
