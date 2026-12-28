@@ -13,7 +13,10 @@ constexpr unsigned kIterate = 2, kLoad = 3, kTexture = 4, kShader = 5, kState = 
 PdsProgram read_pds(GpuView& memory, std::uint32_t at, unsigned data) {
     // The data are two banks: words 0 and 1 of every four, and words 2 and 3.
     std::vector<std::uint32_t> words(data * 4 + 4);
-    memory.read(at, words.data(), data * 16);
+    asking(kAsksConstants, [&] { memory.read(at, words.data(), data * 16); });
+    const auto instruction = [&](std::uint32_t n) {
+        return asking(kAsksPrograms, [&] { return memory.word(at + data * 16 + 4 * n); });
+    };
     const auto bank0 = [&](std::uint32_t n) {
         return n < data ? &words[4 * n] : throw GpuUnknown("a PDS program that reads past its data");
     };
@@ -24,7 +27,7 @@ PdsProgram read_pds(GpuView& memory, std::uint32_t at, unsigned data) {
     bool by_copy = false;
     constexpr unsigned kLongest = 256;
     for (unsigned n = 0; n < kLongest; n++) {
-        const std::uint32_t code = memory.word(at + data * 16 + 4 * n);
+        const std::uint32_t code = instruction(n);
         if (code == kHalt)
             return program;
         if ((code & 0xFFFD'E1FF) ==
@@ -34,9 +37,9 @@ PdsProgram read_pds(GpuView& memory, std::uint32_t at, unsigned data) {
             stride = bank1(stream / 2)[stream & 1];
             // The products are of 16 bits of the number. For numbers of 32 bits the upper half
             // is multiplied too, moved up and added; the number here is always the whole one.
-            if (memory.word(at + data * 16 + 4 * n + 4) == (code ^ 0x0001'0040)) {
+            if (instruction(n + 1) == (code ^ 0x0001'0040)) {
                 for (const std::uint32_t next : {code ^ 0x0001'0040, 0xF730'1030u, 0x4760'6070u}) {
-                    if (const std::uint32_t word = memory.word(at + data * 16 + 4 * ++n); word != next)
+                    if (const std::uint32_t word = instruction(++n); word != next)
                         throw GpuUnknown("PDS instruction " + hex_number(word));
                 }
             }

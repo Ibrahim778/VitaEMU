@@ -31,9 +31,23 @@ A directory of 1,024 entries, 4 MiB each: bit 0 valid, bits 3:1 the size of its 
 4 MiB in steps of four), and where the table of pages is. An entry of that table: bit 0 valid,
 and the page.
 
-What asks for a page that is not there waits for good, and the GPU hangs until its reset or the next start of the
-microkernel (`docs/STANDINS.md`, 401). The output names the address. After a kernel crash, which wipes the page tables while the GPU
-draws, the restart of the console follows.
+What asks for a page that is not there waits for good (`docs/STANDINS.md`, 401). The output names the address, and two
+registers of the memory unit tell the driver of it: `0xC04` of a core, or `0x4C04` for what the cores share, has a bit
+for the unit that asked (1 textures, 3 the control stream or the indices, 4 copies, 5 the picture, 9 depths and the
+counts of what is visible, 10 the shaders' memory and what the PDS loads, 12 shaders, 13 programs of the PDS), bit 16 for
+a page that is missing, and bit 18 if the directory already has nothing there. `0xC08` beside it has the page's address,
+which address space it was (bits 3:0) and what of the unit asked (bits 8:4).
+
+Only the part that asked stands still: the geometry, the picture or the copy. The microkernel goes on. From one tick of
+its timer to the next it compares counters of all three, and tells the driver of one that is busy and does not change.
+The driver then saves all registers, a thousand and more that nothing else is known of: from a fault on those read as 0
+instead of ending the run. What follows is the firmware's own doing. A dev kit in development mode shows a screen that
+says that the GPU has crashed, writes a core dump, which takes it half a minute, and switches itself off; a console in
+release mode starts anew after three seconds. That was tried with a fault made up in the picture of the home screen.
+
+If the microkernel itself asks for such a page, all of the GPU stands still. The driver counts how many tasks there were
+and finds that none comes any more. So it is after a kernel crash, which wipes the page tables while the GPU draws. With
+`--gpu-model` nothing tells the parts apart, and each fault is one of this kind.
 
 ## The microkernel
 
