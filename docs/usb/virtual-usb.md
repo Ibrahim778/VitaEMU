@@ -30,7 +30,8 @@ Port 3240 is the protocol's, and usbipd-win, which gives a PC's own devices away
 have an option for that (`--tcp-port`).
 
 The port is open to programs on this PC only, because the protocol asks for no password. For another machine, take an SSH tunnel:
-`ssh -L 3240:127.0.0.1:3240 <this PC>`, run on that machine.
+`ssh -L 3240:127.0.0.1:3240 <this PC>`, run on that machine. WSL 2 is such a machine too: with its ordinary network (NAT), its 127.0.0.1 is not
+that of Windows.
 
 ## What to expect
 
@@ -45,7 +46,7 @@ The port is open to programs on this PC only, because the protocol asks for no p
 | With | Result |
 |---|---|
 | 3.65 firmware and a small client of our own, which asks what an operating system asks: the lists, the descriptors, the names, a configuration, then MTP | works; seen on 2026-12-28 |
-| Linux' `vhci-hcd` | not tried yet |
+| Linux' `vhci-hcd`, kernel 6.6 in WSL 2, attached by a script that does what `usbip attach` does | works; seen on 2026-12-28 with 3.65. The kernel finds a high speed device and configures it. A program that uses it through `/dev/bus/usb` gets MTP's answers, also after a bus reset and after a request that it took back. Detached and attached again twice with the cable in, and gone when the cable is pulled |
 | usbip-win2 | not tried yet |
 
 # The PC's devices at the console
