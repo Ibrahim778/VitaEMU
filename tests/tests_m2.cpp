@@ -607,6 +607,19 @@ TEST(mbr_rejects) {
     CHECK(rejected(0x57, 0x7F));      // size past the end of the device
     CHECK(rejected(0x54 + 1, 0x40));  // idstorage now overlaps the first SLB2
     CHECK(throws<FormatError>([&] { MasterBlock::parse(ByteSpan(good).first(0x100)); }));
+    // HENkaku Enso's os0, from the third sector on over what is there, is taken as it is; no other place or kind is.
+    const auto moved = [&](PartCode code, std::uint32_t to) {
+        MasterBlock mb = sample_master_block();
+        const auto it = std::ranges::find(mb.partitions, code, &Partition::code);
+        CHECK(it != mb.partitions.end());
+        it->offset = to;
+        it->size = 0x8000;
+        return mb;
+    };
+    const MasterBlock enso = moved(PartCode::Os0, kEnsoSector);
+    CHECK(MasterBlock::parse(enso.serialise()) == enso);
+    CHECK(throws<FormatError>([&] { MasterBlock::parse(moved(PartCode::Os0, kEnsoSector + 1).serialise()); }));
+    CHECK(throws<FormatError>([&] { MasterBlock::parse(moved(PartCode::Slb2, kEnsoSector).serialise()); }));
     // An unused entry with a junk code is still refused, as sceutils refuses it.
     CHECK(rejected(0x50 + 10 * 0x11 + 8, 0x33));
 }
