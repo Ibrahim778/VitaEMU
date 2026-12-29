@@ -609,6 +609,8 @@ struct ArmCore::Impl {
                     op.what.line = b;
             } else {
                 op.what.what = ArmMaintenance::What::Translations;
+                if (a)
+                    op.what.line = b;
                 op.shared = true;
             }
             s.operations.push_back(op);
@@ -702,7 +704,8 @@ struct ArmCore::Impl {
             }
         }
         if (m.what == ArmMaintenance::What::Translations) {
-            must(uc_vita_drop(get(), UC_VITA_DROP_TRANSLATIONS, 0), "drop translations");
+            must(uc_vita_drop(get(), m.line ? UC_VITA_DROP_PAGE : UC_VITA_DROP_TRANSLATIONS, m.line.value_or(0)),
+                 "drop translations");
         } else if (!m.line) {
             // The guest does this hundreds of times a second and hardly any code has
             // changed: what is still translated from the same bytes may stay.

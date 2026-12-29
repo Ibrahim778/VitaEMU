@@ -598,3 +598,17 @@ results.
 - The usual way through the lookup of a block is small, and the rest is a function of its own.
 - `uc_vita_set_compare()` takes a function that compares pages of code with what was translated. Those that are due are
   collected and given to it together, so that the caller can share them out between threads.
+
+### 0045-one-page-dropped.patch
+
+An invalidation of one page (TLBIMVA, TLBIMVAA) dropped all that was kept for the other address spaces (0012), and the
+inner-shareable ones emptied everything in the other cores: 74,000 times in the first 34 seconds of 3.74, which then walked the
+tables 3.8 million times. Now it is that page everywhere, as in the processor, and there are 1.2 million walks.
+
+- The current space drops it at once. The others do when they are entered, from a list of the last 16; a space that was away
+  for longer starts empty.
+- If it can be part of a large page or section, all of that goes, and not the whole table: which megabytes have such a page is
+  noted.
+- `UC_VITA_TRACE_TRANSLATIONS` says whether it is one page and which, and `uc_vita_drop()` takes `UC_VITA_DROP_PAGE`.
+- When a page of RAM gets its first code, all kept translations of all cores were searched for one that may write to it.
+  `vita_page_written()` notes which cores have such a one, mostly none.

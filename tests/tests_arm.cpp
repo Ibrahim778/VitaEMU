@@ -3254,6 +3254,76 @@ TEST(arm_code_dropped_in_own_block) {
     CHECK(r.cycles == 20 && r.reason == StopReason::Budget && rig.core.pc() == 0x10C && rig.core.reg(3) == 2);
 }
 
+// One page invalidated: a small one goes, and of a section all that is known of it, in this address space, in one that
+// is not current, however long ago it was, and in another core.
+TEST(arm_one_translation_dropped) {
+    enum class Where { Here, OtherSpace, LongAway, OtherCore };
+    for (const bool section : {false, true}) {
+        for (const Where where : {Where::Here, Where::OtherSpace, Where::LongAway, Where::OtherCore}) {
+            Rig rig;
+            std::vector<std::uint8_t> more(0x10000);
+            ArmCore second(1, rig.bus, rig.diag);
+            second.map_ram(0, rig.ram->bytes().data(), kRamSize);
+            rig.core.map_ram(0x00100000, more.data(), more.size());
+            second.map_ram(0x00100000, more.data(), more.size());
+            rig.core.on_shared_maintenance = [&](const ArmMaintenance& m) { second.apply(m); };
+            ArmCore& core = where == Where::OtherCore ? second : rig.core;
+
+            rig.load(0x4000, {0x00000402, 0x00000000, section ? 0x00020402u : 0x00005001u});  // 0x002xxxxx, not global
+            rig.load(0x5000 + 4 * 0xE, {0x0000E832, 0x0000F832});
+            rig.load(0xE100, {0xA1});
+            rig.load(0xF100, {0xA2});
+            more[0xE100] = 0xB1;
+            more[0xF100] = 0xB2;
+            rig.load(0, {
+                            mcr(15, 0, 0, 2, 0, 0),  // 00: TTBR0 from r0
+                            mcr(15, 0, 1, 3, 0, 0),  // 04: DACR from r1
+                            mrc(15, 0, 2, 1, 0, 0),
+                            orr_imm(2, 2, 1),        // M
+                            orr_imm(2, 2, 0x202),    // AFE
+                            mcr(15, 0, 2, 1, 0, 0),  // 14: SCTLR
+                            ldr(4, 10, 0),           // 18: ldr r4, [r10]
+                            ldr(5, 11, 0),           // 1C: ldr r5, [r11]
+                            b(0x20, 0x20),
+                        });
+            core.set_reg(0, 0x4000);
+            core.set_reg(1, 1);
+            core.set_reg(10, 0x0020E100);
+            core.set_reg(11, 0x0020F100);
+            core.run(9);
+            CHECK(core.pc() == 0x20 && core.reg(4) == 0xA1 && core.reg(5) == 0xA2);
+
+            // The table changes, and one address is invalidated. Of the small pages that is only one.
+            if (section) {
+                rig.load(0x4008, {0x00120402});
+            } else {
+                rig.load(0x5000 + 4 * 0xE, {0x0010E832});
+            }
+            std::vector<std::uint32_t> p;
+            if (where == Where::OtherSpace || where == Where::LongAway)
+                p.push_back(mcr(15, 0, 6, 13, 0, 1));                             // CONTEXTIDR from r6
+            p.push_back(mcr(15, 0, 7, 8, where == Where::OtherCore ? 3 : 7, 1));  // TLBIMVA(IS) from r7
+            for (unsigned n = 0; where == Where::LongAway && n < 20; n++)
+                p.push_back(mcr(15, 0, 8, 8, 7, 1));  // of another page
+            if (where == Where::OtherSpace || where == Where::LongAway)
+                p.push_back(mcr(15, 0, 9, 13, 0, 1));  // CONTEXTIDR from r9
+            for (std::uint32_t n = 0; n < p.size(); n++)
+                rig.load(0x100 + 4 * n, {p[n]});
+            rig.core.set_reg(6, 1);
+            rig.core.set_reg(7, section ? 0x00203000 : 0x0020E000);
+            rig.core.set_reg(8, 0x00309000);
+            rig.core.set_reg(9, 0);
+            rig.core.set_reg(15, 0x100);
+            rig.core.run(p.size());
+            CHECK(!rig.diag.stopped() && rig.core.pc() == 0x100 + 4 * p.size());
+
+            core.set_reg(15, 0x18);
+            core.run(3);
+            CHECK(core.pc() == 0x20 && core.reg(4) == 0xB1 && core.reg(5) == (section ? 0xB2 : 0xA2));
+        }
+    }
+}
+
 // What a core tells the others about, and what it keeps to itself.
 TEST(arm_shared_maintenance_reported) {
     using What = ArmMaintenance::What;
@@ -3269,9 +3339,9 @@ TEST(arm_shared_maintenance_reported) {
         {"ICIALLUIS", kIcialluis, true, What::Code, {}},
         {"ICIMVAU", kIcimvau, true, What::Code, Addr{0x9020}},
         {"TLBIALLIS", mcr(15, 0, 1, 8, 3, 0), true, What::Translations, {}},
-        {"TLBIMVAIS", mcr(15, 0, 1, 8, 3, 1), true, What::Translations, {}},
+        {"TLBIMVAIS", mcr(15, 0, 1, 8, 3, 1), true, What::Translations, Addr{0x9000}},
         {"TLBIASIDIS", mcr(15, 0, 1, 8, 3, 2), true, What::Translations, {}},
-        {"TLBIMVAAIS", mcr(15, 0, 1, 8, 3, 3), true, What::Translations, {}},
+        {"TLBIMVAAIS", mcr(15, 0, 1, 8, 3, 3), true, What::Translations, Addr{0x9000}},
         {"ITLBIALL", mcr(15, 0, 1, 8, 5, 0), false, What::Translations, {}},
         {"DTLBIMVA", mcr(15, 0, 1, 8, 6, 1), false, What::Translations, {}},
         {"TLBIALL", mcr(15, 0, 1, 8, 7, 0), false, What::Translations, {}},

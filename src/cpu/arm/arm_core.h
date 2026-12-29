@@ -22,7 +22,8 @@ enum class ArmLine { Irq, Fiq };
 // Something a guest invalidates: translated code, or address translations.
 struct ArmMaintenance {
     enum class What { Code, Translations } what = What::Code;
-    std::optional<Addr> line;  // Code only: physical address of a 32-byte line; none: everything
+    std::optional<Addr>
+        line;  // Code: physical address of a 32-byte line; Translations: virtual address of a page; none: everything
 };
 
 // How the code of an instruction is written. Of a Thumb instruction in two halves the first one is on top.
