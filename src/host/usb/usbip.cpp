@@ -105,7 +105,15 @@ Unlink read_unlink(ByteSpan header) { return {.sequence = net::be32(header, 4), 
 Reply read_reply(ByteSpan header) {
     return {.sequence = net::be32(header, 4),
             .status = static_cast<Status>(net::be32(header, 20)),
-            .length = net::be32(header, 24)};
+            .length = net::be32(header, 24),
+            .packets = net::be32(header, 32)};
+}
+
+std::vector<std::uint32_t> read_packet_lengths(ByteSpan packets) {
+    std::vector<std::uint32_t> out;
+    for (; packets.size() >= kPacketSize; packets = packets.subspan(kPacketSize))
+        out.push_back(net::be32(packets, 8));
+    return out;
 }
 
 void add_submit(Bytes& out, const Submit& what, const Device& device, ByteSpan data) {
@@ -117,10 +125,18 @@ void add_submit(Bytes& out, const Submit& what, const Device& device, ByteSpan d
     net::add32(out, what.flags);
     net::add32(out, what.length);
     net::add32(out, 0);  // the first frame, of an isochronous one
-    net::add32(out, kNotIsochronous);
+    net::add32(out, what.packets.empty() ? kNotIsochronous : static_cast<std::uint32_t>(what.packets.size()));
     net::add32(out, what.interval);
     net::add(out, what.setup);
     net::add(out, data);
+    std::uint32_t offset = 0;
+    for (const std::uint32_t length : what.packets) {
+        net::add32(out, offset);
+        net::add32(out, length);
+        net::add32(out, 0);  // what became of it: the length and the status
+        net::add32(out, 0);
+        offset += length;
+    }
 }
 
 void add_unlink(Bytes& out, const Unlink& what, const Device& device) {

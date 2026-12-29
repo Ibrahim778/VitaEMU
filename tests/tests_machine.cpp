@@ -2007,7 +2007,6 @@ TEST(vita_machine_usb_devices) {
         auto made = std::make_unique<Stick>();
         Stick& stick = *made;
         m.plug_usb(port, std::move(made));
-        CHECK(throws<std::logic_error>([&] { m.plug_usb(port, std::make_unique<Stick>()); }));
         const Addr at = armmap::usb_host[port];
         const auto connected = [&] {
             std::uint32_t v = 0;
@@ -2021,7 +2020,18 @@ TEST(vita_machine_usb_devices) {
         stick.on_change();
         m.scheduler.advance(1'000'000'000);
         CHECK(connected());
-        CHECK(throws<std::logic_error>([&] { m.attach_controller(); }) == (port == 0));
+    }
+    {  // More than one share the port through a hub, which is there whether they are or not.
+        VitaMachine m(small());
+        m.attach_controller();
+        for (unsigned i = 0; i < 3; i++)
+            m.plug_usb(0, std::make_unique<Stick>());
+        CHECK(throws<std::logic_error>([&] { m.plug_usb(0, std::make_unique<Stick>()); }));
+        const Addr at = armmap::usb_host[0];
+        CHECK(m.arm_bus.write(armmap::pervasive + 0x1090, 4, 0));
+        CHECK(m.arm_bus.write(at + 0x50, 4, 1) && m.arm_bus.write(at + 0x54, 4, 0x1000));
+        std::uint32_t v = 0;
+        CHECK(m.arm_bus.read(at + 0x54, 4, v) && v & 1 && m.usb_hub(0) != nullptr && m.usb_hub(1) == nullptr);
     }
     VitaMachine m(small());
     struct Idle : UsbDriver {

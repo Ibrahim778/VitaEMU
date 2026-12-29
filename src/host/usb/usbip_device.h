@@ -1,14 +1,18 @@
 // A USB device of the PC's at one of the console's ports: a USB/IP server on this PC gives it, which is usbipd on Linux
 // and usbipd-win on Windows. The console's host controller moves packets and the protocol whole transfers, so an
-// endpoint says Nak until the server has answered.
+// endpoint says Nak until the server has answered. Isochronous packets are asked for and gathered ahead of their
+// frames.
 #pragma once
 
 #include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <map>
+#include <set>
 #include <string>
+#include <vector>
 
 #include "core/scheduler.h"
 #include "host/net/net_socket.h"
@@ -25,6 +29,7 @@ public:
     struct Source {
         std::string bus_id;  // the server's name for it
         std::uint16_t port = usbip::kPort;
+        bool behind_hub = false;                // a USB 1.1 one, which knows no high speed
         std::chrono::milliseconds retry{2000};  // of the PC's time: how long to wait before asking again
     };
 
@@ -66,9 +71,15 @@ private:
     };
     // A request that the server has yet to answer.
     struct Request {
-        bool in = false;           // data follows its reply
-        std::uint32_t length = 0;  // the most that it may be
-        std::uint32_t which = 0;   // of an UNLINK: the request that it takes back
+        bool in = false;            // data follows its reply
+        std::uint32_t length = 0;   // the most that it may be
+        std::uint32_t which = 0;    // of an UNLINK: the request that it takes back
+        std::uint32_t packets = 0;  // of an isochronous one
+    };
+    // An isochronous endpoint in one direction.
+    struct Stream {
+        std::deque<Bytes> packets;          // come for the console, or gathered from it
+        std::set<std::uint32_t> under_way;  // its requests
     };
 
     void arm();
@@ -77,11 +88,19 @@ private:
     void read_import();
     bool read_reply();  // false: it has not come whole
     void answered(const usbip::Reply& reply, ByteSpan data);
+    bool packets_came(std::uint32_t sequence, ByteSpan data, ByteSpan packets);  // false: of no stream
     void leave(const std::string& why);
     void submit(Pipe& pipe, unsigned endpoint, bool in, std::size_t length, const UsbControl::Setup& setup = {});
+    Bytes next_from(Stream& stream, unsigned endpoint);
+    void gather(Stream& stream, unsigned endpoint, ByteSpan packet);
+    void submit(Stream& stream, unsigned endpoint, bool in, std::vector<std::uint32_t> lengths, ByteSpan data);
+    void ask(const usbip::Submit& what, ByteSpan data);
+    void take_back(std::uint32_t sequence);
     void take_back(Pipe& pipe);
+    void take_back_endpoint(std::uint8_t address);
     void take_all_back();
     void set_up_anew(const UsbControl::Setup& setup);
+    void see_configuration(ByteSpan data);
     Answer give(Pipe& pipe, Bytes& packet) const;
     static Answer outcome(Pipe& pipe);
 
@@ -100,7 +119,10 @@ private:
     Transfer next_;
     UsbControl::Setup setup_{};
     Pipe control_;
-    std::array<Pipe, 16> in_, out_;  // by endpoint; the first of each is unused
+    std::array<Pipe, 16> in_, out_;           // by endpoint; the first of each is unused
+    std::map<std::uint8_t, Stream> streams_;  // by the endpoint's address, which has 0x80 for IN
+    std::multimap<std::uint8_t, std::uint8_t>
+        endpoints_;  // the addresses of each interface, as far as the console asked
 };
 
 }  // namespace vitaemu

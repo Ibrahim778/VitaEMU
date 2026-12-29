@@ -44,8 +44,10 @@ public:
 
     // What the next in() or out() belongs to: `left` bytes are to go, those of its own packet included, in packets of
     // `largest`. Only a device that is far away wants to know, to move them all at once.
+    // An isochronous one has a packet for each frame and no handshake: Nak is a device that says nothing.
     struct Transfer {
         std::size_t left = 0, largest = 0;
+        bool isochronous = false;
     };
     virtual void expect(const Transfer& /*transfer*/) {}
 

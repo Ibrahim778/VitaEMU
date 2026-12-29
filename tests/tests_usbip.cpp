@@ -690,6 +690,19 @@ TEST(usbip_device_speaks_the_protocol) {
     pc.send(submit_reply(first + 3, 0, 2, {8, 9}));
     CHECK(driver.read(1, 64, 64) == Bytes({8, 9}));
 
+    // The console gave a request up and asks for less now: it gets no more than it has room for.
+    d.expect({.left = 64, .largest = 64});
+    CHECK(d.in(3, packet) == UsbLink::Answer::Nak);
+    pc.send(submit_reply(be(pc.take(kHeader), 4), 0, 10, pattern(10)));
+    Bytes parts;
+    pc.until([&] {
+        d.expect({.left = 6, .largest = 64});
+        return d.in(3, parts) == UsbLink::Answer::Ack;
+    });
+    CHECK(d.in(3, packet) == UsbLink::Answer::Ack && parts.size() == 6 && packet.size() == 4);
+    parts.insert(parts.end(), packet.begin(), packet.end());
+    CHECK(parts == pattern(10));
+
     pc.changes = 0;
     pc.stream.close();
     pc.until([&] { return !d.pulled_up(); });
@@ -705,6 +718,125 @@ TEST(usbip_device_speaks_the_protocol) {
     pc.send(submit_reply(be(pc.take(kHeader), 4), 0, 65));
     pc.until([&] { return !d.pulled_up(); });
     CHECK(pc.log.back().find("more than") != std::string::npos);
+}
+
+// An isochronous request: 8 packets, each with its place and length.
+Bytes iso_submit(std::uint32_t sequence, unsigned endpoint, bool in, std::uint32_t size, const Bytes& data = {}) {
+    Bytes out = words({1, sequence, 0x20005, in ? 1u : 0u, endpoint, in ? 0x202u : 2u, 8 * size, 0, 8, 1, 0, 0});
+    out.insert(out.end(), data.begin(), data.end());
+    for (std::uint32_t i = 0; i < 8; i++) {
+        const Bytes packet = words({i * size, size, 0, 0});
+        out.insert(out.end(), packet.begin(), packet.end());
+    }
+    return out;
+}
+
+Bytes iso_reply(std::uint32_t sequence, std::uint32_t size, const std::vector<Bytes>& packets, bool in) {
+    Bytes data;
+    Bytes places;
+    for (std::uint32_t i = 0; i < packets.size(); i++) {
+        const Bytes place = words({i * size, size, static_cast<std::uint32_t>(packets[i].size()), 0});
+        places.insert(places.end(), place.begin(), place.end());
+        data.insert(data.end(), packets[i].begin(), packets[i].end());
+    }
+    Bytes out = words({3, sequence, 0, 0, 0, 0, static_cast<std::uint32_t>(data.size()), 0,
+                       static_cast<std::uint32_t>(packets.size()), 0, 0, 0});
+    if (in)
+        out.insert(out.end(), data.begin(), data.end());
+    out.insert(out.end(), places.begin(), places.end());
+    return out;
+}
+
+TEST(usbip_device_isochronous) {
+    constexpr std::size_t kPlaces = 8 * 16;
+    Pc pc;
+    pc.gives(2);
+    UsbipDevice& d = *pc.device;
+    const auto in = [&] {
+        Bytes packet;
+        d.expect({.left = 96, .largest = 96, .isochronous = true});
+        CHECK(d.in(2, packet) == UsbLink::Answer::Ack);
+        return packet;
+    };
+    // Four requests are on their way, so that there is a packet for every frame. Until then they are empty.
+    CHECK(in().empty() && in().empty());
+    const Bytes first = pc.take(kHeader + kPlaces);
+    const std::uint32_t sequence = be(first, 4);
+    CHECK(first == iso_submit(sequence, 2, true, 96));
+    for (unsigned i = 1; i < 4; i++)
+        CHECK(pc.take(kHeader + kPlaces) == iso_submit(sequence + i, 2, true, 96));
+    std::vector<Bytes> sound(8, pattern(96));
+    sound[3] = pattern(40);
+    pc.send(iso_reply(sequence, 96, sound, true));
+    pc.scheduler.advance(kMs);
+    pc.until([&] { return in() == sound[0]; });
+    for (unsigned i = 1; i < 7; i++)
+        CHECK(in() == sound[i]);
+    CHECK(in() == sound[7] && in().empty());
+    CHECK(pc.take(kHeader + kPlaces) == iso_submit(sequence + 4, 2, true, 96));  // the next, once there is room
+
+    // Out: three requests at once to begin with, then one after the other.
+    Bytes played;
+    const auto out = [&](unsigned packets) {
+        for (unsigned i = 0; i < packets; i++) {
+            const Bytes packet = pattern(100 + i);
+            d.expect({.left = 200, .largest = 200, .isochronous = true});
+            CHECK(d.out(1, packet) == UsbLink::Answer::Ack);
+        }
+    };
+    out(23);
+    pc.scheduler.advance(kMs);
+    pc.stream.receive(pc.in, 65536);
+    CHECK(pc.in.empty());
+    out(1);
+    for (unsigned i = 0; i < 3; i++) {
+        const Bytes header = pc.take(kHeader);
+        CHECK(be(header, 4) == sequence + 5 + i && be(header, 12) == 0 && be(header, 16) == 1 && be(header, 32) == 8);
+        const Bytes rest = pc.take(be(header, 24) + kPlaces);
+        const std::size_t places = be(header, 24);
+        CHECK(be(rest, places) == 0 && be(rest, places + 4) == 100 + 8 * i);
+        CHECK(be(rest, places + 16) == be(rest, places + 4));
+    }
+    out(8);
+    CHECK(be(pc.take(kHeader), 4) == sequence + 8);
+    pc.take(8 * 100 + 28 + kPlaces);
+
+    // Another setting of the interface takes back what belongs to its endpoints, and to no others.
+    const std::array<std::uint8_t, 8> get_configuration = {0x80, 6, 0, 2, 0, 0, 255, 0};
+    CHECK(d.setup(get_configuration) == UsbLink::Answer::Ack);
+    const std::uint32_t asked = be(pc.take(kHeader), 4);
+    const Bytes configuration = {9, 2,   41, 0, 2, 1, 0, 0x80, 50, 9, 4, 1, 1, 1, 1, 2,    0, 0,  7, 5, 1,
+                                 1, 200, 0,  1, 9, 4, 2, 1,    1,  1, 2, 0, 0, 7, 5, 0x82, 1, 96, 0, 1};
+    pc.send(submit_reply(asked, 0, static_cast<std::uint32_t>(configuration.size()), configuration));
+    Driver driver{d, [&](const auto& done) { pc.until(done); }};
+    CHECK(driver.read(0, 255, 64) == configuration && driver.write(0, {}, 64));
+    const std::array<std::uint8_t, 8> set_interface = {1, 11, 0, 0, 2, 0, 0, 0};
+    CHECK(d.setup(set_interface) == UsbLink::Answer::Ack);
+    for (unsigned i = 0; i < 4; i++) {
+        const Bytes back = pc.take(kHeader);
+        CHECK(be(back, 0) == 2 && be(back, 20) == sequence + 1 + i);
+    }
+    const Bytes control = pc.take(kHeader);
+    CHECK(be(control, 0) == 1 && control[40] == 1 && control[41] == 11);
+
+    // Fewer packets than were asked for
+    pc.send(iso_reply(sequence + 5, 200, {pattern(3)}, false));
+    pc.until([&] { return !d.pulled_up(); });
+    CHECK(pc.log.back().find("packets") != std::string::npos);
+}
+
+// Behind a USB 1.1 hub there is no high speed.
+TEST(usbip_device_behind_a_hub) {
+    Pc pc;
+    pc.device = std::make_unique<UsbipDevice>(
+        pc.scheduler, [&](const std::string& line) { pc.log.push_back(line); },
+        UsbipDevice::Source{.bus_id = "2-3", .port = pc.listener.port(), .behind_hub = true, .retry = 20ms});
+    pc.is_asked();
+    pc.send(import_reply(3));
+    pc.is_asked();
+    CHECK(!pc.device->pulled_up() && pc.log.back().find("hub") != std::string::npos);
+    pc.send(import_reply(2));
+    pc.until([&] { return pc.device->pulled_up(); });
 }
 
 // The console's side of a device that is at the PC: our own server, with the made-up device behind it.

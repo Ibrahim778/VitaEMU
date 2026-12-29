@@ -92,9 +92,9 @@ struct RunRequest {  // NOLINT(bugprone-exception-escape): MSVC's std::map alloc
     // 1970.
     std::function<std::unique_ptr<UsbDriver>(Scheduler&, UsbLog, std::int64_t)> usb;
     // Devices that stay in the console's USB ports, by the port, 0 to 2: new ones for each start, which speak through
-    // `out`. One at port 2 leaves no room for `usb` and `network`, and one at port 0 none for `controller`.
-    // They need `syscon`.
-    std::map<unsigned, std::function<std::unique_ptr<UsbLink>(Scheduler&, UsbLog)>> usb_devices;
+    // `out`. Several at one port, `controller` among them, share it through a USB 1.1 hub. One at port 2 leaves no room
+    // for `usb` and `network`. They need `syscon`.
+    std::multimap<unsigned, std::function<std::unique_ptr<UsbLink>(Scheduler&, UsbLog)>> usb_devices;
     // The network that the adapter in the connector leads to; one for the whole run. It speaks
     // through the first, tells the second of each frame, and ends the run through the third with
     // why. None: there is no adapter. It needs

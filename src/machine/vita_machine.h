@@ -210,12 +210,14 @@ public:
     // Before the first `run`; without it nobody answers there, and the firmware does without HDMI.
     // `pretend_hdcp` is HdmiTransmitter::pretends_hdcp.
     void attach_hdmi(bool pretend_hdcp = false);
-    // A device in USB port 0, 1 or 2, for good; it finds out by itself when it is there to be seen. std::logic_error if
-    // the port has one. Port 2 is the connector's: neither the cable nor the network's adapter goes in then, and the
-    // next set_controls tells the console. Before the first `run`.
+    // A device in USB port 0, 1 or 2, for good; it finds out by itself when it is there to be seen. Several share a
+    // port through a USB 1.1 hub, up to UsbHub::kPorts: std::logic_error for more. Port 2 is the connector's: neither
+    // the cable nor the network's adapter goes in then, and the next set_controls tells the console. Before the first
+    // `run`.
     void plug_usb(unsigned port, std::unique_ptr<UsbLink> device);
+    const UsbHub* usb_hub(unsigned port) const { return plugged_.at(port) ? plugged_[port]->hub.get() : nullptr; }
     // A DualShock 3 in a PS TV's USB socket, port 0, for good. From then on it has the buttons and sticks of
-    // set_controls; the console keeps its power button. Before the first `run`.
+    // set_controls; the console keeps its power button. Before the first `run`. std::logic_error for a second one.
     void attach_controller();
     // The cable, which set_controls moves too. std::logic_error if it goes in without attach_hdmi.
     void set_hdmi_cable(bool in);
@@ -583,16 +585,16 @@ private:
     };
     std::unique_ptr<Adapter> adapter_;  // while it is in
     struct Plugged {
-        Plugged(UsbHostPorts& in, std::unique_ptr<UsbLink> what) : port(in), device(std::move(what)) {
-            port.plug(device.get());
-        }
+        explicit Plugged(UsbHostPorts& in) : port(in) {}
         ~Plugged() { port.plug(nullptr); }
+        void add(std::unique_ptr<UsbLink> device, Diagnostics& diag, Scheduler& scheduler);
         Plugged(const Plugged&) = delete;
         Plugged& operator=(const Plugged&) = delete;
         Plugged(Plugged&&) = delete;
         Plugged& operator=(Plugged&&) = delete;
         UsbHostPorts& port;
-        std::unique_ptr<UsbLink> device;
+        std::vector<std::unique_ptr<UsbLink>> devices;
+        std::unique_ptr<UsbHub> hub;  // for more than one
     };
     std::array<std::unique_ptr<Plugged>, 3> plugged_;
     DualShock3* controller_ = nullptr;  // one of them

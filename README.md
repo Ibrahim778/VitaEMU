@@ -352,8 +352,8 @@ does not come back can also be the PC's own: Windows notes hardware errors in it
   or `turn` and yaw (both -180 to 180), in whole degrees, and slowly with a time behind: `turn -40 in 4000`; or `shake`
   and `still`. `#` begins a comment. Example: `12000 push cross`.
 - `--usb-device 0:1-4` puts a USB device of this PC into the console's USB port 0, 1 or 2: the one that a USB/IP server gives under that bus id
-  ([usbipd-win](https://github.com/dorssel/usbipd-win), or Linux' own). A real controller works in a PS TV this way. The console really uses the
-  device, and can write to it: [docs/usb/virtual-usb.md](docs/usb/virtual-usb.md).
+  ([usbipd-win](https://github.com/dorssel/usbipd-win), or Linux' own). A PS TV's firmware takes a controller this way; `0:controller,0:1-4` keeps the emulated one beside
+  the PC's device. The console really uses the device, and can write to it: [docs/usb/virtual-usb.md](docs/usb/virtual-usb.md).
 - `--usb usbip` makes the console a USB device of this PC, for any program on it: with the cable in, a USB/IP client attaches it
   (Linux has one; for Windows there is [usbip-win2](https://github.com/vadimgrn/usbip-win2)). How, and what was tried:
   [docs/usb/virtual-usb.md](docs/usb/virtual-usb.md).

@@ -60,8 +60,8 @@ packets here, so an endpoint says NAK until the server has answered.
 | Port 0 | in the place of the PS TV's emulated controller |
 | Port 2 | shows the console an adapter's plug, without which it does not become a host; not beside `--usb` or `--network` |
 | Which servers | on this PC only, as for the client mode |
-
-Isochronous transfers (USB sound) are still to come: the host controllers' lists have none, and a run ends when the console starts one.
+| Several at one port | behind the emulated USB 1.1 hub, up to four, the PS TV's emulated controller among them if it is named |
+| Isochronous | eight packets a request, four requests ahead. Only the OHCI lists have them, for full speed; at high speed a run still ends |
 
 ## Tests
 

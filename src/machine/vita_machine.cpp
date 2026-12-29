@@ -1004,12 +1004,34 @@ void VitaMachine::attach_hdmi(bool pretend_hdcp) {
 }
 
 void VitaMachine::plug_usb(unsigned port, std::unique_ptr<UsbLink> device) {
-    if (plugged_.at(port) || (port == kUsbPort && (adapter_ || usb_cable_)))
-        throw std::logic_error("VitaMachine: something is in USB port " + std::to_string(port) + " already");
-    plugged_[port] = std::make_unique<Plugged>(*usb_ports_[port], std::move(device));
+    if (port == kUsbPort && (adapter_ || usb_cable_))
+        throw std::logic_error("VitaMachine: something is in the connector already");
+    std::unique_ptr<Plugged>& there = plugged_.at(port);
+    if (!there)
+        there = std::make_unique<Plugged>(*usb_ports_[port]);
+    there->add(std::move(device), cmep.diag, scheduler);
+}
+
+void VitaMachine::Plugged::add(std::unique_ptr<UsbLink> device, Diagnostics& diag, Scheduler& scheduler) {
+    if (devices.size() == UsbHub::kPorts)
+        throw std::logic_error("VitaMachine: the hub in this USB port is full");
+    devices.push_back(std::move(device));
+    if (devices.size() == 1) {
+        port.plug(devices[0].get());
+        return;
+    }
+    if (!hub) {
+        port.plug(nullptr);
+        hub = std::make_unique<UsbHub>(diag, scheduler);
+        hub->plug(1, devices[0].get());
+        port.plug(hub.get());
+    }
+    hub->plug(static_cast<unsigned>(devices.size()), devices.back().get());
 }
 
 void VitaMachine::attach_controller() {
+    if (controller_)
+        throw std::logic_error("VitaMachine: there is a controller already");
     auto pad = std::make_unique<DualShock3>(cmep.diag);
     DualShock3* const controller = pad.get();
     plug_usb(0, std::move(pad));

@@ -6,6 +6,7 @@
 #include <crtdbg.h>
 #include <cstdlib>
 #endif
+#include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <cstdint>
@@ -22,6 +23,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "boot/install.h"
@@ -43,6 +45,7 @@
 #include "host/usb/usbip_device.h"
 #include "host/usb/usbip_server.h"
 #include "hw/board/slot_adapter.h"
+#include "hw/usb/usb_hub.h"
 #include "machine/pace.h"
 #include "machine/plugs.h"
 #include "machine/run_command.h"
@@ -120,9 +123,10 @@ void usage(std::FILE* to) {
         "       with Videos, Music and Photos in it. The cable is out until U or the input puts it in.\n"
         "--usb-device puts a USB device of this PC into a port of the console, 0, 1 or 2: the one that a\n"
         "       USB/IP server on this PC (usbipd, usbipd-win) gives under that bus id. Its port is 3240, or\n"
-        "       the one given. Several, with commas between. The console uses it as it would a real one,\n"
-        "       and can write to it. Port 2 is the connector, so not with --usb or --network; port 0 is the\n"
-        "       socket of a PS TV, whose emulated controller then goes.\n"
+        "       the one given. The console uses it as it would a real one, and can write to it. Several,\n"
+        "       with commas between, may share a port through a hub, which has no high speed. Port 2 is the\n"
+        "       connector, so not with --usb or --network. Port 0 is the socket of a PS TV, whose emulated\n"
+        "       controller then goes, unless 0:controller is among them.\n"
         "--network gives the console a USB network adapter, and a network behind it. Without it there\n"
         "       is none. test is a small network inside the emulator and reaches nothing outside.\n"
         "       internet goes on from there through this PC to the internet, but not to this PC, to\n"
@@ -401,11 +405,30 @@ std::optional<std::uint16_t> usbip_port(std::string_view text) {
     return number;
 }
 
-// "0:1-4,2:3-1@3241": which port of the console has which device of the PC's.
-std::map<unsigned, UsbipDevice::Source> usb_devices(std::string_view text) {
-    std::map<unsigned, UsbipDevice::Source> out;
+// "0:controller,0:1-4,2:3-1@3241": which ports of the console have which devices of the PC's, and whether the emulated
+// controller stays beside them.
+struct UsbDevices {
+    struct OfThePc {
+        unsigned port = 0;
+        UsbipDevice::Source source;
+    };
+    std::vector<OfThePc> of_the_pc;
+    bool controller = false;
+    std::size_t at(unsigned port) const {
+        const auto of_the_pc_there = std::ranges::count(of_the_pc, port, &OfThePc::port);
+        return static_cast<std::size_t>(of_the_pc_there) + (port == 0 && controller ? 1 : 0);
+    }
+};
+
+UsbDevices usb_devices(std::string_view text) {
+    UsbDevices out;
     for (const auto part : std::views::split(text, ',')) {
         const std::string_view one(part.begin(), part.end());
+        if (one == "0:controller") {
+            if (std::exchange(out.controller, true))
+                throw UsageError("--usb-device: there is one emulated controller");
+            continue;
+        }
         const std::size_t colon = one.find(':');
         const std::size_t at = one.find('@');
         const auto port = read_number<unsigned>(one.substr(0, colon));
@@ -414,10 +437,17 @@ std::map<unsigned, UsbipDevice::Source> usb_devices(std::string_view text) {
         UsbipDevice::Source source{.port = server};
         if (colon < at)
             source.bus_id = one.substr(colon + 1, at - colon - 1);
-        if (!port || *port > 2 || source.bus_id.empty() || !server)
-            throw UsageError("--usb-device takes <port>:<bus id>[@<TCP port>], with a port of the console from 0 to 2");
-        if (!out.emplace(*port, std::move(source)).second)
-            throw UsageError("--usb-device: two devices for one port");
+        if (!port || *port > 2 || source.bus_id.empty() || source.bus_id == "controller" || !server) {
+            throw UsageError(
+                "--usb-device takes <port>:<bus id>[@<TCP port>], with a port of the console from 0 to 2, "
+                "or 0:controller");
+        }
+        out.of_the_pc.push_back({.port = *port, .source = std::move(source)});
+    }
+    for (auto& [port, source] : out.of_the_pc) {
+        if (out.at(port) > UsbHub::kPorts)
+            throw UsageError(std::format("--usb-device: a hub has room for {} devices", UsbHub::kPorts));
+        source.behind_hub = out.at(port) > 1;
     }
     return out;
 }
@@ -571,14 +601,17 @@ RunRequest request_from(const Options& options) {
         }
     }
     if (const auto it = options.find("usb-device"); it != options.end()) {
-        for (auto& [port, source] : usb_devices(it->second)) {
-            if (port == 2 && (options.contains("usb") || options.contains("network")))
-                throw UsageError("--usb-device: port 2 is the connector, which --usb and --network need");
-            if (port == 0)
-                request.controller = false;
-            request.usb_devices[port] = [source = std::move(source)](Scheduler& scheduler, UsbLog log) {
+        const UsbDevices devices = usb_devices(it->second);
+        if (devices.controller && !request.controller)
+            throw UsageError("--usb-device: only a PS TV (--retail-tv) has an emulated controller");
+        if (devices.at(2) && (options.contains("usb") || options.contains("network")))
+            throw UsageError("--usb-device: port 2 is the connector, which --usb and --network need");
+        if (devices.at(0) && !devices.controller)
+            request.controller = false;
+        for (const auto& [port, source] : devices.of_the_pc) {
+            request.usb_devices.emplace(port, [source = source](Scheduler& scheduler, UsbLog log) {
                 return std::make_unique<UsbipDevice>(scheduler, std::move(log), source);
-            };
+            });
         }
     }
     // The communication processor has a clock of its own: the PC's.

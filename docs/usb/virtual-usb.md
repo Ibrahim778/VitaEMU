@@ -63,8 +63,11 @@ drivers then have it, and the PC no longer does.
 | Linux | in the kernel (`usbip-host`), with the distribution's `usbip` tool | `sudo modprobe usbip-host`, `sudo usbipd -D`, `usbip list -l` for the bus ids, then `sudo usbip bind -b 1-4` |
 | macOS | none that we know of | |
 
-2. Start the emulator with that bus id, for example `--usb-device 0:1-4`. Several go with commas between them: `0:1-4,1:1-7`. A server at
+2. Start the emulator with that bus id, for example `--usb-device 0:1-4`. Several go with commas between them: `0:1-4,2:1-7`. A server at
    another port than 3240: `0:1-4@3241`.
+
+Up to four devices can share a port: `0:1-4,0:1-7`. They are then behind an emulated USB 1.1 hub, which has no high speed, so a high speed device
+is refused there. `0:controller` is the PS TV's emulated controller: `--retail-tv --usb-device 0:controller,0:1-4` keeps it beside the PC's device.
 
 The emulator says when the device is in the console's port, and once why it is not. It asks again every two seconds, so the device or its server may
 come later, and a device that is pulled out and put back in is back. Ending the emulator gives it back to the PC.
@@ -75,16 +78,17 @@ come later, and a device that is pulled out and put back in is back. Ending the 
 
 | Port | What it is | |
 |---|---|---|
-| 0 | a PS TV's USB socket | takes the place of the emulated controller there, so that a real one can be used. A kit does not look there after a cold start |
+| 0 | a PS TV's USB socket | takes the place of the emulated controller there, so that a real one can be used, unless `0:controller` is named too. A kit does not look there after a cold start |
 | 1 | the 3G modem's | a kit does not look there after a cold start. A console with a modem was not tried |
-| 2 | the connector | not together with `--usb` or `--network`; for a kit's network adapters |
+| 2 | the connector; on a PS TV, which has none, its LAN: 3.74 finds the wired network there | not together with `--usb` or `--network`; for a kit's network adapters |
 
 The firmware decides what it can use ([the list](../hardware/usb.md#which-devices-the-firmware-can-use)): a PS TV takes controllers, a kit
 only network adapters. Hubs, and everything else, are the kernel's to handle or to leave alone.
 
 ## What to expect
 
-- Control, bulk and interrupt transfers work, at low, full and high speed. **A device with isochronous transfers, as for sound or video, ends the
+- Control, bulk and interrupt transfers work, at low, full and high speed.
+- Isochronous transfers, as for sound, work at full speed, which is what USB headsets have. They come about 30 ms late. **At high speed they end the
   run** as soon as the console starts one.
 - A device that runs at a USB 3 speed is refused: put it behind a USB 2 socket, cable or hub.
 - Each transfer goes to the PC and back, which takes longer than on a wire. It is asked for whole, not packet by packet.
@@ -97,7 +101,8 @@ Both servers were small ones of our own, with a device that is made up. No devic
 | With | Result, on 2026-12-28 |
 |---|---|
 | A network adapter (LAN9500) at port 2, 3.65 for the kit | the kernel gives it an address, and its driver sets up the pipes (`kernel_finds_adapter_over_usbip`) |
-| A DualShock 3 at port 0, 3.74 of a PS TV | works: the driver starts it, lights the lamp of player 1, and its buttons move about the home screen and open an application |
+| A DualShock 3 at port 0, 3.74 of a PS TV | works: the driver starts it, lights the lamp of player 1. The cross-shaped keys, CROSS and CIRCLE walk through the home screen and Settings, the left stick does so too, and PS leaves an application. Its other buttons, the right stick, sensors and motors were not looked at |
+| A headset (USB audio class 1) and the emulated controller at port 0, behind the hub, 3.74 of a PS TV | the controller works. The sound driver takes the headset, chooses its microphone and 48 kHz. No program that records was found, so no sound was heard with this firmware |
 | A USB stick at port 0, 3.74 of a PS TV | gets an address and its configuration. The firmware then asks it for nothing |
 | A USB stick at ports 0 and 1, 3.65 for the kit | the kernel never asks it anything in the first 31 s |
 | usbipd-win, Linux' `usbipd` | not tried yet |

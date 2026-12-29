@@ -172,7 +172,10 @@ lists in the ratio of HcControl until nothing moves or the frame is full. A pack
 many at low speed. Frames are events of the machine only while a device is there, a list is filled or software waits for them; without a slow
 device nothing is different from before.
 
-Named in the stop: a filled isochronous endpoint, suspend and resume of the port or the bus with a device there, an impossible packet size, a bad packet
+An isochronous endpoint has one packet for each frame, from a TD that knows its first frame. One whose frames are over goes to the done queue with a data
+overrun, and the next has its turn. What became of a packet is written over its offset, and nothing halts the endpoint. Tested by `ohci_isochronous`.
+
+Named in the stop: suspend and resume of the port or the bus with a device there, an impossible packet size, a bad packet
 identifier, and a list that leads outside memory or has no end.
 Tested by `ohci_*`.
 

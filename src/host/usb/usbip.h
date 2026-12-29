@@ -60,15 +60,16 @@ enum class Status : std::int32_t {
 };
 
 struct Submit {
-    static constexpr std::uint32_t kShortNotOk = 1, kZeroPacket = 0x40, kIn = 0x200;  // of `flags`
+    static constexpr std::uint32_t kShortNotOk = 1, kSoon = 2, kZeroPacket = 0x40, kIn = 0x200;  // of `flags`
 
     std::uint32_t sequence = 0;
     bool in = false;
     unsigned endpoint = 0;
     std::uint32_t flags = 0;
     std::uint32_t length = 0;
-    std::uint32_t interval = 0;  // of an interrupt endpoint: frames, or microframes at high speed
+    std::uint32_t interval = 0;  // of a periodic endpoint: frames, or microframes at high speed
     bool isochronous = false;
+    std::vector<std::uint32_t> packets;  // the lengths of an isochronous one's, which add_submit takes
     UsbControl::Setup setup{};
 };
 struct Unlink {
@@ -79,8 +80,13 @@ struct Unlink {
 struct Reply {
     std::uint32_t sequence = 0;
     Status status = Status::Ok;
-    std::uint32_t length = 0;  // of a SubmitReply
+    std::uint32_t length = 0;   // of a SubmitReply
+    std::uint32_t packets = 0;  // and of an isochronous one
 };
+
+// What became of the packets of an isochronous request, behind the reply and its data.
+constexpr std::size_t kPacketSize = 16;
+std::vector<std::uint32_t> read_packet_lengths(ByteSpan packets);
 
 Command command_of(ByteSpan header);
 Submit read_submit(ByteSpan header);
