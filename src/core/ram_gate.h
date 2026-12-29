@@ -35,6 +35,8 @@ public:
     Turn() = default;
     Turn(const Turn&) = delete;
     Turn& operator=(const Turn&) = delete;
+    Turn(Turn&&) = delete;
+    Turn& operator=(Turn&&) = delete;
     virtual ~Turn() = default;
     // The thread that closes pages must not wait here for a turn of its own that is older.
     virtual void copy(void* to, const std::uint8_t* from, std::size_t size) = 0;

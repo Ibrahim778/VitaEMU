@@ -154,7 +154,7 @@ private:
     class Turn;
     struct Alive {  // for turns that are left when the renderer has gone
         std::shared_mutex mutex;
-        Renderer* renderer;
+        Renderer* renderer = nullptr;
     };
     struct Hand;  // what a thread that draws pictures has for itself
 

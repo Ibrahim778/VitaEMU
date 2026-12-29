@@ -380,6 +380,10 @@ class Renderer::Turn : public ram_gate::Turn {
 public:
     Turn(std::shared_ptr<Alive> alive, std::vector<std::uint8_t*> pages)
         : alive_(std::move(alive)), pages_(std::move(pages)) {}
+    Turn(const Turn&) = delete;
+    Turn& operator=(const Turn&) = delete;
+    Turn(Turn&&) = delete;
+    Turn& operator=(Turn&&) = delete;
     ~Turn() override {
         const std::shared_lock lives(alive_->mutex);
         Renderer* const of = alive_->renderer;
@@ -2602,8 +2606,9 @@ void Renderer::hand_over(std::unique_ptr<Job> job) {
 void Renderer::draw_jobs(bool quick) {
     std::unique_lock lock(mutex_);
     while (true) {
-        const auto next = std::ranges::find_if(
-            jobs_, [&](const auto& one) { return one->quick == quick && !one->begun && one->after.empty() && one->turns.empty(); });
+        const auto next = std::ranges::find_if(jobs_, [&](const auto& one) {
+            return one->quick == quick && !one->begun && one->after.empty() && one->turns.empty();
+        });
         if (next == jobs_.end()) {
             if (stop_ && jobs_.empty())
                 return;

@@ -37,6 +37,7 @@
 #include "machine/run_command.h"
 #include "machine/stage0.h"
 #include "machine/vita_machine.h"
+#include "storage/emmc_layout.h"
 #include "storage/volume_format.h"
 #include "test_firmware.h"
 #include "test_util.h"
@@ -1251,6 +1252,14 @@ TEST(card_seed_from_emmc) {
     const auto from_emmc = rmauth_seed_from_emmc(real.dev, keys);
     const auto from_file = rmauth_media_seed_from_self(read_file(fw / "fs" / "os0" / "sm" / "rmauth_sm.self"), keys);
     CHECK(from_emmc == from_file);
+    // With HENkaku Enso the entry of the os0 in use leads to its loader: the other os0 has the seed as well.
+    MasterBlock mb = MasterBlock::parse(real.dev.read_bytes(0, kSectorSize));
+    const auto in_use =
+        std::ranges::find_if(mb.partitions, [](const Partition& p) { return p.code == PartCode::Os0 && p.active; });
+    CHECK(in_use != mb.partitions.end());
+    in_use->offset = kEnsoSector;
+    real.dev.write_bytes(0, mb.serialise());
+    CHECK(rmauth_seed_from_emmc(real.dev, keys) == from_file);
 }
 
 TEST(kernel_finds_adapter) { finds_adapter(NetAdapter::Kind::Smsc); }
