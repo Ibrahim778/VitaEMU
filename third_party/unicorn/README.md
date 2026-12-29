@@ -647,3 +647,13 @@ What a turn did again and again with the same answer:
 
 On an ARM64 Mac, the setjmp() at every entry into a core and the longjmp() out of it keep and give back the registers that a
 function has to leave as they were, and nothing else: macOS's do several times as much.
+
+### 0050-aligned-stack.patch
+
+Words at a distance from SP or PC that is a multiple of four, and all halfwords, are taken for aligned: one mask then says
+both that the page is the right one and that the access does not go beyond it, instead of an addition and a mask. One that is
+unaligned all the same takes the slow way and is done right there.
+
+Tried without gain: the same for every word (too many are unaligned: 2 % slower), also with a block made again when it meets
+one; dropping at once what is left of a page's code when other code is being copied over it; and fetching the code a core
+goes on with at the end of its turn.

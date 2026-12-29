@@ -2328,6 +2328,63 @@ TEST(arm_writes_beside_code) {
     CHECK(calls == 10 && rig.core.reg(10) == sum && rig.mem32(0x1800) == 0x1800);
 }
 
+// The stack is where aligned addresses are taken for granted, and halfwords are: those that are unaligned all the same,
+// within a page and from one to the next, whose memory is somewhere else, are as good.
+TEST(arm_unaligned_stack) {
+    Rig rig;
+    rig.load(0x4000, {0x00000402, 0x0000C001});  // 0x000xxxxx: itself; 0x001xxxxx: pages
+    rig.load(0xC000, {0x0000E012, 0x0000D012});  // 0x00100xxx is at 0xE000, and 0x00101xxx in front of it
+    std::array<std::uint8_t, 0x2000> held{};
+    const auto real = [](std::uint32_t at) { return at < 0x1000 ? 0xE000 + at : 0xD000 + at - 0x1000; };
+    for (std::uint32_t at = 0; at < held.size(); at += 4) {
+        const std::uint32_t word = 0x9E3779B9u * (at + 1);
+        rig.load(real(at), {word});
+        for (unsigned i = 0; i < 4; i++)
+            held[at + i] = static_cast<std::uint8_t>(word >> (8 * i));
+    }
+    rig.load(0, {
+                    movw(0, 0x4000),
+                    mcr(15, 0, 0, 2, 0, 0),  // 00: TTBR0
+                    mov_imm(0, 1),
+                    mcr(15, 0, 0, 3, 0, 0),  // 08: DACR
+                    movt(0, 0x2000),
+                    mcr(15, 0, 0, 1, 0, 0),  // 10: SCTLR: AFE and M
+                    b(0x18, 0x40),
+                });
+    rig.load(0x40, {
+                       ldr(4, 13, 0),  // 40
+                       0xE1DD50B0,     // 44: ldrh r5, [sp]
+                       str(6, 13, 8),  // 48
+                       0xE1CD71B0,     // 4C: strh r7, [sp, #16]
+                       ldr(8, 13, 8),  // 50
+                       0xE1DD91B0,     // 54: ldrh r9, [sp, #16]
+                       b(0x58, 0x40),  // 58
+                   });
+    CHECK(rig.core.run(7).cycles == 7 && rig.core.pc() == 0x40);
+    std::uint32_t value = 0x12345678;
+    for (std::uint32_t at = 0xFE0; at < 0x1010; at++) {
+        const auto word = [&](std::uint32_t from) {
+            return held[from] | held[from + 1] << 8 | held[from + 2] << 16 |
+                   static_cast<std::uint32_t>(held[from + 3]) << 24;
+        };
+        value = value * 1664525 + 1013904223;
+        rig.core.set_reg(13, 0x00100000 + at);
+        rig.core.set_reg(6, value);
+        rig.core.set_reg(7, ~value);
+        CHECK(rig.core.run(7).cycles == 7 && rig.core.pc() == 0x40 && !rig.diag.stopped());
+        CHECK(rig.core.reg(4) == word(at) && rig.core.reg(5) == (word(at) & 0xFFFF));
+        for (unsigned i = 0; i < 4; i++)
+            held[at + 8 + i] = static_cast<std::uint8_t>(value >> (8 * i));
+        for (unsigned i = 0; i < 2; i++)
+            held[at + 16 + i] = static_cast<std::uint8_t>(~value >> (8 * i));
+        CHECK(rig.core.reg(8) == value && rig.core.reg(9) == (~value & 0xFFFF));
+    }
+    for (std::uint32_t at = 0; at < held.size(); at += 4) {
+        CHECK(rig.mem32(real(at)) ==
+              (held[at] | held[at + 1] << 8 | held[at + 2] << 16 | static_cast<std::uint32_t>(held[at + 3]) << 24));
+    }
+}
+
 TEST(arm_mmu_short_descriptors) {
     Rig rig;
     // TTBR0's table at 0x4000: with TTBCR.N = 2 it covers the first gigabyte (1024 entries).
