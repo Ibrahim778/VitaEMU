@@ -260,6 +260,8 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         throw std::invalid_argument(
             "this console has the identity of a real one: it goes on the internet only with --network-imported");
     }
+    if (!request.usb_devices.empty() && !request.syscon)
+        throw std::invalid_argument("a USB device needs the syscon's firmware, which looks at the connector");
     if (request.network && !request.syscon)
         throw std::invalid_argument("the syscon's model has no connector for the network's adapter: use its firmware");
     if (request.hdmi && !request.syscon)
@@ -533,6 +535,11 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         if (network) {
             on->attach_network(*network, mac, request.usb_hub, request.network_adapter);
             on->set_controls(user);  // and so does the adapter
+        }
+        if (!request.usb_devices.empty()) {
+            for (const auto& [port, make] : request.usb_devices)
+                on->plug_usb(port, make(on->scheduler, say));
+            on->set_controls(user);  // the connector may have one
         }
         say("stage 0: second_loader passed the first loader's checks; " + std::to_string(loader.body.size()) +
             " bytes at 00040000");

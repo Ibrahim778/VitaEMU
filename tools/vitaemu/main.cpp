@@ -8,15 +8,19 @@
 #endif
 #include <cerrno>
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
 #include <filesystem>
+#include <format>
 #include <map>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -34,7 +38,10 @@
 #include "host/net/outside.h"
 #include "host/net/router.h"
 #include "host/usb/folder_host.h"
+#include "host/usb/mtp_driver.h"
 #include "host/usb/qcma_bridge.h"
+#include "host/usb/usbip_device.h"
+#include "host/usb/usbip_server.h"
 #include "hw/board/slot_adapter.h"
 #include "machine/pace.h"
 #include "machine/plugs.h"
@@ -55,7 +62,8 @@ void usage(std::FILE* to) {
         "              [--until <code>] [--arm-slice <n>] [--arm-fresh]\n"
         "              [--syscon firmware|model] [--window] [--picture <file>] [--sound <file>]\n"
         "              [--microphone <file>]\n"
-        "              [--seconds <n>] [--input <file>] [--usb qcma|<folder>]\n"
+        "              [--seconds <n>] [--input <file>] [--usb usbip[:<port>]|qcma|<folder>]\n"
+        "              [--usb-device <0|1|2>:<bus id>[@<port>][,...]]\n"
         "              [--network test|internet|<recording> [--network-lan] [--network-imported]\n"
         "               [--network-record <file>]\n"
         "               [--network-adapter smsc|realtek] [--usb-hub] [--retail-network]]\n"
@@ -105,9 +113,16 @@ void usage(std::FILE* to) {
         "       headphones in|out, headset in|out (it has a microphone),\n"
         "       battery <percent>, tilt <pitch> <roll>, turn <yaw>, both in degrees and slowly with\n"
         "       in <milliseconds> behind, shake or still. The keys work when it is over.\n"
-        "--usb says what is at the other end of the USB cable, for Content Manager: qcma is a\n"
-        "       QCMA that runs on this PC; a folder is offered as it is, with Videos, Music and\n"
-        "       Photos in it. The cable is out until U or the input puts it in.\n"
+        "--usb says what is at the other end of the USB cable. usbip is this PC itself: a USB/IP\n"
+        "       client on it (usbip attach -r 127.0.0.1 -b 1-1) makes the console one of its USB\n"
+        "       devices, for any program. Its port is 3240, or the one given. The other two are for\n"
+        "       Content Manager: qcma is a QCMA that runs on this PC; a folder is offered as it is,\n"
+        "       with Videos, Music and Photos in it. The cable is out until U or the input puts it in.\n"
+        "--usb-device puts a USB device of this PC into a port of the console, 0, 1 or 2: the one that a\n"
+        "       USB/IP server on this PC (usbipd, usbipd-win) gives under that bus id. Its port is 3240, or\n"
+        "       the one given. Several, with commas between. The console uses it as it would a real one,\n"
+        "       and can write to it. Port 2 is the connector, so not with --usb or --network; port 0 is the\n"
+        "       socket of a PS TV, whose emulated controller then goes.\n"
         "--network gives the console a USB network adapter, and a network behind it. Without it there\n"
         "       is none. test is a small network inside the emulator and reaches nothing outside.\n"
         "       internet goes on from there through this PC to the internet, but not to this PC, to\n"
@@ -280,6 +295,7 @@ const std::map<std::string, bool> kOptions = {{"console", true},
                                               {"retail-tv", false},
                                               {"interpreter", true},
                                               {"usb", true},
+                                              {"usb-device", true},
                                               {"cp-time", true},
                                               {"kit-port", true},
                                               {"network", true},
@@ -370,6 +386,40 @@ std::uint64_t instruction_count(const std::string& option, const std::string& te
     if (!count || *count == 0)
         throw UsageError(option + " takes a whole number, at least 1");
     return *count;
+}
+
+// The port in "usbip" and "usbip:<port>"; none if the text is neither.
+std::optional<std::uint16_t> usbip_port(std::string_view text) {
+    constexpr std::string_view kName = "usbip";
+    if (text == kName)
+        return usbip::kPort;
+    if (!text.starts_with(kName) || text[kName.size()] != ':')
+        return std::nullopt;
+    const auto number = read_number<std::uint16_t>(text.substr(kName.size() + 1));
+    if (!number || *number == 0)
+        throw UsageError("--usb usbip:<port> takes a port, from 1 to 65535");
+    return number;
+}
+
+// "0:1-4,2:3-1@3241": which port of the console has which device of the PC's.
+std::map<unsigned, UsbipDevice::Source> usb_devices(std::string_view text) {
+    std::map<unsigned, UsbipDevice::Source> out;
+    for (const auto part : std::views::split(text, ',')) {
+        const std::string_view one(part.begin(), part.end());
+        const std::size_t colon = one.find(':');
+        const std::size_t at = one.find('@');
+        const auto port = read_number<unsigned>(one.substr(0, colon));
+        const auto server =
+            at == std::string_view::npos ? usbip::kPort : read_number<std::uint16_t>(one.substr(at + 1)).value_or(0);
+        UsbipDevice::Source source{.port = server};
+        if (colon < at)
+            source.bus_id = one.substr(colon + 1, at - colon - 1);
+        if (!port || *port > 2 || source.bus_id.empty() || !server)
+            throw UsageError("--usb-device takes <port>:<bus id>[@<TCP port>], with a port of the console from 0 to 2");
+        if (!out.emplace(*port, std::move(source)).second)
+            throw UsageError("--usb-device: two devices for one port");
+    }
+    return out;
 }
 
 // What the options ask of the run. Opens nothing: a mistake in them is reported before
@@ -493,19 +543,41 @@ RunRequest request_from(const Options& options) {
         }
     }
     if (const auto it = options.find("usb"); it != options.end()) {
-        if (it->second == "qcma") {
-            request.usb = [](Scheduler& scheduler, UsbLog log, std::int64_t) {
-                return std::make_unique<QcmaBridge>(scheduler, std::move(log));
+        if (const std::optional<std::uint16_t> port = usbip_port(it->second)) {
+            const auto listener = std::make_shared<NetListener>();
+            if (!listener->listen_loopback(*port)) {
+                throw std::runtime_error(std::format(
+                    "port {} of 127.0.0.1 cannot be opened: something else has it; --usb usbip:<port> takes another",
+                    *port));
+            }
+            request.usb = [listener](Scheduler& scheduler, UsbLog log, std::int64_t) {
+                return std::make_unique<UsbipServer>(scheduler, std::move(log), listener);
+            };
+        } else if (it->second == "qcma") {
+            request.usb = [](Scheduler& scheduler, const UsbLog& log, std::int64_t) {
+                return std::make_unique<MtpDriver>(std::make_unique<QcmaBridge>(scheduler, log), log);
             };
         } else {
             std::filesystem::path folder = it->second;
             std::error_code ec;
             if (!std::filesystem::is_directory(folder, ec))
-                throw UsageError("--usb takes qcma, or a folder: there is none at " + it->second);
-            request.usb = [folder = std::move(folder)](Scheduler& scheduler, UsbLog log, std::int64_t from) {
-                return std::make_unique<FolderHost>(folder, scheduler, std::move(log), [from, &scheduler] {
+                throw UsageError("--usb takes usbip, qcma, or a folder: there is none at " + it->second);
+            request.usb = [folder = std::move(folder)](Scheduler& scheduler, const UsbLog& log, std::int64_t from) {
+                auto program = std::make_unique<FolderHost>(folder, scheduler, log, [from, &scheduler] {
                     return from + static_cast<std::int64_t>(scheduler.now() / 1'000'000'000'000);
                 });
+                return std::make_unique<MtpDriver>(std::move(program), log);
+            };
+        }
+    }
+    if (const auto it = options.find("usb-device"); it != options.end()) {
+        for (auto& [port, source] : usb_devices(it->second)) {
+            if (port == 2 && (options.contains("usb") || options.contains("network")))
+                throw UsageError("--usb-device: port 2 is the connector, which --usb and --network need");
+            if (port == 0)
+                request.controller = false;
+            request.usb_devices[port] = [source = std::move(source)](Scheduler& scheduler, UsbLog log) {
+                return std::make_unique<UsbipDevice>(scheduler, std::move(log), source);
             };
         }
     }
@@ -579,6 +651,8 @@ int run(const Options& options) {
         throw UsageError("--input needs --syscon firmware: the model has no buttons");
     if (!syscon_firmware && options.contains("usb"))
         throw UsageError("--usb needs --syscon firmware");
+    if (!syscon_firmware && options.contains("usb-device"))
+        throw UsageError("--usb-device needs --syscon firmware: the model has no connector");
     if (!syscon_firmware && options.contains("network"))
         throw UsageError("--network needs --syscon firmware: the model has no connector");
     const auto battery = options.find("battery");

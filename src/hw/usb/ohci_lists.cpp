@@ -207,6 +207,8 @@ void OhciLists::serve(Addr at, Ed& ed, UsbNode& root) {
     std::uint32_t condition = 0;
     std::uint32_t moved = 0;
     std::uint32_t end = td[kBuffer];
+    if (node)
+        node->expect({.left = left, .largest = largest});
     if (!node) {
         condition = kNotResponding;
     } else if (pid == kIn) {

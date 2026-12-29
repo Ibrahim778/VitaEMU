@@ -27,6 +27,16 @@ foreach(case
         "--resume;sleeps;--syscon;firmware"
         "--sd-driver;--sd-card;card.img"
         "--sd-wiring;CMD=CLK;--sd-adapter;card.img"
+        "--usb;usbip:0"
+        "--usb-device;1-4"
+        "--usb-device;0:1-4;--syscon;model"
+        "--usb-device;3:1-4"
+        "--usb-device;0:"
+        "--usb-device;0:1-4@0"
+        "--usb-device;0:1-4,0:1-5"
+        "--usb-device;2:1-4;--network;test"
+        "--usb;usbip:65536"
+        "--usb;usbip-1"
         "--usb-hub;--network;test;--network-adapter;realtek"
         "--arm-script")
     list(GET case 0 option)

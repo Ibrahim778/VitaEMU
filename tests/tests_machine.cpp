@@ -1904,10 +1904,11 @@ TEST(vita_machine_video_ram) {
 // the mailbox's words are its own, whatever happens to Venezia.
 // The device controller of port 2, its three interrupts, its reset, and a PC on the cable.
 TEST(vita_machine_usb) {
-    struct Program : MtpProgram {
-        void attached(MtpLink& /*link*/) override {}
+    struct Idle : UsbDriver {
+        void attached(UsbLink& /*link*/, const UsbDescriptors& /*device*/, Port /*port*/) override {}
         void detached() override {}
-        void event(const MtpMessage& /*message*/) override {}
+        Step step() override { return Step::Idle; }
+        std::size_t moved() const override { return 0; }
     };
     VitaMachine m(small());
     const auto put = [&](Addr at, std::uint32_t value) { CHECK(m.arm_bus.write(at, 4, value)); };
@@ -1922,8 +1923,8 @@ TEST(vita_machine_usb) {
     CHECK(throws<std::logic_error>([&] { m.set_usb_cable(true); }));
     m.set_usb_cable(false);
     std::vector<std::string> said;
-    m.attach_usb(std::make_unique<Program>(), [&](const std::string& line) { said.push_back(line); });
-    CHECK(throws<std::logic_error>([&] { m.attach_usb(std::make_unique<Program>(), nullptr); }));
+    m.attach_usb(std::make_unique<Idle>(), [&](const std::string& line) { said.push_back(line); });
+    CHECK(throws<std::logic_error>([&] { m.attach_usb(std::make_unique<Idle>(), nullptr); }));
 
     put(armmap::pervasive + 0x2098, 0xB);
     CHECK(!pending(171) && !pending(155) && !pending(156));
@@ -1986,6 +1987,55 @@ TEST(vita_machine_usb_hosts) {
         CHECK(!pending(146 + 2 * n) && !pending(145 + 2 * n) && get(at + 0x14) == 0x1000 && get(at + 0x204) == 0);
     }
     CHECK(!m.cmep.diag.stopped());
+}
+
+// A device in a port, and what has no room beside it.
+TEST(vita_machine_usb_devices) {
+    struct Stick : UsbLink {
+        bool there = false;
+        bool pulled_up() const override { return there; }
+        void begin_bus_reset() override {}
+        void end_bus_reset() override {}
+        bool wants_frames() const override { return false; }
+        void start_of_frame(unsigned /*number*/) override {}
+        Answer setup(std::span<const std::uint8_t, 8> /*packet*/) override { return Answer::Ack; }
+        Answer in(unsigned /*endpoint*/, Bytes& /*packet*/) override { return Answer::Nak; }
+        Answer out(unsigned /*endpoint*/, ByteSpan /*packet*/) override { return Answer::Nak; }
+    };
+    for (unsigned port = 0; port < 3; port++) {
+        VitaMachine m(small());
+        auto made = std::make_unique<Stick>();
+        Stick& stick = *made;
+        m.plug_usb(port, std::move(made));
+        CHECK(throws<std::logic_error>([&] { m.plug_usb(port, std::make_unique<Stick>()); }));
+        const Addr at = armmap::usb_host[port];
+        const auto connected = [&] {
+            std::uint32_t v = 0;
+            CHECK(m.arm_bus.read(at + 0x54, 4, v));
+            return (v & 1) != 0;
+        };
+        CHECK(m.arm_bus.write(armmap::pervasive + 0x1090 + 4 * port, 4, 0));
+        CHECK(m.arm_bus.write(at + 0x50, 4, 1) && m.arm_bus.write(at + 0x54, 4, 0x1000));
+        CHECK(!connected());
+        stick.there = true;
+        stick.on_change();
+        m.scheduler.advance(1'000'000'000);
+        CHECK(connected());
+        CHECK(throws<std::logic_error>([&] { m.attach_controller(); }) == (port == 0));
+    }
+    VitaMachine m(small());
+    struct Idle : UsbDriver {
+        void attached(UsbLink& /*link*/, const UsbDescriptors& /*device*/, Port /*port*/) override {}
+        void detached() override {}
+        Step step() override { return Step::Idle; }
+        std::size_t moved() const override { return 0; }
+    };
+    m.attach_usb(std::make_unique<Idle>(), [](const std::string&) {});
+    m.set_usb_cable(true);
+    CHECK(throws<std::logic_error>([&] { m.plug_usb(2, std::make_unique<Stick>()); }));
+    m.set_usb_cable(false);
+    m.plug_usb(2, std::make_unique<Stick>());
+    CHECK(throws<std::logic_error>([&] { m.set_usb_cable(true); }));
 }
 
 TEST(vita_machine_vip) {
@@ -4825,10 +4875,11 @@ void run_command_tests(bool exit_status_only) {
         spins.words.pop_back();
         spins.spin();
         // The PC at the USB cable has the time the run was given, not the host's.
-        struct Pc : MtpProgram {
-            void attached(MtpLink& /*link*/) override {}
+        struct Pc : UsbDriver {
+            void attached(UsbLink& /*link*/, const UsbDescriptors& /*device*/, Port /*port*/) override {}
             void detached() override {}
-            void event(const MtpMessage& /*message*/) override {}
+            Step step() override { return Step::Idle; }
+            std::size_t moved() const override { return 0; }
         };
         std::int64_t pc_time = 0;
         const Ran on = run(loader_releasing(spins), [&](RunRequest& r) {

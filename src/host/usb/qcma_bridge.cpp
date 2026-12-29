@@ -85,16 +85,6 @@ std::string name_of(std::uint16_t code) { return std::format("0x{:04X}", code); 
 
 }  // namespace
 
-bool QcmaBridge::Channel::flush() {
-    if (sent < out.size())
-        sent += stream.send(ByteSpan(out).subspan(sent));
-    if (sent < out.size())
-        return false;
-    out.clear();
-    sent = 0;
-    return true;
-}
-
 QcmaBridge::QcmaBridge(Scheduler& scheduler, UsbLog log, Ports ports)
     : scheduler_(scheduler), log_(std::move(log)), ports_(ports) {}
 
@@ -279,7 +269,7 @@ void QcmaBridge::accept_calls() {
 }
 
 // Reads and handles whole packets. False if the connection was dropped for a bad one.
-bool QcmaBridge::serve(Channel& channel, bool commands) {
+bool QcmaBridge::serve(NetChannel& channel, bool commands) {
     std::size_t total = 0;
     for (;;) {
         const std::size_t got = channel.stream.receive(channel.in, kOutBatch);
@@ -304,7 +294,7 @@ bool QcmaBridge::serve(Channel& channel, bool commands) {
     }
 }
 
-bool QcmaBridge::packet(Channel& channel, bool commands, std::uint32_t type, ByteSpan body) {
+bool QcmaBridge::packet(NetChannel& channel, bool commands, std::uint32_t type, ByteSpan body) {
     const auto bad = [this](const std::string& what) {
         retry_later("bad packet from QCMA: " + what + "; dropping the connection");
         return false;

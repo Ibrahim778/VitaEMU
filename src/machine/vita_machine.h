@@ -16,6 +16,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "core/bus.h"
@@ -158,8 +159,8 @@ public:
     // without attach_ernie: only the real syscon has pins.
     void set_controls(const Controls& controls);
 
-    // A PC at the end of the USB cable, and the program that runs on it. Before the first `run`.
-    void attach_usb(std::unique_ptr<MtpProgram> program, UsbLog log);
+    // A PC at the end of the USB cable, and what it does with the console. Before the first `run`.
+    void attach_usb(std::unique_ptr<UsbDriver> driver, UsbLog log);
     // The cable to it, which set_controls moves too. std::logic_error if it is put in without
     // attach_usb: there is nothing at its other end.
     void set_usb_cable(bool in);
@@ -209,8 +210,12 @@ public:
     // Before the first `run`; without it nobody answers there, and the firmware does without HDMI.
     // `pretend_hdcp` is HdmiTransmitter::pretends_hdcp.
     void attach_hdmi(bool pretend_hdcp = false);
-    // A DualShock 3 in a PS TV's USB socket, for good. From then on it has the buttons and sticks of set_controls; the
-    // console keeps its power button. Before the first `run`.
+    // A device in USB port 0, 1 or 2, for good; it finds out by itself when it is there to be seen. std::logic_error if
+    // the port has one. Port 2 is the connector's: neither the cable nor the network's adapter goes in then, and the
+    // next set_controls tells the console. Before the first `run`.
+    void plug_usb(unsigned port, std::unique_ptr<UsbLink> device);
+    // A DualShock 3 in a PS TV's USB socket, port 0, for good. From then on it has the buttons and sticks of
+    // set_controls; the console keeps its power button. Before the first `run`.
     void attach_controller();
     // The cable, which set_controls moves too. std::logic_error if it goes in without attach_hdmi.
     void set_hdmi_cable(bool in);
@@ -556,7 +561,7 @@ private:
     Bus usb_memory_;  // what the USB hosts reach
     std::array<std::shared_ptr<UsbHostPorts>, 3> usb_ports_;
     std::shared_ptr<Udc> udc_;
-    std::unique_ptr<MtpProgram> usb_program_;
+    std::unique_ptr<UsbDriver> usb_driver_;
     bool usb_cable_ = false;
     NetLink* network_ = nullptr;
     NetAdapter::Mac mac_{};
@@ -577,17 +582,20 @@ private:
         std::unique_ptr<UsbHub> hub;  // between the two, or nullptr
     };
     std::unique_ptr<Adapter> adapter_;  // while it is in
-    struct Controller {
-        Controller(Diagnostics& diag, UsbHostPorts& in) : port(in), pad(diag) { port.plug(&pad); }
-        ~Controller() { port.plug(nullptr); }
-        Controller(const Controller&) = delete;
-        Controller& operator=(const Controller&) = delete;
-        Controller(Controller&&) = delete;
-        Controller& operator=(Controller&&) = delete;
+    struct Plugged {
+        Plugged(UsbHostPorts& in, std::unique_ptr<UsbLink> what) : port(in), device(std::move(what)) {
+            port.plug(device.get());
+        }
+        ~Plugged() { port.plug(nullptr); }
+        Plugged(const Plugged&) = delete;
+        Plugged& operator=(const Plugged&) = delete;
+        Plugged(Plugged&&) = delete;
+        Plugged& operator=(Plugged&&) = delete;
         UsbHostPorts& port;
-        DualShock3 pad;
+        std::unique_ptr<UsbLink> device;
     };
-    std::unique_ptr<Controller> controller_;
+    std::array<std::unique_ptr<Plugged>, 3> plugged_;
+    DualShock3* controller_ = nullptr;  // one of them
 };
 
 }  // namespace vitaemu

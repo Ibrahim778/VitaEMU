@@ -437,7 +437,9 @@ target_link_libraries(vitaemu_machine PUBLIC
 
 # The PC's end of the emulated USB cable.
 add_library(vitaemu_usb_host STATIC
+    src/host/usb/mtp_driver.cpp
     src/host/usb/mtp_pipe.cpp
+    src/host/usb/usb_control.cpp
     src/host/usb/usb_host.cpp)
 target_link_libraries(vitaemu_usb_host PUBLIC vitaemu_core)
 
@@ -469,6 +471,13 @@ target_link_libraries(vitaemu_outside PUBLIC
 add_library(vitaemu_usb_bridge STATIC
     src/host/usb/qcma_bridge.cpp)
 target_link_libraries(vitaemu_usb_bridge PUBLIC vitaemu_net)
+
+# USB/IP over them: the console given to the PC, and a device of the PC's to the console.
+add_library(vitaemu_usbip STATIC
+    src/host/usb/usbip.cpp
+    src/host/usb/usbip_device.cpp
+    src/host/usb/usbip_server.cpp)
+target_link_libraries(vitaemu_usbip PUBLIC vitaemu_net vitaemu_router vitaemu_usb_host)
 
 # A development kit's network plug, and what the program at its other end needs.
 add_library(vitaemu_kit STATIC
@@ -508,6 +517,7 @@ target_link_libraries(vitaemu PRIVATE
     vitaemu_outside
     vitaemu_usb_bridge
     vitaemu_usb_folder
+    vitaemu_usbip
     vitaemu_window
     $<$<PLATFORM_ID:Windows>:winmm>
     "$<$<PLATFORM_ID:Darwin>:-framework AudioToolbox>")
@@ -661,6 +671,7 @@ add_executable(vitaemu_tests
     tests/tests_usb_host.cpp
     tests/tests_usb_ports.cpp
     tests/tests_usb_udc.cpp
+    tests/tests_usbip.cpp
     tests/tests_usse.cpp
     tests/tests_usse_translated.cpp
     tests/tests_venezia.cpp
@@ -694,6 +705,7 @@ target_link_libraries(vitaemu_tests PRIVATE
     vitaemu_usb_host
     vitaemu_usb_bridge
     vitaemu_usb_folder
+    vitaemu_usbip
     vitaemu_kit
     vitaemu_motion
     vitaemu_router

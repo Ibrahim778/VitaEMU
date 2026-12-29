@@ -217,6 +217,7 @@ void EhciLists::transact(std::array<std::uint32_t, 12>& head, bool periodic, Usb
         }
     } else {
         Bytes data;
+        node->expect({.left = left, .largest = largest});
         if (pid == kIn) {
             answer = node->in(endpoint, data);
             if (answer == UsbLink::Answer::Ack) {

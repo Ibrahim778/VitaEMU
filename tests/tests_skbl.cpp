@@ -6,6 +6,7 @@
 // SHA-256 and never print it.
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -14,6 +15,7 @@
 #include <functional>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -27,6 +29,10 @@
 #include "firmware/sce.h"
 #include "firmware/slb2.h"
 #include "host/kit/kit_text.h"
+#include "host/net/net_socket.h"
+#include "host/usb/usb_host.h"
+#include "host/usb/usbip_device.h"
+#include "host/usb/usbip_server.h"
 #include "hw/board/card_auth.h"
 #include "machine/run_command.h"
 #include "machine/stage0.h"
@@ -621,13 +627,14 @@ void finds_adapter(NetAdapter::Kind kind) {
         void detached() override {}
         void send(ByteSpan /*frame*/) override {}
     } network;
-    struct Program : MtpProgram {
-        void attached(MtpLink& /*link*/) override {}
+    struct Idle : UsbDriver {
+        void attached(UsbLink& /*link*/, const UsbDescriptors& /*device*/, Port /*port*/) override {}
         void detached() override {}
-        void event(const MtpMessage& /*message*/) override {}
+        Step step() override { return Step::Idle; }
+        std::size_t moved() const override { return 0; }
     };
     Skbl s(real);
-    s.vm.attach_usb(std::make_unique<Program>(), [](const std::string&) {});
+    s.vm.attach_usb(std::make_unique<Idle>(), [](const std::string&) {});
     s.vm.attach_network(network, {2, 1, 2, 3, 4, 5}, false, kind);
     Controls in;
     in.network_adapter = true;
@@ -661,6 +668,45 @@ void finds_adapter(NetAdapter::Kind kind) {
     for (int i = 0; i < 300 && !s.vm.cmep.diag.stopped(); i++)
         s.vm.run(1'000'000);
     CHECK(!s.vm.cmep.diag.stopped() && !(word(armmap::usb_host[2] + 0x54) & 5));
+}
+
+// The same adapter at the PC: the console has it over USB/IP, from our own server. The kernel's drivers set it up, and
+// it has a pipe for its frames.
+TEST(kernel_finds_adapter_over_usbip) {
+    const fs_path fw = env_or_skip("VITAEMU_FW_365");
+    const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
+    RealFirmware real(fw, key_dir, {32});
+    Skbl s(real);
+    std::vector<std::string> log;
+    const UsbLog say = [&](const std::string& line) { log.push_back(line); };
+    const auto listener = std::make_shared<NetListener>();
+    CHECK(listener->listen_loopback(0));
+    const std::unique_ptr<NetAdapter> chip =
+        make_net_adapter(NetAdapter::Kind::Smsc, {2, 1, 2, 3, 4, 5}, s.vm.cmep.diag);
+    chip->set_cable(true);
+    chip->set_powered(true);
+    UsbipServer server(s.vm.scheduler, say, listener);
+    const UsbHost pc(*chip, s.vm.scheduler, server, say);
+    s.vm.plug_usb(
+        2, std::make_unique<UsbipDevice>(
+               s.vm.scheduler, say,
+               UsbipDevice::Source{.bus_id = "1-1", .port = listener->port(), .retry = std::chrono::milliseconds(10)}));
+    s.vm.set_controls({});
+    const auto word = [&](Addr at) {
+        std::uint32_t v = 0;
+        CHECK(s.vm.arm_bus.read(at, 4, v));
+        return v;
+    };
+    bool found = false;
+    for (int i = 0; i < 8000 && !found && !s.vm.cmep.diag.stopped(); i++) {
+        s.vm.run(1'000'000);
+        std::uint32_t at = word(armmap::usb_host[2] + 0x28) & ~31u;
+        for (int n = 0; n < 16 && at && !found; n++, at = word(at) & ~31u)
+            found = (word(at + 4) & 0x7F) && (word(at + 4) >> 8 & 0xF);
+    }
+    for (const std::string& line : log)
+        std::printf("  %s\n", line.c_str());
+    CHECK(!s.vm.cmep.diag.stopped() && found);
 }
 
 // The same with a USB 1.1 hub between the two. Its port goes to the OHCI companion, the kernel's

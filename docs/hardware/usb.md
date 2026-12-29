@@ -109,6 +109,12 @@ followed by an empty transfer.
 5. An endpoint is opened by writing its status, packet size and DMA packet size, then command 7, command 3, and the
    DMA configuration. It is stalled by aborting its DMA, command `D`, command 4.
 
+## The other end
+
+`src/host/usb/usb_host.*` is a PC's port: it waits for the pull-up, resets the bus, gives the address and reads the descriptors. A `UsbDriver`
+then has the device: `mtp_driver.*` for `--usb <folder>` and `--usb qcma`, `usbip_server.*` for `--usb usbip`, which hands the console to a USB/IP
+client on the PC ([how](../usb/virtual-usb.md)). Tested by `usb_host_*`, `mtp_pipe_*` and `usbip_*`.
+
 ## What the model leaves out
 
 The bus is never suspended (event 18, `0x038` reads 0). NAK, zero-length and endpoint interrupts are never raised: the
@@ -209,7 +215,11 @@ Read from the import tables of the 3.65 modules and the lists of modules that th
 | `usbstor`, `usbstorvstor`, `usbserial`, `usbmtp` | the other side: the console as a device at a PC |
 | `hid` | keyboards and mice over Bluetooth. It does not import the USB host driver at all |
 
-So a kit has no driver for a USB keyboard, mouse or storage stick, and VitaEMU offers none. A made-up low speed keyboard at port 2 was tried once: the kernel hands it
+A device of the PC's can be at each of the three ports over USB/IP (`src/host/usb/usbip_device.*`, [how](../usb/virtual-usb.md)). To ask the PC for whole
+transfers it has to know how long they are, which the lists tell a `UsbLink` with `expect`. At port 2 the console becomes a host only when its syscon sees
+an adapter's plug in the connector, so such a device shows one.
+
+So a kit has no driver for a USB keyboard, mouse or storage stick, and VitaEMU has none of its own to offer. A made-up low speed keyboard at port 2 was tried once: the kernel hands it
 over, resets it, gives it an address, reads its descriptors and leaves it there. By its code the shell asks to hear of a device that found no driver; in that run, with the
 keyboard in from the start, it showed nothing. An
 application of a developer could still use one by itself through the user's side of `usbd`.

@@ -730,19 +730,19 @@ void VitaMachine::map_usb() {
 // masks it. So it is high without a cable, and once the driver has done what there is to do: STANDINS row 405.
 void VitaMachine::cable_waits(bool waits) { cmep.gpio(0).set_input(kCableLine, !waits); }
 
-void VitaMachine::attach_usb(std::unique_ptr<MtpProgram> program, UsbLog log) {
+void VitaMachine::attach_usb(std::unique_ptr<UsbDriver> driver, UsbLog log) {
     if (usb_host_)
         throw std::logic_error("VitaMachine: there is a PC already");
-    usb_program_ = std::move(program);
-    usb_host_ = std::make_unique<UsbHost>(*udc_, scheduler, *usb_program_, std::move(log),
+    usb_driver_ = std::move(driver);
+    usb_host_ = std::make_unique<UsbHost>(*udc_, scheduler, *usb_driver_, std::move(log),
                                           UsbHost::Turn{[this] { return now(); }, [this] { wake_ends_slice(); }});
 }
 
 void VitaMachine::set_usb_cable(bool in) {
     if (in && !usb_host_)
         throw std::logic_error("VitaMachine: nothing at the other end of the USB cable");
-    if (in && adapter_)
-        throw std::logic_error("VitaMachine: the network adapter is in the connector");
+    if (in && (adapter_ || plugged_[kUsbPort]))
+        throw std::logic_error("VitaMachine: another device is in the connector");
     if (std::exchange(usb_cable_, in) != in)
         cable_waits(in);
     cmep.pervasive().set_vbus(kUsbPort, in);
@@ -791,8 +791,8 @@ void VitaMachine::set_network_adapter(bool in) {
         return;
     if (in && !network_)
         throw std::logic_error("VitaMachine: no network for the adapter");
-    if (in && usb_cable_)
-        throw std::logic_error("VitaMachine: the USB cable is in the connector");
+    if (in && (usb_cable_ || plugged_[kUsbPort]))
+        throw std::logic_error("VitaMachine: the USB cable or another device is in the connector");
     adapter_.reset();
     if (in)
         adapter_ = std::make_unique<Adapter>(*this, *usb_ports_[kUsbPort], *network_);
@@ -1003,10 +1003,17 @@ void VitaMachine::attach_hdmi(bool pretend_hdcp) {
     set_pixel_clock(1);
 }
 
+void VitaMachine::plug_usb(unsigned port, std::unique_ptr<UsbLink> device) {
+    if (plugged_.at(port) || (port == kUsbPort && (adapter_ || usb_cable_)))
+        throw std::logic_error("VitaMachine: something is in USB port " + std::to_string(port) + " already");
+    plugged_[port] = std::make_unique<Plugged>(*usb_ports_[port], std::move(device));
+}
+
 void VitaMachine::attach_controller() {
-    if (controller_)
-        throw std::logic_error("VitaMachine: there is a controller already");
-    controller_ = std::make_unique<Controller>(cmep.diag, *usb_ports_[0]);
+    auto pad = std::make_unique<DualShock3>(cmep.diag);
+    DualShock3* const controller = pad.get();
+    plug_usb(0, std::move(pad));
+    controller_ = controller;
 }
 
 void VitaMachine::set_pixel_clock(unsigned head) {
@@ -1316,15 +1323,15 @@ void VitaMachine::set_controls(const Controls& controls) {
         throw std::logic_error("VitaMachine: no syscon that could see the controls");
     if (ernie_ready_)
         run_syscon(now());
+    Controls own = controls;
     if (controller_) {
-        controller_->pad.set_controls(controls);
-        Controls own = controls;
+        controller_->set_controls(controls);
         own.buttons &= button::power;
         own.sticks = Controls{}.sticks;
-        ernie_->set_controls(own);
-    } else {
-        ernie_->set_controls(controls);
     }
+    if (plugged_[kUsbPort])
+        own.network_adapter = true;  // the same plug, which makes the console the host
+    ernie_->set_controls(own);
     if (motion_) {
         run_motion(now());
         motion_->set_motion(controls.motion);

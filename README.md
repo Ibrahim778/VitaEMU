@@ -251,7 +251,8 @@ vitaemu run --console <dir> (--image <file> | --pup <PUP> --overlay <file>)
             [--gpu-model] [--mixer-model] [--arm-caches] [--arm-watch] [--bus-errors] [--device-times] [--media-times]
             [--psp-times] [--psp-exact] [--accurate] [--retail-memory | --retail-handheld | --retail-tv]
             [--interpreter <processors>]
-            [--kit-port <n>] [--usb qcma|<folder>]
+            [--kit-port <n>] [--usb usbip[:<port>]|qcma|<folder>]
+            [--usb-device <0|1|2>:<bus id>[@<port>][,...]]
             [--network test|internet|<recording> [--network-lan] [--network-imported] [--network-record <file>]
              [--network-adapter smsc|realtek] [--usb-hub] [--retail-network]]
             [--battery <percent>] [--hdmi [<file>]] [--pretend-hdcp] [--scene room]
@@ -350,6 +351,12 @@ does not come back can also be the PC's own: Windows notes hardware errors in it
   or `cable out`; `hdmi in|out`; `headphones in|out`, or `headset in|out` for those with a microphone; `charger in|out`; `battery` and a percentage; `tilt` and pitch (-90 to 90) and roll,
   or `turn` and yaw (both -180 to 180), in whole degrees, and slowly with a time behind: `turn -40 in 4000`; or `shake`
   and `still`. `#` begins a comment. Example: `12000 push cross`.
+- `--usb-device 0:1-4` puts a USB device of this PC into the console's USB port 0, 1 or 2: the one that a USB/IP server gives under that bus id
+  ([usbipd-win](https://github.com/dorssel/usbipd-win), or Linux' own). A real controller works in a PS TV this way. The console really uses the
+  device, and can write to it: [docs/usb/virtual-usb.md](docs/usb/virtual-usb.md).
+- `--usb usbip` makes the console a USB device of this PC, for any program on it: with the cable in, a USB/IP client attaches it
+  (Linux has one; for Windows there is [usbip-win2](https://github.com/vadimgrn/usbip-win2)). How, and what was tried:
+  [docs/usb/virtual-usb.md](docs/usb/virtual-usb.md).
 - `--usb <folder>` puts a PC at the other end of the USB cable, for Content Manager. It offers what is
   in the folder's `Music`, `Photos` and `Videos`, and writes there what the console sends. `--usb qcma`
   connects the console to [QCMA](https://github.com/codestation/qcma) running on this PC instead, which
