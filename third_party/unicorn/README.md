@@ -625,3 +625,9 @@ What a turn did again and again with the same answer:
 - CPS and MSR that only mask or allow interrupts change that bit and no more.
 - If the look-up of a block fails because the TLB had put its page aside, it is fetched and the quick way tried again, before
   the table of all blocks is.
+
+### 0047-masks-and-spaces.patch
+
+- CPSID I and CPSIE I are three instructions of generated code; MSR, which has to look at more, does without the registers that
+  the long way needs. The block ends there as before.
+- The kernel goes to and fro between two address spaces, by DACR: the one entered last from here is compared first.

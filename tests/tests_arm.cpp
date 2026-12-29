@@ -2164,6 +2164,56 @@ TEST(arm_address_spaces_kept) {
     CHECK(rig.core.reg(3) == 0xBBBB && rig.core.reg(10) == 2);
 }
 
+// Three spaces entered in changing order: each time the one the registers name, not the one that came after this one
+// before, and nothing of what an invalidation of everything has reached.
+TEST(arm_address_spaces_in_any_order) {
+    Rig rig;
+    for (std::uint32_t n = 0; n < 3; n++) {
+        rig.load(0x4000 + 0x80 * n,
+                 {0x00000402, 0xC021 + 0x400 * n});               // 0x000xxxxx: itself; 0x001xxxxx: pages, domain 1
+        rig.load(0xC000 + 0x400 * n, {0x0000D812 + 0x1000 * n});  // not global
+        rig.load(0xD000 + 0x1000 * n, {0xA0 + n});
+    }
+    std::vector<std::uint32_t> p;
+    const auto op = [&](std::uint32_t word) { p.push_back(word); };
+    const auto read = [&](std::uint32_t space, unsigned to) {
+        op(movw(0, 0x4000 + 0x80 * space));
+        op(mcr(15, 0, 0, 2, 0, 0));  // TTBR0
+        op(movw(0, space + 1));
+        op(mcr(15, 0, 0, 13, 0, 1));  // CONTEXTIDR
+        op(ldr(to, 1, 0));
+    };
+    op(mov_imm(0, 7));
+    op(mcr(15, 0, 0, 2, 0, 2));  // TTBCR.N: TTBR0 is for the first 32 MB
+    op(mov_imm(0, 5));
+    op(mcr(15, 0, 0, 3, 0, 0));  // DACR
+    op(movw(0, 0x4000));
+    op(mcr(15, 0, 0, 2, 0, 0));
+    op(mrc(15, 0, 0, 1, 0, 0));
+    op(orr_imm(0, 0, 1));      // M
+    op(orr_imm(0, 0, 0x202));  // AFE
+    op(mcr(15, 0, 0, 1, 0, 0));
+    op(movw(1, 0));
+    op(movt(1, 0x0010));  // r1 = 0x00100000
+    unsigned to = 2;
+    for (const std::uint32_t space : {0u, 1u, 0u, 2u, 0u, 1u, 2u, 0u})
+        read(space, to++);
+    op(movw(0, 0xC400));
+    op(movw(10, 0xF812));
+    op(str(10, 0, 0));           // the second space's page is now the third's
+    op(mcr(15, 0, 0, 8, 7, 0));  // TLBIALL
+    read(1, 10);
+    const auto end = static_cast<std::uint32_t>(0x100 + 4 * p.size());
+    op(b(end, end));
+    rig.load(0, {b(0, 0x100)});
+    for (std::size_t i = 0; i < p.size(); i++)
+        rig.load(static_cast<std::uint32_t>(0x100 + 4 * i), {p[i]});
+    CHECK(rig.core.run(200).reason == StopReason::Budget && !rig.diag.stopped() && rig.core.pc() == end);
+    const std::uint32_t expected[] = {0xA0, 0xA1, 0xA0, 0xA2, 0xA0, 0xA1, 0xA2, 0xA0, 0xA2};
+    for (unsigned i = 0; i < std::size(expected); i++)
+        CHECK(rig.core.reg(2 + i) == expected[i]);
+}
+
 TEST(arm_mmu_short_descriptors) {
     Rig rig;
     // TTBR0's table at 0x4000: with TTBCR.N = 2 it covers the first gigabyte (1024 entries).
