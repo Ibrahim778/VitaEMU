@@ -2214,6 +2214,120 @@ TEST(arm_address_spaces_in_any_order) {
         CHECK(rig.core.reg(2 + i) == expected[i]);
 }
 
+// A shift by a register, with flags: the result and the carry for every amount that is a case of its own; the carry
+// stays with none, and only the register's low byte counts. And RBIT.
+TEST(arm_shifts_by_register) {
+    const std::uint32_t values[] = {0x80000001, 0x7FFFFFFE, 0xA5C30F96, 0, 0xFFFFFFFF};
+    const std::uint32_t amounts[] = {0, 1, 7, 31, 32, 33, 62, 63, 64, 65, 128, 255, 256, 0xFFFFFF00, 0xABCDEF20};
+    Rig rig;
+    rig.load(0, {
+                    0xE128F003,  // 00: msr cpsr_f, r3
+                    0xE1B04211,
+                    0xE10F5000,
+                    0xE128F003,  // 04: lsls r4, r1, r2; mrs r5, cpsr; again
+                    0xE1B06231,
+                    0xE10F7000,
+                    0xE128F003,  // 10: lsrs r6, r1, r2
+                    0xE1B08251,
+                    0xE10F9000,
+                    0xE128F003,  // 1C: asrs r8, r1, r2
+                    0xE1B0A271,
+                    0xE10FB000,
+                    0xE6FFCF31,
+                    b(0x34, 0),  // 28: rors r10, r1, r2; rbit r12, r1
+                });
+    for (const std::uint32_t x : values) {
+        for (const std::uint32_t amount : amounts) {
+            for (const std::uint32_t before : {0u, 0x20000000u, 0x30000000u}) {
+                rig.core.set_reg(1, x);
+                rig.core.set_reg(2, amount);
+                rig.core.set_reg(3, before);
+                CHECK(rig.core.run(14).cycles == 14 && rig.core.pc() == 0 && !rig.diag.stopped());
+                const unsigned n = amount & 0xFF;
+                std::uint32_t reversed = 0;
+                for (unsigned i = 0; i < 32; i++)
+                    reversed |= (x >> i & 1) << (31 - i);
+                CHECK(rig.core.reg(12) == reversed);
+                for (unsigned kind = 0; kind < 4; kind++) {
+                    // One place at a time, as the manual says it.
+                    std::uint32_t result = x, carry = before >> 29 & 1;
+                    for (unsigned i = 0; i < n; i++) {
+                        carry = kind == 0 ? result >> 31 : result & 1;
+                        result = kind == 0 ? result << 1 : result >> 1;
+                        if (kind == 2)
+                            result |= (x >> 31) << 31;
+                        if (kind == 3)
+                            result |= carry << 31;
+                    }
+                    const std::uint32_t flags =
+                        (result & 0x80000000) | (result ? 0 : 0x40000000) | carry << 29 | (before & 0x10000000);
+                    CHECK(rig.core.reg(4 + 2 * kind) == result && (rig.core.reg(5 + 2 * kind) & 0xF0000000) == flags);
+                }
+            }
+        }
+    }
+}
+
+// Data and code in one page, written to again and again: what is written beside the code leaves it alone, and a write
+// into code that came later, or that has changed before, is seen.
+TEST(arm_writes_beside_code) {
+    Rig rig;
+    const std::uint32_t routine[] = {0x1100, 0x1200, 0x1300};
+    for (const std::uint32_t at : routine)
+        rig.load(at, {mov_imm(9, 1), bx(14)});
+    std::vector<std::uint32_t> p;
+    const auto op = [&](std::uint32_t word) { p.push_back(word); };
+    unsigned sum = 0, calls = 0;
+    std::uint32_t now[] = {1, 1, 1};
+    const auto beside = [&](unsigned times) {
+        op(movw(1, 0x1800));
+        for (unsigned i = 0; i < times; i++)
+            op(str(1, 1, 0));
+    };
+    const auto call = [&](unsigned n) {
+        op(movw(7, routine[n]));
+        op(0xE12FFF37);  // blx r7
+        op(0xE089908A);  // add r9, r9, r10, lsl #1
+        op(0xE1A0A009);  // mov r10, r9
+        sum = now[n] + 2 * sum;
+        calls++;
+    };
+    const auto change = [&](unsigned n, std::uint32_t value) {
+        op(movw(7, routine[n]));
+        op(movw(8, 0x9000 + value));
+        op(movt(8, 0xE3A0));  // mov r9, #value
+        op(str(8, 7, 0));
+        now[n] = value;
+    };
+    op(mov_imm(10, 0));
+    call(0);
+    beside(12);
+    call(1);  // code that comes when the writes are known
+    beside(2);
+    change(1, 2);
+    call(1);
+    call(0);
+    change(0, 3);
+    beside(1);
+    call(2);
+    call(0);
+    change(0, 0);
+    change(1, 1);
+    change(2, 3);
+    call(2);
+    call(1);
+    call(0);
+    beside(3);
+    change(2, 2);
+    call(2);
+    const auto end = static_cast<std::uint32_t>(4 * p.size());
+    op(b(end, end));
+    for (std::size_t i = 0; i < p.size(); i++)
+        rig.load(static_cast<std::uint32_t>(4 * i), {p[i]});
+    CHECK(rig.core.run(300).reason == StopReason::Budget && !rig.diag.stopped() && rig.core.pc() == end);
+    CHECK(calls == 10 && rig.core.reg(10) == sum && rig.mem32(0x1800) == 0x1800);
+}
+
 TEST(arm_mmu_short_descriptors) {
     Rig rig;
     // TTBR0's table at 0x4000: with TTBCR.N = 2 it covers the first gigabyte (1024 entries).

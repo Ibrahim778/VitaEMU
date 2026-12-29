@@ -631,3 +631,14 @@ What a turn did again and again with the same answer:
 - CPSID I and CPSIE I are three instructions of generated code; MSR, which has to look at more, does without the registers that
   the long way needs. The block ends there as before.
 - The kernel goes to and fro between two address spaces, by DACR: the one entered last from here is compared first.
+
+### 0048-writes-beside-code.patch
+
+- A page that has both code and data keeps its map of where the code is while blocks come and go: to make the map, or to do
+  without, all of the page's blocks are visited, most of them in no cache. It is made at the first write. A bit of a block that
+  is no more only costs a visit in vain, after which the map is made again.
+- Which translations have to be told that a page has code now is seen from the entry alone, without its other half in
+  another table.
+- LSL, LSR and ASR by a register with flags, and RBIT, are generated code.
+- Tried without gain: blocks translated ahead, one instruction cache maintenance for several (the maintenance takes as long
+  for one line as for 24, but too many of the blocks never run), and fetching the next block's place for writing.
