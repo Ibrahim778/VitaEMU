@@ -22,6 +22,7 @@ public:
     virtual std::uint64_t sector_count() const = 0;
     virtual void read(std::uint64_t lba, std::uint32_t count, std::span<std::uint8_t> out) = 0;
     virtual void write(std::uint64_t lba, std::uint32_t count, ByteSpan in) = 0;
+    virtual void goes_in() {}  // a card that is put into the console's slot, before the console sees it
 
     // Any byte range. Throws FormatError("image ends before ...") when it passes the end.
     Bytes read_bytes(std::uint64_t byte_offset, std::uint64_t size, const char* what = "the requested data");

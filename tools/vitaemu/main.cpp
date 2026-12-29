@@ -51,6 +51,7 @@
 #include "machine/run_command.h"
 
 #include "speaker.h"
+#include "storage/folder_card.h"
 #include "window.h"
 
 namespace vitaemu {
@@ -71,7 +72,7 @@ void usage(std::FILE* to) {
         "               [--network-record <file>]\n"
         "               [--network-adapter smsc|realtek] [--usb-hub] [--retail-network]]\n"
         "              [--hdmi [<file>]] [--pretend-hdcp]\n"
-        "              [--sd-card <file> | --memory-stick <file> [--memory-card <file>] |\n"
+        "              [--sd-card <file or folder> | --memory-stick <file> [--memory-card <file>] |\n"
         "               --sd-adapter <file> [--sd-driver] [--sd-wiring <wires>]]\n"
         "              [--scene room] [--keep-writes] [--resume <file>]\n"
         "              [--cp-time <seconds>] [--kit-port <n>] [--battery <percent>]\n"
@@ -160,7 +161,10 @@ void usage(std::FILE* to) {
         "       file with all of the card's sectors, up to 2 TB. Its memory card driver checks for Sony's\n"
         "       cards; the run leaves that check out, in memory (3.65 and 4.00). A card that no console\n"
         "       has formatted yet, also a file of zeros, it offers to format; give --keep-writes too. It\n"
-        "       is in from the start; the input's sd card in|out moves it.\n"
+        "       is in from the start; the input's sd card in|out moves it. A folder in place of the file\n"
+        "       is a card with what is in the folder, without an image: files are read as they are at\n"
+        "       that moment, and with --keep-writes the console writes, renames and deletes in the\n"
+        "       folder itself. What the PC changes there is on the card about a second later.\n"
         "--sd-adapter puts an SD card into that slot on a passive adapter: wires, resistors and diodes.\n"
         "       The controller speaks to the card's contacts as to a Memory Stick's, and the firmware's\n"
         "       own driver finds no card. --sd-driver puts a driver for the adapter in its place, in\n"
@@ -741,9 +745,19 @@ int run(const Options& options) {
     }
     if (const auto it = options.find(slot_option(request)); it != options.end()) {
         const bool keep = options.contains("keep-writes");
-        request.memory_stick = FileBlockDevice::open(it->second, keep);
-        if (!keep)
-            request.memory_stick = std::make_shared<ScratchBlockDevice>(request.memory_stick);
+        if (request.sd_card && std::filesystem::is_directory(it->second)) {
+            if (options.contains("resume"))
+                throw UsageError(
+                    "--resume needs a card that is a file: a sleeping system counts on where all of it lies");
+            request.memory_stick = std::make_shared<FolderCard>(it->second, keep, [](const std::string& text) {
+                std::printf("sd card: %s\n", text.c_str());
+                std::fflush(stdout);
+            });
+        } else {
+            request.memory_stick = FileBlockDevice::open(it->second, keep);
+            if (!keep)
+                request.memory_stick = std::make_shared<ScratchBlockDevice>(request.memory_stick);
+        }
     }
     if (options.contains("memory-card") && !options.contains("memory-stick"))
         throw UsageError("--memory-card needs --memory-stick, the file with what is on the card");
