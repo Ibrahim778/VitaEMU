@@ -1766,6 +1766,31 @@ VitaMachine::End VitaMachine::run(std::uint64_t max_instructions, std::optional<
     return cmep.diag.stopped() ? End::Stopped : end;
 }
 
+void VitaMachine::pause() { pause_ = true; }
+
+void VitaMachine::step(unsigned core) {
+    ArmCore& on = *cores_.at(core);
+    const unsigned p = kArm0 + core;
+    running_ = p;
+    slice_start_ = on.clocks();
+    cmep.diag.select_processor(diagnostics_number(p));
+    const auto over = [&] {
+        running_ = kNobody;
+        cmep.diag.select_processor(0);
+    };
+    try {
+        const RunResult result = on.step();
+        time_[p] += elapsed(p, on.clocks() - slice_start_, cmep_remainder_);
+        set_asleep(p, result.reason == StopReason::Sleep);
+        deliver_event();
+    } catch (...) {
+        over();
+        throw;
+    }
+    over();
+    apply_reset_write(time_[p]);
+}
+
 bool VitaMachine::stays_asleep(unsigned p) const {
     switch (p) {
     case kCmep: return cmep.cpu.stays_asleep();
@@ -1802,6 +1827,10 @@ VitaMachine::End VitaMachine::run_loop(std::uint64_t max_instructions) {
             return End::PoweredOff;
         if (ended_)
             return End::Ended;
+        if (std::exchange(pause_, false) && on_pause) {
+            on_pause();
+            continue;
+        }
         if (done >= max_instructions)
             return End::Budget;
         if (scheduler.now() >= next_second_) {
@@ -1858,8 +1887,8 @@ VitaMachine::End VitaMachine::run_loop(std::uint64_t max_instructions) {
                 asleep_still |= 1u << p;
                 continue;
             }
-            if (result.reason == StopReason::Budget && result.cycles == 0 &&
-                time_[p] == before)  // it may have waited for its memory
+            if (result.reason == StopReason::Budget && result.cycles == 0 && time_[p] == before &&
+                !pause_)  // it may have waited for its memory
                 cmep.diag.stop("cpu error", "a processor was run and did nothing");  // or this loop would not end
             set_asleep(p, result.reason == StopReason::Sleep);
             done += result.cycles;

@@ -279,6 +279,12 @@ public:
     // The clock has passed another whole second. Called between turns, and not by an event
     // on the clock: that would end a turn, and the run would be another one.
     std::function<void()> on_second;
+    // For a debugger. From inside a turn: it ends now, and before anybody has another one, `run` calls on_pause, which
+    // may keep the machine as it is for as long as it likes. Nothing goes on meanwhile, and no time passes.
+    void pause();
+    std::function<void()> on_pause;
+    // One instruction of an ARM core, with the time it takes. From on_pause.
+    void step(unsigned core);
     // Everything in memory, for comparing two runs.
     std::vector<ByteSpan> memory() const;
     void end_run() { ended_ = true; }  // from a callback: `run` returns after this slice
@@ -555,6 +561,7 @@ private:
     std::optional<unsigned> until_;
     bool reached_ = false;
     bool ended_ = false;
+    bool pause_ = false;  // see pause
     bool powered_off_ = false;
     std::vector<Progress> progress_;
     Work work_;

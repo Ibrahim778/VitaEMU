@@ -24,6 +24,7 @@
 #include "hw/usb/net_adapter.h"
 #include "hw/usb/net_link.h"
 #include "hw/usb/usb_link.h"
+#include "machine/debugger.h"
 #include "machine/input_script.h"
 #include "machine/sleeping_console.h"
 #include "machine/stage0.h"
@@ -112,6 +113,7 @@ struct RunRequest {  // NOLINT(bugprone-exception-escape): MSVC's std::map alloc
     // The cable of the kit's communication processor to a PC; none: nothing is plugged in. With
     // it the kit is told to keep its files and programs on that way (console.h, kKitPortSwitch).
     std::shared_ptr<CpNetwork> kit;
+    std::shared_ptr<Debugger> debugger;  // none: nobody looks
     // Where the last picture goes when the run is over, as a PNG file.
     std::optional<std::filesystem::path> picture_file;
     // A DualShock 3 in the USB socket of a PS TV has the buttons and sticks (VitaMachine::attach_controller).

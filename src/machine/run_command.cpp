@@ -321,7 +321,8 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
     std::unique_ptr<VitaMachine> on;
     struct LetGo {
         CpNetwork* kit;
-        explicit LetGo(CpNetwork* network) : kit(network) {}
+        Debugger* debugger;
+        LetGo(CpNetwork* network, Debugger* looks) : kit(network), debugger(looks) {}
         LetGo(const LetGo&) = delete;
         LetGo& operator=(const LetGo&) = delete;
         LetGo(LetGo&&) = delete;
@@ -329,9 +330,11 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         ~LetGo() {
             if (kit)
                 kit->detached();
+            if (debugger)
+                debugger->detached();
         }
-    } let_go{kit.get()};     // before the machine goes, however the run ends
-    Picoseconds before = 0;  // from the first start to the last one, or to now while it is off
+    } let_go{kit.get(), request.debugger.get()};  // before the machine goes, however the run ends
+    Picoseconds before = 0;                       // from the first start to the last one, or to now while it is off
     bool is_off = false;
     const auto time = [&] { return is_off ? before : before + on->scheduler.now(); };
     std::uint64_t instructions_before = 0;
@@ -449,6 +452,8 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         }
         if (kit)
             kit->detached();
+        if (request.debugger)
+            request.debugger->detached();
         on.reset();  // its memory, before there is another
         started = before;
         woken = kept.dram != nullptr;
@@ -634,6 +639,10 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
                     on->scheduler.schedule(kBeat, [next] { (*next)(); });
             };
             on->scheduler.schedule(kBeat, [beat] { (*beat)(); });
+        }
+        if (request.debugger) {
+            request.debugger->quit = request.quit;
+            request.debugger->attached(*on);
         }
         if (request.time_limit) {
             on->scheduler.schedule(*request.time_limit - std::min(before, *request.time_limit), [&] {

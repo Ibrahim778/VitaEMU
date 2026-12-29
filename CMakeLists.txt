@@ -488,6 +488,13 @@ add_library(vitaemu_kit STATIC
     src/host/kit/kit_text.cpp)
 target_link_libraries(vitaemu_kit PUBLIC vitaemu_net vitaemu_hw)
 
+# GDB's end of the machine: vitaemu run --gdb.
+add_library(vitaemu_debug STATIC
+    src/host/debug/gdb_port.cpp
+    src/host/debug/gdb_server.cpp
+    src/host/debug/programs.cpp)
+target_link_libraries(vitaemu_debug PUBLIC vitaemu_net vitaemu_machine)
+
 # The window with the screen and the buttons, which two programs show.
 if(APPLE)
     enable_language(OBJCXX)
@@ -512,6 +519,7 @@ add_executable(vitaemu
     tools/vitaemu/speaker.cpp)
 target_link_libraries(vitaemu PRIVATE
     vitaemu_machine
+    vitaemu_debug
     vitaemu_kit
     vitaemu_router
     vitaemu_outside
@@ -663,6 +671,7 @@ add_executable(vitaemu_tests
     tests/tests_secure.cpp
     tests/tests_skbl.cpp
     tests/tests_sound.cpp
+    tests/tests_gdb.cpp
     tests/tests_storage_hw.cpp
     tests/tests_syscon.cpp
     tests/tests_syscon_update.cpp
@@ -707,6 +716,7 @@ target_link_libraries(vitaemu_tests PRIVATE
     vitaemu_usb_folder
     vitaemu_usbip
     vitaemu_kit
+    vitaemu_debug
     vitaemu_motion
     vitaemu_router
     vitaemu_outside)
