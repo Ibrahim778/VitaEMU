@@ -428,7 +428,7 @@ LoadedLoader run_stage0(BlockDevice& dev, const Console& console, const LoaderKe
 std::array<std::uint8_t, 32> rmauth_seed_from_emmc(BlockDevice& emmc, const KeyStore& keys) {
     const MasterBlock mb = MasterBlock::parse(emmc.read_bytes(0, kSectorSize, "the master block"));
     for (const Partition& p : mb.partitions) {
-        if (p.code == PartCode::Os0) {
+        if (p.code == PartCode::Os0 && p.offset != kEnsoSector) {
             Fat16Volume os0(emmc, p.offset, p.size);
             const std::optional<Bytes> self = os0.read_file("sm/rmauth_sm.self");
             if (!self)

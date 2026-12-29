@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <iterator>
 
 namespace vitaemu {
 
@@ -91,7 +92,11 @@ MasterBlock MasterBlock::parse(ByteSpan sector0) {
         }
         mb.partitions.push_back(p);
     }
-    std::vector<Partition> sorted = mb.partitions;
+    // HENkaku Enso has one entry of os0 begin at the third sector, where its own loader is, and leaves the size as it
+    // was. No loader of the console minds.
+    std::vector<Partition> sorted;
+    std::ranges::copy_if(mb.partitions, std::back_inserter(sorted),
+                         [](const Partition& p) { return p.code != PartCode::Os0 || p.offset != kEnsoSector; });
     std::ranges::sort(sorted, [](const Partition& a, const Partition& b) { return a.offset < b.offset; });
     for (std::size_t i = 1; i < sorted.size(); i++) {
         if (sorted[i].offset < sorted[i - 1].offset + sorted[i - 1].size) {
