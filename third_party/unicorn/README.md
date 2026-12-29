@@ -612,3 +612,16 @@ tables 3.8 million times. Now it is that page everywhere, as in the processor, a
 - `UC_VITA_TRACE_TRANSLATIONS` says whether it is one page and which, and `uc_vita_drop()` takes `UC_VITA_DROP_PAGE`.
 - When a page of RAM gets its first code, all kept translations of all cores were searched for one that may write to it.
   `vita_page_written()` notes which cores have such a one, mostly none.
+
+### 0046-no-idle-checks.patch
+
+What a turn did again and again with the same answer:
+
+- `vita_cp_allowed()`: DACR, CONTEXTIDR, TTBR, CPACR and, outside user mode, the performance monitor are asked for 14 million
+  times in the first 34 seconds of 3.74 whether the access is trapped. Only EL2 could do that, and this processor has none.
+- `vita_cp_no_flags()`: a write of these, but for CPACR, changes nothing that `hflags` are made from.
+- `vita_note_flags()` keeps in one word what a block is looked up with besides address, state and IT bits. The look-up put it
+  together from five places each time. All ones stand for what the quick way does not do, and match no block.
+- CPS and MSR that only mask or allow interrupts change that bit and no more.
+- If the look-up of a block fails because the TLB had put its page aside, it is fetched and the quick way tried again, before
+  the table of all blocks is.

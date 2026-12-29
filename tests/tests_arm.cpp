@@ -3324,6 +3324,57 @@ TEST(arm_one_translation_dropped) {
     }
 }
 
+// The same address again with the coprocessor off and on, a vector length and another mode: what was translated for one
+// is not run for the other.
+TEST(arm_same_address_other_state) {
+    constexpr std::uint32_t kFpexcR1 = 0xEEE81A10, kFpscrR1 = 0xEEE11A10;  // vmsr fpexc, r1; vmsr fpscr, r1
+    constexpr std::uint32_t kEnable = 0x40000000, kAccess = 0x00F00000, kOne = 0x3F800000, kLength2 = 0x00010000;
+    Rig rig;
+    rig.load(0, {b(0, 0x100), b(4, 0x40)});
+    rig.load(0x40, {add_imm(10, 10, 1), 0xE1B0F00E});  // undefined: add r10, r10, #1; movs pc, lr
+    rig.load(0x400, {0xEE344A08, bx(14)});             // vadd.f32 s8, s8, s16
+    std::vector<std::uint32_t> p;
+    const auto set = [&](std::uint32_t value, std::uint32_t operation) {
+        p.insert(p.end(), {movw(1, value & 0xFFFF), movt(1, value >> 16), operation});
+    };
+    const auto call = [&] { p.push_back(bl(static_cast<std::uint32_t>(0x100 + 4 * p.size()), 0x400)); };
+    set(kAccess, mcr(15, 0, 1, 1, 0, 2));  // CPACR
+    set(kEnable, kFpexcR1);
+    set(0, 0xEE041A10);     // vmov s8, r1
+    set(0, 0xEE041A90);     // vmov s9, r1
+    set(kOne, 0xEE081A10);  // vmov s16, r1
+    set(kOne, 0xEE081A90);  // vmov s17, r1
+    call();                 // s8 = 1
+    set(0, kFpexcR1);
+    call();  // undefined
+    set(kEnable, kFpexcR1);
+    call();  // 2
+    set(kLength2, kFpscrR1);
+    call();  // 3, and s9 = 1
+    set(0, kFpscrR1);
+    call();                       // 4
+    p.push_back(0xEE142A10);      // vmov r2, s8
+    p.push_back(0xEE143A90);      // vmov r3, s9
+    set(0x900001D3, 0xE129F001);  // msr cpsr_fc, r1: N and V
+    p.push_back(0xE10F4000);      // mrs r4, cpsr
+    p.push_back(movw(13, 0x1111));
+    set(0x000001DF, 0xE121F001);  // msr cpsr_c, r1: system mode
+    p.push_back(0xE10F5000);      // mrs r5, cpsr
+    p.push_back(movw(13, 0x2222));
+    set(0x000001D3, 0xE121F001);  // and back
+    p.push_back(add_imm(6, 13, 0));
+    set(0x000001D3, 0xE129F001);  // no flags
+    p.push_back(0xE10F7000);      // mrs r7, cpsr
+    p.push_back(b(static_cast<std::uint32_t>(0x100 + 4 * p.size()), static_cast<std::uint32_t>(0x100 + 4 * p.size())));
+    for (std::size_t n = 0; n < p.size(); n++)
+        rig.load(static_cast<std::uint32_t>(0x100 + 4 * n), {p[n]});
+    rig.core.run(200);
+    CHECK(!rig.diag.stopped() && rig.core.pc() == 0x100 + 4 * (p.size() - 1) && rig.core.reg(10) == 1);
+    CHECK(rig.core.reg(2) == 0x40800000 && rig.core.reg(3) == kOne);
+    CHECK(rig.core.reg(4) == 0x900001D3 && rig.core.reg(5) == 0x900001DF && rig.core.reg(6) == 0x1111 &&
+          rig.core.reg(7) == 0x1D3);
+}
+
 // What a core tells the others about, and what it keeps to itself.
 TEST(arm_shared_maintenance_reported) {
     using What = ArmMaintenance::What;
