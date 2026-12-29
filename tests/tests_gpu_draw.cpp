@@ -542,6 +542,62 @@ TEST(ram_gate_waits) {
     there[0] = 1;  // nobody waits
 }
 
+// Who copies a picture later gets the one that was there when the turn was taken, and not the beginning of the next.
+TEST(gpu_picture_turn) {
+    std::optional<Scene> s(std::in_place);
+    s->renderer.apart(true);
+    const std::uint8_t* const at = s->ram->bytes().data() + (kData - kDram) + (s->picture - kGpu);
+    const std::span<const std::uint8_t> all[] = {{at, std::size_t{4} * Scene::kWidth * Scene::kHeight}};
+    const auto fill = [&](float red, float blue) {
+        s->draw(sheet(-1, -1, 1, 1, 0, red, 0, blue, 1), {0, 1, 2, 3}, 3);
+        s->render();
+    };
+    const auto pixel = [&](ram_gate::Turn& turn) {
+        std::uint32_t p = 0;
+        turn.copy(&p, at + std::size_t{4} * (Scene::kWidth * 5 + 5), 4);
+        return p;
+    };
+    fill(1, 0);
+    auto red = s->renderer.turn(all);
+    fill(0, 1);
+    auto blue = s->renderer.turn(all);
+    fill(1, 1);
+    CHECK(red && blue);
+    // What is found is looked at once nobody waits any more.
+    auto later = std::async(std::launch::async, [&] { return pixel(*blue); });
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    const bool waits = later.wait_for(std::chrono::seconds(0)) != std::future_status::ready;  // for the first turn
+    const std::uint32_t first = pixel(*red);
+    red.reset();
+    const std::uint32_t second = later.get();
+    blue.reset();
+    CHECK(waits);
+    CHECK(first == 0xFF00'00FF);
+    CHECK(second == 0xFFFF'0000);
+    CHECK(s->at(5, 5) == 0xFFFF'00FF);
+
+    // One that is drawn at once waits too.
+    red = s->renderer.turn(all);
+    s->renderer.apart(false);
+    CHECK(!s->renderer.turn(all));
+    auto at_once = std::async(std::launch::async, [&] { fill(0, 1); });
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    const bool waits_too = at_once.wait_for(std::chrono::seconds(0)) != std::future_status::ready;
+    const std::uint32_t third = pixel(*red);
+    red.reset();
+    at_once.get();
+    CHECK(waits_too);
+    CHECK(third == 0xFFFF'00FF);
+    CHECK(s->at(5, 5) == 0xFFFF'0000);
+
+    // It may be there longer than the GPU.
+    s->renderer.apart(true);
+    const std::shared_ptr<Ram> ram = s->ram;
+    red = s->renderer.turn(all);
+    s.reset();
+    CHECK(pixel(*red) == 0xFFFF'0000);
+}
+
 // Vertices in the page where the surface begins that a picture is still drawn to: they are not waited for.
 TEST(gpu_picture_apart_beside) {
     Scene s;

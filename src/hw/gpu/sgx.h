@@ -42,6 +42,9 @@ public:
     void draw_apart(bool on) { renderer_.apart(on); }
     void frame();
     void finish();
+    std::shared_ptr<ram_gate::Turn> turn(std::span<const std::span<const std::uint8_t>> of) {  // Renderer::turn
+        return renderer_.turn(of);
+    }
 
 private:
     void start();

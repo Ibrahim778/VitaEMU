@@ -836,6 +836,9 @@ goes on (`src/hw/gpu/renderer.cpp`), and nobody can tell:
   in which they were asked for, but a picture waits for every earlier one that writes what it reads
   or writes, that reads what it writes, or that has a texture which it changes
   (`gpu_picture_apart_small`).
+- The window copies what is shown on a thread of its own, some time later. It has a turn among the pictures
+  (`Renderer::turn`): those before it are drawn first, and those after it that go to the same pages wait until the copy
+  is done. Without that it now and then had the beginning of the next picture (`gpu_picture_turn`).
 - The pages that a picture is drawn to are closed until it is drawn (`src/core/ram_gate.h`):
   whoever touches one, emulated processor or device, waits. Where the host's pages are larger (16 KiB
   on a Mac with Apple silicon) that goes for the ones beside it as well. The GPU itself, when it reads for the next

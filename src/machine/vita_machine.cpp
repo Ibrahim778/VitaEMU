@@ -1078,6 +1078,7 @@ std::function<bool(Picture&)> VitaMachine::hdmi_later() const {
             std::shared_ptr<const std::uint8_t> bytes;
         };
         std::vector<Part> parts;
+        std::shared_ptr<ram_gate::Turn> turn;
         Bus bus;
         Diagnostics diag;
         IftuHead head{1, bus, diag};
@@ -1098,15 +1099,24 @@ std::function<bool(Picture&)> VitaMachine::hdmi_later() const {
             it->parts.push_back({at, static_cast<std::size_t>(size), std::move(bytes)});
     }
     it->colours = hdmi_->colours();
+    std::vector<std::span<const std::uint8_t>> all;
+    for (const Drawing::Part& part : it->parts)
+        all.emplace_back(part.bytes.get(), part.size);
+    it->turn = gpu_->turn(all);
     return [it](Picture& out) {
         // To scale it takes a while, and the machine soon draws the next one there. It is copied here
         // because the GPU may still be at it, which the machine need not wait for.
         for (const Drawing::Part& part : it->parts) {
             const auto copy = std::make_shared<Ram>(part.size);
-            std::memcpy(copy->bytes().data(), part.bytes.get(), part.size);
+            if (it->turn) {
+                it->turn->copy(copy->bytes().data(), part.bytes.get(), part.size);
+            } else {
+                std::memcpy(copy->bytes().data(), part.bytes.get(), part.size);
+            }
             it->bus.map_ram(part.at, copy, 0, part.size, "picture");
         }
         it->parts.clear();
+        it->turn.reset();  // the GPU can go on there
         if (!it->head.picture(out))
             return false;
         it->colours.show(out.pixels);
@@ -1117,7 +1127,16 @@ std::function<bool(Picture&)> VitaMachine::hdmi_later() const {
 bool VitaMachine::picture(Picture& out) { return oled_->shown() && dsi_[0]->running() && shown_by(0, out); }
 
 bool VitaMachine::glance(Glance& out) const {
-    return oled_->shown() && dsi_[0]->running() && sent_[0].pixels.empty() && iftu_[0]->glance(out);
+    if (!oled_->shown() || !dsi_[0]->running() || !sent_[0].pixels.empty() || !iftu_[0]->glance(out))
+        return false;
+    // The firmware soon has the next picture drawn there, the background first.
+    std::vector<std::span<const std::uint8_t>> all;
+    for (const Glance::Layer* const layer : {&out.lower, &out.upper}) {
+        if (layer->pixels)
+            all.emplace_back(layer->pixels.get(), layer->step * (out.height - 1) + std::size_t{out.width} * 4);
+    }
+    out.turn = gpu_->turn(all);
+    return true;
 }
 
 // Of a field only its own lines are new.
