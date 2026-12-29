@@ -1075,9 +1075,10 @@ void UsseMachine::load_memory(const UsseInstruction& op) {
     for (unsigned n = 0; n < lanes_; n++) {
         if (!all_ && !active_[n])
             continue;
+        const std::uint32_t at = from[n] + (op.by_half ? first[n] & 0xFFFF : first[n]) + second[n] + op.offset;
         std::uint32_t loaded[16] = {};
         try {
-            memory_->read(from[n] + first[n] + second[n] + op.offset, loaded, op.channels * 4u);
+            memory_->read(at, loaded, op.channels * 4u);
         } catch (const GpuFault&) {
             if (!counts_ || (*counts_)[n])
                 throw;
@@ -1085,8 +1086,7 @@ void UsseMachine::load_memory(const UsseInstruction& op) {
         }
         for (const Write& before : writes_) {  // of its own
             for (unsigned b = 0; b < before.size && before.lane == n; b++) {
-                if (const std::uint32_t byte = before.at + b - (from[n] + first[n] + second[n] + op.offset);
-                    byte < op.channels * 4u)
+                if (const std::uint32_t byte = before.at + b - at; byte < op.channels * 4u)
                     reinterpret_cast<std::uint8_t*>(loaded)[byte] = static_cast<std::uint8_t>(before.value >> (8 * b));
             }
         }

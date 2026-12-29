@@ -366,6 +366,8 @@ bits for a register, finds its second and third operand so many registers furthe
 instruction before it says (`FB10`: bits 23:12 and 11:0, until the next one). An address for a load
 is one word short of the first word, unless the instruction says that it is not. So is one for `1E`: an offset that is a
 number counts what is written, words, halves or bytes, one in a register counts bytes.
+Where a load takes several words, only the low half of that register is the offset. Above it Sony's compiler has a 1 (all five programs
+with an index into a table of constants that were seen, of 116), which would be 64 KB as a part of the offset: KOF XII's fighters are drawn so.
 
 What a program writes (`gpu_picture_vertices_write`, `gpu_picture_pixels_write`):
 
