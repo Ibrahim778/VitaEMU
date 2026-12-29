@@ -12,9 +12,12 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <shared_mutex>
+#include <span>
 #include <thread>
 #include <vector>
 
+#include "core/ram_gate.h"
 #include "hw/gpu/geometry_size.h"
 #include "hw/gpu/gpu_memory.h"
 #include "hw/gpu/gpu_queues.h"
@@ -84,6 +87,9 @@ public:
     // what was thrown for the first of them that failed. The same for all pictures.
     void frame();
     void finish();
+    // For whoever copies later from memory that pictures are drawn to: between the pictures so far and those to come.
+    // It may outlive this. nullptr: nothing is drawn apart.
+    std::shared_ptr<ram_gate::Turn> turn(std::span<const std::span<const std::uint8_t>> of);
 
     static constexpr unsigned kTile = 32;
     // How many tiles were not drawn, because the same had been drawn there before
@@ -145,6 +151,11 @@ private:
     struct Picture;
     struct Tile;
     struct Job;
+    class Turn;
+    struct Alive {  // for turns that are left when the renderer has gone
+        std::shared_mutex mutex;
+        Renderer* renderer;
+    };
     struct Hand;  // what a thread that draws pictures has for itself
 
     static void state_block(GpuView& memory, State& state, const PdsProgram& from);
@@ -224,12 +235,14 @@ private:
     std::mutex mutex_;  // of all that follows
     std::condition_variable more_, drawn_;
     std::deque<std::unique_ptr<Job>> jobs_;                 // in their order, from the first one that is not drawn
+    std::vector<Turn*> turns_;                              // that somebody has
     std::vector<std::shared_ptr<const Texture>> released_;  // for this thread to give back
     std::uint64_t finished_ = 0, failed_ = 0;               // up to which all are drawn, and the first that failed
     std::exception_ptr failure_;
     bool stop_ = false;
     std::array<std::unique_ptr<Hand>, 2> hands_;  // the second one for small pictures
     std::array<std::thread, 2> artists_;
+    std::shared_ptr<Alive> alive_;
 };
 
 }  // namespace vitaemu

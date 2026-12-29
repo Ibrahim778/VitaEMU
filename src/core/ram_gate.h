@@ -27,6 +27,19 @@ std::uint8_t* readable(std::uint8_t* p, std::size_t size);
 // The same, but nullptr if whoever reads them has to wait
 std::uint8_t* steady(std::uint8_t* p, std::size_t size);
 
+// The turn of somebody who copies from Ram::bytes() later, on another thread, among those who work on closed pages:
+// what was to change these bytes before the turn was taken comes first, and what is to change them after it waits until
+// the turn is gone. So the copy is what was there for the emulated processors at the moment when the turn was taken.
+class Turn {
+public:
+    Turn() = default;
+    Turn(const Turn&) = delete;
+    Turn& operator=(const Turn&) = delete;
+    virtual ~Turn() = default;
+    // The thread that closes pages must not wait here for a turn of its own that is older.
+    virtual void copy(void* to, const std::uint8_t* from, std::size_t size) = 0;
+};
+
 // Of pages of kPage, each by its first byte in Ram::bytes(). A page that was closed twice has
 // to be opened twice. The thread that closes a page must not touch it from outside before
 // another one is to open it.

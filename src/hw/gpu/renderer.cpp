@@ -354,16 +354,18 @@ struct Renderer::Job {
     bool loaded = false;                // so that the last ones are open again
     std::vector<const Texture*> loads;  // textures that it changes
     std::vector<std::uint64_t> after;   // the pictures that have to be drawn first
+    std::vector<const Turn*> turns;     // and those who still copy what was there before
 
+    // Of pages in their order
+    static bool share(const std::vector<std::uint8_t*>& a, const std::vector<std::uint8_t*>& b) {
+        for (auto x = a.begin(), y = b.begin(); x != a.end() && y != b.end();) {
+            if (*x == *y)
+                return true;
+            ++(*x < *y ? x : y);
+        }
+        return false;
+    }
     bool follows(const Job& other) const {
-        const auto share = [](const std::vector<std::uint8_t*>& a, const std::vector<std::uint8_t*>& b) {
-            for (auto x = a.begin(), y = b.begin(); x != a.end() && y != b.end();) {
-                if (*x == *y)
-                    return true;
-                ++(*x < *y ? x : y);
-            }
-            return false;
-        };
         const auto changes = [](const Job& one, const Job& of) {
             return std::ranges::any_of(one.loads, [&](const Texture* t) {
                 return std::ranges::any_of(of.textures, [&](const auto& has) { return has.get() == t; });
@@ -372,6 +374,45 @@ struct Renderer::Job {
         // Whoever has a texture that one before it still has to load has to load it too (TextureCache::get).
         return share(places, other.closed) || share(closed, other.places) || changes(*this, other);
     }
+};
+
+class Renderer::Turn : public ram_gate::Turn {
+public:
+    Turn(std::shared_ptr<Alive> alive, std::vector<std::uint8_t*> pages)
+        : alive_(std::move(alive)), pages_(std::move(pages)) {}
+    ~Turn() override {
+        const std::shared_lock lives(alive_->mutex);
+        Renderer* const of = alive_->renderer;
+        if (!of)
+            return;
+        {
+            const std::lock_guard lock(of->mutex_);
+            std::erase(of->turns_, this);
+            for (const std::unique_ptr<Job>& job : of->jobs_)
+                std::erase(job->turns, this);
+        }
+        of->more_.notify_all();
+        of->drawn_.notify_all();
+    }
+    void copy(void* to, const std::uint8_t* from, std::size_t size) override {
+        {
+            const std::shared_lock lives(alive_->mutex);
+            if (Renderer* const of = alive_->renderer) {
+                std::unique_lock lock(of->mutex_);
+                of->drawn_.wait(lock, [&] { return after.empty(); });
+            }
+        }
+        // The pages may be closed for pictures that wait for this turn.
+        const std::uint8_t* const inside = ram_gate::inside(const_cast<std::uint8_t*>(from));
+        std::memcpy(to, inside ? inside : from, size);
+    }
+    const std::vector<std::uint8_t*>& pages() const { return pages_; }
+
+    std::vector<std::uint64_t> after;  // the pictures that have to be drawn first
+
+private:
+    std::shared_ptr<Alive> alive_;
+    std::vector<std::uint8_t*> pages_;  // in their order
 };
 
 struct Renderer::Tile {
@@ -691,7 +732,8 @@ struct Renderer::Line {
     }
 };
 
-Renderer::Renderer(Bus& bus, unsigned workers) : bus_(bus) {
+Renderer::Renderer(Bus& bus, unsigned workers) : bus_(bus), alive_(std::make_shared<Alive>()) {
+    alive_->renderer = this;
     constexpr unsigned kMost = 24;
     constexpr unsigned kMostSmall = 4;  // a small picture has no more tiles
     const unsigned threads = std::thread::hardware_concurrency();
@@ -717,6 +759,8 @@ Renderer::~Renderer() {
         if (artist.joinable())
             artist.join();  // once all is drawn
     }
+    const std::lock_guard lock(alive_->mutex);
+    alive_->renderer = nullptr;
 }
 
 void Renderer::reset() {
@@ -2483,6 +2527,10 @@ void Renderer::hand_over(std::unique_ptr<Job> job) {
         for_places([&](std::uint8_t*& at) { gated = gated && ram_gate::inside(at); });
     if (!gated) {
         finish();
+        {  // where it writes to is not known before
+            std::unique_lock lock(mutex_);
+            drawn_.wait(lock, [&] { return turns_.empty(); });
+        }
         draw_picture(*job, *hands_[0]);
         return;
     }
@@ -2540,6 +2588,10 @@ void Renderer::hand_over(std::unique_ptr<Job> job) {
             if (!other->done && job->follows(*other))
                 job->after.push_back(other->number);
         }
+        for (const Turn* const turn : turns_) {
+            if (Job::share(job->places, turn->pages()))
+                job->turns.push_back(turn);
+        }
         urgent_ += job->quick;
         jobs_.push_back(std::move(job));
         released.swap(released_);
@@ -2551,7 +2603,7 @@ void Renderer::draw_jobs(bool quick) {
     std::unique_lock lock(mutex_);
     while (true) {
         const auto next = std::ranges::find_if(
-            jobs_, [&](const auto& one) { return one->quick == quick && !one->begun && one->after.empty(); });
+            jobs_, [&](const auto& one) { return one->quick == quick && !one->begun && one->after.empty() && one->turns.empty(); });
         if (next == jobs_.end()) {
             if (stop_ && jobs_.empty())
                 return;
@@ -2580,6 +2632,8 @@ void Renderer::draw_jobs(bool quick) {
         }
         for (const std::unique_ptr<Job>& other : jobs_)
             std::erase(other->after, job->number);
+        for (Turn* const turn : turns_)
+            std::erase(turn->after, job->number);
         std::vector<std::unique_ptr<Job>> past;
         while (!jobs_.empty() && jobs_.front()->done) {
             past.push_back(std::move(jobs_.front()));
@@ -2627,6 +2681,29 @@ void Renderer::finish() {
     const std::lock_guard lock(mutex_);
     if (failure_)
         std::rethrow_exception(std::exchange(failure_, nullptr));
+}
+
+std::shared_ptr<ram_gate::Turn> Renderer::turn(std::span<const std::span<const std::uint8_t>> of) {
+    if (!apart_)
+        return nullptr;
+    std::vector<std::uint8_t*> pages;
+    for (const std::span<const std::uint8_t> one : of) {
+        auto* const first = const_cast<std::uint8_t*>(one.data());
+        const std::size_t before = reinterpret_cast<std::uintptr_t>(first) % ram_gate::kPage;
+        for (std::size_t at = 0; at < before + one.size(); at += ram_gate::kPage)
+            pages.push_back(first - before + at);
+    }
+    std::ranges::sort(pages);
+    const auto repeated = std::ranges::unique(pages);
+    pages.erase(repeated.begin(), repeated.end());
+    const auto turn = std::make_shared<Turn>(alive_, std::move(pages));
+    const std::lock_guard lock(mutex_);
+    for (const std::unique_ptr<Job>& job : jobs_) {
+        if (!job->done && Job::share(job->places, turn->pages()))
+            turn->after.push_back(job->number);
+    }
+    turns_.push_back(turn.get());
+    return turn;
 }
 
 void Renderer::apart(bool on) {
