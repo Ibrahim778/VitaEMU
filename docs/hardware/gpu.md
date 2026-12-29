@@ -948,7 +948,9 @@ clocks of the GPU:
 
 Not exact: a thousand and more draws of one triangle with a long program take 50 to 65 % longer here
 than on the chip, sixteen opaque layers 41 % less. Which pixels a shape covers is estimated from its
-corners and not counted, for the console must not wait for the host's drawing. Assumed: that all of it
+corners and not counted, for the console must not wait for the host's drawing. Those that the rectangle of
+tiles keeps out do not count. Blended pixels that lie behind something opaque do, though the chip runs
+nothing for them: in a fight of a game that sorts by depth they were 1 to 8 % of a scene's time. Assumed: that all of it
 goes with the GPU's clock at every setting, memory too; no other one was measured. The clock is
 the register `0x3010` of the [pervasive block](pervasive.md). The home screen's own library lowers
 it to 41 MHz between a finished picture and the next refresh.

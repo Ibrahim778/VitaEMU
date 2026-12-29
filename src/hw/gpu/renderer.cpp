@@ -1365,6 +1365,23 @@ void Renderer::measure(const Target& target, Draw& draw, std::vector<InPicture>*
     const __m128 behind = _mm_set1_ps(kBehind);
     const __m128 none = _mm_setzero_ps();
     const __m128 size = pair({w, h});
+    // The rectangle of tiles keeps pixels out, whole tiles of them. The tiler's memory is taken all the same.
+    const std::uint32_t held = state.clip[0] >> 30;
+    const auto tile_at = [&](unsigned at, std::uint32_t more) {
+        return pair({static_cast<float>(((state.clip[0] >> at & 0xFF) + more) * kTile),
+                     static_cast<float>(((state.clip[1] >> at & 0xFF) + more) * kTile)});
+    };
+    const __m128 held_from = tile_at(16, 0);
+    const __m128 held_to = _mm_max_ps(held_from, _mm_min_ps(tile_at(0, 1), size));
+    // Of a box in the picture: how much of its area pixels are drawn in
+    const auto drawn = [&](__m128 from, __m128 to) {
+        const double all = area_of(extent(from, to));
+        if (held < 2)
+            return held ? 0 : all;
+        const __m128 low = _mm_max_ps(from, held_from);
+        const double within = area_of(extent(low, _mm_max_ps(low, _mm_min_ps(to, held_to))));
+        return held == 2 ? within : all - within;
+    };
     const float across_tiles = 1.0f / static_cast<float>(1 << across_by);  // of a pixel
     const float down_tiles = 1.0f / static_cast<float>(1 << down_by);
     const __m128 in_tiles = _mm_setr_ps(across_tiles, down_tiles, across_tiles, down_tiles);
@@ -1378,7 +1395,7 @@ void Renderer::measure(const Target& target, Draw& draw, std::vector<InPicture>*
         if (_mm_comieq_ss(from, behind)) {  // nothing else is as small
             if (!_mm_comieq_ss(to, behind)) {
                 draw.seen++;
-                draw.pixels += 0.5 * w * h;
+                draw.pixels += 0.5 * drawn(none, size);
                 draw.tiles += 0.5 * tiles(0, w) * tiles(0, h);
                 if (shapes)
                     keep(n, 0, 0, static_cast<int>(width - 1) >> across_by, static_cast<int>(height - 1) >> down_by);
@@ -1434,7 +1451,7 @@ void Renderer::measure(const Target& target, Draw& draw, std::vector<InPicture>*
         if (!seen)
             continue;
         const double box = area_of(extent(from, to));
-        const double inside = area_of(extent(in_from, in_to));
+        const double inside = drawn(in_from, in_to);
         draw.seen++;
         draw.pixels += box > 0 ? pixels * inside / box : pixels;
         constexpr int kWide = kTile;
