@@ -642,3 +642,8 @@ What a turn did again and again with the same answer:
 - LSL, LSR and ASR by a register with flags, and RBIT, are generated code.
 - Tried without gain: blocks translated ahead, one instruction cache maintenance for several (the maintenance takes as long
   for one line as for 24, but too many of the blocks never run), and fetching the next block's place for writing.
+
+### 0049-shorter-setjmp.patch
+
+On an ARM64 Mac, the setjmp() at every entry into a core and the longjmp() out of it keep and give back the registers that a
+function has to leave as they were, and nothing else: macOS's do several times as much.
