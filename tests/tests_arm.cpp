@@ -3075,6 +3075,127 @@ TEST(arm_stores_to_code) {
     CHECK(!rig.diag.stopped() && rig.core.pc() == 0x54 && rig.core.reg(5) == 1 + 16 + 1);
 }
 
+// N, Z, C and V of sums and differences, where they change: a host may make them all at once.
+TEST(arm_flags_of_sums) {
+    const std::uint32_t values[] = {0, 1, 5, 0x7FFFFFFF, 0x80000000, 0x80000001, 0xFFFFFFFB, 0xFFFFFFFF};
+    struct Kind {
+        std::uint32_t code;
+        bool subtract, swapped, immediate;
+        std::uint32_t by;  // what an immediate one takes
+    };
+    const Kind kinds[] = {
+        {0xE0902001, false, false, false, 0},          // adds r2, r0, r1
+        {0xE0502001, true, false, false, 0},           // subs r2, r0, r1
+        {0xE0702001, true, true, false, 0},            // rsbs r2, r0, r1
+        {0xE2902000, false, false, true, 0},           // adds r2, r0, #0
+        {0xE2902005, false, false, true, 5},           // adds r2, r0, #5
+        {0xE29024FF, false, false, true, 0xFF000000},  // adds r2, r0, #0xFF000000
+        {0xE2902102, false, false, true, 0x80000000},  // adds r2, r0, #0x80000000
+        {0xE2502000, true, false, true, 0},            // subs r2, r0, #0
+        {0xE2502005, true, false, true, 5},            // subs r2, r0, #5
+        {0xE25024FF, true, false, true, 0xFF000000},   // subs r2, r0, #0xFF000000
+        {0xE2502102, true, false, true, 0x80000000},   // subs r2, r0, #0x80000000
+    };
+    for (const Kind& kind : kinds) {
+        Rig rig;
+        rig.load(0, {kind.code, 0xE10F3000, b(8, 0)});  // mrs r3, cpsr; again
+        for (const std::uint32_t first : values) {
+            for (const std::uint32_t second : values) {
+                rig.core.set_reg(0, first);
+                rig.core.set_reg(1, second);
+                rig.core.run(3);
+                const std::uint32_t x = kind.swapped ? second : first;
+                const std::uint32_t y = kind.immediate ? kind.by : kind.swapped ? first : second;
+                const std::uint32_t result = kind.subtract ? x - y : x + y;
+                const bool carry = kind.subtract ? x >= y : result < x;
+                const bool overflow = ((x ^ result) & (kind.subtract ? x ^ y : ~(x ^ y))) >> 31;
+                const std::uint32_t flags = (result >> 31) << 3 | (result == 0) << 2 | carry << 1 | overflow;
+                CHECK(rig.core.reg(2) == result && rig.core.reg(3) >> 28 == flags);
+                if (kind.immediate)
+                    break;
+            }
+        }
+    }
+    for (const bool subtract : {false, true}) {  // Thumb's #0xFFFFFFFF, which the host takes as 1 the other way round
+        for (const std::uint32_t x : values) {
+            Rig rig;
+            rig.load(0, {0xE28F1001, 0xE12FFF11,
+                         subtract ? 0x32FFF1B0u : 0x32FFF110u,  // add r1, pc, #1; bx r1; adds.w/subs.w
+                         0x8300F3EF, 0xE7FEE7FE});              // mrs r3, cpsr; b .
+            rig.core.set_reg(0, x);
+            rig.core.run(4);
+            const std::uint32_t y = 0xFFFFFFFF, result = subtract ? x - y : x + y;
+            const bool carry = subtract ? x >= y : result < x;
+            const bool overflow = ((x ^ result) & (subtract ? x ^ y : ~(x ^ y))) >> 31;
+            const std::uint32_t flags = (result >> 31) << 3 | (result == 0) << 2 | carry << 1 | overflow;
+            CHECK(rig.core.reg(2) == result && rig.core.reg(3) >> 28 == flags);
+        }
+    }
+}
+
+// STM and LDM on one page, over the end of one, and onto code that has run.
+TEST(arm_many_registers_and_pages) {
+    for (const std::uint32_t at : {0x9100u, 0x8FF0u, 0x8FFCu, 0x8FEEu}) {
+        Rig rig;
+        rig.load(0, {0xE8AC00FF, 0xE91C0F00, 0xE51C0020,
+                     b(0xC, 0xC)});  // stmia r12!, {r0-r7}; ldmdb r12, {r8-r11}; ldr r0, [r12, #-32]
+        for (unsigned n = 0; n < 8; n++)
+            rig.core.set_reg(n, 0x11111111 * (n + 1));
+        rig.core.set_reg(12, at);
+        rig.core.run(3);
+        CHECK(!rig.diag.stopped() && rig.core.reg(12) == at + 32 && rig.core.reg(0) == 0x11111111);
+        for (unsigned n = 8; n < 12; n++)
+            CHECK(rig.core.reg(n) == 0x11111111 * (n - 3));
+        for (unsigned n = 0; n < 32; n++)
+            CHECK(rig.ram->bytes()[at + n] == 0x11 * (n / 4 + 1));
+    }
+    {
+        Rig rig;  // the pages at 0x10000 and 0x11000 are the ones at 0xA000 and 0x9000
+        rig.load(0x4000, {0x5001});
+        for (std::uint32_t n = 0; n < 16; n++)
+            rig.load(0x5000 + 4 * n, {n << 12 | 0x32});
+        rig.load(0x5040, {0xA032, 0x9032});
+        rig.load(0, {
+                        mcr(15, 0, 0, 2, 0, 0),  // TTBR0 from r0
+                        mcr(15, 0, 1, 3, 0, 0),  // DACR from r1
+                        mrc(15, 0, 2, 1, 0, 0),
+                        orr_imm(2, 2, 1),
+                        mcr(15, 0, 2, 1, 0, 0),  // SCTLR
+                        0xE8AC01F0,              // 14: stmia r12!, {r4-r8}
+                        0xE91C0F00,              // 18: ldmdb r12, {r8-r11}
+                        b(0x1C, 0x1C),
+                    });
+        rig.core.set_reg(0, 0x4000);
+        rig.core.set_reg(1, 1);
+        for (unsigned n = 4; n < 9; n++)
+            rig.core.set_reg(n, 0x11111111 * n);
+        rig.core.set_reg(12, 0x10FF8);
+        rig.core.run(7);
+        CHECK(!rig.diag.stopped() && rig.core.pc() == 0x1C);
+        const auto word = [&](std::uint32_t at) {
+            std::uint32_t value = 0;
+            std::memcpy(&value, rig.ram->bytes().data() + at, 4);
+            return value;
+        };
+        CHECK(word(0xAFF8) == 0x44444444 && word(0xAFFC) == 0x55555555 && word(0xB000) == 0);
+        CHECK(word(0x9000) == 0x66666666 && word(0x9004) == 0x77777777 && word(0x9008) == 0x88888888);
+        CHECK(rig.core.reg(8) == 0x55555555 && rig.core.reg(9) == 0x66666666 && rig.core.reg(11) == 0x88888888);
+    }
+    Rig rig;
+    rig.load(0, {
+                    bl(0, 0x9000),  // 00
+                    0xE88C0006,     // 04: stmia r12, {r1, r2}: the routine
+                    bl(8, 0x9000),  // 08
+                    b(0xC, 0xC),    // 0C
+                });
+    rig.load(0x9000, {add_imm(5, 5, 1), kNopArm, bx(14)});
+    rig.core.set_reg(1, kNopArm);
+    rig.core.set_reg(2, add_imm(5, 5, 16));
+    rig.core.set_reg(12, 0x9000);
+    rig.core.run(1 + 3 + 1 + 1 + 3);
+    CHECK(!rig.diag.stopped() && rig.core.pc() == 0xC && rig.core.reg(5) == 17);
+}
+
 // RAM that the core sees at two addresses: the scratch buffer is at 0 and 0x1F000000.
 constexpr std::uint32_t kAlias = 0x1F000000;
 void map_alias(Rig& rig) { rig.core.map_ram(kAlias, rig.ram->bytes().data(), kRamSize); }

@@ -581,3 +581,20 @@ a program's preloads are known where the caches are.
 The count that a chain of blocks is given is known when `vita_grant()` writes it: whoever calls that has just made it 0. It was
 added to the 0 in memory, though, and then read again for `vita_granted`, at every turn, and the processor waited for these. Now
 both are written, and nothing is read.
+
+### 0044-less-around-the-code.patch
+
+On an ARM64 host the first instruction of a block holds nearly half of the samples of the translated code: the processor waits
+for the code itself, so what counts is less code in the blocks, and less work between them. All of it gives the same
+results.
+
+- `vita_adds` and `vita_subs` give N, C and V of a sum at once with the host's own flags, and not from the operands
+  afterwards. They have three outputs, so the register allocator now takes three. The four flags lie right after `regs`.
+- Neighbouring 32-bit loads and stores of the core's state are one `ldp` or `stp`.
+- `vita_range` checks the page once for all accesses of an LDM, STM, LDRD, STRD, VLDM or VSTM. If they do not lie on one page
+  of plain RAM, each of them goes the slow way, as before, so faults and devices see the same accesses in the same order.
+- Jumps are written in the state that `tb_reset_jump()` gives them, hot and cold code wait for the instruction cache
+  together, and to link two blocks does not wait.
+- The usual way through the lookup of a block is small, and the rest is a function of its own.
+- `uc_vita_set_compare()` takes a function that compares pages of code with what was translated. Those that are due are
+  collected and given to it together, so that the caller can share them out between threads.

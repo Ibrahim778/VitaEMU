@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstring>
 #include <deque>
 #include <exception>
 #include <memory>
@@ -19,6 +20,7 @@
 #include <unicorn/unicorn.h>
 
 #include "common/numbers.h"
+#include "common/workers.h"
 #include "cpu/arm/arm_caches.h"
 #include "cpu/arm/arm_cost.h"
 #include "cpu/arm/arm_monitor.h"
@@ -106,6 +108,7 @@ struct ArmCore::Impl {
         bool counting = false;  // and it does
         ArmCost cost = nullptr, cost_in_code = nullptr;  // set_cost, and what is translated has it
         ArmCaches* caches = nullptr;
+        std::unique_ptr<Workers> comparers;         // see on_compare
         bool watch = false, watch_in_code = false;  // set_watch
         Shared() = default;
         ~Shared() {
@@ -225,6 +228,7 @@ struct ArmCore::Impl {
         must(uc_vita_set_cost(uc, &on_cost, shared.get()), "costs");
         must(uc_vita_set_trace(uc, &on_cpu_event, shared.get()), "trace");
         must(uc_vita_set_monitor(uc, &on_monitor, shared.get()), "performance monitor");
+        must(uc_vita_set_compare(uc, &on_compare, shared.get()), "comparison of code");
         must(uc_vita_set_preload(uc, &on_preload, shared.get()), "preload engine");
         uc_hook hook = 0;
         must(uc_hook_add(uc, &hook, UC_HOOK_MEM_FETCH_PROT | UC_HOOK_MEM_FETCH_UNMAPPED,
@@ -823,6 +827,24 @@ struct ArmCore::Impl {
             thrown = std::current_exception();
             cut();
         }
+    }
+
+    // Code pages against what they were translated from. It is some megabytes each time, and the core waits: so several
+    // threads do it. Nobody writes to them meanwhile who would not with one.
+    static void on_compare(const void* const* held, const void* const* there, std::uint32_t count,
+                           std::uint8_t* differs, void* user) {
+        constexpr std::uint32_t kSome = 64;
+        const auto some = [&](unsigned /*worker*/, std::size_t n) {
+            const auto from = static_cast<std::uint32_t>(n * kSome);
+            for (std::uint32_t i = from; i < std::min(count, from + kSome); i++)
+                differs[i] = std::memcmp(held[i], there[i], kPage) != 0;
+        };
+        if (count <= kSome)
+            return some(0, 0);
+        std::unique_ptr<Workers>& comparers = static_cast<Shared*>(user)->comparers;
+        if (!comparers)
+            comparers = std::make_unique<Workers>(std::clamp(std::thread::hardware_concurrency() / 2, 1u, 4u));
+        comparers->run((count + kSome - 1) / kSome, some);
     }
 
     // These three are called from Unicorn's C and generated code: no exception may
