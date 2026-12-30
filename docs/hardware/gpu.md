@@ -356,7 +356,10 @@ A register is 32 bits: a float, two halves or four bytes. Bit 18 of the high wor
 in groups `03`, `06`-`08`, `0A`-`0D`, `10`-`15` and `1A`. Blending is done by the pixel program
 itself, which finds the colour that is there in its first output register.
 
-Most instructions can be made to count only where a predicate is true, or is not. A branch says how
+Most instructions can be made to count only where a predicate is true, or is not. Those of the
+microkernel that read and write registers (`FE`) have two bits for it, 10:9 of the upper word: the first,
+the second, and 3 for "not the first". It is how the microkernel drops the pages it remembers, all of
+them (`0xC34` = 8) or the tables' (4), by one of two such writes in a row. A branch says how
 many instructions on, or back, from itself. Vertices and pixels run 64 at once: when they part
 at a branch, those furthest behind go on first until they meet again. A move that repeats goes on
 two registers each time, or by the steps that an instruction before it gives (`FA10`; `FA14` the

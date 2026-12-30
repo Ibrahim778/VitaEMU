@@ -157,6 +157,17 @@ void gpu_events_registers() {
     w.core.run();
     CHECK(
         (w.written == std::vector<std::array<std::uint32_t, 2>>{{0x0A68, 7}, {0x4000, 5}, {0x31 * 4, 9}, {0x0110, 1}}));
+    // One or the other: with two bits for the predicate, 3 is "not the first". The third holds all the time.
+    const auto where = [](std::uint32_t predicate, Code code) {
+        code[0] |= predicate << 9;
+        return code;
+    };
+    for (const std::uint32_t it : {0u, 1u}) {
+        w.written.clear();
+        w.task({number(r(1), it), test(2, kTestAnd, r(1), num(0), kIsZero), test(0, kTestXor, r(1), num(0), kIsNot),
+                where(1, set(0x0C34, num(8))), where(3, set(0x0C34, num(4))), kDone});
+        CHECK((w.written == std::vector<std::array<std::uint32_t, 2>>{{0x0C34, it ? 8u : 4u}}));
+    }
 }
 
 // What a program for events decides
