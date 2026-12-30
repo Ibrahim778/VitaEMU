@@ -764,7 +764,15 @@ Tests: `gpu_units_page_lists`, `gpu_units_geometry_memory`, `gpu_units_scenes_ap
 - Depth, stencil and mask are loaded before a tile and stored after it, as the control word
   says (`src/hw/gpu/surface.cpp`): bit 1 load, bit 2 store, bits 3-10 the stride in 32 sample
   tiles less one, bit 12 and 16 tiled, bits 13-15 and 17-19 the planes (stencil, depth, mask),
-  bit 20 enabled, bits 21-23 and 24-26 the depth's type (float, packed with stencil, 16 bit).
+  bit 20 enabled, bits 21-23 and 24-26 the depth's type (float, 24 bit, 16 bit).
+- Beside a depth of 24 bits, bit 0 of the stencil's address says that the stencil has a plane of its own there, a byte
+  a sample. libgxm sets it for `S8D24` with stencil data. VitaMips draws from such a plane and into it, and its sample
+  67 passes on a console; it does not when the stencil goes into the depth's word. Without the bit it is in the upper
+  eight bits of that word (assumed, as are zeros there with the bit: `STANDINS.md`, 418;
+  `gpu_picture_stencil_apart`).
+- A row may be shorter than the picture. What is past its end then lies where the next row begins, and the
+  tile that comes later has the last word (assumed: `STANDINS.md`, 417; `gpu_picture_short_depth_rows`). In tiles it
+  stops the run.
 - Depth of 16 and 24 bits is cut off, not rounded; the largest number stands for 1.
 - Only those parts of 32 x 32 samples are stored in which there is some shape, if only at its edge
   and whether or not it has a pixel there. The others stay as they are in memory, unless bit 8 of the

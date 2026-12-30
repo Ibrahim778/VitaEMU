@@ -352,6 +352,8 @@ this page, it is a bug.
 | 413 | The syscon's watchdog takes what feeds it and never runs out | Its time, from the option bytes, and the reset at its end | `ErnieBoard`, `WDTE`; `docs/retail-handheld.md` | A model of its counter |
 | 414 | `--usb usbip`: the console gets its address and a first look at its descriptors before a client takes it, and a bus reset when the client lets go. A client's SET_ADDRESS or reset of the port is refused, not passed on. An interrupt endpoint is asked as often as a bulk one, not at its interval | A PC's host controller, which does all of that when its system says so | `src/host/usb/usbip_server.cpp`; `docs/usb/virtual-usb.md`; `usbip_*` | None for the first two: the protocol does not carry them |
 | 415 | `--usb-device`: a transfer is asked of the PC whole and says NAK to the console until the answer is there; the packets of an OUT transfer but its last are acknowledged before the PC has them. A bus reset takes back what is under way and does not reach the device, which keeps the address that the PC gave it. Every error but a stall is a stall too. An interrupt endpoint is asked every millisecond. Isochronous packets are asked for 32 frames ahead and gathered 24 before the first goes out; a frame for which none has come gets an empty one | The device on the console's own wires | `src/host/usb/usbip_device.cpp`; `docs/usb/virtual-usb.md`; `usbip_device_*` | None: the protocol carries whole transfers |
+| 417 | A linear depth surface with rows shorter than the picture goes on in the next row, as its addresses do, and the picture's tiles are drawn one after the other then | What the chip does with samples past the end of a row. A program for the Vita was seen to give 320 samples for a picture of 352, and libgxm takes it | `src/hw/gpu/surface.cpp`, `src/hw/gpu/renderer.cpp`; `gpu_picture_short_depth_rows` | Such a picture on a console, and its depth in memory |
+| 418 | A stencil beside a depth of 24 bits lies in the upper eight bits of the depth's word if bit 0 of its address is clear. If it is set, the stencil has its own plane, and those eight bits are written as zeros | Only scenes with the bit set were seen, and of those only the plane is known, from a program that passes on a console | `src/hw/gpu/surface.cpp`; `gpu_picture_stencil_apart` | Such scenes on a console, and the depth's words in memory |
 
 ## What the open ones wait for
 
@@ -364,14 +366,14 @@ the row.
 21, 34, 40, 44, 45, 51, 55, 56, 60, 77, 80, 84, 85, 96-98, 102-105, 116, 135, 136, 165-168, 170,
 171, 183, 210, 214, 220, 222, 260, 262, 275, 314, 320, 321, 359.
 
-**Needs a part to measure or to copy from** (209). A development kit, a console, a card, a chip or a
+**Needs a part to measure or to copy from** (211). A development kit, a console, a card, a chip or a
 dump of one: no source we have says what the real one does.
 1, 3-11, 13, 16, 18-20, 23-27, 30, 31, 35, 36, 39, 41, 42, 50, 54, 58, 64, 65, 68, 70, 71, 73, 76,
 82, 83, 87-94, 99-101, 106, 108, 111-113, 117, 123-125, 128-130, 132, 137-139, 141, 142, 144, 151,
 153, 154, 158, 160-163, 169, 173-176, 178, 179, 181, 182, 187-190, 192, 195, 196, 199-204, 206-209,
 211-213, 216, 218, 219, 221, 227, 230, 233-236, 238, 246-256, 261, 263, 266, 268, 272, 274, 276,
 277, 280-286, 288, 292, 296-298, 304-307, 310, 315, 317-319, 323-325, 336-338, 342-345, 358,
-363-374, 377-381, 385, 387-403, 405, 407, 409-411, 413.
+363-374, 377-381, 385, 387-403, 405, 407, 409-411, 413, 417, 418.
 
 **Not described anywhere, and no program we have uses it** (31). There is nothing to build from and
 nothing to try it with yet.
