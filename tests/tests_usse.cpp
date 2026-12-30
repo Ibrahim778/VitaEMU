@@ -1933,6 +1933,9 @@ TEST(gpu_usse_memory) {
     };
     lab.run({at_registers(0, 0), show(0, 4)}, {at, 8});
     CHECK(lab.out(0) == 13);
+    // Several words: only the low half is the offset. A compiler puts a 1 above it for a table with an index.
+    lab.run({at_registers(0, 0), show(0, 4)}, {at, 0x0001'0008});
+    CHECK(lab.out(0) == 13);
     lab.run({at_registers(1, 0), show(0, 4)}, {at, 8});
     CHECK(lab.out(0) == 12);
     lab.run({at_registers(0, 1), show(0, 4)}, {at, 8, 4});

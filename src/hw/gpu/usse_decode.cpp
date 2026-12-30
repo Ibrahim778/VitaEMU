@@ -677,6 +677,9 @@ struct Decoder {
         if (i.target.bank == Bank::Internal || i.source[0].bank == Bank::Internal ||
             i.source[1].bank == Bank::Internal || i.source[2].bank == Bank::Internal || i.source[2].index)
             unknown("where it loads from");
+        // The upper half of an offset in a register is no part of it: programs have 1 there where several words follow
+        // each other, which is taken for the step from one to the next.
+        i.by_half = !one && i.source[1].bank != Bank::Immediate;
         if (i.local)
             local_offset(i);
     }

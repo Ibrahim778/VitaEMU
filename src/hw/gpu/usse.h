@@ -142,6 +142,7 @@ struct UsseInstruction {
     bool partial = false;           // a query of fewer than four channels
     bool four_pixels = false;       // it gives the four pixels around the place as they are, and how much each counts
     bool local = false;             // of a load or a store: each instance has its own
+    bool by_half = false;           // of a load: of its second source only the low half counts
     std::uint8_t texture = 0;       // which of those that the program reads
     std::uint32_t offset = 0;
     bool normalize = false;
