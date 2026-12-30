@@ -3004,15 +3004,20 @@ void Renderer::Tile::run(const Shading& s, const Triangle* t, unsigned tile_x, u
         alignas(32) float x[kLanes], y[kLanes];
         Divisors over_w;
     };
-    // Where in the tile the pixels are, and what 1 / w is there: their middles, and the places taken inside
+    // Where in the tile the pixels are, and what 1 / w is there: their middles, or where the only sample of each lies,
+    // and the places taken inside
     Places middles_of;  // NOLINT(cppcoreguidelines-pro-type-member-init): filled where read, and large
     Places insides;     // NOLINT(cppcoreguidelines-pro-type-member-init): the same
     alignas(32) float place[3][kLanes];
     alignas(32) float value[4][kLanes];
+    const float one_over = samples > 1 ? 0.0f : static_cast<float>(sample_x[0]) / kFine - 0.5f;
+    const float one_below = samples > 1 ? 0.0f : static_cast<float>(sample_y[0]) / kFine - 0.5f;
     const auto places = [&](unsigned left, unsigned top, float* x, float* y) {
         group.eights([&](unsigned lane, unsigned line, unsigned first) {
             middles(left + first, x + lane);
-            std::fill_n(y + lane, 8, static_cast<float>(top + line) + 0.5f);
+            std::fill_n(y + lane, 8, static_cast<float>(top + line) + 0.5f + one_below);
+            for (unsigned n = 0; n < 8 && one_over != 0; n++)
+                x[lane + n] += one_over;
         });
     };
     const auto find_w = [&](Places& at) {

@@ -3518,7 +3518,7 @@ TEST(gpu_picture_region) {
     CHECK(only(lit(3, 0, 0, 255, 255), [](int, int) { return false; }));
 }
 
-// Without several samples the one of each pixel need not be in its middle. The values stay those of the middle.
+// Without several samples the one of each pixel need not be in its middle. The values are those of its place.
 TEST(gpu_picture_sample_place) {
     const auto columns = [](std::uint32_t place) {
         Scene s;
@@ -3543,17 +3543,21 @@ TEST(gpu_picture_sample_place) {
     CHECK((columns(0xE8) == std::array{10u, 10u, 20u, 19u}));  // near its lower side
     CHECK((columns(0x0F) == std::array{10u, 11u, 19u, 20u}));
     CHECK((columns(0x1234'5682) == columns(0x82)));  // the places of samples that there are not
-    // A slope of colour is the same wherever the sample is
-    const auto sloped = [](std::uint32_t place) {
+    // So a slope of colour that lies as much further on or back is the same, and a program that moves both gets the
+    // picture of a sample in the middle
+    const auto sloped = [](std::uint32_t place, float moved) {
         Scene s;
         s.places = place;
+        s.viewport[0] += moved;
+        s.viewport[2] += moved;
         s.draw(corners({corner(-1, -1, 0, 1, 0, 0, 0, 1), corner(1, -1, 0, 1, 1, 0, 0, 1),
                         corner(-1, 1, 0, 1, 0, 0, 0, 1), corner(1, 1, 0, 1, 1, 0, 0, 1)}),
                {0, 1, 2, 3}, 3);
         s.render();
         return std::array{s.at(20, 20), s.at(41, 7)};
     };
-    CHECK(sloped(0x88) == sloped(0x22));
+    CHECK(sloped(0x88, 0) == sloped(0, -0.5f) && sloped(0x88, 0) == sloped(0xCC, 0.25f));
+    CHECK(sloped(0x88, 0) != sloped(0, 0));
 }
 
 // Triangles of four indices, of which the last says which sides are there when only the sides are drawn.

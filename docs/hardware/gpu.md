@@ -691,7 +691,8 @@ corners as points `0x100` is the first one, `0x200` the second and `0x400` the t
 
 Word 142 of a command is `0xC0000000` for four samples a pixel. Word 165 has the places of the
 samples in sixteenths of a pixel, four bits across and four down for each: `0x88` for one in the
-middle (a program may choose another place), `0xCC44` for two, at (4, 4) and (12, 12), and `0xEAA26E26` for four. `0x40000000` in word
+middle (a program may choose another place, and the values of a pixel are then those of that
+place: `gpu_picture_sample_place`), `0xCC44` for two, at (4, 4) and (12, 12), and `0xEAA26E26` for four. `0x40000000` in word
 142 is two samples. Bit 22 of the instruction that ends the program for the end of a
 tile gives memory the mean of the samples. Each sample has its own depth, stencil and colour. A
 pixel is shaded once, at its middle, as long as the colours that are there already are the same
