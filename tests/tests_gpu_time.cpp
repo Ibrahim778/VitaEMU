@@ -222,9 +222,10 @@ TEST(gpu_time_of_pictures) {
     struct Time {
         std::uint64_t geometry, picture;
     };
-    const auto time = [](const Words& vertices, std::uint32_t cull = 0) {
+    const auto time = [](const Words& vertices, std::uint32_t cull = 0, std::array<std::uint32_t, 2> clip = {}) {
         Scene s(1);
         s.cull = cull;
+        s.clip = clip;
         s.draw(vertices, {0, 1, 2, 2, 1, 3});
         const auto c = s.command();
         const std::uint64_t geometry = s.renderer.geometry(kDirectory, c, s.bases);
@@ -244,6 +245,17 @@ TEST(gpu_time_of_pictures) {
           (turned.picture == all.picture) != (other.picture == all.picture));
     CHECK(behind.picture == away.picture && behind.geometry == away.geometry);
     CHECK(over.picture <= all.picture && over.picture > half.picture);
+    // The rectangle of tiles, here the first column, 32 of 80 pixels: what is in it counts, or what is not.
+    const auto held = [&](std::uint32_t mode, float right) {
+        return static_cast<double>(time(sheet(right, -1), 0, {mode << 30, 1}).picture);
+    };
+    const auto as_wide = [&](double took, float right) {
+        return std::abs(took - static_cast<double>(time(sheet(right, -1)).picture)) <= 1;
+    };
+    CHECK(as_wide(held(0, 1), 1) && as_wide(held(2, 1), -0.2f) && as_wide(held(3, 1), 0.2f));
+    CHECK(as_wide(held(2, -0.2f), -0.2f));
+    CHECK(held(1, 1) < static_cast<double>(away.picture));  // not looked at: not even the background is seen
+    CHECK(held(3, -0.2f) < held(3, 1) && held(3, -0.2f) < held(2, -0.2f));
 }
 
 // Commands of the driver's: what a transfer leaves behind is not there before its time, and to be
