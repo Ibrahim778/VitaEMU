@@ -1730,6 +1730,53 @@ TEST(gpu_picture_depth_in_memory) {
     }
 }
 
+// Beside a depth of 24 bits, the lowest bit of the stencil's address gives it a plane of its own.
+TEST(gpu_picture_stencil_apart) {
+    for (const std::uint32_t apart : {1u, 0u}) {
+        Scene s;
+        const std::uint32_t depth = s.put(Words(96 * 64, 0xCD00'0000), 4096);
+        const std::uint32_t stencil = s.put(Words(96 * 64 / 4, 0xABAB'ABAB), 4096);
+        const std::uint32_t kept = 0x10'0000 | 2u << 3 | 3u << 13 | 3u << 17 | 1u << 21 | 1u << 24;
+        s.detail_words = {{27, kept | 6}, {28, depth}, {29, depth}, {30, stencil | apart}, {31, stencil | apart}};
+        // Where it is the one in memory, it becomes 0x5A
+        const std::uint32_t was = apart ? 0xAB : 0xCD;
+        s.front = 0x01C0'0100 | was;
+        s.state_words = {{2, 2u << 25 | 0xFFFF}};  // equal, and then it stays
+        s.draw(sheet(-1, -1, 1, 1, 0.5f, 1, 0, 0, 1), {0, 1, 2, 3}, 3);
+        s.render();
+        CHECK(s.at(30, 10) == 0xFF00'00FF);
+        s.front = 0x01C0'015A;
+        s.state_words = {{2, 7u << 25 | 2u << 16 | 0xFFFF}};  // always, and it is replaced
+        s.draw(sheet(-1, -1, 1, 1, 0.5f, 1, 0, 0, 1), {0, 1, 2, 3}, 3);
+        s.render();
+        Words words(1), bytes(1);
+        s.memory().read(depth + 4 * (10 * 96 + 28), words.data(), 4);
+        s.memory().read(stencil + 10 * 96 + 28, bytes.data(), 4);
+        CHECK(words[0] == (apart ? 0x00C0'0000 : 0x5AC0'0000));
+        CHECK(bytes[0] == (apart ? 0x5A5A'5A5A : 0xABAB'ABAB));
+    }
+}
+
+// Rows of 64 samples for a picture of 96: what does not fit is where the next row begins, and the
+// tile that comes later has the last word. The same each time, however many threads draw.
+TEST(gpu_picture_short_depth_rows) {
+    for (unsigned time = 0; time < 8; time++) {
+        Scene s;
+        const std::uint32_t depth = s.put(Words(64 * 65, 0), 4096);
+        s.front = 0x00C0'0000;
+        s.draw(sheet(1.0f / 3, -1, 1, 1, 0.25f, 1, 0, 0, 1), {0, 1, 2, 3}, 3);  // the last tile of each line
+        s.detail_words = {{27, 0x10'0000 | 1u << 3 | 2u << 17 | 4}, {29, depth}, {7, 0x100}};
+        s.render();
+        const auto row = [&](unsigned y, unsigned x) { return s.memory().word(depth + 4 * (64 * y + x)); };
+        CHECK(row(0, 5) == bits(1.0f) && row(1, 5) == bits(0.625f) && row(31, 5) == bits(0.625f));
+        CHECK(row(32, 5) == bits(1.0f));  // the first tile of the next line, which comes later
+        CHECK(row(33, 5) == bits(0.625f) && row(Scene::kHeight, 5) == bits(0.625f) && row(20, 40) == bits(1.0f));
+        s.detail_words[27] |= 1u << 16;  // in tiles it was not seen
+        s.draw(sheet(-1, -1, 1, 1, 0.25f, 1, 0, 0, 1), {0, 1, 2, 3}, 3);
+        CHECK(throws<GpuUnknown>([&] { s.render(); }));
+    }
+}
+
 // A picture that has only depth, as for a shadow map: the microkernel says so in the control word
 TEST(gpu_picture_only_depth) {
     Scene s;

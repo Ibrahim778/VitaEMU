@@ -17,6 +17,8 @@ constexpr std::uint32_t kLoadForced = 0x2, kStoreForced = 0x4, kLoadTiled = 0x10
                         kEnabled = 0x10'0000;
 // The lowest bit: there is no colour, only depth is drawn. Nothing comes of it here.
 constexpr std::uint32_t kKnown = 0x07FF'F7FF;
+// Of the stencil's address: it has a place of its own, also beside a depth of 24 bits.
+constexpr std::uint32_t kApart = 1;
 }  // namespace
 
 void DepthSurface::set_up(GpuView& memory, std::uint32_t control, const std::array<std::uint32_t, 4>& at,
@@ -32,7 +34,10 @@ void DepthSurface::set_up(GpuView& memory, std::uint32_t control, const std::arr
     if (!loads && !stores)
         return;
     stride_ = ((control >> 3 & 0xFF) + 1) * kTile;
-    if (!(control & kEnabled) || stride_ < width)
+    overlaps_ = stride_ < width;
+    if (overlaps_)
+        height += kTile;  // for the end of its last row
+    if (!(control & kEnabled) || (overlaps_ && (control & (kLoadTiled | kStoreTiled))))
         throw GpuUnknown("a depth surface that is kept, with control " + std::to_string(control));
     if (loads)
         side(memory, load_, control >> 13 & 7, control >> 21 & 7, control & kLoadTiled, at[0], at[2], height);
@@ -49,6 +54,7 @@ void DepthSurface::side(GpuView& memory, Side& s, unsigned planes, unsigned form
     s.planes = planes;
     s.tiled = tiled;
     s.format = static_cast<Format>(format);
+    s.packed = s.format == Format::Packed && !(stencil & kApart);
     const unsigned rows = (height + kTile - 1) / kTile * kTile;
     const auto map = [&](Plane& plane, std::uint32_t at, unsigned bytes) {
         plane.at = at & ~15u;  // the low bits say something else
@@ -59,7 +65,7 @@ void DepthSurface::side(GpuView& memory, Side& s, unsigned planes, unsigned form
     };
     if (planes & kDepth)
         map(s.depth, depth, s.format == Format::Short ? 2 : 4);
-    if ((planes & kStencil) && s.format != Format::Packed)
+    if ((planes & kStencil) && !s.packed)
         map(s.stencil, stencil, 1);
 }
 
@@ -93,7 +99,7 @@ void DepthSurface::load(unsigned x, unsigned y, Sample& sample) const {
             sample.depth = fixed(v, 0xFFFF);
         } else if (load_.format == Format::Packed) {
             sample.depth = fixed(v & 0xFF'FFFF, 0xFF'FFFF);
-            if (load_.planes & kStencil)
+            if ((load_.planes & kStencil) && load_.packed)
                 sample.stencil = static_cast<std::uint8_t>(v >> 24);
         } else {
             // A depth is not below zero: the sign is free for the mask.
@@ -102,7 +108,7 @@ void DepthSurface::load(unsigned x, unsigned y, Sample& sample) const {
                 sample.mask = static_cast<std::uint8_t>(v >> 31);
         }
     }
-    if ((load_.planes & kStencil) && load_.format != Format::Packed)
+    if ((load_.planes & kStencil) && !load_.packed)
         sample.stencil = *sample_at(load_.stencil, load_.tiled, x, y);
 }
 
@@ -113,7 +119,8 @@ void DepthSurface::store(unsigned x, unsigned y, const Sample& sample) const {
             v = to_fixed(sample.depth, 0xFFFF);
         } else if (store_.format == Format::Packed) {
             v = to_fixed(sample.depth, 0xFF'FFFF);
-            v |= static_cast<std::uint32_t>(sample.stencil) << 24;
+            if (store_.packed)
+                v |= static_cast<std::uint32_t>(sample.stencil) << 24;
         } else {
             v = std::bit_cast<std::uint32_t>(sample.depth) & 0x7FFF'FFFF;
             if (store_.planes & kMask)
@@ -121,7 +128,7 @@ void DepthSurface::store(unsigned x, unsigned y, const Sample& sample) const {
         }
         std::memcpy(sample_at(store_.depth, store_.tiled, x, y), &v, store_.depth.bytes);
     }
-    if ((store_.planes & kStencil) && store_.format != Format::Packed)
+    if ((store_.planes & kStencil) && !store_.packed)
         *sample_at(store_.stencil, store_.tiled, x, y) = sample.stencil;
 }
 

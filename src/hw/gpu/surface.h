@@ -99,6 +99,8 @@ public:
     bool loads_all() const { return loads() && all_; }  // not only what the parts before have left
     bool stores() const { return store_.planes != 0; }
     bool keeps_mask() const { return load_.planes & kMask; }
+    // Its rows are shorter than the picture's, and end within the next one: tiles share samples.
+    bool overlaps() const { return overlaps_ && (loads() || stores()); }
 
     // Every page that it reads or writes, which work may replace by another place of the same.
     template <typename Work>
@@ -115,7 +117,7 @@ public:
 
 private:
     static constexpr unsigned kStencil = 1, kDepth = 2, kMask = 4;
-    enum class Format { Float, Packed, Short };  // of the depth; Packed has the stencil too
+    enum class Format { Float, Packed, Short };  // of the depth; Packed: 24 bits, with room for the stencil
     struct Plane {
         std::uint32_t at = 0;
         unsigned bytes = 0;  // of one sample
@@ -123,7 +125,7 @@ private:
     };
     struct Side {
         unsigned planes = 0;
-        bool tiled = false;
+        bool tiled = false, packed = false;  // packed: the stencil lies in the depth's word
         Format format = Format::Float;
         Plane depth, stencil;
     };
@@ -134,6 +136,7 @@ private:
 
     Side load_, store_;
     bool all_ = false;
+    bool overlaps_ = false;
     unsigned stride_ = 0;  // samples
 };
 

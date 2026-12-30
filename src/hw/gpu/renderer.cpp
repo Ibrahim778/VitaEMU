@@ -2490,7 +2490,7 @@ void Renderer::draw_picture(Job& job, Hand& hand) {
         const auto y = static_cast<unsigned>(n / across);
         draw_tile(picture, x, y, *hand.tiles[worker], picture.repeats ? &kept_tiles_[kept_at(x, y)] : nullptr);
     };
-    if (picture.writes_memory) {
+    if (picture.writes_memory || picture.surface.overlaps()) {
         for (std::size_t n = 0; n < picture.tiles(); n++)  // what they leave goes there in their order
             draw_one(0, n);
     } else {
