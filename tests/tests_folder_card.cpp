@@ -48,7 +48,8 @@ struct Driver {
         std::uint32_t length = 0, first = 0;
         std::uint64_t size = 0;
     };
-    // Its entries all in one cluster, as they are in these tests
+    // The entries of a file may go on in the directory's next cluster; those of one that is changed are in one,
+    // as they are in these tests
     File find(std::string_view path) {
         std::uint32_t in = root;
         File file;
@@ -56,16 +57,22 @@ struct Driver {
             const std::string_view name = path.substr(0, path.find('/'));
             path.remove_prefix(std::min(path.size(), name.size() + 1));
             file = {};
-            for (std::uint32_t c = in; c != 0xFFFFFFFF && !file.entries; c = next(c)) {
-                const Bytes data = card.read_bytes(place(c) * 512, kCluster);
-                for (std::size_t i = 0; i < data.size() && data[i] && !file.entries; i += 32) {
-                    if (data[i] != 0x85)
-                        continue;
-                    std::string found;
-                    for (unsigned n = 0; n < data[i + 35]; n++)
-                        found += static_cast<char>(data[i + 64 + n / 15 * 32 + 2 + n % 15 * 2]);
-                    if (found == name)
-                        file = {place(c) * 512 + i, (data[i + 1] + 1u) * 32, rd32(data, i + 52), rd64(data, i + 56)};
+            std::vector<std::uint32_t> clusters;
+            Bytes data;
+            for (std::uint32_t c = in; c && c != 0xFFFFFFFF; c = next(c)) {  // 0: it has one, and says no next
+                clusters.push_back(c);
+                const Bytes more = card.read_bytes(place(c) * 512, kCluster);
+                data.insert(data.end(), more.begin(), more.end());
+            }
+            for (std::size_t i = 0; i < data.size() && data[i] && !file.entries; i += 32) {
+                if (data[i] != 0x85)
+                    continue;
+                std::string found;
+                for (unsigned n = 0; n < data[i + 35]; n++)
+                    found += static_cast<char>(data[i + 64 + n / 15 * 32 + 2 + n % 15 * 2]);
+                if (found == name) {
+                    file = {place(clusters[i / kCluster]) * 512 + i % kCluster, (data[i + 1] + 1u) * 32,
+                            rd32(data, i + 52), rd64(data, i + 56)};
                 }
             }
             if (!file.entries)
