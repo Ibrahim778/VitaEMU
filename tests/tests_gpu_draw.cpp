@@ -17,6 +17,7 @@
 #include "hw/gpu/pds.h"
 #include "hw/gpu/planes.h"
 #include "hw/gpu/renderer.h"
+#include "hw/gpu/surface.h"
 #include "hw/gpu/texture.h"
 #include "hw/gpu/usse.h"
 #include "test_util.h"
@@ -1849,7 +1850,7 @@ TEST(gpu_picture_stencil_apart) {
         Words words(1), bytes(1);
         s.memory().read(depth + 4 * (10 * 96 + 28), words.data(), 4);
         s.memory().read(stencil + 10 * 96 + 28, bytes.data(), 4);
-        CHECK(words[0] == (apart ? 0x00C0'0000 : 0x5AC0'0000));
+        CHECK(words[0] == (apart ? 0x00C0'0000u : 0x5AC0'0000u));
         CHECK(bytes[0] == (apart ? 0x5A5A'5A5A : 0xABAB'ABAB));
     }
 }
@@ -1872,6 +1873,22 @@ TEST(gpu_picture_short_depth_rows) {
         s.draw(sheet(-1, -1, 1, 1, 0.25f, 1, 0, 0, 1), {0, 1, 2, 3}, 3);
         CHECK(throws<GpuUnknown>([&] { s.render(); }));
     }
+}
+
+// However short the rows are, the surface has every sample that the picture may ask for.
+TEST(gpu_depth_rows_much_shorter) {
+    Scene s;
+    constexpr unsigned kRow = 32, kWidth = 2048, kHeight = 32;
+    constexpr unsigned kLast = (kHeight - 1) * kRow + kWidth - 1;
+    const std::uint32_t depth = s.put(Words(kLast + 1, 0), 4096);
+    GpuView view = s.view();
+    DepthSurface surface;
+    surface.set_up(view, 0x10'0000 | 2u << 17 | 4, {0, depth, 0, 0}, kWidth, kHeight);
+    unsigned pages = 0;
+    surface.for_pages([&pages](std::uint8_t*& /*page*/) { pages++; });
+    CHECK(pages == kLast * 4 / GpuView::kPage + 1);
+    surface.store(kWidth - 1, kHeight - 1, {0.625f, 0, 0});
+    CHECK(s.memory().word(depth + 4 * kLast) == bits(0.625f));
 }
 
 // A picture that has only depth, as for a shadow map: the microkernel says so in the control word

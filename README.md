@@ -386,9 +386,10 @@ does not come back can also be the PC's own: Windows notes hardware errors in it
   The firmware switches HDMI on by itself, at 720p, and sends its sound there. As a PlayStation TV it also has 1080i and
   480p, in Settings under Sound & Display. There is no HDCP; `--pretend-hdcp` has the monitor pass for
   one that has it, for firmware that shows nothing without. Nothing is encrypted.
-- `--sd-card <file>` puts an ordinary SD card into the memory card slot; see "A memory card" below. With a folder in place of
-  the file the card holds what is in that folder, and needs no image ([msif.md](docs/hardware/msif.md#an-sd-card-that-is-a-folder)). `sd card out` and
-  `sd card in` in an `--input` file move it.
+- `--sd-card <file>` puts an ordinary SD card into the memory card slot; see "A memory card" below. With a folder in
+  place of the file the card holds what is in that folder, and needs no image
+  ([msif.md](docs/hardware/msif.md#an-sd-card-that-is-a-folder)). `sd card out` and `sd card in` in an `--input` file
+  move it.
 - `--sd-adapter <file>` puts an SD card there on a passive adapter, which is wires, resistors and a diode. The console's own
   driver finds no card. With `--sd-driver` a driver for the adapter takes its place, in memory (3.65), and the console
   formats and uses the card. No such adapter was built: what the model only assumes about the real controller is in
@@ -455,7 +456,8 @@ $null = New-Item D:\vita\card.img; fsutil sparse setflag D:\vita\card.img; fsuti
 
 The console offers to format it, restarts, and from then on it is the memory card, `ux0:`. It does the same with
 an image of a real SD card that no Vita has formatted, and all that was on it is lost, as with any new card. The file
-can have up to 2 TB. Sony's driver for the slot asks each card for a proof that only Sony's cards have. With
+can have up to 2 TB. A folder in place of the file works too, and then needs no formatting: what is in it is on the card,
+and with `--keep-writes` what the console writes lands there. Sony's driver for the slot asks each card for a proof that only Sony's cards have. With
 `--sd-card`, and only then, the emulator leaves that question out in the running console's memory (firmware 3.65 and
 4.00, tried with 3.65); its storage does not change ([STANDINS](docs/STANDINS.md), 375).
 

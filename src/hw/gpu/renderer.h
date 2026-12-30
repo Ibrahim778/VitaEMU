@@ -204,7 +204,7 @@ private:
     static void prepare(Job& job, Portion& portion);
     void draw_picture(Job& job, Hand& hand);
     void hand_over(std::unique_ptr<Job>& job);  // which is still there if it is drawn at once
-    void wait_for(std::uint64_t picture);  // and all before it
+    void wait_for(std::uint64_t picture);       // and all before it
     void wait_for_loads(std::uint64_t picture);
     void draw_jobs(bool quick);  // what the other threads do
     void number_looks(Job& job);

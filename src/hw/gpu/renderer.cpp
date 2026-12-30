@@ -48,13 +48,13 @@ constexpr std::uint32_t kStencilTest = 0x100, kTwoSided = 0x800, kVisibility = 0
 constexpr std::uint32_t kAsLines = 0x8000, kPlaceUp = 0x1'0000, kAsPoints = 0x1'8000, kPlaceDown = 0x2'0000,
                         kSidesAsLines = 0x2'8000, kCornersAsPoints = 0x3'0000, kLastPixel = 0x8'0000;
 constexpr unsigned kWidthAt = 28;
-constexpr std::uint32_t kUnnamedFront = 0x400;     // a bit of it that nothing sets
+constexpr std::uint32_t kUnnamedFront = 0x400;  // a bit of it that nothing sets
 // Of the bias word: an index, then units and slope. Between them is the number of a pass that a program may give its
 // draws, 0 from Sony's library: what it parts is worked out apart, and the picture is the same.
 constexpr std::uint32_t kBiasKnown = 0x03FF'FFFF;
-constexpr std::uint32_t kNoViewport = 0x1'0000;    // of the cull word: the vertices are on the screen already
+constexpr std::uint32_t kNoViewport = 0x1'0000;  // of the cull word: the vertices are on the screen already
 constexpr std::uint32_t kLeastW = 0x8000,
-                        kDepthByW = 0x4000;  // of the same: there is a least w; the depth is made from 1 / w
+                        kDepthByW = 0x4000;    // of the same: there is a least w; the depth is made from 1 / w
 constexpr std::uint32_t kCutSides = 0x8'0000;  // of the same: sides that cutting made are drawn too, where sides are
 // Two bits more: the corner of a triangle whose colours all of it has, or 0 if each has its own. Sony's library leaves
 // that to the shaders. In a strip it is counted as the strip has them, each second triangle's too, which nobody
@@ -63,10 +63,12 @@ constexpr unsigned kFlatAt = 17;
 constexpr std::uint32_t kCullKnown =
     0x3 | kLeastW | kDepthByW | kNoViewport | kCutSides | 3u << kFlatAt;  // 0x3: which side is culled
 // What a vertex has, beside its place and texture coordinates: a bit for each plane that it gives its distance to, and
+// more for a point's size, its fog and its colours.
 constexpr std::uint32_t kPlanes = 0xFF, kSize = 0x100, kFog = 0x200, kColour1 = 0x400, kColour0 = 0x800;
 constexpr std::uint32_t kTilesAtTheEnd = 0x2000;  // a block of its own, for the tiler: what the end of a scene covers
 constexpr std::uint32_t kNoOutputs =
     0x00FF'E0F0;  // no vertex has these; bits 7:4 are planes that are not known well enough
+
 // What the runs of a program did, on whatever threads.
 struct Tally {
     std::atomic<std::uint64_t> lanes, instructions, loads;
@@ -102,10 +104,10 @@ constexpr std::uint32_t kEveryTile = 0x100;  // those that nothing was drawn in 
 // The words of the details that have one value in all that the library sends.
 constexpr struct {
     unsigned at;
-    std::uint32_t value, loose;                             // bits that may be set
-} kAlways[] = {{6, 0x80, 0},                                // the pixel back end
-               {7, 0, kEveryTile | 0xF'0000},               // of a picture that is drawn in parts; its first pass
-               {9, 0xE9, 0},                                // the bias of a whole scene
+    std::uint32_t value, loose;                // bits that may be set
+} kAlways[] = {{6, 0x80, 0},                   // the pixel back end
+               {7, 0, kEveryTile | 0xF'0000},  // of a picture that is drawn in parts; its first pass
+               {9, 0xE9, 0},                   // the bias of a whole scene
                {21, 0x1E3C'E508, 0},
                {22, 0x1E3C'E508, 0},  // what counts as standing on edge
                {35, 0x188, 0},
@@ -1312,10 +1314,10 @@ void Renderer::work_out(Vertices& of, unsigned worker, std::size_t number, Addr 
         GeometrySize::core_of(of.shapes_before, static_cast<std::uint32_t>(first)) * UsseMachine::kPipes +
         number % UsseMachine::kPipes;
     UsseMachine::Ran ran;
-    machine.ran = of.tally ? &ran : nullptr;
+    machine.add_to(of.tally ? &ran : nullptr);
     machine.run(program, of.same->elsewhere.empty() || !pipe ? of.same->uniforms : of.same->elsewhere[pipe - 1],
                 of.textures, lanes, &view, false);
-    machine.ran = nullptr;
+    machine.add_to(nullptr);
     if (of.tally)
         of.tally->add(ran);
     for (const UsseMachine::Write& what : machine.writes())
@@ -1515,7 +1517,7 @@ void Renderer::measure(const Target& target, Draw& draw, std::vector<InPicture>*
         return box[0] < box[2] && box[1] < box[3] ? double{tiles(box[0], box[2])} * tiles(box[1], box[3]) : 0;
     };
     const double kept = held < 2 ? 0 : tiles_of(_mm_max_ps(least, held_from), _mm_min_ps(most, held_to));
-    draw.within = held == 0 ? tiles_of(least, most) : held == 3 ? tiles_of(least, most) - kept : kept;
+    draw.within = held == 1 || held == 2 ? kept : tiles_of(least, most) - kept;
 }
 
 std::vector<Renderer::Page> Renderer::pages(Addr directory, std::uint32_t of) {
@@ -1818,9 +1820,10 @@ void Renderer::set_up(const Draw& draw, unsigned number, const Picture& picture,
     }
     const unsigned colours_end = end_of_colours(state.outputs);
     if (const unsigned of = state.cull >> kFlatAt & 3; of && draw.ends == 3) {
-        for (unsigned n = 0; n < 3; n++)
+        for (unsigned n = 0; n < 3; n++) {
             std::copy_n(&places[std::size_t{of - 1} * stride + 4], colours_end - 4,
                         &places[std::size_t{n} * stride + 4]);
+        }
     }
     const float least = state.cull & kLeastW && state.least_w > 0 ? state.least_w : 1e-6f;
     // A new corner is worked out from the two of the triangle's own that its side runs between, also if
@@ -3341,10 +3344,10 @@ void Renderer::Tile::run(const Shading& s, const Triangle* t, unsigned tile_x, u
         });
     }
     UsseMachine::Ran ran;
-    machine.ran = s.tally ? &ran : nullptr;
+    machine.add_to(s.tally ? &ran : nullptr);
     machine.run(*program, *uniforms, s.textures, lanes, view ? &*view : nullptr, true,
                 program->reaches || s.tally ? &counts : nullptr);
-    machine.ran = nullptr;
+    machine.add_to(nullptr);
     if (s.tally)
         s.tally->add(ran);
 }

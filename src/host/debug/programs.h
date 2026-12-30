@@ -71,7 +71,9 @@ public:
     static constexpr std::uint32_t kFrame = 0x60;  // of what is saved: see frame_register
     // Where in it a register is, r0 to r15 and 16 for the CPSR.
     static constexpr std::uint32_t frame_register(unsigned n) {
-        return n < 12 ? 4 * n : (n == 12 ? 0x30u : 0x50 + 4 * (n - 13));
+        if (n > 12)
+            return 0x50 + 4 * (n - 13);
+        return n == 12 ? 0x30 : 4 * n;
     }
 
     // r0 to r15 and the CPSR of a thread that is on no core, as they are when it goes on in the program. One that has

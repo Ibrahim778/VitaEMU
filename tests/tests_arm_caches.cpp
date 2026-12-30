@@ -283,7 +283,8 @@ TEST(arm_caches_preloaded) {
 // A retail console's memory answers sooner. What no cache keeps comes in pieces of 8 bytes, four at a time, and what
 // one instruction loads beyond 32 bytes comes with them.
 TEST(arm_caches_retail_memory) {
-    Caches kit, c;
+    Caches kit;
+    Caches c;
     c.have_retail_memory();
     const unsigned kept = c.load(kMain);
     CHECK(kept < kit.load(kMain) * 90 / 100 && kept > 80 * kClock);
@@ -339,7 +340,8 @@ TEST(arm_caches_thumb_preloads) {
         void reset() override {}
     };
     const auto run = [](std::uint32_t hint) {
-        constexpr std::uint32_t kSize = 0x20'0000, kTables = 0x4000;
+        constexpr std::uint32_t kSize = 0x20'0000;
+        constexpr std::uint32_t kTables = 0x4000;
         Bus bus;
         Diagnostics diag;
         const auto ram = std::make_shared<Ram>(kSize);

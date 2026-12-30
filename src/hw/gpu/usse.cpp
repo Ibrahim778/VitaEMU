@@ -1370,15 +1370,15 @@ void UsseMachine::step(const UsseProgram& program, std::size_t number, const std
     store(op, result_);
 }
 
-// The lanes can be at different places: those furthest behind go on first, together, so that
-// they meet again after a branch or a loop.
 void UsseMachine::count(const UsseInstruction& op, unsigned come) const {
     if (op.operation != Operation::Gather && op.operation != Operation::Scatter)  // which are none of the chip's
-        ran->instructions += come;
+        ran_->instructions += come;
     if (op.operation == Operation::Load && !op.local)
-        ran->loads += std::uint64_t{come} * op.channels;
+        ran_->loads += std::uint64_t{come} * op.channels;
 }
 
+// The lanes can be at different places: those furthest behind go on first, together, so that
+// they meet again after a branch or a loop.
 void UsseMachine::run_apart(const UsseProgram& program, const std::vector<const Texture*>& textures) {
     std::array<std::uint32_t, kLanes> at{};
     const auto size = static_cast<std::uint32_t>(program.instructions.size());
@@ -1402,7 +1402,7 @@ void UsseMachine::run_apart(const UsseProgram& program, const std::vector<const 
                 at[n] = takes_part && op.operation == Operation::Branch ? op.offset : now + 1;
             come += here && counts(n);
         }
-        if (ran)
+        if (ran_)
             count(op, come);
         if (op.operation == Operation::Kill) {
             marked_ = true;
@@ -1442,9 +1442,9 @@ void UsseMachine::run_pieces(const UsseProgram& program, const UsseTranslation& 
         steps += piece.end - piece.first;
         if (piece.code[0]) {
             unsigned come = 0;
-            for (unsigned n = 0; n < lanes_ && ran; n++)
+            for (unsigned n = 0; n < lanes_ && ran_; n++)
                 come += (together || at[n] == now) && counts(n);
-            for (std::uint32_t n = now; n < piece.end && ran; n++)
+            for (std::uint32_t n = now; n < piece.end && ran_; n++)
                 count(program.instructions[n], come);
             if (!together) {
                 for (unsigned n = 0; n < wide; n++) {
@@ -1460,9 +1460,9 @@ void UsseMachine::run_pieces(const UsseProgram& program, const UsseTranslation& 
         const bool branches = op.operation == Operation::Branch;
         unsigned come = 0;
         if (together && op.when < 0) {
-            for (unsigned n = 0; n < lanes_ && ran; n++)
+            for (unsigned n = 0; n < lanes_ && ran_; n++)
                 come += counts(n);
-            if (ran)
+            if (ran_)
                 count(op, come);
             if (op.operation == Operation::Kill) {
                 marked_ = true;
@@ -1487,7 +1487,7 @@ void UsseMachine::run_pieces(const UsseProgram& program, const UsseTranslation& 
                 at[n] = takes_part && branches ? op.offset : now + 1;
             come += here && counts(n);
         }
-        if (ran)
+        if (ran_)
             count(op, come);
         together = together && !branches;
         if (op.operation == Operation::Kill) {
@@ -1532,11 +1532,11 @@ void UsseMachine::run(const UsseProgram& program, Uniforms& secondary, const std
             }
         }
     };
-    if (ran) {
+    if (ran_) {
         unsigned many = 0;
         for (unsigned n = 0; n < lanes; n++)
             many += this->counts(n);
-        ran->lanes += many;
+        ran_->lanes += many;
         const bool all_of = !program.splits || (translation && translation->whole);  // each lane runs all of it
         for (std::size_t n = 0; n < program.instructions.size() && all_of; n++)
             count(program.instructions[n], many);

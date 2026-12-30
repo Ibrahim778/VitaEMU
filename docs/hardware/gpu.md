@@ -63,7 +63,9 @@ do and ends; what has to stay is in registers that all tasks share, and in memor
 - **`EventCore`** is the processor: 32-bit whole numbers, one lane. A task has 128 temporary and 128
   primary registers, four predicates, two index registers and a link for calls. It reads and writes
   memory and the GPU's own registers, takes locks and starts further tasks, also on the other pipe. An
-  instruction that is not known stops the run.
+  instruction that is not known stops the run. The tasks of one pipe run one after another, those of the two pipes
+  beside each other. That follows from the program, which changes what its tasks share without a lock: two at a time
+  would both find the same picture ready and start it twice. It was not measured (`docs/STANDINS.md`, 420).
 - **`GpuUnits`** is what lies behind the registers. A request to load, store or forget something is
   answered with a bit in a status register, 100 clocks later. The unit for [geometry memory](#geometry-memory) is apart. Geometry (`0x200`), a picture (`0x428`) and
   the words of a copy (`0x4180`) go to the renderer and the 2D engine with what the registers
@@ -360,36 +362,34 @@ A register is 32 bits: a float, two halves or four bytes. Bit 18 of the high wor
 in groups `03`, `06`-`08`, `0A`-`0D`, `10`-`15` and `1A`. Blending is done by the pixel program
 itself, which finds the colour that is there in its first output register.
 
-Most instructions can be made to count only where a predicate is true, or is not. Those of the
-microkernel that read and write registers (`FE`) have two bits for it, 10:9 of the upper word: the first,
-the second, and 3 for "not the first". It is how the microkernel drops the pages it remembers, all of
-them (`0xC34` = 8) or the tables' (4), by one of two such writes in a row. A branch says how
-many instructions on, or back, from itself. Vertices and pixels run 64 at once: when they part
-at a branch, those furthest behind go on first until they meet again. A move that repeats goes on
-two registers each time, or by the steps that an instruction before it gives (`FA10`; `FA14` the
-same). A dot product that repeats writes the next channel each time, of the next four registers,
-the next internal register or both (bits 48:47). `FB10`, and `FB14` the same, has registers further on
-than their numbers until the next one: bits 47:36 for the target, 35:24, 23:12 and 11:0 for the three operands. A
-compiler needs it where a choice between whole numbers has only six bits for a register. It counts for those choices,
-for multiply and add of 32 bits, and for tests, shifts and the like, whose two operands take the last two; and for moves,
-multiplications and additions of 32-bit floats, where it counts in pairs of registers. Of a test that keeps a mask it
-counts for the second operand alone. It does not count for numbers and constants. How that is known: a value is written under one number and read under
-another, and the pictures of a program with all of these are right only so. The rest stops the run (`gpu_usse_further_on`).
-`FD10` and `FD14` with nothing in
-their low word end the rule that a register of four bytes from 64 on is one of 10-bit fixed point: a program with bytes
-in more than 64 registers begins with it, or has it before them. A compiler puts `FD10` with `100` after such a place. No
-program that was seen has bytes in a high register behind that, so what it says of them is not known, and such a one
-stops the run (`gpu_usse_high_registers_of_bytes`). A test for nothing but the sign of a number shifted to the left
-is one for a bit of it (`gpu_usse_bit_at_sign`). The orders of channels that `00` can name are the same
-for floats of 16 and of 32 bits; all four channels count when it writes an internal register
-(`gpu_usse_orders_of_four`). An address for a load
-is one word short of the first word, unless the instruction says that it is not. So is one for `1E`: an offset that is a
-number counts what is written, words, halves or bytes, one in a register counts bytes.
-Where a load takes several words, only the low half of that register is the offset. Above it Sony's compiler has a 1 (all five programs
-with an index into a table of constants that were seen, of 116), which would be 64 KB as a part of the offset: KOF XII's fighters are drawn so.
-A load has a third operand that is no part of the address. All 11,239 loads in 2,631 programs of Sony's compiler have a 0
-there; a program written without it leaves register 0 there, with a number of its own in it, and runs on a Vita. With
-bit 6 of the upper word, which none of them has, the third is taken to be a limit, and the run stops (`gpu_usse_memory`).
+Most instructions can be made to count only where a predicate is true, or is not. Those of the microkernel that read
+and write registers (`FE`) have two bits for it, 10:9 of the upper word: the first, the second, and 3 for "not the
+first". It is how the microkernel drops the pages it remembers, all of them (`0xC34` = 8) or the tables' (4), by one
+of two such writes in a row. A branch says how many instructions on, or back, from itself. Vertices and pixels run 64
+at once: when they part at a branch, those furthest behind go on first until they meet again. A move that repeats goes
+on two registers each time, or by the steps that an instruction before it gives (`FA10`; `FA14` the same). A dot
+product that repeats writes the next channel each time, of the next four registers, the next internal register or both
+(bits 48:47). `FB10`, and `FB14` the same, has registers further on than their numbers until the next one: bits 47:36
+for the target, 35:24, 23:12 and 11:0 for the three operands. A compiler needs it where a choice between whole numbers
+has only six bits for a register. It counts for those choices, for multiply and add of 32 bits, and for tests, shifts
+and the like, whose two operands take the last two; and for moves, multiplications and additions of 32-bit floats,
+where it counts in pairs of registers. Of a test that keeps a mask it counts for the second operand alone. It does not
+count for numbers and constants. How that is known: a value is written under one number and read under another, and
+the pictures of a program with all of these are right only so. The rest stops the run (`gpu_usse_further_on`). `FD10`
+and `FD14` with nothing in their low word end the rule that a register of four bytes from 64 on is one of 10-bit fixed
+point: a program with bytes in more than 64 registers begins with it, or has it before them. A compiler puts `FD10`
+with `100` after such a place. No program that was seen has bytes in a high register behind that, so what it says of
+them is not known, and such a one stops the run (`gpu_usse_high_registers_of_bytes`). A test for nothing but the sign
+of a number shifted to the left is one for a bit of it (`gpu_usse_bit_at_sign`). The orders of channels that `00` can
+name are the same for floats of 16 and of 32 bits; all four channels count when it writes an internal register
+(`gpu_usse_orders_of_four`). An address for a load is one word short of the first word, unless the instruction says
+that it is not. So is one for `1E`: an offset that is a number counts what is written, words, halves or bytes, one in
+a register counts bytes. Where a load takes several words, only the low half of that register is the offset. Above it
+Sony's compiler has a 1 (all five programs with an index into a table of constants that were seen, of 116), which
+would be 64 KB as a part of the offset: KOF XII's fighters are drawn so. A load has a third operand that is no part of
+the address. All 11,239 loads in 2,631 programs of Sony's compiler have a 0 there; a program written without it leaves
+register 0 there, with a number of its own in it, and runs on a Vita. With bit 6 of the upper word, which none of them
+has, the third is taken to be a limit, and the run stops (`gpu_usse_memory`).
 
 What a program writes (`gpu_picture_vertices_write`, `gpu_picture_pixels_write`):
 
@@ -438,14 +438,13 @@ for powers of 2 unless the texture was made with a count of no copies (15). A sm
 whole picture of its own, its planes behind each other, and starts behind the one before; its Cb and
 Cr are half as wide and high as its Y, rounded up.
 
-A texture can have smaller copies of itself: bits 20:17 of the first word are how many more (15:
-made with none at all). It is a limit: with more than the picture has sizes the last is that of a single pixel. The
-library refuses that, but a program with streams of its own gives 14 for all of its textures. Swizzled, they follow the picture without a gap, each half as wide and
-high as the one before (the pictures in the firmware's own files prove the order); linear and
-tiled ones are spaced as for the powers of 2 that hold the picture. Bit 9 mixes the two nearest
-ones; without it the nearest one is read. Bits 26:21 are added to the level, in eighths, 31 being
-nothing. A least level is in bits 27:26 of the fourth word and, its high half, bits 1:0 of the
-address.
+A texture can have smaller copies of itself: bits 20:17 of the first word are how many more (15: made with none at
+all). It is a limit: with more than the picture has sizes the last is that of a single pixel. The library refuses
+that, but a program with streams of its own gives 14 for all of its textures. Swizzled, they follow the picture
+without a gap, each half as wide and high as the one before (the pictures in the firmware's own files prove the
+order); linear and tiled ones are spaced as for the powers of 2 that hold the picture. Bit 9 mixes the two nearest
+ones; without it the nearest one is read. Bits 26:21 are added to the level, in eighths, 31 being nothing. A least
+level is in bits 27:26 of the fourth word and, its high half, bits 1:0 of the address.
 
 The level: one for every square of 2 x 2 pixels, from its first line and its first column. How far
 two places are from each other is worked out with few bits: both are cut to 13 below their first
@@ -695,14 +694,13 @@ corners as points `0x100` is the first one, `0x200` the second and `0x400` the t
 
 ### Samples
 
-Word 142 of a command is `0xC0000000` for four samples a pixel. Word 165 has the places of the
-samples in sixteenths of a pixel, four bits across and four down for each: `0x88` for one in the
-middle (a program may choose another place, and the values of a pixel are then those of that
-place: `gpu_picture_sample_place`), `0xCC44` for two, at (4, 4) and (12, 12), and `0xEAA26E26` for four. `0x40000000` in word
-142 is two samples. Bit 22 of the instruction that ends the program for the end of a
-tile gives memory the mean of the samples. Each sample has its own depth, stencil and colour. A
-pixel is shaded once, at its middle, as long as the colours that are there already are the same
-in all its samples, and else once for each, with the same values.
+Word 142 of a command is `0xC0000000` for four samples a pixel. Word 165 has the places of the samples in sixteenths
+of a pixel, four bits across and four down for each: `0x88` for one in the middle (a program may choose another place,
+and the values of a pixel are then those of that place: `gpu_picture_sample_place`), `0xCC44` for two, at (4, 4) and
+(12, 12), and `0xEAA26E26` for four. `0x40000000` in word 142 is two samples. Bit 22 of the instruction that ends the
+program for the end of a tile gives memory the mean of the samples. Each sample has its own depth, stencil and colour.
+A pixel is shaded once, at its middle, as long as the colours that are there already are the same in all its samples,
+and else once for each, with the same values.
 
 The same bit with one sample a pixel makes the picture half as large each way: memory gets the mean of every 2 x 2
 pixels, rounded like that of four samples (`gpu_picture_half_as_large`). A dev kit gives a quarter for one white pixel, at each of the
@@ -1005,10 +1003,10 @@ is said below. In clocks of the GPU, and in nanoseconds for what does not go wit
 - A program that branches takes what each pixel or vertex goes through. That is known when it has run: a picture with
   such a program is drawn at once and not beside the console, as those whose programs reach for memory are anyway. With
   the whole program counted, a picture that sorts what shows through by pixel took four times what it takes on a Vita.
-- Geometry, pixels and transfers go on at the same time (`gpu_parts.cpp`). Beside a picture
-  a transfer takes twice its time, and the geometry of the scenes after it goes on. A Vita at 222 MHz showed that with
-  a game of 13 scenes a picture, by GXM's notifications: all their vertices were done 11 ms before the last pixels were. On the kit, at
-  111 MHz, the next scene's geometry had been seen to stand still after 55,000 clocks. What held it there is not known.
+- Geometry, pixels and transfers go on at the same time (`gpu_parts.cpp`). Beside a picture a transfer takes twice its
+  time, and the geometry of the scenes after it goes on. A Vita at 222 MHz showed that with a game of 13 scenes a
+  picture, by GXM's notifications: all their vertices were done 11 ms before the last pixels were. On the kit, at 111
+  MHz, the next scene's geometry had been seen to stand still after 55,000 clocks. What held it there is not known.
 
 Not exact: with the kit's fit a thousand and more draws of one triangle with a long program took 50 to 65 % longer here
 than on the chip, and sixteen opaque layers 41 % less; that was not tried again. A thousand draws with constants of their

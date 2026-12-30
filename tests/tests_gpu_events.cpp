@@ -214,6 +214,31 @@ void gpu_events_tasks() {
     CHECK(w.core.shared(30) == 0 && w.core.shared(30, 1) == 0x77 && w.core.shared(31) == 1);
 }
 
+// The tasks of one pipe share registers and no lock: the second one starts when the first has ended, however long
+// that takes. The other pipe goes on beside it.
+void gpu_events_one_after_another() {
+    Events w;
+    const std::uint32_t counts =
+        w.shader({number(r(1), 5000), test_and_keep(0, kTestLess, r(1), r(1), num(1), kIsZero), hop(-1, 5),
+                  bits(kOr, sa(31), sa(30), num(0)), get(r(1), 0x8B44, 1), bits(kOr, sa(32), r(1), num(0)), kDone});
+    const std::uint32_t tells = w.shader({number(sa(30), 1), kDone});
+    const std::uint32_t beside = w.shader({set(0x8B44, num(1)), kDone});
+    const auto always = [&w](std::uint32_t name) { return w.small({0, 0x100, name, 1}, {0x0700'0B85}); };
+    const auto first = always(counts);
+    const auto second = always(tells);
+    const auto other = always(beside);
+    const auto start = [](const auto& program, unsigned pipe) {
+        return std::vector<Code>{number(r(0), program.size << 23), number(r(2), program.at >> 4),
+                                 emit(0, 2, 4, pipe, false)};
+    };
+    std::vector<Code> all{number(r(4), 0)};
+    for (const auto& one : {start(first, 0), start(second, 0), start(other, 1)})
+        all.insert(all.end(), one.begin(), one.end());
+    all.push_back(kDone);
+    w.task(all);
+    CHECK(w.core.shared(30) == 1 && w.core.shared(31) == 0 && w.core.shared(32) == 1);
+}
+
 void gpu_events_ends() {
     Events w;
     w.task({lock(7), release(7), lock(7), release(7), kDone});
@@ -257,6 +282,7 @@ TEST(gpu_events_memory) { both_ways<gpu_events_memory>(); }
 TEST(gpu_events_registers) { both_ways<gpu_events_registers>(); }
 TEST(gpu_events_programs) { both_ways<gpu_events_programs>(); }
 TEST(gpu_events_tasks) { both_ways<gpu_events_tasks>(); }
+TEST(gpu_events_one_after_another) { both_ways<gpu_events_one_after_another>(); }
 TEST(gpu_events_ends) { both_ways<gpu_events_ends>(); }
 
 }  // namespace

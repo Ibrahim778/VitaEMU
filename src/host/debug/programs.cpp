@@ -1,6 +1,8 @@
 #include "host/debug/programs.h"
 
 #include <algorithm>
+#include <iterator>
+#include <ranges>
 #include <utility>
 
 namespace vitaemu {
@@ -40,10 +42,10 @@ std::optional<std::uint32_t> Programs::physical(std::uint32_t address, std::uint
             return std::nullopt;
         return second & 2 ? (second & ~0xFFFu) | (address & 0xFFF) : (second & ~0xFFFFu) | (address & 0xFFFF);
     }
-    if (first & 2)
-        return first & 1u << 18 ? (first & 0xFF00'0000) | (address & 0xFF'FFFF)
-                                : (first & 0xFFF0'0000) | (address & 0xF'FFFF);
-    return std::nullopt;
+    if ((first & 2) == 0)
+        return std::nullopt;
+    const std::uint32_t within = first & 1u << 18 ? 0xFF'FFFF : 0xF'FFFF;
+    return (first & ~within) | (address & within);
 }
 
 Bytes Programs::read(std::uint32_t address, std::uint32_t size, std::uint32_t process_table) const {
@@ -106,7 +108,9 @@ std::optional<ProgramThread> Programs::thread(std::uint32_t object) const {
 }
 
 std::optional<std::array<std::uint32_t, 17>> Programs::registers(const ProgramThread& of) const {
-    constexpr std::uint32_t kMode = 0x1F, kUser = 0x10, kThumb = 0x20;
+    constexpr std::uint32_t kMode = 0x1F;
+    constexpr std::uint32_t kUser = 0x10;
+    constexpr std::uint32_t kThumb = 0x20;
     std::array<std::uint32_t, 17> r{};
     if (of.saved) {
         const Bytes frame = read(of.saved, kFrame, 0);
@@ -135,7 +139,7 @@ std::optional<std::array<std::uint32_t, 17>> Programs::registers(const ProgramTh
 std::optional<ProgramThread> Programs::look(const Core& core) {
     if (core.kernel_table & ~0x7Fu)
         kernel_table_ = core.kernel_table & ~0x7Fu;
-    const auto it = thread(core.thread);
+    std::optional<ProgramThread> it = thread(core.thread);
     if (!it || core.context >> 8 != it->kernel_id)
         return std::nullopt;  // or a change of thread is under way
     seen_[it->process] = {core.process_table & ~0x7Fu, it->object};
@@ -155,8 +159,7 @@ std::uint32_t Programs::table(std::uint32_t process) const {
 
 std::vector<std::uint32_t> Programs::processes() const {
     std::vector<std::uint32_t> all;
-    for (const auto& [process, how] : seen_)
-        all.push_back(process);
+    std::ranges::copy(std::views::keys(seen_), std::back_inserter(all));
     return all;
 }
 
@@ -234,9 +237,10 @@ std::vector<ProgramModule> Programs::modules(std::uint32_t process) const {
             m.name = text(rd32(it, kModuleName), 32);
             m.path = text(rd32(it, kModulePath), 256);
             m.entry = rd32(it, kModuleEntry);
-            for (std::uint32_t k = 0; k < segments; k++)
-                m.segments.push_back(
-                    {rd32(it, kSegment + k * kSegmentSize + 12), rd32(it, kSegment + k * kSegmentSize + 4)});
+            for (std::uint32_t k = 0; k < segments; k++) {
+                const std::uint32_t segment = kSegment + k * kSegmentSize;
+                m.segments.push_back({rd32(it, segment + 12), rd32(it, segment + 4)});
+            }
             if (!m.name.empty() && std::ranges::none_of(m.segments, [](const auto& s) { return s.from < kKernelEnd; }))
                 all.push_back(std::move(m));
         }

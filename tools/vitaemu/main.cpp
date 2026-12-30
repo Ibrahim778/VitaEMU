@@ -50,9 +50,9 @@
 #include "machine/pace.h"
 #include "machine/plugs.h"
 #include "machine/run_command.h"
+#include "storage/folder_card.h"
 
 #include "speaker.h"
-#include "storage/folder_card.h"
 #include "window.h"
 
 namespace vitaemu {

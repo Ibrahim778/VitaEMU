@@ -102,17 +102,20 @@ do on an adapter of wires alone is a model of its own, `--sd-adapter`: [sd-adapt
 console it is the SD card of above. Nothing in the firmware is changed for it.
 
 - **What the console reads.** The exFAT volume is made up when the run begins, and what is in a file is read from the PC's
-  file at that moment. Left out are what macOS leaves in folders, names that exFAT cannot have, and links that lead back.
+  file at that moment, which does not stay open: programs on the PC can replace and delete it. Left out are what macOS and
+  Windows leave in folders, names that exFAT cannot have, and links that lead back.
 - **What it writes** goes into the folder with `--keep-writes`, half a second after its last write, and is gone with the
   run without it. A file's new length is on the card once the program closes the file or synchronises it: until then a log
-  that is being written has no length on the PC either.
+  that is being written has no length on the PC either. On Windows names are kept that its own programs do not take, as
+  `nul`, or one with a dot at its end, and paths of more than 260 characters.
 - **What the PC changes** while the card is in is on the card within about a second. The 3.65 firmware keeps hardly
   anything of a directory: it reads the sectors again each time it looks for a name. A program that has the file open
   goes on with what it had. The PC's additions lie in 16 GB of clusters that count as in use, so the console does not take
   them; Settings shows that much less.
 - **Both at once.** A file on the PC is deleted only when the console has marked its entries as deleted, and is still
-  without them half a second later. Where it writes a directory over that it had read before the PC's change, the change
-  is put there again. For a file that both have written, the console's counts. Formatting the card leaves the folder as it is.
+  without them half a second later. Where it writes a directory over that it had read before the PC's change, the
+  change is put there again. For a file that both have written, the console's counts. Formatting the card leaves the
+  folder as it is.
 - `--resume` does not go with it: a sleeping system counts on where everything lies.
 
 The tests are `folder_card_*`; one of them does 1500 rounds of changes on both sides at random.

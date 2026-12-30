@@ -11,7 +11,7 @@ namespace vitaemu {
 
 namespace {
 constexpr std::uint64_t kMost = 10'000'000;  // instructions for one event
-constexpr unsigned kTurn = 4096;             // that a task has before others get their turn
+constexpr unsigned kTurn = 4096;             // that a task has before the other pipe's gets its turn
 // Constants that tell where a task runs: its place among those of its core, its pipe and its core
 constexpr std::uint32_t kPlace = 64 + 22, kPipe = 64 + 17, kCore = 64 + 45;
 
@@ -74,6 +74,12 @@ void EventCore::event(std::uint32_t program, unsigned rows, std::array<std::uint
     task.at = start.shader >> 4 & 0xF'FFFF;
 }
 
+bool EventCore::its_turn(std::size_t n) const {
+    const auto task = tasks_.begin() + static_cast<std::ptrdiff_t>(n);
+    return std::none_of(tasks_.begin(), task,
+                        [&](const Task& before) { return before.pipe == task->pipe && !before.ended; });
+}
+
 std::uint64_t EventCore::run(std::uint64_t most) {
     done_ = 0;
     stopped_ = false;
@@ -82,6 +88,8 @@ std::uint64_t EventCore::run(std::uint64_t most) {
     for (;;) {
         // One that is started meanwhile comes after those that are there
         for (; turn_of_ < tasks_.size(); turn_of_++, turn_ = 0) {
+            if (!its_turn(turn_of_))
+                continue;
             for (; turn_ < kTurn; turn_++) {
                 if (translator_ && done_ < most) {
                     Task& task = tasks_[turn_of_];

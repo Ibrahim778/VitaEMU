@@ -74,7 +74,7 @@ public:
 
     // Another PC has come, or none is there any more.
     void begin();
-    // What has come from it; what is to be sent is added to `out`. False: it wants to be left alone.
+    // What has come from it; what is to be sent is added to `out`. False: it wants to be left alone, or is not GDB.
     bool take(std::string_view in, std::string& out);
     // The target has stopped, or has ended.
     void stopped(const GdbStop& stop, std::string& out);

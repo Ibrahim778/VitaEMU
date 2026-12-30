@@ -1,8 +1,13 @@
 #include "storage/folder_card.h"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cstring>
+#include <fstream>
+#include <ranges>
+#include <span>
+#include <string_view>
 
 #include "storage/exfat_volume.h"
 #include "storage/volume_format.h"
@@ -20,7 +25,6 @@ constexpr std::uint16_t kIsDirectory = 0x10, kArchive = 0x20;
 constexpr std::uint32_t kSerial = 0x56454D55;
 constexpr std::uint32_t kReserve = 1u << 19;  // 16 GB
 constexpr std::size_t kSpare = 256 * kEntry;  // of a directory, for what the PC adds
-constexpr std::size_t kOpen = 32;             // so many files of the PC at once
 constexpr std::string_view kUnfinished = ".vitaemu-part";
 
 std::uint16_t rotate_and_add(std::uint16_t sum, std::uint8_t byte) {
@@ -37,24 +41,45 @@ bool can_be_a_name(const std::u16string& name) {
     });
 }
 
-// What the PC's own programs leave in folders, and what this was in the middle of
+// What the PC's own programs leave in any folder. It goes with the folder.
+constexpr std::array<std::string_view, 3> kLitter{".DS_Store", "desktop.ini", "Thumbs.db"};
+
+// That, what they leave at the top of a volume, and what this was in the middle of
 bool not_for_the_console(const std::string& name) {
-    return name == ".DS_Store" || name.starts_with("._") || name == ".Trashes" || name == ".fseventsd" ||
-           name.starts_with(".Spotlight-") || name.ends_with(kUnfinished);
+    return std::ranges::find(kLitter, name) != kLitter.end() || name.starts_with("._") || name == ".Trashes" ||
+           name == ".fseventsd" || name.starts_with(".Spotlight-") || name == "$RECYCLE.BIN" ||
+           name == "System Volume Information" || name.ends_with(kUnfinished);
+}
+
+// Windows takes a path that begins so as it is. In any other it drops a dot or a space at the end of a name, finds
+// devices like NUL, and allows 260 characters.
+constexpr std::u8string_view kAsItIs = u8"\\\\?\\";
+
+fs::path as_it_is(const fs::path& path) {
+#ifdef _WIN32
+    const std::u8string whole = fs::canonical(path).u8string();
+    if (whole.starts_with(kAsItIs))
+        return whole;
+    const bool on_another_pc = whole.starts_with(u8"\\\\");
+    return std::u8string(kAsItIs) + (on_another_pc ? u8"UNC" + whole.substr(1) : whole);
+#else
+    return path;
+#endif
 }
 
 std::string readable(const fs::path& path) {
     const std::u8string text = path.u8string();
-    return {text.begin(), text.end()};
+    const std::u8string_view shown = std::u8string_view(text).substr(text.starts_with(kAsItIs) ? kAsItIs.size() : 0);
+    return {shown.begin(), shown.end()};
 }
 
 std::uint32_t volume_time(fs::file_time_type time) {
-    using namespace std::chrono;
-    const auto ago = duration_cast<seconds>(fs::file_time_type::clock::now() - time);
-    const auto at = floor<seconds>(system_clock::now()) - ago;
-    const auto day = floor<days>(at);
-    const year_month_day date(day);
-    const hh_mm_ss clock(at - day);
+    namespace chrono = std::chrono;
+    const auto ago = chrono::duration_cast<chrono::seconds>(fs::file_time_type::clock::now() - time);
+    const auto at = chrono::floor<chrono::seconds>(chrono::system_clock::now()) - ago;
+    const auto day = chrono::floor<chrono::days>(at);
+    const chrono::year_month_day date(day);
+    const chrono::hh_mm_ss clock(at - day);
     const int year = static_cast<int>(date.year());
     if (year < 1980 || year > 2107)
         return exfat_time(1980, 1, 1, 0, 0, 0);
@@ -85,7 +110,7 @@ struct FolderCard::Found {
     bool directory = false;
     std::uint64_t size = 0;
     std::uint32_t time = 0;
-    fs::file_time_type stood{};
+    fs::file_time_type stood;
     std::vector<Found> in;
     std::vector<std::uint32_t> clusters;
     std::size_t entries() const { return 2 + (name.size() + kCharacters - 1) / kCharacters; }
@@ -105,17 +130,17 @@ struct FolderCard::Found {
     }
 };
 
-FolderCard::FolderCard(fs::path root, bool keep, Say say, bool watch)
-    : root_(std::move(root)), keep_(keep), say_(std::move(say)) {
-    if (!fs::is_directory(root_))
-        throw std::runtime_error(readable(root_) + " is not a folder");
+FolderCard::FolderCard(const fs::path& root, bool keep, Say say, bool watch) : keep_(keep), say_(std::move(say)) {
+    if (!fs::is_directory(root))
+        throw std::runtime_error(readable(root) + " is not a folder");
+    root_ = as_it_is(root);
     const std::scoped_lock lock(mutex_);
     build();
     if (watch)
         watch_ = std::thread([this] { keep_watch(); });
 }
 
-FolderCard::~FolderCard() {
+FolderCard::~FolderCard() {  // NOLINT(bugprone-exception-escape): only for lack of memory, which may end the program
     if (watch_.joinable()) {
         {
             const std::scoped_lock lock(mutex_);
@@ -217,7 +242,6 @@ void FolderCard::build() {
     sectors_.clear();
     extents_.clear();
     known_.clear();
-    opened_.clear();
     dirty_.clear();
     gone_.clear();
     buried_.clear();
@@ -637,44 +661,18 @@ void FolderCard::map_file(const Entry& entry) {
     }
 }
 
-void FolderCard::close_some() {
-    std::erase_if(opened_, [](const auto& one) {
-        const auto host = one.lock();
-        return !host || !host->open.is_open();
-    });
-    if (opened_.size() < kOpen)
-        return;
-    const auto oldest = std::ranges::min_element(opened_, {}, [](const auto& one) { return one.lock()->used; });
-    oldest->lock()->open.close();
-    opened_.erase(oldest);
-}
-
-// What the PC's file has now: a program on the PC may have replaced it. What is behind its end counts as 0.
+// What the PC's file has now. What is behind its end counts as 0. It does not stay open: on Windows no program could
+// replace or delete it as long as it is.
 void FolderCard::read_host(HostFile& host, std::uint64_t at, std::span<std::uint8_t> out) {
     std::ranges::fill(out, std::uint8_t{0});
-    std::error_code error;
-    const fs::file_time_type changed = fs::last_write_time(host.path, error);
-    const std::uint64_t size = error ? 0 : fs::file_size(host.path, error);
-    if (!error && (!host.open.is_open() || host.changed != changed || host.size != size)) {
-        host.open.close();
-        host.open.clear();
-        host.open.open(host.path, std::ios::binary | std::ios::in);
-        host.changed = changed;
-        host.size = size;
-    }
-    if (error || !host.open.is_open()) {
-        host.open.close();
+    std::ifstream file(host.path, std::ios::binary);
+    if (!file) {
         if (!std::exchange(host.complained, true))
             say_(readable(host.path) + " cannot be read any more: the console finds zeros in it");
         return;
     }
-    host.used = ++uses_;
-    if (at >= size)
-        return;
-    host.open.clear();
-    host.open.seekg(static_cast<std::streamoff>(at));
-    host.open.read(reinterpret_cast<char*>(out.data()),
-                   static_cast<std::streamsize>(std::min<std::uint64_t>(out.size(), size - at)));
+    file.seekg(static_cast<std::streamoff>(at));
+    file.read(reinterpret_cast<char*>(out.data()), static_cast<std::streamsize>(out.size()));
 }
 
 void FolderCard::look(std::uint64_t lba, std::uint32_t count, std::span<std::uint8_t> out) {
@@ -698,12 +696,7 @@ void FolderCard::look(std::uint64_t lba, std::uint32_t count, std::span<std::uin
         std::uint32_t run = 1;
         while (n + run < count && run < left && !sectors_.contains(lba + n + run))
             run++;
-        const std::shared_ptr<HostFile> host = extent->host;
-        if (!host->open.is_open()) {
-            close_some();
-            opened_.push_back(host);
-        }
-        read_host(*host, at + inside * kSectorSize, to.first(std::size_t{run} * kSectorSize));
+        read_host(*extent->host, at + inside * kSectorSize, to.first(std::size_t{run} * kSectorSize));
         n += run;
     }
 }
@@ -783,9 +776,10 @@ void FolderCard::read_directory(const std::vector<std::uint32_t>& clusters, cons
         if (sum != rd16(data, at + 2) || (2 + (characters + kCharacters - 1) / kCharacters) * kEntry > length)
             throw FormatError("a file's entries are not whole");
         Name name;
-        for (std::size_t i = 0; i < characters; i++)
-            name +=
-                static_cast<char16_t>(rd16(data, stream + (1 + i / kCharacters) * kEntry + 2 + i % kCharacters * 2));
+        for (std::size_t i = 0; i < characters; i++) {
+            const std::size_t entry = stream + (1 + i / kCharacters) * kEntry;
+            name += static_cast<char16_t>(rd16(data, entry + 2 + i % kCharacters * 2));
+        }
         // Nothing that would lead out of the folder
         if (!can_be_a_name(name) || name == u"." || name == u"..")
             throw FormatError("a name that cannot be one");
@@ -834,9 +828,8 @@ fs::path FolderCard::host_path(const Name& name) const {
 
 // Of what the folder has: `from` gets the name `to`, whose directory is there.
 void FolderCard::rename(const Name& from, const Name& to) {
-    const fs::path was = known_.at(from).host->path, is = host_path(to);
-    if (!known_.at(from).directory)
-        known_.at(from).host->open.close();
+    const fs::path was = known_.at(from).host->path;
+    const fs::path is = host_path(to);
     fs::rename(was, is);
     Tree moved;
     for (auto it = known_.lower_bound(from); it != known_.end() && it->first.starts_with(from);) {
@@ -847,7 +840,6 @@ void FolderCard::rename(const Name& from, const Name& to) {
         auto node = known_.extract(it++);
         const Name rest = node.key().substr(from.size());
         HostFile& host = *node.mapped().host;
-        host.open.close();
         host.path = rest.empty() ? is : is / host.path.lexically_relative(was);
         node.key() = to + rest;
         moved.insert(std::move(node));
@@ -881,9 +873,10 @@ bool FolderCard::fill(const Name& name, const Entry& now, std::vector<std::pair<
     const auto bytes = [&](std::size_t n, Bytes& data) {
         look(sector_of(now.clusters[n]), kPerCluster, data);
         const std::uint64_t at = std::uint64_t{n} * kCluster;
-        if (at + kCluster > now.valid)
-            std::fill(data.begin() + static_cast<std::ptrdiff_t>(now.valid > at ? now.valid - at : 0), data.end(),
-                      std::uint8_t{0});
+        if (at + kCluster > now.valid) {
+            const std::uint64_t valid = now.valid > at ? now.valid - at : 0;
+            std::ranges::fill(std::span(data).subspan(static_cast<std::size_t>(valid)), std::uint8_t{0});
+        }
         data.resize(static_cast<std::size_t>(std::min<std::uint64_t>(kCluster, now.size - at)));
     };
     const auto put = [&](std::fstream& to, std::size_t n) {
@@ -923,7 +916,6 @@ bool FolderCard::fill(const Name& name, const Entry& now, std::vector<std::pair<
         next.host = it->second.host;
         next.place = it->second.place;
         next.before = it->second.before;
-        next.host->open.close();
         std::fstream to(next.host->path, std::ios::binary | std::ios::in | std::ios::out);
         if (!to)
             throw std::runtime_error(readable(next.host->path) + " cannot be written");
@@ -974,10 +966,9 @@ bool FolderCard::settle() {
             not_whole_ = 0;
             return true;
         }
-        if (++not_whole_ == 20)  // it should not take the console that long
-            why = "the console has left the card's directories in a state that cannot be read";
-        else
-            why = complaint_;
+        // It should not take the console that long.
+        why = ++not_whole_ == 20 ? "the console has left the card's directories in a state that cannot be read"
+                                 : complaint_;
     } catch (const std::exception& e) {
         why = e.what();
     }
@@ -1141,27 +1132,28 @@ bool FolderCard::bring_up_to_date() {
         for (const auto& [name, entry] : now)
             there.insert(capitals(name));
     }
-    for (auto it = missing.rbegin(); it != missing.rend(); ++it) {  // what is in a directory before it
-        if (!gone_.contains(*it)) {
+    for (const Name& name : std::views::reverse(missing)) {  // what is in a directory before it
+        if (!gone_.contains(name)) {
             again_ = true;
             continue;
         }
-        HostFile& host = *known_.at(*it).host;
-        const bool directory = known_.at(*it).directory;
-        host.open.close();
+        const Entry& entry = known_.at(name);
+        const HostFile& host = *entry.host;
         std::error_code error;
-        if (!there.contains(capitals(*it))) {
-            if (directory && !fs::is_symlink(fs::symlink_status(host.path, error)))
-                fs::remove(host.path / ".DS_Store", error);
+        if (!there.contains(capitals(name))) {
+            if (entry.directory && !fs::is_symlink(fs::symlink_status(host.path, error))) {
+                for (const std::string_view litter : kLitter)
+                    fs::remove(host.path / litter, error);
+            }
             fs::remove(host.path, error);
         }
         if (error)
             say_(readable(host.path) + " stays, though the console has deleted it: " + error.message());
-        for (const std::uint32_t c : known_.at(*it).clusters) {
+        for (const std::uint32_t c : entry.clusters) {
             if (const auto [extent, at] = file_at(c); extent && extent->host.get() == &host)
                 map_out(c, 1);
         }
-        known_.erase(*it);
+        known_.erase(name);
     }
     gone_ = std::move(missing);
     return true;
@@ -1187,7 +1179,7 @@ void FolderCard::keep_watch() {
             try {
                 look_at_folder();
             } catch (const std::exception&) {
-                // The folder cannot be read at the moment
+                pause = 500ms;  // the folder cannot be read at the moment
             }
             lock.lock();
             // A large folder takes its time: one twentieth of a processor at most

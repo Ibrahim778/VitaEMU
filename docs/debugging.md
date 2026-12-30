@@ -6,12 +6,14 @@ installed on it, and nothing in its memory is changed: stops are not instruction
 that the translator of the ARM cores asks about, and the console neither sees them nor loses time by them. While GDB
 holds it, no time passes for it.
 
-    vitaemu run --console console --image emmc.img --keys keys --retail-handheld --sd-card ux0 --window --gdb 2345
-    arm-vita-eabi-gdb program.elf -ex "target remote :2345"
+    vitaemu run --console console --image emmc.img --keys keys --retail-handheld --sd-card ux0 --window --gdb 3333
+    arm-vita-eabi-gdb program.elf -ex "target remote :3333"
 
 Take the ELF as the linker made it, with its symbols, not the `.velf` or the `eboot.bin`. GDB is told where the
-console has put the program. The port is open on 127.0.0.1 alone, for one GDB at a time; it may come and go, and the
-console goes on when it has left. `detach` leaves it running, and `kill` too.
+console has put the program. The port is open on 127.0.0.1 alone, for one GDB at a time, and does not listen to
+what is not GDB, as a page in a browser. If it cannot be opened, take another number: Windows keeps some for itself
+(`netsh interface ipv4 show excludedportrange tcp`). GDB may come and go, and the console goes on when it has left.
+`detach` leaves it running, and `kill` too.
 
 ## What works
 

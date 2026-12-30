@@ -7,7 +7,6 @@
 #include <condition_variable>
 #include <cstdint>
 #include <filesystem>
-#include <fstream>
 #include <functional>
 #include <map>
 #include <memory>
@@ -29,7 +28,7 @@ public:
     using Say = std::function<void(const std::string&)>;
     // keep: whether what the console writes goes into the folder; if not, it is gone with this. Throws
     // std::runtime_error when the folder cannot be read. watch: does by itself what is below, in a thread of its own.
-    FolderCard(std::filesystem::path root, bool keep, Say say, bool watch = true);
+    FolderCard(const std::filesystem::path& root, bool keep, Say say, bool watch = true);
     ~FolderCard() override;
     FolderCard(const FolderCard&) = delete;
     FolderCard& operator=(const FolderCard&) = delete;
@@ -55,11 +54,8 @@ private:
     using Sector = std::array<std::uint8_t, kSectorSize>;
     struct HostFile {
         std::filesystem::path path;
-        std::fstream open;
-        std::filesystem::file_time_type changed{};
-        std::uint64_t size = 0, used = 0;
         bool complained = false;
-        std::filesystem::file_time_type stood{};  // when it was last changed, and how long it was, as the volume has it
+        std::filesystem::file_time_type stood;  // when it was last changed, and how long it was, as the volume has it
         std::uint64_t length = 0;
     };
     struct Entry {  // a file or a directory on the volume
@@ -112,7 +108,6 @@ private:
     void map_file(const Entry& entry);
     void read_host(HostFile& host, std::uint64_t at, std::span<std::uint8_t> out);
     void look(std::uint64_t lba, std::uint32_t count, std::span<std::uint8_t> out);
-    void close_some();
 
     // What the volume says now; throws FormatError when it is not whole.
     Tree volume();
@@ -123,7 +118,7 @@ private:
     void rename(const Name& from, const Name& to);
     std::filesystem::path host_path(const Name& name) const;
     bool fill(const Name& name, const Entry& now,
-              std::vector<std::pair<std::filesystem::path, std::filesystem::path>>&);
+              std::vector<std::pair<std::filesystem::path, std::filesystem::path>>& replace);
     void forget_written(const Entry& entry);
     void keep_watch();
 
@@ -141,8 +136,6 @@ private:
     std::unordered_map<std::uint64_t, Sector> sectors_;  // the made-up ones and those that were written
     std::map<std::uint32_t, Extent> extents_;            // by their first cluster
     Tree known_;                                         // what the folder has
-    std::vector<std::weak_ptr<HostFile>> opened_;
-    std::uint64_t uses_ = 0;
 
     bool building_ = false, foreign_ = false;
     std::unordered_set<std::uint32_t> dirty_;   // clusters written since the folder was up to date
@@ -156,7 +149,7 @@ private:
     std::set<std::filesystem::path> left_out_;
     using Clock = std::chrono::steady_clock;
     bool written_ = false, again_ = false, stop_ = false;
-    Clock::time_point last_write_{}, first_write_{}, last_look_{};  // the last: at what is no file's content
+    Clock::time_point last_write_, first_write_, last_look_;  // the last: at what is no file's content
     std::condition_variable wake_;
     std::thread watch_;
 };

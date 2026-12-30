@@ -58,7 +58,8 @@ public:
     // and starts a task.
     void event(std::uint32_t program, unsigned rows, std::array<std::uint32_t, 2> events, unsigned pipe = 0,
                bool shared = false);
-    // The tasks go on until each has ended or waits for a lock that nobody will give back; but not for more
+    // The tasks go on, those of a pipe one after another and the two pipes' beside each other, until each has
+    // ended or waits for a lock that nobody will give back; but not for more
     // instructions than these, nor past a write that is timed, unless it comes first. How many instructions
     // that took. Throws GpuUnknown for whatever is not known, and for a task that goes on and on.
     std::uint64_t run(std::uint64_t most = UINT64_MAX);
@@ -89,7 +90,8 @@ private:
         std::uint32_t n;
     };
 
-    bool step(Task& task);  // false: another one's turn
+    bool its_turn(std::size_t n) const;  // whether those of its pipe that came before it have ended
+    bool step(Task& task);               // false: another one's turn
     [[noreturn]] static void unknown(const Task& task, std::uint32_t high, std::uint32_t low, const char* what = "");
     std::uint32_t& reg(Task& task, const Operand& o, int more = 0);
     std::uint32_t value(Task& task, const Operand& o, int more = 0);

@@ -1,6 +1,8 @@
 // A card that is a folder of the PC: what the console finds on it, and what of it comes back.
+#include <array>
 #include <chrono>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <random>
 #include <thread>
@@ -106,8 +108,6 @@ struct Driver {
 const FolderCard::Say kQuiet = [](const std::string&) {};
 constexpr std::uint32_t kWhen = 0x5D9D'0000;
 
-}  // namespace
-
 TEST(folder_card_shows_the_folder) {
     const fs::path root = scratch_dir("folder_card_shows");
     leave(root / "data/p3fes/runtime.cfg", "one=1\n");
@@ -205,6 +205,50 @@ TEST(folder_card_other_names) {
     driver.drop(next);
     CHECK(card.settle() && text_of(root / "save") == "the next" && !fs::exists(root / "save_tmp"));
     CHECK(card.settle() && driver.read("save") == "the next");
+}
+
+// What Windows would take for another name, for a device, or for too long
+TEST(folder_card_names_as_they_are) {
+    const fs::path root = scratch_dir("folder_card_as_they_are");
+    leave(root / "save", "the PC's");
+    FolderCard card(root, true, kQuiet, false);
+    std::string deep = "deep";
+    for (unsigned n = 0; n < 5; n++)
+        deep += "/" + std::string(60, 'd');
+    const std::array<std::string, 4> names{"save.", "save ", "nul", deep + "/file"};
+    for (const std::string& name : names)
+        ExFatVolume(card, FolderCard::kVolume).add_file(name, bytes_in(name), kWhen);
+    CHECK(card.settle() && text_of(root / "save") == "the PC's");
+    FolderCard again(root, true, kQuiet, false);
+    Driver driver(again);
+    for (const std::string& name : names) {
+        CHECK(driver.read(name) == name);
+        driver.drop(driver.find(name));
+    }
+    driver.drop(driver.find("deep"));
+    CHECK(again.settle() && again.settle() && text_of(root / "save") == "the PC's");
+    CHECK(!fs::exists(root / "deep") && std::distance(fs::directory_iterator(root), {}) == 1);
+}
+
+// The PC's programs replace and delete what the console has just read, and what they leave beside it is no hindrance.
+TEST(folder_card_holds_no_file) {
+    const fs::path root = scratch_dir("folder_card_holds");
+    leave(root / "read", "first");
+    leave(root / "next", "second");
+    leave(root / "game/a", "a");
+    leave(root / "game/desktop.ini", "of the PC's own");
+    leave(root / "other", "stays");
+    FolderCard card(root, true, kQuiet, false);
+    Driver driver(card);
+    CHECK(driver.read("read") == "first" && driver.read("next") == "second");
+    fs::rename(root / "next", root / "read");
+    card.look_at_folder();
+    CHECK(driver.read("read") == "second" && !driver.find("next").entries);
+    fs::remove(root / "read");
+    card.look_at_folder();
+    CHECK(!driver.find("read").entries && !driver.find("game/desktop.ini").entries);
+    driver.drop(driver.find("game"));
+    CHECK(card.settle() && card.settle() && !fs::exists(root / "game"));
 }
 
 TEST(folder_card_leaves_the_folder) {
@@ -372,5 +416,7 @@ TEST(folder_card_both_sides) {
         }
     }
 }
+
+}  // namespace
 
 }  // namespace vitaemu

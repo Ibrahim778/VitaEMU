@@ -71,7 +71,7 @@ private:
     void choose(std::uint32_t process);
     bool choose();  // the program that somebody has started, or else the shell
     std::string title(std::uint32_t process) const;
-    std::string place(std::uint32_t address, const std::vector<ProgramModule>& in) const;
+    static std::string place(std::uint32_t address, const std::vector<ProgramModule>& in);
     std::string calls(const GdbRegisters& at, const std::vector<ProgramModule>& in, std::uint32_t stack_end) const;
     std::string crash_text(std::uint32_t thread, const GdbRegisters& at, const char* why, std::uint32_t address);
     std::string profile(std::string_view rest);

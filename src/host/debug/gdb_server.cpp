@@ -4,6 +4,7 @@
 #include <charconv>
 #include <cstring>
 #include <format>
+#include <utility>
 
 namespace vitaemu {
 
@@ -98,20 +99,17 @@ std::size_t take_register(GdbRegisters& all, unsigned n, ByteSpan data) {
 }
 
 std::string description() {
-    std::string out =
-        "<?xml version=\"1.0\"?><!DOCTYPE target SYSTEM \"gdb-target.dtd\"><target version=\"1.0\">"
-        "<architecture>armv7</architecture><feature name=\"org.gnu.gdb.arm.core\">";
+    std::string out = R"(<?xml version="1.0"?><!DOCTYPE target SYSTEM "gdb-target.dtd"><target version="1.0">)"
+                      R"(<architecture>armv7</architecture><feature name="org.gnu.gdb.arm.core">)";
     for (unsigned n = 0; n < 13; n++)
-        out += std::format("<reg name=\"r{}\" bitsize=\"32\" type=\"uint32\"/>", n);
-    out +=
-        "<reg name=\"sp\" bitsize=\"32\" type=\"data_ptr\"/><reg name=\"lr\" bitsize=\"32\"/>"
-        "<reg name=\"pc\" bitsize=\"32\" type=\"code_ptr\"/><reg name=\"cpsr\" bitsize=\"32\"/></feature>"
-        "<feature name=\"org.gnu.gdb.arm.vfp\">";
+        out += std::format(R"(<reg name="r{}" bitsize="32" type="uint32"/>)", n);
+    out += R"(<reg name="sp" bitsize="32" type="data_ptr"/><reg name="lr" bitsize="32"/>)"
+           R"(<reg name="pc" bitsize="32" type="code_ptr"/><reg name="cpsr" bitsize="32"/></feature>)"
+           R"(<feature name="org.gnu.gdb.arm.vfp">)";
     for (unsigned n = 0; n < kWide; n++)
-        out += std::format("<reg name=\"d{}\" bitsize=\"64\" type=\"ieee_double\"/>", n);
-    return out +
-           "<reg name=\"fpscr\" bitsize=\"32\" type=\"int\" group=\"float\"/></feature>"
-           "<feature name=\"org.gnu.gdb.arm.neon\"/></target>";
+        out += std::format(R"(<reg name="d{}" bitsize="64" type="ieee_double"/>)", n);
+    return out + R"(<reg name="fpscr" bitsize="32" type="int" group="float"/></feature>)"
+                 R"(<feature name="org.gnu.gdb.arm.neon"/></target>)";
 }
 
 std::string escaped(std::string_view text) {
@@ -157,17 +155,17 @@ void GdbServer::begin() {
 bool GdbServer::take(std::string_view in, std::string& out) {
     in_ += in;
     for (;;) {
-        const std::size_t at = in_.find_first_of("$\x03");
-        if (at == std::string::npos) {  // acknowledgements, which TCP makes needless
-            in_.clear();
+        in_.erase(0, in_.find_first_not_of("+-"));  // acknowledgements, which TCP makes needless
+        if (in_.empty())
             return true;
-        }
-        in_.erase(0, at);
         if (in_[0] == '\x03') {
             in_.erase(0, 1);
             target_.stop();
             continue;
         }
+        // Not GDB. Any page in a browser can send something to a port of its own PC: a packet within that is none.
+        if (in_[0] != '$')
+            return false;
         const std::size_t end = in_.find('#');
         if (end == std::string::npos || in_.size() < end + 3) {
             if (in_.size() > 4 * kLargest)
@@ -259,17 +257,17 @@ std::string GdbServer::xml(std::string_view body) {
     if (what == "features")
         return name == "target.xml" ? part(description(), body) : "E00";
     if (what == "threads") {
-        std::string all = "<?xml version=\"1.0\"?><threads>";
+        std::string all = R"(<?xml version="1.0"?><threads>)";
         for (const GdbTarget::Thread& t : target_.threads())
-            all += std::format("<thread id=\"{:x}\" name=\"{}\">{}</thread>", t.id, escaped(t.name), escaped(t.state));
+            all += std::format(R"(<thread id="{:x}" name="{}">{}</thread>)", t.id, escaped(t.name), escaped(t.state));
         return part(all + "</threads>", body);
     }
     if (what == "libraries") {
         std::string all = "<library-list>";
         for (const GdbTarget::Library& l : target_.libraries()) {
-            all += std::format("<library name=\"{}\">", escaped(l.name));
+            all += std::format(R"(<library name="{}">)", escaped(l.name));
             for (const std::uint32_t from : l.segments)
-                all += std::format("<segment address=\"0x{:x}\"/>", from);
+                all += std::format(R"(<segment address="0x{:x}"/>)", from);
             all += "</library>";
         }
         return part(all + "</library-list>", body);

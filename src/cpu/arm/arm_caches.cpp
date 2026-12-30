@@ -296,10 +296,11 @@ unsigned ArmCaches::not_kept(unsigned n, const Touch& t) {
     }
     std::uint64_t& slot = *std::ranges::min_element(core.fills);
     std::uint64_t issue = t.at;
-    if (goes_on)
+    if (goes_on) {
         issue = core.last_plain_from;  // all of one instruction's are asked for before it waits
-    else if (t.at - core.stall_until <= kOvertakesPlain && core.stall_until > core.stall_from)
+    } else if (t.at - core.stall_until <= kOvertakesPlain && core.stall_until > core.stall_from) {
         issue = core.stall_from + (t.at - core.stall_until);
+    }
     core.last_plain_from = issue;
     const std::uint64_t blocked = slot > t.at ? slot - t.at : 0;
     slot = std::max({memory_free, issue, slot}) + m.plain_latency;

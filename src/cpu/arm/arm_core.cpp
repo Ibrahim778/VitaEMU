@@ -1,6 +1,7 @@
 #include "cpu/arm/arm_core.h"
 
 #include <algorithm>
+#include <array>
 #include <deque>
 #include <exception>
 #include <memory>
@@ -62,6 +63,17 @@ ArmCode written_as(uc_vita_code code) {
     case UC_VITA_CODE_ARM: return ArmCode::Arm;
     case UC_VITA_CODE_THUMB_16: return ArmCode::Thumb16;
     default: return ArmCode::Thumb32;
+    }
+}
+
+// What a program did wrong, of the exceptions that Unicorn tells of
+std::optional<ArmCore::Fault::Why> why_of(std::uint32_t exception) {
+    switch (exception) {
+    case 1: return ArmCore::Fault::Why::Undefined;
+    case 3: return ArmCore::Fault::Why::Fetch;
+    case 4: return ArmCore::Fault::Why::Data;
+    case 7: return ArmCore::Fault::Why::Bkpt;
+    default: return std::nullopt;
     }
 }
 
@@ -526,8 +538,8 @@ struct ArmCore::Impl {
             return 0;
         using Why = ArmStopped::Why;
         try {
-            const Why why = !watched ? Why::Place : (watched == 1 ? Why::Read : Why::Write);
-            if (!s.owner->on_stop({why, pc, address}))
+            constexpr std::array kWhy{Why::Place, Why::Read, Why::Write};
+            if (!s.owner->on_stop({kWhy.at(static_cast<std::size_t>(watched)), pc, address}))
                 return 0;
             s.ended = true;
         } catch (...) {
@@ -650,11 +662,10 @@ struct ArmCore::Impl {
             }
         };
         s.say([&] { return "exception: " + what(); });
-        if ((a == 1 || a == 3 || a == 4 || a == 7) && s.owner->on_fault && !s.dead) {
-            using Why = Fault::Why;
+        if (const auto why = why_of(a); why && s.owner->on_fault && !s.dead) {
             try {
-                s.owner->on_fault({a == 1 ? Why::Undefined : (a == 3 ? Why::Fetch : (a == 4 ? Why::Data : Why::Bkpt)),
-                                   b, a == 3 || a == 4 ? c : 0});
+                const bool reached_out = why == Fault::Why::Fetch || why == Fault::Why::Data;
+                s.owner->on_fault({*why, b, reached_out ? c : 0});
             } catch (...) {
                 s.thrown = std::current_exception();
                 s.die();
@@ -1062,7 +1073,7 @@ std::optional<std::uint32_t> ArmCore::physical(std::uint32_t address) const {
     std::uint32_t page = 0;
     if (uc_vita_physical(impl_->get(), address, &page) != UC_ERR_OK)
         return std::nullopt;
-    return page | (address & (kPage - 1));
+    return page | static_cast<std::uint32_t>(address & (kPage - 1));
 }
 
 void ArmCore::set_irq(unsigned line, bool level) {

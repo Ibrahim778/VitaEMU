@@ -130,8 +130,8 @@ private:
         Plane depth, stencil;
     };
 
-    void side(GpuView& memory, Side& side, unsigned planes, unsigned format, bool tiled, std::uint32_t depth,
-              std::uint32_t stencil, unsigned height) const;
+    static void side(GpuView& memory, Side& side, unsigned planes, unsigned format, bool tiled, std::uint32_t depth,
+                     std::uint32_t stencil, unsigned samples);
     std::uint8_t* sample_at(const Plane& plane, bool tiled, unsigned x, unsigned y) const;
 
     Side load_, store_;

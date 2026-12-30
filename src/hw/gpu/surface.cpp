@@ -35,18 +35,18 @@ void DepthSurface::set_up(GpuView& memory, std::uint32_t control, const std::arr
         return;
     stride_ = ((control >> 3 & 0xFF) + 1) * kTile;
     overlaps_ = stride_ < width;
-    if (overlaps_)
-        height += kTile;  // for the end of its last row
     if (!(control & kEnabled) || (overlaps_ && (control & (kLoadTiled | kStoreTiled))))
         throw GpuUnknown("a depth surface that is kept, with control " + std::to_string(control));
+    const auto whole = [](unsigned size) { return (size + kTile - 1) / kTile * kTile; };
+    const unsigned samples = (whole(height) - 1) * stride_ + std::max(stride_, whole(width));
     if (loads)
-        side(memory, load_, control >> 13 & 7, control >> 21 & 7, control & kLoadTiled, at[0], at[2], height);
+        side(memory, load_, control >> 13 & 7, control >> 21 & 7, control & kLoadTiled, at[0], at[2], samples);
     if (stores)
-        side(memory, store_, control >> 17 & 7, format, control & kStoreTiled, at[1], at[3], height);
+        side(memory, store_, control >> 17 & 7, format, control & kStoreTiled, at[1], at[3], samples);
 }
 
 void DepthSurface::side(GpuView& memory, Side& s, unsigned planes, unsigned format, bool tiled, std::uint32_t depth,
-                        std::uint32_t stencil, unsigned height) const {
+                        std::uint32_t stencil, unsigned samples) {
     if (format > 2 || (format && !(planes & kDepth)) || ((planes & kMask) && (format || !(planes & kDepth)))) {
         throw GpuUnknown("a depth surface of format " + std::to_string(format) + " with planes " +
                          std::to_string(planes));
@@ -55,12 +55,11 @@ void DepthSurface::side(GpuView& memory, Side& s, unsigned planes, unsigned form
     s.tiled = tiled;
     s.format = static_cast<Format>(format);
     s.packed = s.format == Format::Packed && !(stencil & kApart);
-    const unsigned rows = (height + kTile - 1) / kTile * kTile;
     const auto map = [&](Plane& plane, std::uint32_t at, unsigned bytes) {
         plane.at = at & ~15u;  // the low bits say something else
         plane.bytes = bytes;
-        for (std::uint32_t page = plane.at / GpuView::kPage;
-             page <= (plane.at + stride_ * rows * bytes - 1) / GpuView::kPage; page++)
+        const std::uint32_t last = (plane.at + samples * bytes - 1) / GpuView::kPage;
+        for (std::uint32_t page = plane.at / GpuView::kPage; page <= last; page++)
             plane.pages.push_back(memory.page(page * GpuView::kPage));
     };
     if (planes & kDepth)

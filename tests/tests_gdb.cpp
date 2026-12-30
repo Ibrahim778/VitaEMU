@@ -89,8 +89,6 @@ std::string hexed(std::string_view text) {
 
 using Did = std::vector<std::string>;
 
-}  // namespace
-
 TEST(gdb_words) {
     Talk t;
     std::string out;
@@ -165,7 +163,15 @@ TEST(gdb_words) {
     CHECK(!t.server.take(GdbServer::packet("D"), out) && bodies(out) == Did{"OK"} && t.did() == Did{"leave"});
 }
 
-namespace {
+// What a page in a browser can send to the port has a packet in it, and is not GDB.
+TEST(gdb_not_a_browser) {
+    Talk t;
+    std::string out;
+    CHECK(!t.server.take("POST / HTTP/1.1\r\nHost: 127.0.0.1:2159\r\n\r\n" + GdbServer::packet("Z0,1000,2"), out));
+    CHECK(out.empty() && t.did().empty());
+    t.server.begin();
+    CHECK(t.server.take("+-+" + GdbServer::packet("Z0,1000,2"), out) && t.did() == Did{"stop 1000 true"});
+}
 
 // 1 MiB of memory at 0x40000000, with the kernel's first megabyte and the process's at 0x81000000 mapped to it.
 struct Kernel {
@@ -217,8 +223,6 @@ struct Kernel {
         put(at + 0xD8, 0x40000);
     }
 };
-
-}  // namespace
 
 TEST(gdb_programs) {
     Kernel k;
@@ -274,5 +278,7 @@ TEST(gdb_programs) {
     p.forget();
     CHECK(p.processes().empty() && p.threads(0x325F9).empty());
 }
+
+}  // namespace
 
 }  // namespace vitaemu

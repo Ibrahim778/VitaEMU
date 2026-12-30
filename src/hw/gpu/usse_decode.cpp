@@ -64,8 +64,8 @@ constexpr std::uint8_t kBothIndexes = 3;  // as the index of a target
 enum class Tens : std::uint8_t { On, Off, Unknown };
 
 struct Decoder {
-    std::uint32_t high, low, at;
-    bool secondary;
+    std::uint32_t high = 0, low = 0, at = 0;
+    bool secondary = false;
     Tens tens = Tens::On;
 
     [[noreturn]] void unknown(const char* what = "") const {
@@ -676,7 +676,7 @@ struct Decoder {
         // The third operand is no part of the address, whatever it names: programs that use their own streams leave
         // it at register 0, with anything in it. Sony's compiler has a 0 there.
         i.source[1] = source(h(17), l(31, 30), l(13, 7), false);
-        i.source[2] = source(1, 2, 0, false);
+        i.source[2] = source(true, 2, 0, false);
         if (i.source[1].bank == Bank::Immediate)
             i.offset += std::exchange(i.source[1].value, 0u) * 4;
         if (i.target.bank == Bank::Internal || i.source[0].bank == Bank::Internal || i.source[1].bank == Bank::Internal)
@@ -1013,16 +1013,17 @@ void go_further(const Decoder& d, UsseInstruction& i, const Further& by, unsigne
     const bool words = i.from == UsseFormat::S32 || i.from == UsseFormat::U32 || i.from == UsseFormat::F32;
     if (i.operation == Operation::CompareMask && !by.target && !by.a && (!by.c || (words && repeat == 1))) {
         on(i.source[1], by.c);  // the first is the one that it names, whatever b is
-    } else if ((repeat > 1 && i.operation != Operation::Select) || i.repeat > 1 || several) {
+        return;
+    }
+    if ((repeat > 1 && i.operation != Operation::Select) || i.repeat > 1 || several)
         d.unknown("registers that are further on than their numbers");
-    } else if (i.operation == Operation::Select || i.operation == Operation::Mad32) {
+    if (i.operation == Operation::Select || i.operation == Operation::Mad32) {
+        if (i.operation != Operation::Select && by.target)
+            d.unknown("a target that is further on than its number");
         on(i.source[0], by.a);
         on(i.source[1], by.b);
         on(i.source[2], by.c);
-        if (i.operation == Operation::Select)
-            on(i.target, by.target);
-        else if (by.target)
-            d.unknown("a target that is further on than its number");
+        on(i.target, by.target);
     } else if (kind == 1 && i.to == UsseFormat::F32 && !by.a && !by.b && !by.c) {
         on(i.target, by.target, 2);  // floats count in pairs, also where there is one
     } else if (by.target) {

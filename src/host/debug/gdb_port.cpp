@@ -33,6 +33,22 @@ const char* state_text(std::uint32_t state) {
     }
 }
 
+struct Said {
+    const char* text;
+    GdbStop::Why why;
+};
+
+Said said_of(ArmCore::Fault::Why why) {
+    using Fault = ArmCore::Fault::Why;
+    switch (why) {
+    case Fault::Undefined: return {"undefined instruction", GdbStop::Why::Undefined};
+    case Fault::Fetch: return {"it went where there is no code", GdbStop::Why::Crash};
+    case Fault::Bkpt: return {"bkpt", GdbStop::Why::Trap};
+    case Fault::Data: break;
+    }
+    return {"it touched what is not there", GdbStop::Why::Crash};
+}
+
 std::string_view word_of(std::string_view& line) {
     line = line.substr(std::min(line.find_first_not_of(' '), line.size()));
     const std::string_view first = line.substr(0, line.find(' '));
@@ -206,19 +222,15 @@ void GdbPort::crashed(unsigned core, const ArmCore::Fault& f) {
     at.fpscr = c.fpscr();
     const std::uint32_t debugged = std::exchange(process_, process.value_or(process_));
     const std::uint32_t thread = thread_on(core);
-    const char* const why = f.why == Fault::Undefined ? "undefined instruction"
-                            : f.why == Fault::Fetch   ? "it went where there is no code"
-                            : f.why == Fault::Bkpt    ? "bkpt"
-                                                      : "it touched what is not there";
-    say_(crash_text(thread, at, why, f.address));
+    const auto [text, why] = said_of(f.why);
+    say_(crash_text(thread, at, text, f.address));
     process_ = debugged;
     if (!pc_ || (process_ && process != process_))
         return;
     process_ = process.value_or(process_);
     crash_ = Crash{thread, at};
     stopped_core_ = core;
-    using Why = GdbStop::Why;
-    told({f.why == Fault::Undefined ? Why::Undefined : (f.why == Fault::Bkpt ? Why::Trap : Why::Crash), thread});
+    told({why, thread});
     c.end_run();
 }
 
@@ -568,7 +580,7 @@ bool GdbPort::choose() {
     return shell != 0;
 }
 
-std::string GdbPort::place(std::uint32_t address, const std::vector<ProgramModule>& in) const {
+std::string GdbPort::place(std::uint32_t address, const std::vector<ProgramModule>& in) {
     for (const ProgramModule& m : in) {
         for (std::size_t n = 0; n < m.segments.size(); n++) {
             const auto& s = m.segments[n];
@@ -694,7 +706,7 @@ std::string GdbPort::profile(std::string_view rest) {
             where = s.pc < kUserMemory ? "kernel" : "?";
         return std::format("{:8} {:6.2f} % {:x} {:08x} {}\n", count, share(count), s.thread, s.pc, where);
     };
-    const std::string file(word_of(rest));
+    const std::string file(rest);
     if (!file.empty()) {
         std::FILE* const f = std::fopen(file.c_str(), "w");
         if (!f)
@@ -705,12 +717,14 @@ std::string GdbPort::profile(std::string_view rest) {
     }
     std::string out = std::format("{} samples\n", sampled_);
     std::vector<std::pair<std::uint64_t, std::uint32_t>> busy;
+    busy.reserve(threads.size());
     for (const auto& [thread, count] : threads)
         busy.emplace_back(count, thread);
     std::ranges::sort(busy, std::greater());
-    for (const auto& [count, thread] : busy)
+    for (const auto& [count, thread] : busy) {
         out += std::format("{:6.2f} % of a core: {:x} {}\n", share(count), thread,
                            thread <= 4 ? "core " + std::to_string(thread - 1) + " in no program" : names[thread]);
+    }
     for (std::size_t n = 0; n < std::min<std::size_t>(all.size(), 20); n++)
         out += line(all[n].first, all[n].second);
     return out;
@@ -743,9 +757,10 @@ std::string GdbPort::command(std::string_view line) {
     if (what == "modules") {
         std::string out;
         for (const ProgramModule& m : programs_.modules(process_)) {
-            for (std::size_t n = 0; n < m.segments.size(); n++)
+            for (std::size_t n = 0; n < m.segments.size(); n++) {
                 out += std::format("{:08x} {:8x} {}{}\n", m.segments[n].from, m.segments[n].size, m.name,
                                    n ? "" : "  " + m.path);
+            }
         }
         return out.empty() ? "none\n" : out;
     }

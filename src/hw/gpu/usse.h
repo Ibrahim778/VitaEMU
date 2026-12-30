@@ -367,7 +367,7 @@ public:
     struct Ran {
         std::uint64_t lanes = 0, instructions = 0, loads = 0;  // loads: words of memory
     };
-    Ran* ran = nullptr;
+    void add_to(Ran* ran) { ran_ = ran; }
     bool killed(unsigned lane) const { return killed_[lane] != 0; }  // by the last run
     // What the last run is to leave in memory, in order. Whoever ran it does so, as far as the lanes count.
     struct Write {
@@ -444,6 +444,7 @@ private:
     std::unordered_map<std::uint64_t, std::uint32_t> local_;  // by address and lane
     std::vector<Write> writes_;
     GpuView* memory_ = nullptr;
+    Ran* ran_ = nullptr;
     unsigned lanes_ = 0;
 };
 
