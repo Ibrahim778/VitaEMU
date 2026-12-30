@@ -1372,6 +1372,13 @@ void UsseMachine::step(const UsseProgram& program, std::size_t number, const std
 
 // The lanes can be at different places: those furthest behind go on first, together, so that
 // they meet again after a branch or a loop.
+void UsseMachine::count(const UsseInstruction& op, unsigned come) const {
+    if (op.operation != Operation::Gather && op.operation != Operation::Scatter)  // which are none of the chip's
+        ran->instructions += come;
+    if (op.operation == Operation::Load && !op.local)
+        ran->loads += std::uint64_t{come} * op.channels;
+}
+
 void UsseMachine::run_apart(const UsseProgram& program, const std::vector<const Texture*>& textures) {
     std::array<std::uint32_t, kLanes> at{};
     const auto size = static_cast<std::uint32_t>(program.instructions.size());
@@ -1383,6 +1390,7 @@ void UsseMachine::run_apart(const UsseProgram& program, const std::vector<const 
         const UsseInstruction& op = program.instructions[now];
         bool all = true;
         bool any = false;
+        unsigned come = 0;
         for (unsigned n = 0; n < lanes_; n++) {
             const bool here = at[n] == now;
             const bool takes_part =
@@ -1392,7 +1400,10 @@ void UsseMachine::run_apart(const UsseProgram& program, const std::vector<const 
             any |= takes_part;
             if (here)
                 at[n] = takes_part && op.operation == Operation::Branch ? op.offset : now + 1;
+            come += here && counts(n);
         }
+        if (ran)
+            count(op, come);
         if (op.operation == Operation::Kill) {
             marked_ = true;
             for (unsigned n = 0; n < lanes_; n++)
@@ -1430,6 +1441,11 @@ void UsseMachine::run_pieces(const UsseProgram& program, const UsseTranslation& 
         const UsseTranslation::Piece& piece = translation.pieces[translation.piece_of[now]];
         steps += piece.end - piece.first;
         if (piece.code[0]) {
+            unsigned come = 0;
+            for (unsigned n = 0; n < lanes_ && ran; n++)
+                come += (together || at[n] == now) && counts(n);
+            for (std::uint32_t n = now; n < piece.end && ran; n++)
+                count(program.instructions[n], come);
             if (!together) {
                 for (unsigned n = 0; n < wide; n++) {
                     active_[n] = at[n] == now ? ~0u : 0;
@@ -1442,7 +1458,12 @@ void UsseMachine::run_pieces(const UsseProgram& program, const UsseTranslation& 
         }
         const UsseInstruction& op = program.instructions[now];
         const bool branches = op.operation == Operation::Branch;
+        unsigned come = 0;
         if (together && op.when < 0) {
+            for (unsigned n = 0; n < lanes_ && ran; n++)
+                come += counts(n);
+            if (ran)
+                count(op, come);
             if (op.operation == Operation::Kill) {
                 marked_ = true;
                 std::fill_n(killed_.begin(), lanes_, ~0u);
@@ -1464,7 +1485,10 @@ void UsseMachine::run_pieces(const UsseProgram& program, const UsseTranslation& 
             any |= takes_part;
             if (here)
                 at[n] = takes_part && branches ? op.offset : now + 1;
+            come += here && counts(n);
         }
+        if (ran)
+            count(op, come);
         together = together && !branches;
         if (op.operation == Operation::Kill) {
             marked_ = true;
@@ -1508,6 +1532,15 @@ void UsseMachine::run(const UsseProgram& program, Uniforms& secondary, const std
             }
         }
     };
+    if (ran) {
+        unsigned many = 0;
+        for (unsigned n = 0; n < lanes; n++)
+            many += this->counts(n);
+        ran->lanes += many;
+        const bool all_of = !program.splits || (translation && translation->whole);  // each lane runs all of it
+        for (std::size_t n = 0; n < program.instructions.size() && all_of; n++)
+            count(program.instructions[n], many);
+    }
     if (translation && translation->whole) {
         fill_sames(true);
         run_code(*translation, translation->pieces[0].code[0]);

@@ -67,6 +67,19 @@ constexpr std::uint32_t kPlanes = 0xFF, kSize = 0x100, kFog = 0x200, kColour1 = 
 constexpr std::uint32_t kTilesAtTheEnd = 0x2000;  // a block of its own, for the tiler: what the end of a scene covers
 constexpr std::uint32_t kNoOutputs =
     0x00FF'E0F0;  // no vertex has these; bits 7:4 are planes that are not known well enough
+// What the runs of a program did, on whatever threads.
+struct Tally {
+    std::atomic<std::uint64_t> lanes, instructions, loads;
+    void add(const UsseMachine::Ran& ran) {
+        lanes += ran.lanes;
+        instructions += ran.instructions;
+        loads += ran.loads;
+    }
+    double each(std::uint64_t all) const {
+        return static_cast<double>(all) / static_cast<double>(std::max<std::uint64_t>(lanes, 1));
+    }
+};
+
 // The first of a vertex's values after its place and its colours. Those are held as bytes at each corner.
 constexpr unsigned end_of_colours(std::uint32_t outputs) {
     return 4 + (outputs & kColour0 ? 4 : 0) + (outputs & kColour1 ? 4 : 0);
@@ -216,10 +229,17 @@ struct Renderer::Shading {
     UsseMachine::Uniforms before{};
     std::uint32_t width = 0, height = 0;  // of a background
 
-    PictureTime::Draw time(const Draw& draw, bool opaque) const {
-        PictureTime::Draw out{.pixels = draw.pixels,
+    std::unique_ptr<Tally> tally;  // in a picture that is timed by what its programs did
+
+    // tallied: after it was drawn
+    PictureTime::Draw time(const Draw& draw, bool opaque, const Tally* tallied = nullptr) const {
+        PictureTime::Draw out{.pixels = tallied ? static_cast<double>(tallied->lanes) : draw.pixels,
                               .shapes = draw.seen,
-                              .instructions = static_cast<std::uint32_t>(program->instructions.size() - program->added),
+                              .instructions = tallied
+                                                  ? tallied->each(tallied->instructions)
+                                                  : static_cast<double>(program->instructions.size() - program->added),
+                              .loads = tallied ? tallied->each(tallied->loads) : 0,
+                              .tiles = std::min(draw.tiles, draw.within),
                               .asked = !textures.empty(),
                               .late = late,
                               .opaque = opaque};
@@ -227,7 +247,7 @@ struct Renderer::Shading {
             const double all = double{1} * from->width * from->height;
             out.textures++;
             if (all > 0)
-                out.texels += std::min(draw.pixels, all) * static_cast<double>(from->stored) / all;
+                out.texels += std::min(out.pixels, all) * static_cast<double>(from->stored) / all;
         };
         for (const Texture* texture : textures)
             reads(texture);
@@ -314,6 +334,7 @@ struct Renderer::Picture {
     }
     Addr directory = 0;
     bool reads_memory = false, writes_memory = false;
+    bool tallied = false;                          // it is drawn at once, and then timed by what its programs did
     std::atomic<std::uint32_t>* counts = nullptr;  // of visible samples, for each counter those of the four cores
     // The chip's tiles are 32 x 32 samples: how many pixels that is
     unsigned chip_wide() const { return kTile / fine_x(); }
@@ -562,6 +583,7 @@ struct Renderer::Vertices {
     std::vector<unsigned> halves;  // the values that are kept as 16-bit floats
     std::bitset<UsseMachine::kRegisters> given;
     GeometryTime::Draw work;
+    std::unique_ptr<Tally> tally;     // of a program that branches
     std::uint32_t shapes_before = 0;  // when the first of those began that are worked out together with it
     std::size_t groups() const { return (numbers.size() + kLanes - 1) / kLanes; }
     // The program that fetches for a vertex, and its rows of data
@@ -613,7 +635,7 @@ struct Renderer::Line {
     }
     std::uint64_t clocks() const {
         return time.clocks((target->screen & 0xFFF) + 1, (target->screen >> 12 & 0xFFF) + 1,
-                           samples_of(target->samples));
+                           samples_of(target->samples), renderer.mhz_);
     }
 
     void add(Vertices&& of) {
@@ -714,6 +736,8 @@ struct Renderer::Line {
         if (pages)
             take_memory(*target, number, of.shapes, *pages);
         of.work.tiles = draw.tiles;
+        if (of.tally && of.tally->lanes)
+            of.work.instructions = of.tally->each(of.tally->instructions);
         draw.began = clocks();
         time.draw(of.work);
         draw.ended = clocks();
@@ -1124,7 +1148,8 @@ void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, con
     // Registers that nothing is loaded into are 0, whoever had the machine before.
     of.given = given_registers(fetch);
 
-    of.work.instructions = static_cast<std::uint32_t>(program.instructions.size() - program.added);
+    of.work.instructions = static_cast<double>(program.instructions.size() - program.added);
+    of.tally = program.branches ? std::make_unique<Tally>() : nullptr;
 }
 
 void Renderer::number(Vertices& of, unsigned worker, Addr directory) {
@@ -1286,8 +1311,13 @@ void Renderer::work_out(Vertices& of, unsigned worker, std::size_t number, Addr 
     const std::size_t pipe =
         GeometrySize::core_of(of.shapes_before, static_cast<std::uint32_t>(first)) * UsseMachine::kPipes +
         number % UsseMachine::kPipes;
+    UsseMachine::Ran ran;
+    machine.ran = of.tally ? &ran : nullptr;
     machine.run(program, of.same->elsewhere.empty() || !pipe ? of.same->uniforms : of.same->elsewhere[pipe - 1],
                 of.textures, lanes, &view, false);
+    machine.ran = nullptr;
+    if (of.tally)
+        of.tally->add(ran);
     for (const UsseMachine::Write& what : machine.writes())
         leave(view, what);
     const unsigned colours_end = end_of_colours(draw.state.outputs);
@@ -1399,6 +1429,8 @@ void Renderer::measure(const Target& target, Draw& draw, std::vector<InPicture>*
     const float across_tiles = 1.0f / static_cast<float>(1 << across_by);  // of a pixel
     const float down_tiles = 1.0f / static_cast<float>(1 << down_by);
     const __m128 in_tiles = _mm_setr_ps(across_tiles, down_tiles, across_tiles, down_tiles);
+    __m128 least = size;  // of all that is seen
+    __m128 most = none;
     for (std::size_t n = 0; n + draw.ends <= draw.corners.size(); n += draw.ends) {
         const auto place = [&](unsigned k) { return pair(draw.places[draw.corners[n + std::min(k, draw.ends - 1)]]); };
         const __m128 a = place(0);
@@ -1411,6 +1443,8 @@ void Renderer::measure(const Target& target, Draw& draw, std::vector<InPicture>*
                 draw.seen++;
                 draw.pixels += 0.5 * drawn(none, size);
                 draw.tiles += 0.5 * tiles(0, w) * tiles(0, h);
+                least = none;
+                most = size;
                 if (shapes)
                     keep(n, 0, 0, static_cast<int>(width - 1) >> across_by, static_cast<int>(height - 1) >> down_by);
             }
@@ -1466,6 +1500,8 @@ void Renderer::measure(const Target& target, Draw& draw, std::vector<InPicture>*
             continue;
         const double box = area_of(extent(from, to));
         const double inside = drawn(in_from, in_to);
+        least = _mm_min_ps(least, in_from);
+        most = _mm_max_ps(most, in_to);
         draw.seen++;
         draw.pixels += box > 0 ? pixels * inside / box : pixels;
         constexpr int kWide = kTile;
@@ -1473,6 +1509,13 @@ void Renderer::measure(const Target& target, Draw& draw, std::vector<InPicture>*
         const double down = std::max((at[3] + kWide - 1) / kWide - at[1] / kWide, 1);
         draw.tiles += across == 1 || down == 1 ? across * down : (across * down + across + down) / 2;
     }
+    const auto tiles_of = [&](__m128 from, __m128 to) {
+        std::array<float, 4> box{};
+        _mm_storeu_ps(box.data(), _mm_movelh_ps(from, to));
+        return box[0] < box[2] && box[1] < box[3] ? double{tiles(box[0], box[2])} * tiles(box[1], box[3]) : 0;
+    };
+    const double kept = held < 2 ? 0 : tiles_of(_mm_max_ps(least, held_from), _mm_min_ps(most, held_to));
+    draw.within = held == 0 ? tiles_of(least, most) : held == 3 ? tiles_of(least, most) - kept : kept;
 }
 
 std::vector<Renderer::Page> Renderer::pages(Addr directory, std::uint32_t of) {
@@ -2277,10 +2320,11 @@ std::uint64_t Renderer::scene(Addr directory, std::uint32_t of, const Background
                 job->shaded[n].behind = &picture.shadings.emplace_back(
                     shading(memory, bases, state.shader, &state, job->later, nullptr, nullptr, true, picture.samples));
             }
-            time.draw(job->shaded[n].shading->time(draw, (state.front >> 25 & 7) == 0));
             picture.asks_samples |= !job->shaded[n].shading->per_sample.empty();
             picture.reads_memory |= job->shaded[n].shading->reads_memory;
             picture.writes_memory |= job->shaded[n].shading->writes_memory;
+            for (const Shading* const one : {job->shaded[n].shading, job->shaded[n].behind})
+                picture.tallied |= one && one->program->branches;
             job->draws[n].sprites = job->shaded[n].shading->sprites;
             const auto points = [&](std::uint32_t mode) {
                 return draw.ends == 1 || (draw.ends == 3 && (mode & kLines) == kCornersAsPoints);
@@ -2304,9 +2348,36 @@ std::uint64_t Renderer::scene(Addr directory, std::uint32_t of, const Background
     }
     if (!part)
         targets_.erase(found);
-    const std::uint64_t clocks = time.clocks({picture.width, picture.height, picture.samples, picture.words > 1,
-                                              picture.surface.loads(), picture.surface.stores()});
-    hand_over(std::move(job));
+    // What a program that branches does is known when it has run. One that reads or writes memory runs here anyway.
+    picture.tallied |= picture.reads_memory || picture.writes_memory;
+    for (Shading& one : picture.shadings) {
+        if (picture.tallied)
+            one.tally = std::make_unique<Tally>();
+    }
+    const auto add_up = [&](const Job& all) {
+        for (std::size_t n = 0; n < all.draws.size(); n++) {
+            const bool opaque = (all.draws[n].state.front >> 25 & 7) == 0;
+            const Job::Shaded& shaded = all.shaded[n];
+            if (!shaded.shading || shaded.failure)
+                continue;
+            time.draw(shaded.shading->time(all.draws[n], opaque, shaded.shading->tally.get()));
+            if (shaded.behind && shaded.behind->tally && shaded.behind->tally->lanes) {
+                PictureTime::Draw behind = shaded.behind->time(all.draws[n], opaque, shaded.behind->tally.get());
+                behind.shapes = 0;  // they are in the other one
+                behind.tiles = 0;
+                time.draw(behind);
+            }
+        }
+    };
+    const PictureTime::Picture whole{picture.width,     picture.height,          picture.samples,
+                                     picture.words > 1, picture.surface.loads(), picture.surface.stores()};
+    if (!picture.tallied)
+        add_up(*job);
+    const bool tallied = picture.tallied;
+    hand_over(job);
+    if (tallied)
+        add_up(*job);
+    const std::uint64_t clocks = time.clocks(whole, mhz_);
     if (part)  // the next one has to know what this one leaves
         finish();
     return clocks;
@@ -2473,8 +2544,8 @@ void Renderer::number_looks(Job& job) {
     Picture& p = job.picture;
     p.number = looks_.now();
     p.repeats = p.colour.written() && !p.every && !p.halved && !p.surface.loads() && !p.surface.stores() &&
-                !p.reads_memory && !p.writes_memory && !p.background.reads_memory && p.background.pipes.empty() &&
-                p.background.per_sample.empty() && !p.background.each_tile &&
+                !p.tallied && !p.reads_memory && !p.writes_memory && !p.background.reads_memory &&
+                p.background.pipes.empty() && p.background.per_sample.empty() && !p.background.each_tile &&
                 std::ranges::all_of(p.shadings, [](const Shading& s) { return s.pipes.empty() && !s.each_tile; });
     if (!p.repeats)
         return;
@@ -2562,7 +2633,7 @@ void Renderer::draw_picture(Job& job, Hand& hand) {
     }
 }
 
-void Renderer::hand_over(std::unique_ptr<Job> job) {
+void Renderer::hand_over(std::unique_ptr<Job>& job) {
     Picture& picture = job->picture;
     // Every place that the picture is drawn to, or read from while it is drawn
     const auto for_places = [&](auto&& work) {
@@ -2575,7 +2646,8 @@ void Renderer::hand_over(std::unique_ptr<Job> job) {
             }
         }
     };
-    bool gated = apart_ && !picture.reads_memory && !picture.writes_memory && !picture.background.reads_memory;
+    bool gated = apart_ && !picture.tallied && !picture.reads_memory && !picture.writes_memory &&
+                 !picture.background.reads_memory;
     if (gated)
         for_places([&](std::uint8_t*& at) { gated = gated && ram_gate::inside(at); });
     if (!gated) {
@@ -2907,6 +2979,17 @@ void Renderer::Tile::shade(Shading& shading, const Triangle* t, unsigned tile_x,
                            unsigned last, const After& after) {
     const auto& results = shading.program->results;
     if (shading.plain) {
+        if (shading.tally) {
+            std::uint64_t pixels = 0;
+            for (unsigned line = first; line <= last; line++) {
+                std::uint32_t any = 0;
+                for (unsigned k = 0; k < samples; k++)
+                    any |= covered[k][line];
+                pixels += static_cast<unsigned>(std::popcount(any));
+            }
+            shading.tally->lanes += pixels;
+            shading.tally->instructions += pixels * (shading.program->instructions.size() - shading.program->added);
+        }
         for (unsigned k = 0; k < samples; k++) {
             for (unsigned o = 0; o < words; o++) {
                 for (unsigned line = first; line <= last && results[o].same; line++)
@@ -3248,7 +3331,7 @@ void Renderer::Tile::run(const Shading& s, const Triangle* t, unsigned tile_x, u
         });
     }
     alignas(32) UsseMachine::Register counts;  // which of them are drawn: the others can have numbers that name nothing
-    if (program->reaches) {
+    if (program->reaches || s.tally) {
         group.eights([&](unsigned lane, unsigned line, unsigned first) {
             std::uint32_t drawn = 0;
             for (unsigned k = 0; k < samples; k++)
@@ -3257,8 +3340,13 @@ void Renderer::Tile::run(const Shading& s, const Triangle* t, unsigned tile_x, u
                 counts[lane + n] = drawn >> (first + n) & 1 ? ~0u : 0;
         });
     }
+    UsseMachine::Ran ran;
+    machine.ran = s.tally ? &ran : nullptr;
     machine.run(*program, *uniforms, s.textures, lanes, view ? &*view : nullptr, true,
-                program->reaches ? &counts : nullptr);
+                program->reaches || s.tally ? &counts : nullptr);
+    machine.ran = nullptr;
+    if (s.tally)
+        s.tally->add(ran);
 }
 
 namespace {
