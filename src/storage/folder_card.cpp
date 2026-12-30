@@ -8,6 +8,7 @@
 #include <ranges>
 #include <span>
 #include <string_view>
+#include <utility>
 
 #include "storage/exfat_volume.h"
 #include "storage/volume_format.h"

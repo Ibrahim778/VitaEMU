@@ -4,6 +4,7 @@
 #include <cstring>
 #include <format>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "host/debug/gdb_server.h"

@@ -134,7 +134,7 @@ TEST(gpu_picture_apart_textures) {
 // Small pictures are drawn on a thread of their own and get ahead of large ones, but not of those
 // that they are made from, that are made from them, or that go to the same place.
 TEST(gpu_picture_apart_small) {
-    constexpr unsigned kTargets = 6;
+    static constexpr unsigned kTargets = 6;
     constexpr unsigned kSmallWidth = 64;  // three of each kind; 64 x 48 are four tiles
     const auto texture = [](std::uint32_t at, unsigned width) {
         return Words{2u << 6 | 2u << 3, 3u << 29 | 0x0Cu << 24 | (width - 1) << 12 | (Scene::kHeight - 1), at,
