@@ -355,6 +355,7 @@ this page, it is a bug.
 | 417 | A linear depth surface with rows shorter than the picture goes on in the next row, as its addresses do, and the picture's tiles are drawn one after the other then | What the chip does with samples past the end of a row. A program for the Vita was seen to give 320 samples for a picture of 352, and libgxm takes it | `src/hw/gpu/surface.cpp`, `src/hw/gpu/renderer.cpp`; `gpu_picture_short_depth_rows` | Such a picture on a console, and its depth in memory |
 | 418 | A stencil beside a depth of 24 bits lies in the upper eight bits of the depth's word if bit 0 of its address is clear. If it is set, the stencil has its own plane, and those eight bits are written as zeros | Only scenes with the bit set were seen, and of those only the plane is known, from a program that passes on a console | `src/hw/gpu/surface.cpp`; `gpu_picture_stencil_apart` | Such scenes on a console, and the depth's words in memory |
 | 416 | Shaders: of an offset in a register, for a load of several words, the upper half is passed over | It is 1 in every program that was seen, and may be the step from one word to the next | `load` in `src/hw/gpu/usse_decode.cpp`, `UsseMachine::load_memory`; `gpu_usse_memory` | A program on a dev kit that loads with another number there |
+| 419 | A texture with more smaller copies than it has sizes ends with that of a single pixel | What a program says that has 14 for every such texture, and runs on a Vita; what is read further down was not measured | `src/hw/gpu/texture.cpp`; `gpu_texture_copies` | A program on a dev kit with such a texture and something else behind it |
 
 ## What the open ones wait for
 
@@ -368,6 +369,7 @@ the row.
 171, 183, 210, 214, 220, 222, 260, 262, 275, 314, 320, 321, 359.
 
 **Needs a part to measure or to copy from** (211). A development kit, a console, a card, a chip or a
+**Needs a part to measure or to copy from** (210). A development kit, a console, a card, a chip or a
 dump of one: no source we have says what the real one does.
 1, 3-11, 13, 16, 18-20, 23-27, 30, 31, 35, 36, 39, 41, 42, 50, 54, 58, 64, 65, 68, 70, 71, 73, 76,
 82, 83, 87-94, 99-101, 106, 108, 111-113, 117, 123-125, 128-130, 132, 137-139, 141, 142, 144, 151,
@@ -375,6 +377,7 @@ dump of one: no source we have says what the real one does.
 211-213, 216, 218, 219, 221, 227, 230, 233-236, 238, 246-256, 261, 263, 266, 268, 272, 274, 276,
 277, 280-286, 288, 292, 296-298, 304-307, 310, 315, 317-319, 323-325, 336-338, 342-345, 358,
 363-374, 377-381, 385, 387-403, 405, 407, 409-411, 413, 417, 418.
+363-374, 377-381, 385, 387-403, 405, 407, 409-411, 413, 419.
 
 **Not described anywhere, and no program we have uses it** (31). There is nothing to build from and
 nothing to try it with yet.

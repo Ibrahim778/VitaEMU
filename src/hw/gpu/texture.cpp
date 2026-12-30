@@ -734,10 +734,9 @@ Shape shape_of(const TextureWords& w) {
     if (s.cube && (mode_u != 2 || mode_v != 2))
         throw GpuUnknown("a cube map that does not clamp");
 
-    s.levels = s.tight ? 1 : copies + 1;
+    // The count is a limit: the last one is that of a single pixel, whatever is more
+    s.levels = s.tight ? 1 : std::min(copies + 1, static_cast<unsigned>(std::bit_width(std::max(s.width, s.height))));
     if (s.levels > 1) {
-        if (s.levels > static_cast<unsigned>(std::bit_width(std::max(s.width, s.height))))
-            throw GpuUnknown("a texture with more copies of itself than it has sizes");
         if (planar(s.format) && s.pot_width >> (s.levels - 1) < 16)
             throw GpuUnknown(what + " with copies of less than 16 pixels in a line");
         if (s.layout == Layout::Tiled && std::min(s.width, s.height) >> (s.levels - 1) < 32)

@@ -1067,15 +1067,14 @@ void UsseMachine::load_memory(const UsseInstruction& op) {
     }
     if (!memory_)
         throw GpuUnknown("a pixel program that reads memory");
-    alignas(32) Register scratch[3];
+    alignas(32) Register scratch[2];
     std::array<Register, 16> out{};
     const std::uint32_t* const from = words(op.source[0], 0, scratch[0]);
-    const std::uint32_t* const first = words(op.source[1], 0, scratch[1]);
-    const std::uint32_t* const second = words(op.source[2], 0, scratch[2]);
+    const std::uint32_t* const by = words(op.source[1], 0, scratch[1]);
     for (unsigned n = 0; n < lanes_; n++) {
         if (!all_ && !active_[n])
             continue;
-        const std::uint32_t at = from[n] + (op.by_half ? first[n] & 0xFFFF : first[n]) + second[n] + op.offset;
+        const std::uint32_t at = from[n] + (op.by_half ? by[n] & 0xFFFF : by[n]) + op.offset;
         std::uint32_t loaded[16] = {};
         try {
             memory_->read(at, loaded, op.channels * 4u);
