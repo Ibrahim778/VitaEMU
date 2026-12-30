@@ -24,9 +24,8 @@ public:
 
     void reset();  // nothing is done any more, and no end is told
     void set_clock(std::uint64_t hz);
-    // The part has nothing to do. end: is called when it is done, and may begin something else. before: clocks
-    // that went by for it already, on top of the others.
-    void begin(GpuPart which, std::uint64_t clocks, std::function<void()> end, std::uint64_t before = 0);
+    // The part has nothing to do. end: is called when it is done, and may begin something else.
+    void begin(GpuPart which, std::uint64_t clocks, std::function<void()> end);
     // Whatever the part has to do stands still, or goes on.
     void hold(GpuPart which, bool on);
     // The part gets no further until the next reset, neither with what it does now nor with what comes.
@@ -42,13 +41,9 @@ public:
         return one.end && !one.held && !one.stopped;
     }
 
-    // Pixels come first: geometry beside them gets so far ahead, in clocks from its own start, and
-    // then waits until they are done. A transfer beside them takes twice the time.
-    static constexpr std::uint64_t kAhead = 55'000;
-
 private:
     struct Part {
-        std::uint64_t left = 0, done = 0;  // clocks, up to `since`
+        std::uint64_t left = 0;            // clocks, up to `since`
         Picoseconds since = 0, clock = 0;  // what one takes now; 0: it stands still
         std::uint64_t event = 0;
         std::function<void()> end;  // none: nothing to do

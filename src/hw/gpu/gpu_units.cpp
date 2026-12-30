@@ -674,17 +674,13 @@ void GpuUnits::show_lists() {
     }
 }
 
-void GpuUnits::begin(GpuPart part, std::uint64_t clocks, std::uint64_t before, Addr status, std::uint32_t bits,
-                     std::uint32_t event) {
-    parts_.begin(
-        part, clocks,
-        [this, status, bits, event] {
-            on_later([&] {
-                reg(status) |= bits;
-                raise(event, 0);
-            });
-        },
-        before);
+void GpuUnits::begin(GpuPart part, std::uint64_t clocks, Addr status, std::uint32_t bits, std::uint32_t event) {
+    parts_.begin(part, clocks, [this, status, bits, event] {
+        on_later([&] {
+            reg(status) |= bits;
+            raise(event, 0);
+        });
+    });
 }
 
 namespace {
@@ -717,22 +713,19 @@ void GpuUnits::go_on() {
     const std::uint64_t until =
         std::max(all ? making_.clocks : std::min(making_.pages[making_.has].clocks, making_.clocks), making_.done);
     if (all) {
-        begin(GpuPart::Geometry, until - making_.done, making_.done, kStatus, kGeometryDone, kGeometryEvent);
+        begin(GpuPart::Geometry, until - making_.done, kStatus, kGeometryDone, kGeometryEvent);
         return;
     }
-    parts_.begin(
-        GpuPart::Geometry, until - making_.done,
-        [this, until] {
-            making_.done = until;
-            on_later([this] {
-                if (page_for_it()) {  // a picture has given some back meanwhile
-                    go_on();
-                } else {
-                    out_of_memory();
-                }
-            });
-        },
-        making_.done);
+    parts_.begin(GpuPart::Geometry, until - making_.done, [this, until] {
+        making_.done = until;
+        on_later([this] {
+            if (page_for_it()) {  // a picture has given some back meanwhile
+                go_on();
+            } else {
+                out_of_memory();
+            }
+        });
+    });
 }
 
 bool GpuUnits::page_for_it() {
@@ -803,7 +796,7 @@ void GpuUnits::draw_picture() {
 void GpuUnits::copy() {
     GpuView memory(bus_, directory(reg(kBanks) >> 16 & 15));
     const std::uint64_t clocks = asking(kAsksCopies, [&] { return transfer(memory, std::exchange(copy_, {})); });
-    begin(GpuPart::Transfers, less(clocks, spent(), kAfterCopy), 0, kSharedStatus, kCopyDone, kCopyEvent);
+    begin(GpuPart::Transfers, less(clocks, spent(), kAfterCopy), kSharedStatus, kCopyDone, kCopyEvent);
 }
 
 void GpuUnits::set_timer(std::uint32_t value) {

@@ -178,23 +178,23 @@ TEST(gpu_parts_together) {
     until(1000);
     CHECK((ended == std::map<std::string, Picoseconds>{{"geometry", 1000 * kClock}, {"transfer", 500 * kClock}}));
 
-    // Beside a picture a transfer takes twice as long, and geometry gets only so far
+    // Beside a picture a transfer takes twice as long, and geometry as long as alone
     ended.clear();
     begin(GpuPart::Pixels, 200'000, "pixels");
     begin(GpuPart::Transfers, 10'000, "transfer");
-    begin(GpuPart::Geometry, GpuParts::kAhead + 7'000, "geometry");
+    begin(GpuPart::Geometry, 62'000, "geometry");
     until(200'999);
-    CHECK((ended == std::map<std::string, Picoseconds>{{"transfer", 21'000 * kClock}}));
+    CHECK((ended == std::map<std::string, Picoseconds>{{"transfer", 21'000 * kClock}, {"geometry", 63'000 * kClock}}));
     until(208'000);
-    CHECK(ended["pixels"] == 201'000 * kClock && ended["geometry"] == 208'000 * kClock);
+    CHECK(ended["pixels"] == 201'000 * kClock);
     CHECK((parts.worked() == std::array{63'000 * kClock, 200'000 * kClock, 20'500 * kClock}));
-    // A picture that begins later stops it only then
+    // Nor does a picture that begins later stop it
     ended.clear();
     begin(GpuPart::Geometry, 100'000, "geometry");
     until(208'000 + 70'000);
     begin(GpuPart::Pixels, 1'000, "pixels");
     until(400'000);
-    CHECK(ended["pixels"] == 279'000 * kClock && ended["geometry"] == 309'000 * kClock);
+    CHECK(ended["pixels"] == 279'000 * kClock && ended["geometry"] == 308'000 * kClock);
     // Another clock in between, and an end that begins the next
     ended.clear();
     parts.begin(GpuPart::Pixels, 1'000, [&] { begin(GpuPart::Pixels, 10, "second"); });

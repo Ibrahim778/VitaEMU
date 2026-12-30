@@ -82,8 +82,7 @@ private:
     void copy();
     CodeBases code_bases() const;
     // The end of what a part did: bits of a status, and an event
-    void begin(GpuPart part, std::uint64_t clocks, std::uint64_t before, Addr status, std::uint32_t bits,
-               std::uint32_t event);
+    void begin(GpuPart part, std::uint64_t clocks, Addr status, std::uint32_t bits, std::uint32_t event);
     std::uint32_t progress(GpuPart part) const;  // something that changes while it works
     std::uint32_t tasks() const;                 // of the shader cores: two bits for each that say what it does
     static constexpr Addr of_core(Addr offset, unsigned core) { return offset + 0x4000 * (core + 2); }

@@ -998,9 +998,10 @@ clocks of the GPU:
 - A vertex that is among the last twelve that were fetched is not fetched again.
 - What opaque shapes cover is worked out once, in whatever order they come: together they never count
   for more than the picture has pixels.
-- Geometry, pixels and transfers go on at the same time (`gpu_parts.cpp`). Beside a picture the
-  geometry of the next scene gets 55,000 clocks far and then stands still until the picture is done;
-  a transfer takes twice its time.
+- Geometry, pixels and transfers go on at the same time (`gpu_parts.cpp`). Beside a picture
+  a transfer takes twice its time, and the geometry of the scenes after it goes on. A Vita at 222 MHz showed that with
+  a game of 13 scenes a picture, by GXM's notifications: all their vertices were done 11 ms before the last pixels were. On the kit, at
+  111 MHz, the next scene's geometry had been seen to stand still after 55,000 clocks. What held it there is not known.
 
 Not exact: a thousand and more draws of one triangle with a long program take 50 to 65 % longer here
 than on the chip, sixteen opaque layers 41 % less. Which pixels a shape covers is estimated from its
