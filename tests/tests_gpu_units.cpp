@@ -201,7 +201,8 @@ TEST(gpu_units_answers) {
                   {0x24C, 1, 0x12C, 0x10'0000, 0x134}, {0x224, 0x4000'0000, 0x12C, 0x400, 0x134},
                   {0x810, 1, 0x118, 0x80, 0x114},      {0xAD0, 1, 0x138, 2, 0x140},
                   {0x4D2C, 0x40, 0x4D10, 2, 0x4D14},   {0x4D28, 0x44, 0x4D10, 1, 0x4D14},
-                  {0x4368, 1, 0x436C, 1, 0x4370}};
+                  {0x4368, 1, 0x436C, 1, 0x4370},      {0x4368, 2, 0x436C, 2, 0x4370},
+                  {0x4368, 4, 0x436C, 4, 0x4370}};
     for (const auto& a : kAsked) {
         w.kick(std::vector<Do>{put_in(a.asked, a.with), read_to(a.status, w.found)} + a_while() +
                std::vector<Do>{read_to(a.status, w.found + 4), put_in(a.clear, a.bit), read_to(a.status, w.found + 8)});
