@@ -1692,6 +1692,25 @@ TEST(gpu_picture_discard_and_depth_replace) {
     d.draw(sheet(-1, -1, 1, 1, 0.2f, 0, 0, 1, 1), {0, 1, 2, 3}, 3);
     d.render();
     CHECK(d.at(5, 5) == 0xFFFF'0000);
+    // Of a program with values of its own the state of the depth comes behind those: the same register, twice.
+    for (const std::uint32_t states : {6u << 7 | 6, 30u << 7 | 30, 6u << 7 | 8, 7u << 7 | 7}) {
+        Scene e;
+        e.front = 0x00C0'0000 | 5u << 25;
+        e.pixels.insert(e.pixels.begin() + 1, {{0xFCA0'F1A0, 0}, {0xFB30'0000, 0xF000'0000 | states}});
+        const auto drawn = [&] {
+            e.draw(sheet(-1, -1, 1, 1, 0.0f, 1, 0, 0, 1), {0, 1, 2, 3}, 3);
+            e.pixels = usual;
+            e.front = 0x00C0'0000;
+            e.draw(sheet(-1, -1, 1, 1, 0.2f, 0, 0, 1, 1), {0, 1, 2, 3}, 3);
+            e.render();
+            return e.at(5, 5) == 0xFFFF'0000;
+        };
+        if ((states & 1) || (states >> 7) != (states & 0x7F)) {
+            CHECK(throws<GpuUnknown>(drawn));
+        } else {
+            CHECK(drawn());
+        }
+    }
 }
 
 // A scene cut in two by the depth that is stored after the first and loaded before the second
