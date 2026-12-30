@@ -411,8 +411,8 @@ does not come back can also be the PC's own: Windows notes hardware errors in it
   less than 24 seconds ago. The file is used once. If the storage has changed since, or the file is damaged, the console
   starts as usual. It needs `--keep-writes`. Treat the file like the console's folder: it holds the console's memory, with
   the secrets in it.
-- `--measure` prints, for each second of the machine's clock, how long it took and what each processor
-  did, and at the end a hash of the memory. With `--window` it is not held to the PC's clock.
+- `--measure` prints, for each second of the machine's clock, how long it took, what each processor
+  did and how long the GPU worked, and at the end a hash of the memory. With `--window` it is not held to the PC's clock.
 - `--gdb <port>` lets GDB debug the programs on the console, by their threads and with nothing installed on it, and says
   what happened when one crashes. [debugging.md](docs/debugging.md).
 - `--max-instructions <n>` is the limit for all processors together. With `--window` or

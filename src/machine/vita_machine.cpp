@@ -517,12 +517,7 @@ void VitaMachine::map_vip() {
         }
         arm_clock_ = kSecond / hz;
         arm_instruction_ = kArmClocks * arm_clock_;
-        if (arm_caches_)
-            arm_caches_->set_clock(arm_clock_);
-        for (const auto& core : cores_) {
-            core->set_cost(arm_caches_ ? &arm_work_hinted : &arm_cost, static_cast<unsigned>(kDeviceRead / arm_clock_));
-            core->set_caches(arm_caches_.get());
-        }
+        price_arm();
     };
     p.on_venezia_clock = [this](unsigned mhz) {
         const Picoseconds at = std::max(time_[kVenezia], now());
@@ -564,13 +559,30 @@ void VitaMachine::time_devices() {
     }
 }
 
+std::array<Picoseconds, 3> VitaMachine::gpu_worked() const { return gpu_->worked(); }
+
+void VitaMachine::price_arm() {
+    if (arm_caches_)
+        arm_caches_->set_clock(arm_clock_);
+    for (const auto& core : cores_) {
+        core->set_cost(arm_caches_ ? &arm_work_hinted : &arm_cost, static_cast<unsigned>(kDeviceRead / arm_clock_));
+        core->set_caches(arm_caches_.get());
+    }
+}
+
 void VitaMachine::time_arm_caches() {
+    if (arm_caches_)
+        return;
     arm_caches_ = std::make_unique<ArmCaches>();
     ArmCaches* const caches = arm_caches_.get();
     pl310_->on_control = [caches](bool on) { caches->set_shared(on); };
     pl310_->on_drop_ways = [caches](std::uint32_t ways) { caches->drop_shared(ways); };
     pl310_->on_drop_line = [caches](std::uint32_t line) { caches->drop_shared_line(line); };
     pl310_->count = [caches](unsigned event) { return caches->shared(event); };
+    if (arm_clock_ != options_.arm_ps_per_instruction) {  // it runs already: else the clock's first change does it
+        caches->set_shared(pl310_->on());
+        price_arm();
+    }
 }
 
 void VitaMachine::watch_arm() {

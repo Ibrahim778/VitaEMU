@@ -38,11 +38,14 @@ console goes on when it has left. `detach` leaves it running, and `kill` too.
 | `monitor where [calls]` | What each thread is doing, without symbols; with `calls` also what on its stack looks like a return address |
 | `monitor profile on [<us>]` | Notes at each 100 us of the console's clock, or as many as given, what each core is doing |
 | `monitor profile off [<file>]` | What the threads took of a core, and the places seen most; all of them into the file |
+| `monitor crashes on\|off` | Whether crashes hold the console. `off` is for programs that catch their own faults, as emulators with a recompiler do: they are only counted |
+| `monitor caches on` | From now on the cores wait for their caches as with `--arm-caches`, which cannot be taken back. A run gets to the place in question fast that way, and is timed from there; give the caches a second to fill |
 | `monitor cores` | What the four cores are at |
 
 The profile is by the console's clock and costs the console nothing, so it shows the program as it is without a
 profiler. How right the times are depends on `--arm-caches`: see [the README](../README.md) and
-[cortex-a9.md](hardware/cortex-a9.md#how-long-things-take).
+[cortex-a9.md](hardware/cortex-a9.md#how-long-things-take). `--measure` says for each core how many instructions ran in
+each second and how much of it was busy, and with `--arm-caches` what the caches missed and what the core waited for.
 
 ## How it knows the programs
 

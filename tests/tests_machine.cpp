@@ -1994,6 +1994,91 @@ TEST(vita_machine_gdb_port) {
     CHECK(m.core(0).reg(0) > before && before >= 256);
 }
 
+// A program that catches its own faults is held at each of them, or at none. And the cores wait for their caches from
+// when GDB says so.
+TEST(vita_machine_gdb_monitor) {
+    VitaMachine m(small());
+    arm::Prog p = arm::park_other_cores();
+    p.li(0, 0xE3103000);  // the cores' clock
+    p.li(1, 14);
+    p.op(arm::str(1, 0, 0));
+    p.op(arm::mov_imm(0, 1));
+    p.op(arm::mcr15(0, 1, 1, 0));  // SCR: not secure from here on
+    const std::uint32_t vectors = 0x100, loop = 0x140;
+    p.li(0, vectors);
+    p.op(arm::mcr15(0, 12, 0, 0));  // VBAR
+    p.op(0xF1020010);               // cps #16: a program
+    p.op(arm::cmp_imm(5, 0));       // which waits for GDB
+    p.beq(p.here() - 4);
+    p.b(loop);
+    while (p.here() < vectors + 4)
+        p.op(arm::kNop);
+    p.op(arm::add_imm(7, 7, 1));  // undefined: it counts, and goes on behind it
+    p.op(0xE1B0F00E);             // movs pc, lr
+    while (p.here() < loop)
+        p.op(arm::kNop);
+    p.op(arm::add_imm(6, 6, 1));
+    p.op(0xE7F000F0);  // udf
+    p.b(loop);
+    load_arm(m, p);
+    start_releasing_cmep(m);
+    GdbPort port(0, [](const std::string&) {});
+    port.attached(m);
+    std::vector<std::string> heard;
+    std::atomic<bool> over = false;
+    std::string failed;
+    std::thread pc([&] {
+        try {
+            SmallGdb gdb(port.port());
+            const auto monitor = [&](std::string_view line) {
+                std::string ask = "qRcmd,";
+                for (const char c : line)
+                    ask += std::format("{:02x}", static_cast<unsigned>(c));
+                const std::string hex = gdb.ask(ask);
+                std::string says;
+                for (std::size_t n = 0; n + 1 < hex.size(); n += 2)
+                    says += static_cast<char>(std::stoi(hex.substr(n, 2), nullptr, 16));
+                heard.push_back(says);
+            };
+            gdb.ask("P5=01000000");
+            heard.push_back(gdb.ask("c"));
+            heard.push_back(gdb.ask("pf"));
+            monitor("crashes off");
+            heard.push_back(gdb.ask(std::format("Z0,{:x},4", loop)));
+            for (int n = 0; n < 2; n++) {
+                gdb.ask("c");
+                heard.push_back(gdb.ask("pf"));
+            }
+            monitor("crashes");
+            monitor("caches");
+            monitor("caches on");
+            heard.push_back(gdb.ask(std::format("z0,{:x},4", loop)));
+            gdb.ask("D");
+        } catch (const std::exception& e) {
+            failed = e.what();
+        }
+        over = true;
+    });
+    for (int i = 0; i < 100000 && !over; i++)
+        m.run(20000);
+    pc.join();
+    CHECK(failed.empty() && heard.size() == 10);
+    const std::string at = std::format("{:02x}010000", loop & 0xFF);
+    CHECK(heard[0].starts_with("T04thread:1;") && heard[1] == std::format("{:02x}010000", (loop & 0xFF) + 4));
+    CHECK(heard[2] == "crashes hold the console: no; 0 passed over\n" && heard[3] == "OK");
+    CHECK(heard[4] == at && heard[5] == at);
+    CHECK(heard[6] == "crashes hold the console: no; 1 passed over\n");
+    CHECK(heard[7] == "the cores do not wait: monitor caches on\n" && heard[8] == "the cores wait for their caches\n");
+    CHECK(heard[9] == "OK" && m.core(0).reg(7) > 0);
+    // They wait, though the clock was chosen before; and a second time changes nothing.
+    const ArmCaches* const caches = m.arm_caches();
+    const std::uint64_t wrong = caches->counts(0).mispredicted;
+    m.time_arm_caches();
+    m.run(20000);
+    CHECK(m.arm_caches() == caches && caches->counts(0).mispredicted > wrong);
+    port.detached();
+}
+
 // The video RAM: 128 MiB beside the DRAM, for the cores and their devices. The Cmep has none of it.
 TEST(vita_machine_video_ram) {
     VitaMachine m(small());

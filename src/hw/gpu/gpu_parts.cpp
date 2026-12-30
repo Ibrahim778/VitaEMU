@@ -49,7 +49,8 @@ void GpuParts::begin(GpuPart which, std::uint64_t clocks, std::function<void()> 
 
 void GpuParts::count() {
     const Picoseconds now = now_();
-    for (Part& part : parts_) {
+    for (unsigned n = 0; n < parts_.size(); n++) {
+        Part& part = parts_[n];
         if (!part.end)
             continue;
         if (!part.clock) {
@@ -60,6 +61,7 @@ void GpuParts::count() {
         part.left -= clocks;
         part.done += clocks;
         part.since += clocks * part.clock;
+        worked_[n] += clocks * part.clock;
     }
 }
 

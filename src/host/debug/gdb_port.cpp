@@ -177,6 +177,10 @@ void GdbPort::crashed(unsigned core, const ArmCore::Fault& f) {
     ArmCore& c = machine_->core(core);
     if ((c.cpsr() & kMode) != kUser || c.secure())
         return;
+    if (!crashes_held_) {
+        crashes_passed_++;
+        return;
+    }
     using Fault = ArmCore::Fault::Why;
     const auto process = programs_.process_of(sysreg(c, 2, 1));
     if (f.why == Fault::Undefined) {
@@ -760,6 +764,18 @@ std::string GdbPort::command(std::string_view line) {
     }
     if (what == "profile")
         return profile(rest);
+    if (what == "crashes") {
+        if (rest == "on" || rest == "off")
+            crashes_held_ = rest == "on";
+        return std::format("crashes hold the console: {}; {} passed over\n", crashes_held_ ? "yes" : "no",
+                           crashes_passed_);
+    }
+    if (what == "caches") {
+        if (rest == "on")
+            machine_->time_arm_caches();
+        return machine_->arm_caches() ? "the cores wait for their caches\n"
+                                      : "the cores do not wait: monitor caches on\n";
+    }
     if (what == "cores") {
         std::string out;
         for (unsigned n = 0; n < 4; n++) {
@@ -778,6 +794,8 @@ std::string GdbPort::command(std::string_view line) {
            "monitor where [calls]       what each thread is doing\n"
            "monitor profile on [<us>]   see where the cores spend their time\n"
            "monitor profile off [<file>]\n"
+           "monitor crashes on|off      whether they hold the console; off for a program that catches its own\n"
+           "monitor caches on           from now on as with --arm-caches\n"
            "monitor cores               the four cores\n";
 }
 

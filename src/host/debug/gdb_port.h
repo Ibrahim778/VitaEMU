@@ -99,6 +99,11 @@ private:
     };
     std::optional<Once> once_;  // the end of a step that goes through the kernel
     std::string awaited_;       // a program that is to be held as it starts
+    // Some programs live by faults and catch them themselves, as an emulator with a recompiler does: these are only
+    // counted.
+    bool crashes_held_ = true;
+    std::uint64_t crashes_passed_ = 0;
+
     // The last crash: the registers as they were, before the kernel took over.
     struct Crash {
         std::uint32_t thread = 0;

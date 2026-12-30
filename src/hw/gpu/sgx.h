@@ -35,6 +35,7 @@ public:
     // The microkernel itself runs, and nothing answers in its place; or the other way round. Before the start.
     void run_microkernel(bool itself = true);
     std::function<void(bool level)> on_interrupt;
+    std::array<Picoseconds, 3> worked() { return parts_.worked(); }  // by GpuPart
 
     // Pictures may be drawn on another thread while the machine goes on, which it cannot tell
     // (Renderer::apart). frame(): the display begins a new one. What went wrong with a picture

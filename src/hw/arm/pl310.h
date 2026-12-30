@@ -17,6 +17,7 @@ public:
     std::uint32_t read(Addr offset, unsigned size) override;
     void write(Addr offset, unsigned size, std::uint32_t value) override;
     void reset() override;
+    bool on() const;
 
     // The cache behind it; all may be empty
     std::function<void(bool on)> on_control;
