@@ -411,6 +411,8 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         if (next.jack != user.jack)
             say(headphones_text(next.jack));
         if (next.memory_stick != user.memory_stick) {
+            if (next.memory_stick && request.memory_stick)
+                request.memory_stick->goes_in();
             say(std::string(slot_name(request)) + (next.memory_stick ? ": it is in" : ": it is out"));
         }
         if (next != user)

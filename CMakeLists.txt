@@ -132,6 +132,7 @@ add_library(vitaemu_storage STATIC
     src/storage/emmc_layout.cpp
     src/storage/exfat_volume.cpp
     src/storage/fat16_volume.cpp
+    src/storage/folder_card.cpp
     src/storage/volume_format.cpp)
 target_link_libraries(vitaemu_storage PUBLIC vitaemu_common)
 
@@ -663,6 +664,7 @@ add_executable(vitaemu_tests
     tests/tests_secure.cpp
     tests/tests_skbl.cpp
     tests/tests_sound.cpp
+    tests/tests_folder_card.cpp
     tests/tests_storage_hw.cpp
     tests/tests_syscon.cpp
     tests/tests_syscon_update.cpp
