@@ -1735,6 +1735,9 @@ TEST(gpu_usse_selects) {
     CHECK(lab.machine.primary[10][0] == 0xAABB'CCDD);
     lab.run({{0x3800'82A6, 0xBF28'1083}}, {0, 0xFFFF'FF00, 0xAABB'CCDD});
     CHECK(lab.machine.primary[10][0] == 0x4433'2211);
+    // With bit 18 it is the last of its program, and what is tested is the same register: what follows does not run
+    lab.run({{0x3804'82A6, 0xBF28'1083}, {0xFFFF'FFFF, 0xFFFF'FFFF}}, {0, 0x0000'0001, 0xAABB'CCDD});
+    CHECK(lab.machine.primary[10][0] == 0xAABB'CCDD);
     // cmov.i32: all of it, by the whole register
     lab.run({{0x3800'42A6, 0xBF28'1083}}, {0, 0x0000'0100, 0xAABB'CCDD});
     CHECK(lab.machine.primary[10][0] == 0xAABB'CCDD);
@@ -1769,6 +1772,20 @@ TEST(gpu_usse_kill) {
     lab.uniforms[0] = bits(10.0f);
     lab.machine.run(program, lab.uniforms, {}, 4);
     CHECK(!lab.machine.killed(3));
+    // Of a program that gives the depth too the compiler makes no kill: it gives it where p1 is so, and no other
+    // pixel stays. r0 = 0.75.
+    const UsseProgram deep = read_usse(
+        view, lab.w.bases,
+        lab.w.shader(
+            {kStart, {0x4888'8505, 0xB003'8000}, {0xFCA0'F1A0, 0}, {0xFB30'0400, 0xF000'0000 | 6u << 7 | 6}, kEnd}),
+        false);
+    lab.uniforms[0] = bits(1.5f);
+    lab.machine.run(deep, lab.uniforms, {}, 4);
+    for (unsigned n = 0; n < 4; n++) {
+        float z = 0;
+        lab.machine.replaced(n, z);
+        CHECK(lab.machine.killed(n) == (n > 1) && (n > 1 || z == 0.75f));
+    }
 }
 
 // a * b + c of whole numbers: pa0 = a, pa1 = b, pa2 = c.

@@ -757,6 +757,9 @@ Tests: `gpu_units_page_lists`, `gpu_units_geometry_memory`, `gpu_units_scenes_ap
 
 ## Pass types, depth in memory and the other states of a primitive
 
+- Depth replace names three registers: that of the depth and, twice, the one where the state of depth and stencil
+  comes to the program, just behind its own values. The state is taken from the draw. Its predicate is the
+  discard of such a program, which has no other: the pixels where it is false are not drawn.
 - Discard and depth replace: the pixel program runs first, then depth and stencil are tested
   for the pixels that it did not kill, with its depth where it gave one.
 - Mask update: the covered samples take bit 25 of the stencil word as their mask, without any

@@ -448,7 +448,7 @@ struct Decoder {
         if (!kind)
             return;
         i.source[1] = i.source[0];
-        i.source[0] = whole_or_float(first_source(h(18), h(2), l(17, 12), floats));
+        i.source[0] = whole_or_float(first_source(false, h(2), l(17, 12), floats));
         i.source[2] = ordered(whole_or_float(source(h(16), l(29, 28), l(5, 0), floats, false, !floats)), order);
         // is zero, is not, is below, is not above
         i.zero = h(22) == h(7) ? 1 : 2;
@@ -1186,8 +1186,12 @@ UsseProgram read_usse(GpuView& memory, const CodeBases& bases, std::uint32_t pro
                 out.instructions.push_back(i);
                 continue;
             }
-            if ((d.high & ~0x0008'0604u) == 0xFB30'0000 && (d.low & ~0x001F'C000u) == 0xF000'0000) {  // depthf
-                const std::uint32_t how = d.h(10, 9);                                                 // none, p0, p1
+            // depthf. The two last operands are the registers with the state of the depth and the stencil, which
+            // come behind the program's own values. The renderer has that state from the draw itself. With a
+            // predicate it is also what discards: a pixel that does not come to it has no depth, and is not drawn.
+            if ((d.high & ~0x0008'0604u) == 0xFB30'0000 && (d.low & ~0x001F'FFFFu) == 0xF000'0000 &&
+                d.l(13, 7) == d.l(6, 0) && !(d.low & 1)) {
+                const std::uint32_t how = d.h(10, 9);  // none, p0, p1
                 if (how == 3)
                     d.unknown();
                 i.operation = Operation::Depth;
@@ -1195,6 +1199,13 @@ UsseProgram read_usse(GpuView& memory, const CodeBases& bases, std::uint32_t pro
                 i.from = UsseFormat::F32;
                 i.source[0] = d.first_source(d.h(19), d.h(2), d.l(20, 14), false, true);
                 add(d, out, {i}, 1);
+                if (how) {
+                    UsseInstruction rest{};
+                    rest.operation = Operation::Kill;
+                    rest.when = i.when;
+                    rest.unless = true;
+                    out.instructions.push_back(rest);
+                }
                 continue;
             }
             if ((d.high & 0xFF30'000C) ==
@@ -1240,7 +1251,7 @@ UsseProgram read_usse(GpuView& memory, const CodeBases& bases, std::uint32_t pro
             case 0x07:
                 d.move(i);
                 repeat = d.h(13, 12) + 1;
-                end = d.h(18) && i.operation == Operation::Move;
+                end = d.h(18);  // of a choice too: it is no part of the bank of what is tested
                 break;
             case 0x08:
                 d.pack(i);
