@@ -19,8 +19,8 @@ namespace vitaemu {
 // All that the core holds, as numbers.
 struct EventCoreLook {
     static std::vector<std::uint64_t> at(const EventCore& core) {
-        std::vector<std::uint64_t> out{core.tasks_.size(), core.turn_of_, core.turn_,    core.any_,
-                                       core.done_,         core.all_,     core.stopped_, core.early_};
+        std::vector<std::uint64_t> out{core.tasks_.size(), core.turn_of_, core.turn_,  core.any_,   core.done_,
+                                       core.all_,          core.stopped_, core.early_, core.waited_};
         for (const auto& pipe : core.shared_)
             out.insert(out.end(), pipe.begin(), pipe.end());
         out.insert(out.end(), core.locks_.begin(), core.locks_.end());

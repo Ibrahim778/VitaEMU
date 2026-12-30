@@ -29,13 +29,13 @@ public:
     bool busy() const { return busy_[0] || busy_[1] || busy_[2]; }
     void hold(bool on) { held_ = on; }  // run() begins nothing
 
-    // What does the work, and says how many clocks it takes; memory is what the context sees.
-    std::function<std::uint64_t(GpuMemory& memory, const Geometry& command)> on_geometry;
-    std::function<std::uint64_t(GpuMemory& memory, const Geometry& command)> on_scene;
+    // What does the work, and says how long it takes; memory is what the context sees. Transfers: clocks
+    std::function<GpuWork(GpuMemory& memory, const Geometry& command)> on_geometry;
+    std::function<GpuWork(GpuMemory& memory, const Geometry& command)> on_scene;
     std::function<std::uint64_t(GpuMemory& memory, const std::vector<std::uint32_t>& words)> on_transfer;
     // The work is done, and whoever asked for it is to be told so once the clocks are over, by a
     // call of end. Until then the part begins nothing else. If this is empty that is at once.
-    std::function<void(GpuPart part, std::uint64_t clocks, std::function<void()> end)> on_start;
+    std::function<void(GpuPart part, const GpuWork& work, std::function<void()> end)> on_start;
     std::function<void()> on_done;
 
 private:
@@ -55,7 +55,7 @@ private:
     bool run_scene(const Scene& scene);
     void geometry_done(const Scene& of, std::uint32_t at);
     void scene_done(const Scene& scene, const std::array<std::uint32_t, 6>& target_syncs);
-    void start(GpuPart part, std::uint64_t clocks, std::function<void()> end);
+    void start(GpuPart part, const GpuWork& work, std::function<void()> end);
     bool busy(GpuPart part) const { return busy_[static_cast<unsigned>(part)]; }
     void add(const GpuMemory& microkernel, std::uint32_t context, bool transfers);
 

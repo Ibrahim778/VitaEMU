@@ -35,12 +35,13 @@ void GpuParts::stop(GpuPart which) {
     plan();
 }
 
-void GpuParts::begin(GpuPart which, std::uint64_t clocks, std::function<void()> end) {
+void GpuParts::begin(GpuPart which, const GpuWork& work, std::function<void()> end) {
     Part& part = parts_[static_cast<unsigned>(which)];
     if (part.end)
         throw std::logic_error("a part of the GPU has something to do already");
     count();
-    part.left = clocks;
+    part.work = work;
+    part.left = work.clocks;
     part.since = now_();
     part.end = std::move(end);
     plan();
@@ -63,9 +64,15 @@ void GpuParts::count() {
     }
 }
 
+double GpuParts::slowed(GpuPart part) const {
+    if (part == GpuPart::Pixels || !goes_on(GpuPart::Pixels))
+        return 1;
+    const GpuWork& picture = parts_[static_cast<unsigned>(GpuPart::Pixels)].work;
+    return 1 + (part == GpuPart::Transfers ? picture.memory
+                                           : parts_[static_cast<unsigned>(part)].work.tasks * picture.holds);
+}
+
 void GpuParts::plan() {
-    const Part& picture = parts_[static_cast<unsigned>(GpuPart::Pixels)];
-    const bool pixels = picture.end && !picture.stopped;
     for (unsigned n = 0; n < parts_.size(); n++) {
         Part& part = parts_[n];
         if (part.event)
@@ -76,8 +83,7 @@ void GpuParts::plan() {
             part.clock = 0;
             continue;
         }
-        // A transfer takes twice the time beside a picture; geometry goes on as it does alone
-        part.clock = pixels && n == static_cast<unsigned>(GpuPart::Transfers) ? 2 * clock_ : clock_;
+        part.clock = static_cast<Picoseconds>(static_cast<double>(clock_) * slowed(static_cast<GpuPart>(n)));
         const Picoseconds due = part.since + part.left * part.clock;
         part.event = scheduler_.schedule(due > scheduler_.now() ? due - scheduler_.now() : 0, [this, n] { look(n); });
     }

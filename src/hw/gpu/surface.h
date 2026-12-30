@@ -23,6 +23,8 @@ public:
                 unsigned width, unsigned height);
 
     bool written() const { return written_; }
+    std::uint32_t at() const { return at_; }
+    unsigned bytes() const { return bytes_; }  // of a pixel
     unsigned registers() const {
         if (packing_)
             return packing_->registers();
@@ -98,6 +100,17 @@ public:
     bool loads() const { return load_.planes != 0; }
     bool loads_all() const { return loads() && all_; }  // not only what the parts before have left
     bool stores() const { return store_.planes != 0; }
+    // For each sample, the bytes that come from memory, and those that go there; in_main: of those in main memory
+    template <typename InMain>
+    std::array<unsigned, 2> moved(bool from_main, const InMain& in_main) const {
+        const auto bytes = [&](const Side& side) {
+            unsigned all = 0;
+            for (const Plane* plane : {&side.depth, &side.stencil})
+                all += !plane->bytes || in_main(plane->at) != from_main ? 0 : plane->bytes;
+            return all;
+        };
+        return {bytes(load_), bytes(store_)};
+    }
     bool keeps_mask() const { return load_.planes & kMask; }
     // Its rows are shorter than the picture's, and end within the next one: tiles share samples.
     bool overlaps() const { return overlaps_ && (loads() || stores()); }

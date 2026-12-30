@@ -649,6 +649,8 @@ Picoseconds VitaMachine::vip_instruction_at_most() const {
 void VitaMachine::map_gpu() {
     gpu_ = std::make_shared<Sgx>(arm_bus, cmep.diag, scheduler, [this] { return now(); });
     gpu_->run_microkernel();
+    if (!options_.dram2_bytes)  // a console from a shop
+        gpu_->have_retail_memory();
     gpu_->on_interrupt = [this](bool level) { gic_->set_line(52, level); };
     gpu_->draw_apart(true);
     cmep.pervasive().on_gpu_clock = [this](unsigned mhz) { gpu_->set_clock(std::uint64_t{mhz} * 1'000'000); };

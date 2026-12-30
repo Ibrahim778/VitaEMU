@@ -45,19 +45,20 @@ struct Units : Scene {
                                            store(r(1), 1, pa(1), 1, kOne | kNext),
                                            load(r(2), r(0), 1, 1, kOne | kNext),  // 6: what to do next
                                            test(0, kTestAnd, r(2), num(3), kIsZero),
-                                           jump(18, 1),
+                                           jump(19, 1),
                                            load(r(3), r(0), 1, 1, kOne | kNext),
                                            load(r(4), r(0), 1, 1, kOne | kNext),
+                                           kUntilThere,
                                            test(1, kTestAnd, r(2), num(1), kIsNot),
-                                           jump(16, 2),
+                                           jump(17, 2),
                                            get_by(r(5), r(3)),
                                            store(r(4), 0, r(5), 1, kOne),
                                            jump(6),
                                            set_by(r(3), r(4)),
-                                           jump(6),  // 16
+                                           jump(6),  // 17
                                            store(r(10), 0, r(0), 1, kOne),
                                            store(r(10), 1, r(1), 1, kOne),
-                                           kDone});  // 18
+                                           kDone});  // 19
         const Small program = small({0, 0x100, name, 1}, {0x0702'0806, 0x0702'1906, 0x0700'0B85});
         gpu.write(0xC84, 4, kDirectory);
         for (Addr n = 0; n < 16; n++)
@@ -632,6 +633,34 @@ TEST(gpu_units_not_twice) {
     const auto many = ends(200);  // 8,000 clocks, 72 microseconds
     for (unsigned part = 0; part < 2; part++)
         CHECK(few[part] > 200'000'000 && many[part] <= few[part] + 300'000 && few[part] <= many[part] + 300'000);
+}
+
+// Beside a picture the microkernel waits longer for memory: the pixels' tasks have their turn in between
+TEST(gpu_units_beside_a_picture) {
+    Units w;
+    w.start();
+    w.draw(sheet(-1, -1, 1, 1, 0.25f, 1, 0.5f, 0.25f, 1), {0, 1, 2, 2, 1, 3});
+    const Drawing d = drawing(w);
+    w.kick(PageTable(w, 64).load(64) + d.geometry);
+    w.scheduler.advance(kMillisecond);
+    constexpr std::size_t kLong = 40;  // of the list, each of which waits once
+    const auto steps = [&] {
+        w.next({std::vector<Do>(kLong, put_in(0x410, 0))});
+        const Picoseconds from = w.scheduler.now();
+        w.gpu.write(0x8AC8, 4, 1);
+        while (w.works() && w.scheduler.now() < 100 * kMillisecond)
+            w.scheduler.advance(100'000);
+        return w.scheduler.now() - from;
+    };
+    const Picoseconds alone = steps();
+    w.kick(d.picture);
+    const std::size_t so_far = w.seen().size();
+    const Picoseconds beside = steps();
+    CHECK(w.seen().size() == so_far + 2);  // the picture has not ended meanwhile
+    constexpr Picoseconds kClock = 1'000'000'000'000 / 111'000'000;
+    CHECK(beside > alone + kLong * 100 * kClock && beside < alone + kLong * 400 * kClock);
+    w.scheduler.advance(kMillisecond);
+    CHECK(w.seen().size() == so_far + 4 && steps() <= alone + 200'000 && !w.diag.stopped());
 }
 
 // Shapes that lie over each other everywhere, as many as there are to be: with what each does to the

@@ -65,7 +65,8 @@ do and ends; what has to stay is in registers that all tasks share, and in memor
   memory and the GPU's own registers, takes locks and starts further tasks, also on the other pipe. An
   instruction that is not known stops the run. The tasks of one pipe run one after another, those of the two pipes
   beside each other. That follows from the program, which changes what its tasks share without a lock: two at a time
-  would both find the same picture ready and start it twice. It was not measured (`docs/STANDINS.md`, 420).
+  would both find the same picture ready and start it twice. On a kit nothing spoke against it, but it cannot be seen
+  from outside (`docs/STANDINS.md`, 420).
 - **`GpuUnits`** is what lies behind the registers. A request to load, store or forget something is
   answered with a bit in a status register, 100 clocks later. The unit for [geometry memory](#geometry-memory) is apart. Geometry (`0x200`), a picture (`0x428`) and
   the words of a copy (`0x4180`) go to the renderer and the 2D engine with what the registers
@@ -76,6 +77,12 @@ do and ends; what has to stay is in registers that all tasks share, and in memor
   happens meanwhile waits until the task has ended. It works ahead by up to 256 instructions, but what others see
   at once waits for its time: the bits for the driver, the start of a geometry or a picture, the stop of the
   shader cores. So the driver may find a word in memory 9 microseconds early, no more.
+- **Beside a picture** it is slower, for its tasks have only the first pipe of the first core, and there the pixels' tasks
+  have their turn whenever it waits for memory. A dev kit showed both: a long pixel program that ran on that pipe
+  alone held up the geometry of a scene without any shape as much as on all sixteen (9.1 ms instead of 0.7), and on the
+  other pipes not at all. Each of its waits then takes 100 clocks more, and 75 for each
+  instruction that a pixel's program goes through between two textures that it asks for, for the part of the picture's time
+  that the programs take. The geometry of such a scene has some 225 waits, a copy 120.
 - **Who works.** Two bits for each task of a core (`0xAA4`, `0xAA8`, `0xB80`, `0xB84`) say that it is at rest or
   runs: one runs for geometry that is being made, one for a picture, and the microkernel's own is seen in the
   first core only. The counters of a core's tasks have a bit for "all have ended". Before the microkernel
@@ -99,7 +106,8 @@ copy and a halving that were put into the shell's own ring, since nothing in the
 On the home screen it costs about 4 % of the time that the machine's thread needs, and the count of the
 geometry memory about 3 %. Its own instructions are contained in the fixed parts of the
 [formulas](#what-takes-how-long), which were measured from outside. So what it took before a part began,
-and what it will take from the end of the part to the bit for the driver, is taken off that part's time.
+and what it will take from the end of the part to the bit for the driver, is taken off that part's time. What it waited
+for the pixels' tasks is not.
 
 Tests: `gpu_events_*` for the processor and `gpu_units_*` for the units, with programs of our own.
 
@@ -972,28 +980,35 @@ A program can write the GPU's streams itself. One that does, and runs on a Vita,
 
 ## What takes how long
 
-Three more programs of our own on the dev kit had the GPU draw some 240 different scenes and do 40
-transfers, and took the time until each was reported done: the geometry of a scene, its picture, and
-the transfer: with GPU 111 MHz, what its cores share 111, bus 222, ARM 333. Another program of our own did that
-with 22 scenes on a Vita of the shops, with the GPU at 111, 166 and 222 MHz, what its cores share 111, bus 222 and ARM
-444. What waits for memory took as long at each of them. The formulas of `gpu_time.cpp` were fitted to both:
-the scenes of the kit in `gpu_time_as_measured` are within 15 %, and most of those on the Vita within 10; which are not
-is said below. In clocks of the GPU, and in nanoseconds for what does not go with it:
+Five programs of our own on the dev kit had the GPU draw some 240 different scenes and do 50 transfers, then such things
+beside each other, and took the time until each was reported done: the geometry of a scene, its picture, and the
+transfer. The GPU went at 111 and 222 MHz, for some transfers at 166 as well; what its cores share 111, bus 222, ARM 333.
+Another program of our own did that with 22 scenes on a Vita of the shops, at 111, 166 and 222 MHz and ARM 444. What
+waits for memory took as long at each clock. The formulas of `gpu_time.cpp` were fitted to the kit: what the tests have
+of it is within 15 %, and 39 of the 54 times of pictures within 5. In clocks of the GPU, and in nanoseconds for what does
+not go with it:
 
 | | |
 |---|---|
-| Geometry, whatever is drawn | 22,000 and 100,000 ns, and 9.6 and 129 ns for each tile that the picture would have with its sides rounded up to powers of two, less 10,000 ns. With samples 0.8 of that for each, of the picture in samples |
-| Each tile that a shape touches after its first | 11.5 |
-| A draw | the largest of 95, 6.9 a shape, and 2.9 a shape + the vertices x a quarter of the program's instructions (at least 7). 75 more if its state is not that of the draw before |
-| All vertices | at least 18.5 ns each. They had 20 bytes |
-| A picture, whatever is drawn | 27,500 and 115,000 ns, and 27 for each tile and sample |
-| A pixel that a program runs for | 1/15.6 of the instructions that it goes through, 0.7 more for each texture if it works out where it reads, 1.7 if it decides which pixels stay or how deep they are, 0.1 if what is behind shows; at least 1.5, and 1.8 for each texture. Or 0.16 for each word of memory that the program reads itself, if that is more |
-| Bytes of textures | 0.39 ns each, at the same time as the pixels: the root of the sum of both squares |
-| A shape in the picture | 3, and after the first 1,000 that have pixels 47 ns |
-| A pixel of the background | 0.096, in tiles that a shape touches |
-| Each pixel of those tiles | at least 0.69 ns |
-| Each pixel of the picture | 0.21 if its depth goes to memory, 0.165 if it comes from there, 0.105 for colours of 64 bits |
-| A transfer | 8,000, and for each pixel 0.0625 a byte to fill, 0.03 + 0.063 a byte to copy, 0.5 for each one read to halve |
+| Geometry, whatever is drawn | 20,500 and 83,000 ns, and 11.6 and 134 ns for each tile that the picture would have with its sides rounded up to powers of two, less 14,000 ns. With samples 0.78 of that for each, of the picture in samples |
+| Each tile that a shape touches after its first | 12 |
+| A draw | the largest of 102, 6.7 a shape, and 3.8 a shape + the vertices x the program's instructions / 4.1 (at least 7.3). 75 more if its state is not that of the draw before |
+| Vertices and shapes that are in the picture | at least 0.52 ns for each byte that a vertex keeps (12 for its place, and its values) and 6.3 ns a shape |
+| A picture, whatever is drawn | 26,600 and 106,000 ns, and 28 for each tile and sample. 0.105 for each pixel with colours of 64 bits |
+
+To that comes what takes longest of these four, for they go on at the same time:
+
+| | |
+|---|---|
+| The pixels' programs | for each pixel 1/15.6 of the instructions that it goes through, 1.2 more for each texture where the program works out where it reads, 1.5 if it decides which pixels stay or how deep they are, 0.2 if what is behind shows; at least 1.55, and 1.9 for each texture. Or 0.16 for each word of memory that the program reads itself, if that is more. 0.089 for a pixel of the background in tiles that a shape touches, and 0.06 for each pixel of such tiles once anything is seen through |
+| With them, textures in the GPU's own memory | 0.26 ns for each byte that the picture has not read before: the root of the sum of both squares |
+| Which shapes are seen | 0.0141 for each pixel of each shape, for samples 0.67 of that for each; 2.3 and 5.1 ns a shape, and 3.5 and 5.5 ns more if its draw has pixels |
+| Depth in the GPU's own memory | for each byte that goes there 0.052 and 0.09 ns, for each that comes from there 0.23 ns |
+| Main memory | 0.65 ns for each byte that comes from there or goes there, be it colour, depth or texture |
+
+A transfer takes 9,700, and for each pixel the most of: 0.0625 a byte to fill, 0.03 + 0.063 a byte to copy, 0.5 for each one
+read to halve; 0.405 ns for each byte that goes to the GPU's own memory; 0.65 ns for each that comes from main
+memory or goes there.
 
 - The four cores share the vertices in portions of 1,024 shapes, across draws; the busiest one counts.
   A draw of fewer than 32 shapes does not count for a portion.
@@ -1003,28 +1018,44 @@ is said below. In clocks of the GPU, and in nanoseconds for what does not go wit
 - A program that branches takes what each pixel or vertex goes through. That is known when it has run: a picture with
   such a program is drawn at once and not beside the console, as those whose programs reach for memory are anyway. With
   the whole program counted, a picture that sorts what shows through by pixel took four times what it takes on a Vita.
-- Geometry, pixels and transfers go on at the same time (`gpu_parts.cpp`). Beside a picture a transfer takes twice its
-  time, and the geometry of the scenes after it goes on. A Vita at 222 MHz showed that with a game of 13 scenes a
-  picture, by GXM's notifications: all their vertices were done 11 ms before the last pixels were. On the kit, at 111
-  MHz, the next scene's geometry had been seen to stand still after 55,000 clocks. What held it there is not known.
+- The memory of a Vita of the shops is slower: there a byte of a texture takes 0.39 ns and a shape 42 instead of 5.1. So it
+  goes by the console that is emulated (`Sgx::have_retail_memory`). It may as well be that the program that ran there had
+  something in main memory; only the same program on both could tell.
 
-Not exact: with the kit's fit a thousand and more draws of one triangle with a long program took 50 to 65 % longer here
-than on the chip, and sixteen opaque layers 41 % less; that was not tried again. A thousand draws with constants of their
-own take a third to a half longer on the Vita, and ten thousand opaque triangles in the same place two thirds of what they
-take here. How much of a texture is read is not looked at, only its size and the pixels: one that is seen eight times as
+**Beside each other.** Geometry, pixels and transfers go on at the same time (`gpu_parts.cpp`), and hold each other up:
+
+- The pixels' tasks fill the shader cores. Another task, one of the microkernel or one with vertices, has its turn when
+  one of theirs waits for a texture or ends. So the longer their programs go on without that, the slower geometry gets, as
+  many clocks at 111 MHz as at 222: each vertex waits a third of what a [wait of the microkernel](#the-microkernel)
+  takes. Beside a picture with a program of 66 instructions an empty scene's geometry took 9.9 ms at 111 MHz, beside one
+  that asks for a texture every eight 2.4, and alone 0.7. Both of what had been seen before was right: that geometry
+  stands still beside a picture (on the kit, whose pictures had long programs), and that it goes on (a game with 13
+  scenes a picture, on a Vita at 222 MHz).
+- A transfer waits for memory beside a picture: it takes as much longer as the part of the picture's time for which its
+  textures and its colours, at 0.4 ns a pixel, keep the GPU's own memory busy.
+- `--gpu-model` has no microkernel that could wait. There only the vertices do.
+
+That is a rule for many cases and exact for none. Of the 18 numbers in `gpu_time_beside_a_picture` ten are within
+16 %, and the farthest a third off. Programs that work with 16-bit floats hold up vertices less than it says. A picture whose
+output is what takes the time, one colour everywhere or a gradient at 222 MHz, held up all geometry until it was done;
+here it goes on. Pictures took up to 11 % longer beside a transfer of a whole screen; here they do not.
+
+Not exact either: three thousand draws that each change their state take 22 % longer here than on the kit at 111 MHz, and
+46 % at 222; on the shop's Vita a thousand with constants of their own took a third to a half longer than was reckoned here
+then. How much of a texture is read is not looked at, only its size and the pixels: one that is seen eight times as
 large took a sixth less on the chip at 111 MHz, and a third less at 222. What it
-takes to write memory from a program was not measured; it counts as an instruction. Neither was depth that goes to
-memory at another clock than 111 MHz, nor transfers: they are taken to go with the clock. Which pixels a shape covers
+takes to write memory from a program was not measured; it counts as an instruction. Which pixels a shape covers
 is estimated from its corners where no program branches, for the console must not wait for the host's drawing. Those
 that the rectangle of tiles keeps out do not count. Blended pixels that lie behind something opaque do, though the chip
 runs nothing for them: in a fight of a game that sorts by depth they were 1 to 8 % of a scene's time. The clock is
 the register `0x3010` of the [pervasive block](pervasive.md). The home screen's own library lowers
 it to 41 MHz between a finished picture and the next refresh.
 
-Tested by `gpu_time_as_measured` (against numbers from the kit), `gpu_time_at_every_clock` (from the Vita),
-`gpu_time_of_branches`, `gpu_time_vertices_fetched`,
-`gpu_parts_together`, `gpu_time_of_pictures` and `gpu_time_kick`; that the microkernel's share is not counted twice by
-`gpu_units_not_twice`.
+Tested by `gpu_time_of_bare_scenes`, `gpu_time_of_vertices`, `gpu_time_of_sheets`, `gpu_time_of_small_shapes`,
+`gpu_time_in_main_memory`, `gpu_time_of_transfers` and `gpu_time_beside_a_picture` (against numbers from the kit),
+`gpu_time_at_every_clock` (from the shop's Vita), `gpu_time_of_branches`, `gpu_time_vertices_fetched`,
+`gpu_parts_together`, `gpu_time_of_pictures`, `gpu_transfer_time` and `gpu_time_kick`; that the microkernel waits beside a
+picture by `gpu_units_beside_a_picture`, and that its share is not counted twice by `gpu_units_not_twice`.
 
 ## What was measured
 

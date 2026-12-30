@@ -14,6 +14,7 @@
 #include <span>
 #include <thread>
 #include <tuple>
+#include <unordered_set>
 #include <utility>
 
 #include "common/numbers.h"
@@ -233,8 +234,9 @@ struct Renderer::Shading {
 
     std::unique_ptr<Tally> tally;  // in a picture that is timed by what its programs did
 
-    // tallied: after it was drawn
-    PictureTime::Draw time(const Draw& draw, bool opaque, const Tally* tallied = nullptr) const {
+    // near: the textures that the picture has read before, to which its own are added. tallied: after it was drawn
+    PictureTime::Draw time(const Draw& draw, bool opaque, std::unordered_set<const Texture*>& near,
+                           const Tally* tallied = nullptr) const {
         PictureTime::Draw out{.pixels = tallied ? static_cast<double>(tallied->lanes) : draw.pixels,
                               .shapes = draw.seen,
                               .instructions = tallied
@@ -242,14 +244,16 @@ struct Renderer::Shading {
                                                   : static_cast<double>(program->instructions.size() - program->added),
                               .loads = tallied ? tallied->each(tallied->loads) : 0,
                               .tiles = std::min(draw.tiles, draw.within),
-                              .asked = !textures.empty(),
+                              .asked = static_cast<std::uint32_t>(textures.size()),
                               .late = late,
                               .opaque = opaque};
         const auto reads = [&](const Texture* from) {
             const double all = double{1} * from->width * from->height;
             out.textures++;
-            if (all > 0)
-                out.texels += std::min(out.pixels, all) * static_cast<double>(from->stored) / all;
+            if (all > 0 && near.insert(from).second) {
+                (from->in_main ? out.main_texels : out.texels) +=
+                    std::min(out.pixels, all) * static_cast<double>(from->stored) / all;
+            }
         };
         for (const Texture* texture : textures)
             reads(texture);
@@ -635,9 +639,10 @@ struct Renderer::Line {
         directory = where;
         time = {};
     }
-    std::uint64_t clocks() const {
-        return time.clocks((target->screen & 0xFFF) + 1, (target->screen >> 12 & 0xFFF) + 1,
-                           samples_of(target->samples), renderer.mhz_);
+    std::uint64_t clocks() const { return work().clocks; }
+    GpuWork work() const {
+        return time.work((target->screen & 0xFFF) + 1, (target->screen >> 12 & 0xFFF) + 1, samples_of(target->samples),
+                         renderer.mhz_);
     }
 
     void add(Vertices&& of) {
@@ -738,6 +743,8 @@ struct Renderer::Line {
         if (pages)
             take_memory(*target, number, of.shapes, *pages);
         of.work.tiles = draw.tiles;
+        of.work.kept = draw.seen;
+        of.work.bytes = GeometrySize::kPlace + draw.bytes;
         if (of.tally && of.tally->lanes)
             of.work.instructions = of.tally->each(of.tally->instructions);
         draw.began = clocks();
@@ -925,8 +932,7 @@ std::array<std::uint32_t, N> commands(GpuView& memory, std::uint32_t at) {
 }
 }  // namespace
 
-std::uint64_t Renderer::geometry(Addr directory, const Command& command, const CodeBases& bases,
-                                 std::vector<Page>* pages) {
+GpuWork Renderer::geometry(Addr directory, const Command& command, const CodeBases& bases, std::vector<Page>* pages) {
     Target& target = targets_[{directory, command[kTarget]}];
     if (command[kFlags] & kFirst)
         target = {};
@@ -989,7 +995,7 @@ std::uint64_t Renderer::geometry(Addr directory, const Command& command, const C
         const std::uint32_t word = commands<1>(memory, at)[0];
         if (word == 0xC000'0000) {
             line.catch_up();
-            return line.clocks();
+            return line.work();
         }
         switch (word >> 28) {
         case 0x0:
@@ -2169,7 +2175,7 @@ void Renderer::set_up(const Draw& draw, unsigned number, const Picture& picture,
     }
 }
 
-std::uint64_t Renderer::scene(Addr directory, const Command& command, const CodeBases& bases) {
+GpuWork Renderer::scene(Addr directory, const Command& command, const CodeBases& bases) {
     const std::uint32_t size = command[kBackground + 3];  // each and 1024, the second in sixteenths
     return scene(directory, command[kTarget],
                  {{command[kBackground], command[kBackground + 1], command[kBackground + 2]},
@@ -2178,8 +2184,8 @@ std::uint64_t Renderer::scene(Addr directory, const Command& command, const Code
                  GpuView(bus_, directory).words<64>(command[kDetails]), bases);
 }
 
-std::uint64_t Renderer::scene(Addr directory, std::uint32_t of, const Background& background, const Details& details,
-                              const CodeBases& bases, const Part* part) {
+GpuWork Renderer::scene(Addr directory, std::uint32_t of, const Background& background, const Details& details,
+                        const CodeBases& bases, const Part* part) {
     const auto found = targets_.find({directory, of});
     if (found == targets_.end())
         throw GpuUnknown("a picture without any geometry");
@@ -2293,6 +2299,7 @@ std::uint64_t Renderer::scene(Addr directory, std::uint32_t of, const Background
     job->shaded.resize(job->draws.size());
     picture.shadings.reserve(2 * job->draws.size());
     PictureTime time;
+    std::unordered_set<const Texture*> near;
     job->none.shades = false;
     for (std::size_t n = 0; n < job->draws.size(); n++) {
         const Draw& draw = job->draws[n];
@@ -2363,27 +2370,39 @@ std::uint64_t Renderer::scene(Addr directory, std::uint32_t of, const Background
             const Job::Shaded& shaded = all.shaded[n];
             if (!shaded.shading || shaded.failure)
                 continue;
-            time.draw(shaded.shading->time(all.draws[n], opaque, shaded.shading->tally.get()));
+            time.draw(shaded.shading->time(all.draws[n], opaque, near, shaded.shading->tally.get()));
             if (shaded.behind && shaded.behind->tally && shaded.behind->tally->lanes) {
-                PictureTime::Draw behind = shaded.behind->time(all.draws[n], opaque, shaded.behind->tally.get());
+                PictureTime::Draw behind = shaded.behind->time(all.draws[n], opaque, near, shaded.behind->tally.get());
                 behind.shapes = 0;  // they are in the other one
                 behind.tiles = 0;
                 time.draw(behind);
             }
         }
     };
-    const PictureTime::Picture whole{picture.width,     picture.height,          picture.samples,
-                                     picture.words > 1, picture.surface.loads(), picture.surface.stores()};
+    const auto in_main = [&](std::uint32_t at) { return memory.in_main(at); };
+    const auto own = picture.surface.moved(false, in_main);
+    const auto elsewhere = picture.surface.moved(true, in_main);
+    const bool colour = picture.colour.written() && in_main(picture.colour.at());
+    const unsigned colours = picture.every ? picture.samples : 1;
+    const PictureTime::Picture whole{
+        .width = picture.width,
+        .height = picture.height,
+        .samples = picture.samples,
+        .wide = picture.words > 1,
+        .loads = picture.samples * own[0],
+        .stores = picture.samples * own[1],
+        .main = picture.samples * (elsewhere[0] + elsewhere[1]) + (colour ? colours * picture.colour.bytes() : 0),
+        .shop = shop_};
     if (!picture.tallied)
         add_up(*job);
     const bool tallied = picture.tallied;
     hand_over(job);
     if (tallied)
         add_up(*job);
-    const std::uint64_t clocks = time.clocks(whole, mhz_);
+    const GpuWork work = time.work(whole, mhz_);
     if (part)  // the next one has to know what this one leaves
         finish();
-    return clocks;
+    return work;
 }
 
 std::vector<Renderer::Draw> Renderer::first_draws(Target& target, const Part& part) {

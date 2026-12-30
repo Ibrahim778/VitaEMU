@@ -82,6 +82,7 @@ bool EventCore::its_turn(std::size_t n) const {
 
 std::uint64_t EventCore::run(std::uint64_t most) {
     done_ = 0;
+    waited_ = 0;
     stopped_ = false;
     if (translated_ && !translator_ && EventTranslator::possible())
         translator_ = std::make_unique<EventTranslator>(*this);
@@ -455,8 +456,10 @@ bool EventCore::step(Task& task) {
         // Here 3 is "not p0" for the registers' instructions, which have only two bits for it
         const bool now = what == 6 ? when(h(10, 9), 2) : when(h(11, 9));
         switch (what) {
-        case 0:  // everything is there at once
-        case 1:
+        case 1:  // until what was asked of memory is there
+            waited_++;
+            return true;
+        case 0:  // which it always is at once
         case 2:  // and nobody has to be told to look
             return true;
         case 3: {  // a task from a PDS program

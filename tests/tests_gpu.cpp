@@ -928,11 +928,11 @@ TEST(gpu_queue_order) {
     std::vector<std::string> done;
     queues.on_geometry = [&](GpuMemory&, const GpuQueues::Geometry& c) {
         done.push_back("geometry " + std::to_string(c[148]));
-        return 0;
+        return GpuWork{};
     };
     queues.on_scene = [&](GpuMemory&, const GpuQueues::Geometry& c) {
         done.push_back("scene " + std::to_string(c[148]));
-        return 0;
+        return GpuWork{};
     };
     const std::uint32_t pointers = w.put(Words(2));
     const std::uint32_t ring = w.put(Words(2 * 256));

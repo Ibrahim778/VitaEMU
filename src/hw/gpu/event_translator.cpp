@@ -682,8 +682,13 @@ bool EventWriter::special(Label& skip) {
     if (how == 7)
         return false;
     switch (h(26, 24)) {
-    case 0:
     case 1:
+        e_.address(rcx, &owner_.core_.waited_);
+        e_.load(rax, Mem{rcx});
+        e_.alu(Alu::Add, rax, 1u);
+        e_.store(Mem{rcx}, rax);
+        return true;
+    case 0:
     case 2: return true;
     case 3:  // a task from a PDS program
         call_step();

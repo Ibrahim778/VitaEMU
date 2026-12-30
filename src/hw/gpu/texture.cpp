@@ -1572,6 +1572,7 @@ const Texture& TextureCache::get(GpuView& memory, const TextureWords& words, Lat
         const auto fresh = [&] {
             begin(words, s, *kept->texture);
             kept->texture->stored = parts.size;
+            kept->texture->in_main = memory.in_main(s.at);
         };
         if (!known)
             fresh();

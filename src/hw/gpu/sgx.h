@@ -31,7 +31,8 @@ public:
     void write(Addr offset, unsigned size, std::uint32_t value) override;
     void reset() override;
 
-    void set_clock(std::uint64_t hz);  // 111 MHz from the start
+    void set_clock(std::uint64_t hz);                              // 111 MHz from the start
+    void have_retail_memory() { renderer_.have_retail_memory(); }  // which is slower than a kit's
     // The microkernel itself runs, and nothing answers in its place; or the other way round. Before the start.
     void run_microkernel(bool itself = true);
     std::function<void(bool level)> on_interrupt;

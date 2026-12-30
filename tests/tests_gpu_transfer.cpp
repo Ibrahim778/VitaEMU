@@ -6,6 +6,7 @@
 
 #include "hw/gpu/gpu_memory.h"
 #include "hw/gpu/gpu_queues.h"
+#include "hw/gpu/gpu_time.h"
 #include "hw/gpu/sgx.h"
 #include "hw/gpu/transfer.h"
 #include "test_util.h"
@@ -16,9 +17,9 @@ namespace {
 using Words = std::vector<std::uint32_t>;
 using Data = std::vector<std::uint8_t>;
 
-constexpr Addr kDram = 0x4000'0000;
-constexpr std::uint32_t kGpu = 0x6000'0000;  // where the GPU sees the memory from kData on
-constexpr std::uint32_t kEnd = 0x8000'0000;  // the driver puts it after the library's words
+constexpr Addr kDram = 0x4000'0000, kOwnDram = 0x2000'0000;  // the console's main memory, and the GPU's own
+constexpr std::uint32_t kGpu = 0x6000'0000;                  // where the GPU sees the memory from kData on
+constexpr std::uint32_t kEnd = 0x8000'0000;                  // the driver puts it after the library's words
 constexpr Addr kData = kDram + 0x10'0000, kDirectory = kDram, kTable = kDram + 0x1000;
 
 struct Plane {  // memory that the GPU sees: 4 MiB from kGpu
@@ -28,18 +29,23 @@ struct Plane {  // memory that the GPU sees: 4 MiB from kGpu
 
     Plane() {
         bus.map_ram(kDram, ram, 0, 0x50'0000, "dram");
+        bus.map_ram(kOwnDram, ram, 0, 0x50'0000, "cdram");
         bus.write(kDirectory + 4 * (kGpu >> 22), 4, kTable | 1);
         for (Addr n = 0; n < 1024; n++)
             bus.write(kTable + 4 * n, 4, (kData + n * 0x1000) | 1);
     }
     GpuMemory memory() { return {bus, kDirectory}; }
+    void in_own_memory(std::uint32_t at) {  // a MiB from there on
+        for (Addr n = (at - kGpu) / 0x1000, end = n + 256; n < end; n++)
+            bus.write(kTable + 4 * n, 4, (kOwnDram + (kData - kDram) + n * 0x1000) | 1);
+    }
     void run(Words words) {
         words.push_back(kEnd);
         run_just(words);
     }
     void run_just(const Words& words) {
         GpuView view(bus, kDirectory);
-        transfer(view, words);
+        transfer(view, words, 111);
     }
     void set(std::uint32_t at, const Data& data) { memory().write(at, data.data(), data.size()); }
     Data get(std::uint32_t at, std::size_t size) {
@@ -655,6 +661,30 @@ struct TransferRing {
     }
 };
 
+// How long the engine takes: it counts what is written, or read where it halves, and where both sides are
+TEST(gpu_transfer_time) {
+    using enum TransferTime::Kind;
+    Plane p;
+    constexpr double kMhz = 222;
+    const auto took = [&](Words words) {
+        words.push_back(kEnd);
+        GpuView view(p.bus, kDirectory);
+        return transfer(view, words, kMhz);
+    };
+    const Side deep{U8888, kSrc, 256};
+    const Side flat{U565, kDst, 128};
+    for (const bool to_main : {true, false}) {
+        if (!to_main)
+            p.in_own_memory(kDst);
+        const TransferTime copied{64 * 32, 2, Copies, true, to_main};
+        const TransferTime filled{64 * 32, 2, Fills, to_main, to_main};
+        const TransferTime halved{64 * 32, 4, Halves, true, to_main};
+        CHECK(took(copy(deep, flat, 64, 32)) == copied.clocks(kMhz));
+        CHECK(took(filling(7, flat, 64, 32)) == filled.clocks(kMhz));
+        CHECK(took(halving(deep, {U8888, kDst, 128}, 64, 32)) == halved.clocks(kMhz));
+    }
+}
+
 // A transfer waits for its source and a scene for the transfer; the data are there before
 // the counts and the notification say so.
 TEST(gpu_transfer_order) {
@@ -669,18 +699,18 @@ TEST(gpu_transfer_order) {
     queues.on_transfer = [&](GpuMemory& context, const Words& words) {
         CHECK(memory.word(notification) == 0 && memory.word(done_count) == 0);
         GpuView view(p.bus, context.directory());
-        const std::uint64_t clocks = transfer(view, words);
+        const std::uint64_t clocks = transfer(view, words, 111);
         events.emplace_back("transfer");
         return clocks;
     };
     queues.on_geometry = [&](GpuMemory&, const GpuQueues::Geometry&) {
         events.emplace_back("geometry");
-        return 0;
+        return GpuWork{};
     };
     queues.on_scene = [&](GpuMemory&, const GpuQueues::Geometry&) {
         CHECK(p.get(kDst, 64) == pattern(64) && memory.word(notification) == 7 && memory.word(done_count) == 1);
         events.emplace_back("scene");
-        return 0;
+        return GpuWork{};
     };
     const std::uint32_t pointers = p.put(Words(2));
     const std::uint32_t ring = p.put(Words(256));

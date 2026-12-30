@@ -44,8 +44,8 @@ Sgx::Sgx(Bus& bus, Diagnostics& diag, Scheduler& scheduler, std::function<Picose
       queues_(bus),
       renderer_(bus) {
     queues_.on_done = [this] { tell_host(); };
-    queues_.on_start = [this](GpuPart part, std::uint64_t clocks, std::function<void()> end) {
-        parts_.begin(part, clocks, [this, end = std::move(end)] {
+    queues_.on_start = [this](GpuPart part, const GpuWork& work, std::function<void()> end) {
+        parts_.begin(part, work, [this, end = std::move(end)] {
             attempt([&] {
                 end();
                 if (waiting_)
@@ -63,7 +63,7 @@ Sgx::Sgx(Bus& bus, Diagnostics& diag, Scheduler& scheduler, std::function<Picose
     };
     queues_.on_transfer = [this](GpuMemory& memory, const std::vector<std::uint32_t>& words) {
         GpuView view(bus_, memory.directory());
-        return transfer(view, words);
+        return transfer(view, words, renderer_.mhz());
     };
     reset();
 }

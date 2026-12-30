@@ -53,10 +53,10 @@ public:
         std::uint8_t core, part;
     };
     // Both throw GpuFault for memory that is not there and GpuUnknown for whatever is asked
-    // that is not known. How many clocks it takes the GPU, by gpu_time.h. pages: gets those that it needs.
-    std::uint64_t geometry(Addr directory, const Command& command, const CodeBases& bases,
-                           std::vector<Page>* pages = nullptr);
-    std::uint64_t scene(Addr directory, const Command& command, const CodeBases& bases);
+    // that is not known. What it is for the GPU, by gpu_time.h. pages: gets those that it needs.
+    GpuWork geometry(Addr directory, const Command& command, const CodeBases& bases,
+                     std::vector<Page>* pages = nullptr);
+    GpuWork scene(Addr directory, const Command& command, const CodeBases& bases);
     // The same as the units have it. target: which geometry; details: what the registers of the pixels'
     // part are set to, in the driver's order; background: what the picture has where nothing is drawn.
     using Details = std::array<std::uint32_t, 64>;
@@ -71,8 +71,8 @@ public:
         std::uint32_t draw, shape;
         bool keeps;
     };
-    std::uint64_t scene(Addr directory, std::uint32_t of, const Background& background, const Details& details,
-                        const CodeBases& bases, const Part* part = nullptr);
+    GpuWork scene(Addr directory, std::uint32_t of, const Background& background, const Details& details,
+                  const CodeBases& bases, const Part* part = nullptr);
     // The pages that the draws need which wait, on their own
     std::vector<Page> pages(Addr directory, std::uint32_t of);
 
@@ -84,6 +84,8 @@ public:
     // is drawn at once.
     void apart(bool on);
     void set_clock(std::uint64_t hz) { mhz_ = static_cast<double>(hz) / 1e6; }  // for how many clocks memory takes
+    double mhz() const { return mhz_; }
+    void have_retail_memory() { shop_ = true; }  // of a console from a shop
     // The start of a new frame: waits for the pictures from before the last one, and throws
     // what was thrown for the first of them that failed. The same for all pictures.
     void frame();
@@ -234,6 +236,7 @@ private:
     // The pictures that are drawn apart, numbered from 1 on.
     bool apart_ = false;
     double mhz_ = 111;
+    bool shop_ = false;
     std::uint64_t handed_ = 0, last_frame_ = 0;
     std::mutex mutex_;  // of all that follows
     std::condition_variable more_, drawn_;
