@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <format>
 #include <unordered_map>
+#include <utility>
 
 #include "hw/gpu/usse.h"
 
@@ -468,10 +469,13 @@ struct Decoder {
         i.sign = static_cast<std::uint8_t>(h(11, 10));
         if (!i.zero || i.zero == 3 || i.sign == 3 || (!i.sign && !i.both))
             unknown("a test");
-        if (kept &&
+        const bool bits = unit == 3 && (operation <= 5 || operation == 7);
+        if (kept && !bits &&
             (unit || (operation != 2 && operation != 9 && operation != 10 && operation != 13 && operation != 14)))
             unknown("what it keeps");
-        if (kept) {
+        if (kept && bits) {
+            i.from = UsseFormat::U32;
+        } else if (kept) {
             i.from = h(15) ? UsseFormat::F32 : UsseFormat::F16;
         } else if (unit == 0 && (operation == 2 || operation == 13 || operation == 14)) {
             i.from = h(15) ? UsseFormat::F32 : UsseFormat::F16;
@@ -492,7 +496,7 @@ struct Decoder {
         } else if (unit == 2 && operation == 8) {  // of bytes: the one a compiler compares booleans with
             i.from = UsseFormat::U8;
             i.alu = Alu::Difference;
-        } else if (unit == 3 && (operation <= 5 || operation == 7)) {
+        } else if (bits) {
             static constexpr Alu kAlu[8] = {Alu::And,        Alu::Or,         Alu::Xor,   Alu::ShiftLeft,
                                             Alu::ShiftRight, Alu::RotateLeft, Alu::First, Alu::ShiftRightSigned};
             i.from = UsseFormat::U32;
@@ -518,6 +522,12 @@ struct Decoder {
         case 10: value.operation = Operation::Max; break;
         default: value.operation = Operation::Mul;
         }
+        if (l(19, 18) == 3) {
+            static constexpr Operation kBits[8] = {
+                Operation::And,        Operation::Or,         Operation::Xor, Operation::ShiftLeft,
+                Operation::ShiftRight, Operation::RotateLeft, Operation::And, Operation::ShiftRightSigned};
+            value.operation = kBits[what & 7];
+        }
         tested(i, kept);
         i.predicate = static_cast<std::uint8_t>(h(3, 2));
         const auto c = static_cast<std::uint8_t>(h(5, 4));
@@ -539,12 +549,12 @@ struct Decoder {
             return false;
         value.when = i.when;
         value.unless = i.unless;
-        value.from = value.to = i.from;
+        value.from = value.to = floats ? i.from : UsseFormat::S32;  // as whole registers are moved
         value.mask =
             1;  // of 16-bit floats the lower: whether the other half changes is not known, and no compiler relies on it
         value.source = i.source;
-        value.source[1].negate = what == 14;
-        value.target = target(h(19), h(1, 0), l(27, 21), true, true);
+        value.source[1].negate = floats && what == 14;
+        value.target = target(h(19), h(1, 0), l(27, 21), floats, true);
         i.source[0] = ordered({}, {X, X, X, X});
         i.source[0].reg = static_cast<std::uint8_t>(kUsseKept);
         return true;
@@ -631,7 +641,7 @@ struct Decoder {
         const bool one = h(21);
         // Bit 10: of the memory that is each instance's own, one word at a time.
         i.local = h(10);
-        if (h(11) || h(9, 8) || h(5, 4) || h(3) || h(1) || h(19) || (one && h(15, 12)) || (i.local && !one))
+        if (h(11) || h(9, 8) || h(6, 3) || h(1) || h(19) || (one && h(15, 12)) || (i.local && !one))
             unknown("a kind of load");
         i.channels = static_cast<std::uint8_t>(h(15, 12) + 1);
         i.target = reg(h(7) ? Bank::Primary : Bank::Temporary, l(27, 21), false);
@@ -639,19 +649,13 @@ struct Decoder {
         // A fetch steps to the next word before it reads: the tables of the programs give the start
         // of a buffer less one word.
         i.offset = one ? 0 : 4;
-        const UsseOperand more[2] = {source(h(17), l(31, 30), l(13, 7), false),
-                                     source(h(16), l(29, 28), l(6, 0), false)};
-        for (unsigned k = 0; k < 2; k++) {
-            if (more[k].bank == Bank::Immediate) {
-                i.offset += more[k].value * 4;
-                i.source[1 + k] = more[k];
-                i.source[1 + k].value = 0;
-            } else {
-                i.source[1 + k] = more[k];
-            }
-        }
-        if (i.target.bank == Bank::Internal || i.source[0].bank == Bank::Internal ||
-            i.source[1].bank == Bank::Internal || i.source[2].bank == Bank::Internal || i.source[2].index)
+        // The third operand is no part of the address, whatever it names: programs that use their own streams leave
+        // it at register 0, with anything in it. Sony's compiler has a 0 there.
+        i.source[1] = source(h(17), l(31, 30), l(13, 7), false);
+        i.source[2] = source(1, 2, 0, false);
+        if (i.source[1].bank == Bank::Immediate)
+            i.offset += std::exchange(i.source[1].value, 0u) * 4;
+        if (i.target.bank == Bank::Internal || i.source[0].bank == Bank::Internal || i.source[1].bank == Bank::Internal)
             unknown("where it loads from");
         if (i.local)
             local_offset(i);
@@ -661,12 +665,7 @@ struct Decoder {
     // each instance's part (high half). As a number: the word in four bits, and pairs of words.
     static std::uint32_t local_number(std::uint32_t v) { return v >> 4 << 19 | (v & 15) << 2; }
     void local_offset(UsseInstruction& i) const {
-        if (i.source[1].bank == Bank::Immediate && i.source[2].bank != Bank::Immediate)
-            std::swap(i.source[1], i.source[2]);
-        const bool number = i.source[1].bank == Bank::Immediate;
-        if (i.source[2].bank != Bank::Immediate || i.offset != (number ? l(13, 7) * 4 : 0))
-            unknown("an offset into local memory");
-        if (number) {
+        if (i.source[1].bank == Bank::Immediate) {
             i.source[1].value = local_number(l(13, 7));
             i.offset = 0;
         }
@@ -1145,6 +1144,7 @@ UsseProgram read_usse(GpuView& memory, const CodeBases& bases, std::uint32_t pro
                 at = next_phase - 8;
             continue;
         case 0xFA44'0700:  // the last
+        case 0xFA44'2700:
             next_phase = 0;
             if (!(d.high & kNoCode))
                 continue;

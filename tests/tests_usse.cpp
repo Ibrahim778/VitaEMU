@@ -815,6 +815,23 @@ TEST(gpu_usse_kept_and_stepped) {
         }
         run({tested(13, false, 0), shows}, {0x4000'C200, 0, 0x4400'4000, 0, 55});  // -3 * 2 of 16-bit floats
         CHECK((lab.out(0) & 0xFFFF) == 0xC600 && lab.out(8) == 55);
+        // The same of a whole number's bits: p0 = (pa0 >> 24) is not 0, and o3 = that
+        const auto top = op(0x09, {{40, 2},
+                                   {39, 1},
+                                   {32, 1},
+                                   {21, 3},
+                                   {30, kPrimary},
+                                   {48, 1},
+                                   {28, kImmediate},
+                                   {20, 1},
+                                   {18, 3},
+                                   {14, 4},
+                                   {0, 24}});
+        for (const std::uint32_t of : {0x8512'3456u, 0x0012'3456u}) {
+            run({top, shows}, {of, 0, 0, 0, 55});
+            CHECK(lab.out(3) == of >> 24 && lab.out(2) == 0xAAAA'AAAA && lab.out(4) == 0xAAAA'AAAA &&
+                  lab.out(8) == (of >> 24 ? 55 : 0xAAAA'AAAA));
+        }
         // It writes one of its own operands, and is itself only done where the predicate says so that it sets
         run({op(0x07, {{40, 5}, {35, 4}, {30, kPrimary}, {24, 3}}),
              op(0x09, {{47, 1}, {42, 1}, {40, 2}, {39, 1}, {30, 0}, {28, kPrimary}, {20, 1}, {14, 13}, {0, 1}}),
@@ -1822,7 +1839,7 @@ TEST(gpu_usse_memory) {
     CHECK(lab.out(0) == 12 && lab.out(1) == 13);
     lab.run({load(1), show(0, 4)}, {at});
     CHECK(lab.out(0) == 11);
-    // Offsets in registers count bytes: pa1, and pa2 as a third term
+    // An offset in a register counts bytes: pa1. A third operand is no part of it: here pa2
     const auto at_registers = [](unsigned plain, unsigned second) {
         return op(0x1D, {{53, plain},
                          {48, second ? 0 : 1},
@@ -1838,8 +1855,14 @@ TEST(gpu_usse_memory) {
     CHECK(lab.out(0) == 13);
     lab.run({at_registers(1, 0), show(0, 4)}, {at, 8});
     CHECK(lab.out(0) == 12);
-    lab.run({at_registers(0, 1), show(0, 4)}, {at, 8, 4});
-    CHECK(lab.out(0) == 14);
+    lab.run({at_registers(0, 1), show(0, 4)}, {at, 8, 0x4B52'99D0});
+    CHECK(lab.out(0) == 13);
+    lab.run({at_registers(1, 1), show(0, 4)}, {at, 8, 0x4B52'99D0});
+    CHECK(lab.out(0) == 12);
+    // One that is held to a limit is not known
+    auto limited = at_registers(1, 0);
+    limited[0] |= 0x40;
+    CHECK(throws<GpuUnknown>([&] { lab.run({limited, show(0, 4)}, {at, 8}); }));
     GpuView view = lab.w.view();
     const UsseProgram program = read_usse(view, lab.w.bases, lab.w.shader({kStart, load(1), kEnd}), false);
     CHECK(throws<GpuUnknown>([&] { lab.machine.run(program, lab.uniforms, {}, 1); }));  // a pixel's

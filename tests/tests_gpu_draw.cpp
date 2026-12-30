@@ -1628,6 +1628,84 @@ TEST(gpu_picture_unknown_words) {
         CHECK(stops({}, {}, {{at, value}}));
 }
 
+// What programs send that write the GPU's streams themselves, and Sony's library never does
+TEST(gpu_picture_own_streams) {
+    const auto all = [](Scene& s) {
+        s.render();
+        Words out;
+        for (std::uint32_t n = 0; n < Scene::kWidth * Scene::kHeight; n++)
+            out.push_back(s.memory().word(s.picture + 4 * n));
+        return out;
+    };
+    const Words sheet_there = sheet(-0.9f, -0.8f, 0.7f, 0.6f, 0, 1, 0.5f, 0, 1);
+    Scene plain;
+    plain.draw(sheet_there, {0, 1, 2, 3}, 3);
+    const Words wanted = all(plain);
+    CHECK(wanted[20 * Scene::kWidth + 40] == 0xFF00'80FF);
+
+    // The number of a pass, also as the picture's first; sides that cutting made; values over w; pixel after pixel
+    Scene other;
+    other.state_words = {{1, 0xF000}};
+    other.detail_words = {{7, 0xF'0000}};
+    other.cull = 0x8'0000;
+    other.iterator = 0x2FC0'A00F;
+    other.pixels[0] = {0xFA44'2700, 0};
+    other.draw(sheet_there, {0, 1, 2, 3}, 3);
+    CHECK(all(other) == wanted);
+    Scene lines;  // which have no such sides
+    lines.front = 0x00D0'8000;
+    lines.cull = 0x8'0000;
+    lines.draw(sheet_there, {0, 1}, 1);
+    CHECK(throws<GpuUnknown>([&] { lines.render(); }));
+
+    // What is added to each index, of which 24 bits count
+    for (const std::uint32_t before : {0u, 5u}) {
+        Scene s;
+        Words vertices = sheet(-1, -1, 1, 1, 0, 0, 0, 1, 1);
+        vertices.resize(std::size_t{8} * before);
+        vertices.insert(vertices.end(), sheet_there.begin(), sheet_there.end());
+        Words indices{0, 1, 2, 3};
+        if (!before)
+            indices = {2, 3, 4, 5};
+        s.draw(vertices, indices, 3);
+        s.stream[s.stream.size() - 4] |= before ? before : 0xFF'FFFE;
+        CHECK(all(s) == wanted);
+    }
+
+    // A background of one colour that is given something it does not look at
+    Scene under;
+    const std::uint32_t black = under.shader({kStart, {0x5005'0609, 2u << 28 | 1u << 14 | 0x7F}});
+    const auto given = under.small({0x0E40'000F, 0, 0, 0, black, 0, 0, 0}, {0x0700'0012, 0x0704'0185});
+    under.command_words = {{4, given.at >> 4 | given.size << 27}};
+    under.draw(sheet_there, {0, 1, 2, 3}, 3);
+    CHECK(all(under) == wanted);
+}
+
+// One corner's colour for all of a triangle, as the state says
+TEST(gpu_picture_flat_corner) {
+    const auto drawn = [](unsigned of, std::uint32_t iterator) {
+        Scene s;
+        s.cull = of << 17;
+        s.iterator = iterator;
+        s.draw(corners({corner(-1, -1, 0, 1, 1, 0, 0, 1), corner(3, -1, 0, 1, 0, 1, 0, 1),
+                        corner(-1, 3, 0, 1, 0, 0, 1, 1)}),
+               {0, 1, 2});
+        s.render();
+        return std::array{s.at(2, 45), s.at(70, 45), s.at(2, 2)};
+    };
+    const std::uint32_t colours[] = {0xFF00'00FF, 0xFF00'FF00, 0xFFFF'0000};
+    for (const unsigned of : {1u, 2u, 3u}) {
+        const std::uint32_t c = colours[of - 1];
+        const std::array one{c, c, c};
+        const std::uint32_t flat = 0x22C0'A00F | (of - 1) << 26;
+        CHECK(drawn(of, flat) == one && drawn(of, 0x2EC0'A00F) == one);
+        CHECK(throws<GpuUnknown>([&] { drawn(of % 3 + 1, flat); }));  // another corner than the state has
+        CHECK(throws<GpuUnknown>([&] { drawn(0, flat); }));
+    }
+    const auto mixed = drawn(0, 0x2EC0'A00F);
+    CHECK(mixed[0] != mixed[1] && mixed[1] != mixed[2]);
+}
+
 TEST(gpu_picture_unknown) {
     for (const std::uint32_t front :
          {0x00C0'8000u, 0x00C0'0400u, 0x08C0'0000u, 0x0CC0'0000u}) {  // as lines, passes 4 and 6
@@ -2162,28 +2240,30 @@ TEST(gpu_picture_tile_and_pixel) {
 }
 
 TEST(gpu_picture_place_of_a_pixel) {
-    for (const bool by_w : {false, true}) {
-        for (const unsigned which : {2u, 3u}) {
-            Scene s;
-            s.cull = by_w ? 0x4000 : 0;
-            s.viewport[4] = 0.25f;
-            s.viewport[5] = 0.5f;
-            s.iterator = 0x0EC0'D00F;
-            s.iterate = 0x0700'0032;
-            s.pixels = {kStart, op(0x0A, {{35, 1}, {32, 1}, {30, kPrimary}, {7, which}, {48, 1}, {28, kImmediate}}),
-                        kEnd};  // o0 = pa(which)
-            s.draw(corners({corner(-1, -1, 0.5f, 1, 0, 0, 0, 0), corner(4, -4, 1, 4, 0, 0, 0, 0),
-                            corner(-1, 1, 0.5f, 1, 0, 0, 0, 0), corner(4, 4, 1, 4, 0, 0, 0, 0)}),
-                   {0, 1, 2, 3}, 3);
-            s.render();
-            for (const unsigned x : {0u, 13u, 40u, 79u}) {
-                const float across = (static_cast<float>(x) + 0.5f) / 80;
-                const float over = 1 - 0.75f * across;
-                const float depth = 0.25f + 0.5f * (by_w ? over : 0.5f - 0.25f * across);
-                CHECK(std::abs(std::bit_cast<float>(s.at(x, 20)) - (which == 2 ? depth : over)) < 1e-4f);
+    // Asked for as it should be, and with one register for its four values
+    for (const std::uint32_t iterate : {0x0700'0032u, 0x0700'0002u})
+        for (const bool by_w : {false, true}) {
+            for (const unsigned which : {2u, 3u}) {
+                Scene s;
+                s.cull = by_w ? 0x4000 : 0;
+                s.viewport[4] = 0.25f;
+                s.viewport[5] = 0.5f;
+                s.iterator = 0x0EC0'D00F;
+                s.iterate = iterate;
+                s.pixels = {kStart, op(0x0A, {{35, 1}, {32, 1}, {30, kPrimary}, {7, which}, {48, 1}, {28, kImmediate}}),
+                            kEnd};  // o0 = pa(which)
+                s.draw(corners({corner(-1, -1, 0.5f, 1, 0, 0, 0, 0), corner(4, -4, 1, 4, 0, 0, 0, 0),
+                                corner(-1, 1, 0.5f, 1, 0, 0, 0, 0), corner(4, 4, 1, 4, 0, 0, 0, 0)}),
+                       {0, 1, 2, 3}, 3);
+                s.render();
+                for (const unsigned x : {0u, 13u, 40u, 79u}) {
+                    const float across = (static_cast<float>(x) + 0.5f) / 80;
+                    const float over = 1 - 0.75f * across;
+                    const float depth = 0.25f + 0.5f * (by_w ? over : 0.5f - 0.25f * across);
+                    CHECK(std::abs(std::bit_cast<float>(s.at(x, 20)) - (which == 2 ? depth : over)) < 1e-4f);
+                }
             }
         }
-    }
     // It is not held from 0 to 1, in memory neither
     Scene deep;
     const std::uint32_t depth = deep.put(Words(96 * 64, 0), 4096);

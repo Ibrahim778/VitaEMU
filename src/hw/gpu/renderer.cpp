@@ -49,11 +49,19 @@ constexpr std::uint32_t kAsLines = 0x8000, kPlaceUp = 0x1'0000, kAsPoints = 0x1'
                         kSidesAsLines = 0x2'8000, kCornersAsPoints = 0x3'0000, kLastPixel = 0x8'0000;
 constexpr unsigned kWidthAt = 28;
 constexpr std::uint32_t kUnnamedFront = 0x400;     // a bit of it that nothing sets
-constexpr std::uint32_t kBiasKnown = 0x03FF'0FFF;  // of the bias word: an index, then units and slope
+// Of the bias word: an index, then units and slope. Between them is the number of a pass that a program may give its
+// draws, 0 from Sony's library: what it parts is worked out apart, and the picture is the same.
+constexpr std::uint32_t kBiasKnown = 0x03FF'FFFF;
 constexpr std::uint32_t kNoViewport = 0x1'0000;    // of the cull word: the vertices are on the screen already
 constexpr std::uint32_t kLeastW = 0x8000,
                         kDepthByW = 0x4000;  // of the same: there is a least w; the depth is made from 1 / w
-constexpr std::uint32_t kCullKnown = 0x3 | kLeastW | kDepthByW | kNoViewport;  // the first two: which side is culled
+constexpr std::uint32_t kCutSides = 0x8'0000;  // of the same: sides that cutting made are drawn too, where sides are
+// Two bits more: the corner of a triangle whose colours all of it has, or 0 if each has its own. Sony's library leaves
+// that to the shaders. In a strip it is counted as the strip has them, each second triangle's too, which nobody
+// measured.
+constexpr unsigned kFlatAt = 17;
+constexpr std::uint32_t kCullKnown =
+    0x3 | kLeastW | kDepthByW | kNoViewport | kCutSides | 3u << kFlatAt;  // 0x3: which side is culled
 // What a vertex has, beside its place and texture coordinates: a bit for each plane that it gives its distance to, and
 constexpr std::uint32_t kPlanes = 0xFF, kSize = 0x100, kFog = 0x200, kColour1 = 0x400, kColour0 = 0x800;
 constexpr std::uint32_t kTilesAtTheEnd = 0x2000;  // a block of its own, for the tiler: what the end of a scene covers
@@ -83,10 +91,12 @@ constexpr struct {
     unsigned at;
     std::uint32_t value, loose;                             // bits that may be set
 } kAlways[] = {{6, 0x80, 0},                                // the pixel back end
-               {7, 0, kEveryTile},                          // of a picture that is drawn in parts
+               {7, 0, kEveryTile | 0xF'0000},               // of a picture that is drawn in parts; its first pass
                {9, 0xE9, 0},                                // the bias of a whole scene
-               {21, 0x1E3C'E508, 0}, {22, 0x1E3C'E508, 0},  // what counts as standing on edge
-               {35, 0x188, 0},       {38, 0x10, 0}};
+               {21, 0x1E3C'E508, 0},
+               {22, 0x1E3C'E508, 0},  // what counts as standing on edge
+               {35, 0x188, 0},
+               {38, 0x10, 0}};
 
 constexpr unsigned kFilter = 42;  // nine words: how the pixel back end makes a picture smaller, 0 for the mean
 
@@ -1015,7 +1025,7 @@ void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, con
     const State& state = target.state;
     // The same few indices again and again: a copy of the shape each time
     const unsigned each = words[3] ? words[3] : count;
-    if (shape > Marked || (words[2] & 0x0EFF'FFFF) || (shape == Marked && (count % 4 || each % 4)))
+    if (shape > Marked || (words[2] & 0x0E00'0000) || (shape == Marked && (count % 4 || each % 4)))
         throw GpuUnknown(std::format("a primitive 0x{:08x} 0x{:08x} 0x{:08x}", words[0], words[2], words[3]));
     // Only points have a use for a size.
     const bool sized = state.outputs & kSize;
@@ -1034,8 +1044,9 @@ void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, con
     };
     const bool any_side = shape == Lines || shape == Points;  // which have none, whatever the state says
     if (!fits(state.front) || (two_sided && !any_side && !fits(state.back[0])) || (shape == Points && !sized) ||
-        (state.outputs & kNoOutputs) || (state.cull & ~kCullKnown) || (state.bias & ~kBiasKnown) ||
-        (two_sided && (state.back[1] & ~kBiasKnown))) {
+        (state.outputs & kNoOutputs) || (state.cull & ~kCullKnown) ||
+        ((state.cull & kCutSides) && (any_side || ((state.front | (two_sided ? state.back[0] : 0)) & kLines))) ||
+        (state.bias & ~kBiasKnown) || (two_sided && (state.back[1] & ~kBiasKnown))) {
         throw GpuUnknown("a primitive with " + hex_number(state.front) + ", " + hex_number(state.bias) + ", " +
                          hex_number(state.outputs) + " and " + hex_number(state.cull));
     }
@@ -1088,7 +1099,7 @@ void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, con
         PdsNumbers first{};
         if (size) {
             asking(kAsksIndices, [&] { memory.read(words[1], first.data(), size / std::min(count, each)); });
-            first[0] &= 0xFF'FFFF;
+            first[0] = (first[0] + words[2]) & 0xFF'FFFF;
         }
         of.fetch = run_pds_for_vertex(memory, of.starts(), of.rows(), first);
     }
@@ -1123,6 +1134,7 @@ void Renderer::number(Vertices& of, unsigned worker, Addr directory) {
     const unsigned shape = words[0] >> 26 & 15;
     const unsigned count = words[0] & 0x3F'FFFF;
     const unsigned each = words[3] ? words[3] : count;
+    const std::uint32_t offset = words[2] & 0xFF'FFFF;  // is added to each index
     // Each vertex once, in the order in which they come up.
     const bool wide = words[2] >> 24 & 1;  // 32 bits each, of which 24 count
     std::vector<std::uint8_t>& raw = scratch.raw;
@@ -1174,7 +1186,7 @@ void Renderer::number(Vertices& of, unsigned worker, Addr directory) {
             const std::uint32_t vertex = own[n];
             const std::uint32_t place = known[vertex];
             const bool is_new = place <= began;
-            numbers[found] = {vertex, copy};
+            numbers[found] = {(vertex + offset) & 0xFF'FFFF, copy};
             found += is_new;
             const std::uint32_t now = is_new ? found : place;
             known[vertex] = now;
@@ -1546,16 +1558,23 @@ Renderer::Shading Renderer::shading(GpuView& memory, const CodeBases& bases, con
         }
     };
     for (const PdsInput& input : fetch.inputs) {
+        // A background of one colour is given something because it has to be, but does not look at it.
+        if (background && !input.textured && !out.program->primaries)
+            continue;
         const std::uint32_t it = input.iterator;
         Shading::Input i;
         const bool whole_screen = it == 0xF800 && input.textured;
         if (!whole_screen) {
             // Two bits only say that nothing follows: 25 no value, 11 no texture.
+            // Bit 24 asks for what is so anyway: a value over w. Sony's library leaves it off.
             const std::uint32_t value = it >> 12 & 15;
             const std::uint32_t sampled = it & 15;
             const std::uint32_t top = it >> 16;
             const bool iterated = value != 15;
             const bool colour = value == 0xA || value == 0xB;
+            // Which corner's value is wanted, 3 for what lies between them. One corner's is there already if the state
+            // has it so (kFlatAt).
+            const bool flat = colour && of && (top >> 10 & 3) + 1 == (of->cull >> kFlatAt & 3);
             // How the texture's coordinates are taken: 1 as they are, 2 divided by the fourth, 3 as a direction.
             const std::uint32_t taken = it >> 8 & 3;
             // Instead of the first texture coordinates of the vertices the place in a point
@@ -1564,7 +1583,7 @@ Renderer::Shading Renderer::shading(GpuView& memory, const CodeBases& bases, con
             // A background's only values: its texture coordinates. Two bits are off that all others have.
             const bool in_picture = background && background->width && background->height && it == kPlaceInPicture;
             if (input.textured != (sampled != 15) || (it & 0xE0) || input.textured != (taken != 0) ||
-                (iterated ? (top & 0x8D2E) != 0x0C00 && !in_picture : top != 0) ||
+                (iterated ? (top & (flat ? 0x802E : 0x8C2E)) != (flat ? 0u : 0x0C00u) && !in_picture : top != 0) ||
                 (value_in_point && (value || (it >> 22 & 3) > 1)) || (texel_in_point && (sampled || taken != 1)))
                 throw GpuUnknown("an interpolation " + hex_number(it));
             out.sprites |= value_in_point || texel_in_point;
@@ -1611,7 +1630,13 @@ Renderer::Shading Renderer::shading(GpuView& memory, const CodeBases& bases, con
                 } else if (i.format == UsseFormat::F16) {
                     registers = (i.channels + 1) / 2;
                 }
-                if (registers != input.value_registers) {
+                // Sony's library always names as many registers as there are values. With one for a pixel's place all
+                // of its values come too, if it is asked for last and a texture comes with whatever is before it; else
+                // colours are lost, how is not known.
+                const bool place_last = value == 0xD && input.value_registers == 1 && &input == &fetch.inputs.back() &&
+                                        std::all_of(fetch.inputs.begin(), fetch.inputs.end() - 1,
+                                                    [](const PdsInput& one) { return one.textured; });
+                if (registers != input.value_registers && !place_last) {
                     throw GpuUnknown("an interpolation " + hex_number(it) + " for " +
                                      std::to_string(input.value_registers) + " registers");
                 }
@@ -1730,6 +1755,11 @@ void Renderer::set_up(const Draw& draw, unsigned number, const Picture& picture,
         }
     }
     const unsigned colours_end = end_of_colours(state.outputs);
+    if (const unsigned of = state.cull >> kFlatAt & 3; of && draw.ends == 3) {
+        for (unsigned n = 0; n < 3; n++)
+            std::copy_n(&places[std::size_t{of - 1} * stride + 4], colours_end - 4,
+                        &places[std::size_t{n} * stride + 4]);
+    }
     const float least = state.cull & kLeastW && state.least_w > 0 ? state.least_w : 1e-6f;
     // A new corner is worked out from the two of the triangle's own that its side runs between, also if
     // that was cut before, and rounded once: so two triangles have the same one on a side they share.

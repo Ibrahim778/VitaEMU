@@ -1067,17 +1067,16 @@ void UsseMachine::load_memory(const UsseInstruction& op) {
     }
     if (!memory_)
         throw GpuUnknown("a pixel program that reads memory");
-    alignas(32) Register scratch[3];
+    alignas(32) Register scratch[2];
     std::array<Register, 16> out{};
     const std::uint32_t* const from = words(op.source[0], 0, scratch[0]);
-    const std::uint32_t* const first = words(op.source[1], 0, scratch[1]);
-    const std::uint32_t* const second = words(op.source[2], 0, scratch[2]);
+    const std::uint32_t* const by = words(op.source[1], 0, scratch[1]);
     for (unsigned n = 0; n < lanes_; n++) {
         if (!all_ && !active_[n])
             continue;
         std::uint32_t loaded[16] = {};
         try {
-            memory_->read(from[n] + first[n] + second[n] + op.offset, loaded, op.channels * 4u);
+            memory_->read(from[n] + by[n] + op.offset, loaded, op.channels * 4u);
         } catch (const GpuFault&) {
             if (!counts_ || (*counts_)[n])
                 throw;
@@ -1085,8 +1084,7 @@ void UsseMachine::load_memory(const UsseInstruction& op) {
         }
         for (const Write& before : writes_) {  // of its own
             for (unsigned b = 0; b < before.size && before.lane == n; b++) {
-                if (const std::uint32_t byte = before.at + b - (from[n] + first[n] + second[n] + op.offset);
-                    byte < op.channels * 4u)
+                if (const std::uint32_t byte = before.at + b - (from[n] + by[n] + op.offset); byte < op.channels * 4u)
                     reinterpret_cast<std::uint8_t*>(loaded)[byte] = static_cast<std::uint8_t>(before.value >> (8 * b));
             }
         }

@@ -191,7 +191,7 @@ What libgxm lets a program ask for and VitaEMU cannot do, so that the run stops 
 |---|---|
 | Sums of products of `fixed` numbers (`19`) | how they are rounded |
 | Dither on `S5S5U6`, the mean of 32-bit floats | the library refuses both |
-| A cube map that does not clamp; more copies than the size allows; Y, Cb and Cr in three planes with copies of less than 16 pixels a line | what is outside; the library lets these through unchecked or has them only for programs of older SDKs |
+| A cube map that does not clamp; Y, Cb and Cr in three planes with copies of less than 16 pixels a line | what is outside; the library lets these through unchecked or has them only for programs of older SDKs |
 | Transfers of swizzled Y, Cb and Cr with two channels a pixel | how the pairs lie: on a dev kit every second block of 16 pixels stays as it was, and one of the three orders gives pixels of a place further; that was one picture of 16 x 16 |
 | A fourth coordinate or alpha, a fog, or the place in a texture that the pixel program wants and the vertex program does not give | what is there instead; the library only warns. Of the first three values it is known: 0 |
 | Clip planes 4 to 7 | see "Clip planes" |
@@ -366,6 +366,9 @@ bits for a register, finds its second and third operand so many registers furthe
 instruction before it says (`FB10`: bits 23:12 and 11:0, until the next one). An address for a load
 is one word short of the first word, unless the instruction says that it is not. So is one for `1E`: an offset that is a
 number counts what is written, words, halves or bytes, one in a register counts bytes.
+A load has a third operand that is no part of the address. All 11,239 loads in 2,631 programs of Sony's compiler have a 0
+there; a program written without it leaves register 0 there, with a number of its own in it, and runs on a Vita. With
+bit 6 of the upper word, which none of them has, the third is taken to be a limit, and the run stops (`gpu_usse_memory`).
 
 What a program writes (`gpu_picture_vertices_write`, `gpu_picture_pixels_write`):
 
@@ -415,7 +418,8 @@ whole picture of its own, its planes behind each other, and starts behind the on
 Cr are half as wide and high as its Y, rounded up.
 
 A texture can have smaller copies of itself: bits 20:17 of the first word are how many more (15:
-made with none at all). Swizzled, they follow the picture without a gap, each half as wide and
+made with none at all). It is a limit: with more than the picture has sizes the last is that of a single pixel. The
+library refuses that, but a program with streams of its own gives 14 for all of its textures. Swizzled, they follow the picture without a gap, each half as wide and
 high as the one before (the pictures in the firmware's own files prove the order); linear and
 tiled ones are spaced as for the powers of 2 that hold the picture. Bit 9 mixes the two nearest
 ones; without it the nearest one is read. Bits 26:21 are added to the level, in eighths, 31 being
@@ -915,6 +919,25 @@ some 38 million results of a dev kit are the same to the bit.
 - A division, a square root, a sine are programs of the compiler's, made of these.
 
 `gpu_shader_floats` holds hashes of what the dev kit gave.
+
+## Streams that Sony's library does not make
+
+A program can write the GPU's streams itself. One that does, and runs on a Vita, has these, which the library never sends
+(`gpu_picture_own_streams`, `gpu_picture_flat_corner`, `gpu_picture_place_of_a_pixel`):
+
+- Bits 15:12 of the bias word, and bits 19:16 of word 7 of the picture's part, number the pass of a draw and the first
+  pass. The picture is taken to be the same without them.
+- Bits 18:17 of the cull word name the corner of a triangle whose colours all of it has, 0 for none. In a strip it is
+  counted as the strip has them; nobody measured that. An iterator may ask for the same corner's colour (its bits 27:26:
+  0 to 2, 3 for what lies between them); for another one the run stops.
+- Bit 19 of the cull word has the sides drawn too that cutting made. It means nothing where no sides are drawn; where
+  they are, the run stops.
+- The low 24 bits of word 2 of a primitive are added to each index, of which 24 bits count.
+- Bit 24 of an iterator asks for a value over w, which it is without it.
+- The place of a pixel for one register, asked for last and with only textures before it, comes with all of its values.
+- A background of one colour can be given an iterator that its program does not look at.
+- The two pairs of a texture's words may lie the other way round: bit 11 of the instruction that reads it.
+- `FA442700` ends a program's phases as `FA440700` does.
 
 ## What takes how long
 
