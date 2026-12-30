@@ -184,6 +184,41 @@ TEST(gpu_usse_pack_and_bits) {
     CHECK(lab.out(0) == bits(2.0f) && lab.out(1) == bits(0.5f));
 }
 
+// A multiply-and-add into an internal register: all four channels, each operand in each of its eight orders.
+TEST(gpu_usse_orders_of_four) {
+    static constexpr const char* kOrders[3][8] = {{"xxxx", "yyyy", "zzzz", "wwww", "xyzw", "yzxw", "xyww", "zwxy"},
+                                                  {"xxxx", "yyyy", "zzzz", "wwww", "xyzw", "xyyz", "yyww", "wyzw"},
+                                                  {"xxxx", "yyyy", "zzzz", "wwww", "xyzw", "xzww", "xxyz", "xyzz"}};
+    static constexpr std::array<float, 6> kValues{1, 2, 3, 5, 7, 11};
+    Lab lab;
+    Words in;
+    for (const float value : kValues)
+        in.push_back(bits(value));
+    const auto channel = [](const char* order, unsigned c) { return order[c] == 'w' ? 3u : order[c] - unsigned{'x'}; };
+    for (unsigned n = 0; n < 8 * 8 * 8; n++) {
+        const unsigned a = n % 8, b = n / 8 % 8, c = n / 64;
+        // i0 = pa0 to pa3 and i1 = pa2 to pa5; i2 = i0 * i1 + i0; o0 to o3 = i2
+        lab.run({{0x40C0'1DBC, 0xAF99'8002},
+                 op(0x00, {{39, 15},
+                           {22, 62},
+                           {53, a >> 2},
+                           {18, a & 3},
+                           {12, 60},
+                           {44, b >> 2},
+                           {20, b & 3},
+                           {6, 61},
+                           {47, c >> 2},
+                           {45, c & 3},
+                           {0, 60}}),
+                 op(0x07, {{40, 5}, {35, 4}, {32, 1}, {24, 15}, {6, 62}})},
+                in);
+        for (unsigned k = 0; k < 4; k++) {
+            CHECK(lab.out(k) == bits(kValues[channel(kOrders[0][a], k)] * kValues[2 + channel(kOrders[1][b], k)] +
+                                     kValues[channel(kOrders[2][c], k)]));
+        }
+    }
+}
+
 TEST(gpu_usse_blend) {
     // o0 = pa0 * its alpha + o0 * the rest; the alphas add up without that
     Lab lab;
@@ -874,6 +909,34 @@ TEST(gpu_usse_kept_and_stepped) {
                  op(0x0A, {{35, 1}, {32, 1}, {21, 1}, {30, kPrimary}, {7, 6}, {48, 1}, {28, kImmediate}})},
                 {first, 11, 22, 33, 44, 55, 66, 77, 88});
             CHECK((lab.out(0) == 55 || lab.out(0) == 88) && lab.out(1) == 66);
+        }
+        // So have tests of whole numbers and what works on bits, whose first operand is the second of a choice:
+        // o0 = pa(1 + 4) | pa(2 + 6), and a mask of pa(1 + 4) == pa(2 + 6)
+        for (const auto& [high, low] :
+             {op(0x0A, {{35, 1}, {32, 1}, {21, 0}, {30, kPrimary}, {7, 1}, {28, kPrimary}, {0, 2}}),
+              op(0x0A, {{35, 1}, {32, 1}, {21, 0}, {30, kPrimary}, {7, 5}, {28, kPrimary}, {0, 8}})}) {
+            const bool moved = (low & 0x7F) == 2;
+            run({{0xFB10'0000, moved ? 4u << 12 | 6 : 0u}, {high, low}}, {0, 11, 22, 33, 44, 0x50, 66, 77, 0x0F});
+            CHECK(lab.out(0) == 0x5F);
+        }
+        // p0 = pa(1 + 4) < sa(2 + 6), of numbers with a sign; o0 = pa0, or pa1 where that is so
+        for (const std::uint32_t it : {7u, 8u, 9u}) {
+            const auto first = [](std::uint32_t predicate, std::uint32_t from) {
+                return op(0x07, {{56, predicate}, {40, 5}, {35, 4}, {32, 1}, {24, 1}, {30, kPrimary}, {6, from}});
+            };
+            std::array<std::uint32_t, 2> found{};
+            for (const bool moved : {false, true}) {
+                lab.uniforms[8] = 8;
+                run({{0xFB10'0000, moved ? 4u << 12 | 6 : 0u},
+                     {0x4888'0681, 0xB007'8000 | (moved ? 1u << 7 | 2 : 5u << 7 | 8)},
+                     {0xFB10'0000, 0},
+                     first(0, 0),
+                     first(1, 1)},
+                    {100, 101, 102, 103, 104, it});
+                found[moved] = lab.out(0);
+            }
+            lab.uniforms[8] = 0;
+            CHECK(found[0] == found[1] && found[0] == (it < 8 ? 102u : 100u));
         }
         CHECK(throws<GpuUnknown>([&] { run({{0xFB10'0000, 4u << 12}, thrice(4)}, in); }));
         // What has no such operand does not mind, and a list of steps can wait for what repeats

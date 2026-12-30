@@ -367,7 +367,11 @@ two registers each time, or by the steps that an instruction before it gives (`F
 same). A dot product that repeats writes the next channel each time, of the next four registers,
 the next internal register or both (bits 48:47). A choice between whole numbers, which has only six
 bits for a register, finds its second and third operand so many registers further on as an
-instruction before it says (`FB10`: bits 23:12 and 11:0, until the next one). An address for a load
+instruction before it says (`FB10`: bits 23:12 and 11:0, until the next one). So do tests and masks of
+32-bit whole numbers, shifts and the like, for their two operands. `FD14` with nothing in its low word
+turns options off that no program has turned on. The orders of channels that `00` can name are the same
+for floats of 16 and of 32 bits; all four channels count when it writes an internal register
+(`gpu_usse_orders_of_four`). An address for a load
 is one word short of the first word, unless the instruction says that it is not. So is one for `1E`: an offset that is a
 number counts what is written, words, halves or bytes, one in a register counts bytes.
 

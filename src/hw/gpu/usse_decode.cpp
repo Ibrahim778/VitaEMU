@@ -45,11 +45,9 @@ constexpr Swizzle kFixed[4] = {
     {Zero, Zero, Zero, Zero}, {Half, Half, Half, Half}, {One, One, One, One}, {Two, Two, Two, Two}};
 constexpr Swizzle kPairFourMore[5] = {{Z, W, Z, W}, {Y, Z, X, Z}, {X, X, Y, Y}, {X, Z, W, W}, {X, Y, Z, One}};
 constexpr Swizzle kPairThreeMore[5] = {{X, Z, Y, W}, {Y, Z, X, W}, {Z, Y, X, W}, {Z, Z, Y, W}, {X, Y, One, W}};
-// Of the first multiply-and-add, whose operands choose among eight orders each.
-constexpr Swizzle kMad32[3][8] = {{{X, X}, {Y, Y}, {Z, Z}, {W, W}, {X, Y}, {Y, Z}, {X, Y}, {Z, W}},
-                                  {{X, X}, {Y, Y}, {Z, Z}, {W, W}, {X, Y}, {X, Y}, {Y, Y}, {W, Y}},
-                                  {{X, X}, {Y, Y}, {Z, Z}, {W, W}, {X, Y}, {X, Z}, {X, X}, {X, Y}}};
-constexpr Swizzle kMad16[3][8] = {
+// Of the first multiply-and-add, whose operands choose among eight orders each. They are the same for floats of 16 and
+// of 32 bits: of the latter a register that is no internal one has the first two channels alone.
+constexpr Swizzle kMad[3][8] = {
     {{X, X, X, X}, {Y, Y, Y, Y}, {Z, Z, Z, Z}, {W, W, W, W}, {X, Y, Z, W}, {Y, Z, X, W}, {X, Y, W, W}, {Z, W, X, Y}},
     {{X, X, X, X}, {Y, Y, Y, Y}, {Z, Z, Z, Z}, {W, W, W, W}, {X, Y, Z, W}, {X, Y, Y, Z}, {Y, Y, W, W}, {W, Y, Z, W}},
     {{X, X, X, X}, {Y, Y, Y, Y}, {Z, Z, Z, Z}, {W, W, W, W}, {X, Y, Z, W}, {X, Z, W, W}, {X, X, Y, Z}, {X, Y, Z, Z}}};
@@ -218,11 +216,10 @@ struct Decoder {
                 unknown("channels that the target does not have");
             i.mask = static_cast<std::uint8_t>(halves ? (h(7) ? 3 : 0) | (h(9) ? 12 : 0) : h(8, 7));
         }
-        const auto& orders = halves ? kMad16 : kMad32;
         i.source[0] = ordered(reg(h(2) ? Bank::Primary : Bank::Temporary, l(17, 12), true),
-                              orders[0][h(21) * 4u + l(19, 18)], false, h(18));
-        i.source[1] = ordered(source(h(17), l(31, 30), l(11, 6), true), orders[1][h(12) * 4u + l(21, 20)], h(5), h(6));
-        i.source[2] = ordered(source(h(16), l(29, 28), l(5, 0), true), orders[2][h(15) * 4u + h(14, 13)], h(3), h(4));
+                              kMad[0][h(21) * 4u + l(19, 18)], false, h(18));
+        i.source[1] = ordered(source(h(17), l(31, 30), l(11, 6), true), kMad[1][h(12) * 4u + l(21, 20)], h(5), h(6));
+        i.source[2] = ordered(source(h(16), l(29, 28), l(5, 0), true), kMad[2][h(15) * 4u + h(14, 13)], h(3), h(4));
     }
 
     void arithmetic(UsseInstruction& i, bool halves) const {
@@ -1165,6 +1162,8 @@ UsseProgram read_usse(GpuView& memory, const CodeBases& bases, std::uint32_t pro
             if ((d.high & ~0x80Fu) == 0xF920'0000 || (d.high == 0x4883'0282 && d.low == 0xA00C'0000) ||
                 (d.high == 0xE983'3084 && d.low == 0xA000'0000))
                 continue;  // a wait; a test and a load that keep nothing
+            if (d.high == 0xFD14'0000 && !d.low)
+                continue;  // turns two options off, which nothing here turns on
             // The steps of repeats. The disassembler shows the same for both kinds.
             if (d.high >> 4 == 0xFA1'0000 || (d.high & ~0xFu) == 0xFA14'0000) {
                 for (unsigned k = 0; k < 4; k++) {
@@ -1318,11 +1317,19 @@ UsseProgram read_usse(GpuView& memory, const CodeBases& bases, std::uint32_t pro
                 i.operation == Operation::Move ||
                 (i.operation == Operation::Texture && i.detail == UsseInstruction::Detail::Neighbours) ||
                 i.single;                                     // it is the first of the two
-            if (further[0] || (further[1] && !one_source)) {  // seen before choices of whole numbers alone
-                if (i.operation != Operation::Select || i.source[1].index || i.source[2].index)
+            if (further[0] || (further[1] && !one_source)) {  // seen for whole numbers alone
+                // Tests and bits have the same two operands, but no other one before them.
+                const bool whole = i.from == UsseFormat::S32 || i.from == UsseFormat::U32;
+                const bool test = whole && ((i.operation == Operation::Test && !kept) ||
+                                            (i.operation == Operation::CompareMask && repeat == 1));
+                const bool bits = d.high >> 27 >= 0x0A && d.high >> 27 <= 0x0D && i.repeat == 1;
+                const unsigned at_first = test || bits ? 0 : 1;
+                UsseOperand& one = i.source[at_first];
+                UsseOperand& other = i.source[at_first + 1];
+                if ((i.operation != Operation::Select && !test && !bits) || one.index || other.index)
                     d.unknown("registers that are further on than their numbers");
-                move_on(d, i.source[1], static_cast<int>(further[0]), 1);
-                move_on(d, i.source[2], static_cast<int>(further[1]), 1);
+                move_on(d, one, static_cast<int>(further[0]), 1);
+                move_on(d, other, static_cast<int>(further[1]), 1);
             }
             if (i.with_next) {
                 add(d, out, {i, second}, 2);
