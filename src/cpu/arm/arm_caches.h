@@ -64,6 +64,8 @@ public:
 
     // How long a clock of the cores is, from now on.
     void set_clock(std::uint64_t picoseconds);
+    // The memory of a retail console, which answers sooner than a dev kit's.
+    void have_retail_memory();
 
     // What stands for a line of 32 bytes in `seen`, in the regime (0 to 15) that its address is of.
     static constexpr std::uint32_t tag(std::uint32_t address, unsigned regime) {
@@ -124,13 +126,19 @@ private:
         Cache data, code;
         std::array<std::uint64_t, kFills> fills{};
         std::array<Store, kStores> stores{};
-        std::uint64_t shared_free = 0, memory_free = 0;
+        std::uint64_t shared_free = 0;
+        std::array<std::uint64_t, 2> memory_free{};  // the main memory and the video memory
         std::array<std::pair<std::uint32_t, std::uint64_t>, 8>
             preloaded{};  // lines on their way to the level 2 cache, and when they are there
         unsigned next_preloaded = 0;
         std::uint64_t preloads_until = 0;
-        std::uint32_t last_far = 0, last_plain = kNone, last_code = kNone;  // lines: of the memory, not kept, of code
-        std::uint64_t last_plain_at = 0, last_plain_ready = 0;
+        std::uint32_t last_far = 0, last_code = kNone;  // lines: of the memory, of code
+        // The last load of memory that is not kept: when it is over, when it began and when it is there; what comes
+        // behind it, and how much of it so far.
+        std::uint64_t last_plain_at = 0, last_plain_from = 0, last_plain_ready = 0;
+        std::uint32_t last_plain_next = kNone, last_plain_bytes = 0;
+        unsigned plain_loaded = 0;  // so many lines that are written next come between loads
+        bool loaded_video = false;  // which were from the video memory
         std::uint32_t last_plain_store = kNone;
         std::uint64_t stall_from = 0, stall_until = 0;                      // the last wait for a load
         std::array<std::array<std::uint64_t, kNearPages>, 2> near_pages{};  // the first TLBs, for data and for code
@@ -174,9 +182,11 @@ private:
     Shared shared_counts_;
     // In parts of a clock
     struct Memory {
-        unsigned latency = 0, each = 0, plain_latency = 0, plain_each = 0, plain_write = 0;
+        unsigned latency = 0, each = 0, plain_latency = 0, plain_write = 0, plain_turn = 0;
     };
     Memory main_, video_;
+    std::uint64_t clock_ = 0;  // in picoseconds
+    bool retail_ = false;
     unsigned far_ = 0, far_each_ = 0, write_back_ = 0, write_whole_ = 0;
 };
 

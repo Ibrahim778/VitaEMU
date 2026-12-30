@@ -557,3 +557,8 @@ count (0016). For that the generated code was left and entered again, 1.2 millio
 cores. On ARM64 a block that has not begun now goes to code near the prologue that calls `vita_more()`, which does the same
 and gives the address of the block again. Whatever is not that simple is still for `vita_exec_tb()`, and until
 `vita_more()` has decided that it changes nothing.
+
+### 0042-thumb-preloads.patch
+
+QEMU's decoder has Thumb's `pld` and `pldw` with the hints that do nothing. They now go to the hook of patch 0031 as ARM's do, so that
+a program's preloads are known where the caches are.

@@ -566,6 +566,8 @@ void VitaMachine::time_devices() {
 
 void VitaMachine::time_arm_caches() {
     arm_caches_ = std::make_unique<ArmCaches>();
+    if (!options_.dram2_bytes)  // a console from a shop
+        arm_caches_->have_retail_memory();
     ArmCaches* const caches = arm_caches_.get();
     pl310_->on_control = [caches](bool on) { caches->set_shared(on); };
     pl310_->on_drop_ways = [caches](std::uint32_t ways) { caches->drop_shared(ways); };
