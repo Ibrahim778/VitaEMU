@@ -280,6 +280,106 @@ TEST(arm_caches_preloaded) {
     CHECK(c.load(kMain + 0x30'0000) > memory * 9 / 10 && c.at > from);
 }
 
+// A retail console's memory answers sooner. What no cache keeps comes in pieces of 8 bytes, four at a time, and what
+// one instruction loads beyond 32 bytes comes with them.
+TEST(arm_caches_retail_memory) {
+    Caches kit, c;
+    c.have_retail_memory();
+    const unsigned kept = c.load(kMain);
+    CHECK(kept < kit.load(kMain) * 90 / 100 && kept > 80 * kClock);
+    c.set_clock(6000);  // stays so at another clock
+    CHECK(c.load(kMain + 0x1'0000) < kit.load(kMain + 0x1'0000) * 60 / 100);
+    c.set_clock(3000);
+
+    // `count` instructions, one right after the other, that load so many words each
+    const auto loads = [](Caches& from, std::uint32_t at, unsigned count, unsigned words) {
+        from.at += 100'000;
+        const std::uint64_t begin = from.at;
+        for (unsigned n = 0; n < count; n++) {
+            for (unsigned w = 0; w < words; w++, at += 4)
+                from.go(Access::Load, at, 4, kPlain, 0, 0);
+            from.at += kClock;
+        }
+        return static_cast<unsigned>(from.at - begin);
+    };
+    const unsigned one = loads(c, kMain, 1, 1);  // about 245 ns at 333 MHz
+    CHECK(one > 75 * kClock && one < 90 * kClock && one < loads(kit, kMain, 1, 1));
+    CHECK(loads(c, kMain + 0x1000, 1, 2) == one);
+    CHECK(loads(c, kMain + 0x2000, 1, 8) < one * 12 / 10 && loads(c, kMain + 0x3000, 1, 16) < one * 12 / 10);
+    const unsigned many = loads(c, kMain + 0x4000, 16, 8);  // each is as many as can be on their way
+    CHECK(many > one * 14 && many < one * 18);
+    CHECK(loads(c, kMain + 0x5000, 8, 16) < many * 6 / 10);
+    CHECK(loads(c, 0x2000'0000, 16, 8) > many * 11 / 10);
+
+    // Writing between loads from the same memory takes longer than between loads from the other one.
+    const auto copies = [&c](std::uint32_t from, std::uint32_t to) {
+        c.at += 100'000;
+        const std::uint64_t begin = c.at;
+        for (std::uint32_t n = 0; n < 0x2000; n += 32) {
+            c.go(Access::Load, from + n, 32, kPlain, 0, 0);
+            c.go(Access::Store, to + n, 32, kPlain, 0, kClock);
+        }
+        return c.at - begin;
+    };
+    CHECK(copies(kMain + 0x1'0000, kMain + 0x2'0000) > copies(kMain + 0x1'0000, 0x2000'0000) + 256 * 5 * kClock);
+}
+
+// Thumb's preloads reach the caches as ARM's do.
+TEST(arm_caches_thumb_preloads) {
+    struct Clock : Device {
+        std::function<void()> on_read;
+        const char* name() const override { return "clock"; }
+        std::uint32_t read(Addr /*offset*/, unsigned /*size*/) override {
+            on_read();
+            return 0;
+        }
+        void write(Addr offset, unsigned /*size*/, std::uint32_t /*value*/) override {
+            throw UnmappedOffset(name(), offset);
+        }
+        void reset() override {}
+    };
+    const auto run = [](std::uint32_t hint) {
+        constexpr std::uint32_t kSize = 0x20'0000, kTables = 0x4000;
+        Bus bus;
+        Diagnostics diag;
+        const auto ram = std::make_shared<Ram>(kSize);
+        const auto clock = std::make_shared<Clock>();
+        bus.map_ram(0, ram, 0, kSize, "ram");
+        bus.map_device(0xE000'0000, 0x100, clock);
+        ArmCaches caches;
+        ArmCore core(0, bus, diag);
+        core.map_ram(0, ram->bytes().data(), kSize);
+        const auto put = [&](std::uint32_t at, std::initializer_list<std::uint32_t> words) {
+            for (const std::uint32_t w : words) {
+                CHECK(bus.write(at, 4, w));
+                at += 4;
+            }
+        };
+        put(kTables, {0x0001'1C0E, 0x0011'1C0E});  // sections, kept in the caches
+        put(kTables + 0xE00 * 4, {0xE000'0C06});   // a device
+        put(0, {0xE3A0'0901u /* mov r0, #0x4000 */, 0xEE02'0F10u /* TTBR0 */, 0xE3E0'0000u /* mvn r0, #0 */,
+                0xEE03'0F10u /* DACR */, 0xEE11'0F10u /* mrc SCTLR */, 0xE380'0B06u /* orr r0, #0x1800 */,
+                0xE380'0005u /* orr r0, #5 */, 0xEE01'0F10u, 0xF57F'F06Fu /* isb */,
+                0xE3A0'120Eu /* mov r1, #0xE0000000 */, 0xE3A0'6000u /* mov r6, #0 */, 0xFA00'0034u /* blx 0x104 */});
+        put(0x104, {0x1280'F44Fu /* mov.w r2, #0x100000 */, 0x3300'F502u /* add.w r3, r2, #0x20000 */,
+                    0x4B20'F852u /* 10C: ldr.w r4, [r2], #32 */, hint, 0x429A'1936u /* adds r6, r6, r4; cmp r2, r3 */,
+                    0xF3BF'D3F8u /* bcc 0x10C; dmb */, 0x780D'8F5Fu /* ldrb r5, [r1] */, 0x0000'E7F0u /* b 0x104 */});
+        std::vector<std::uint64_t> when;
+        clock->on_read = [&] { when.push_back(core.clocks()); };
+        core.set_cost(&arm_work_hinted, 50);
+        core.set_caches(&caches);
+        while (when.size() < 3 && !diag.stopped())
+            core.run(1'000'000);
+        if (diag.stopped())
+            throw TestFailure("the program stopped: " + diag.report().detail);
+        return when[2] - when[1];
+    };
+    const std::uint64_t without = run(0x8000'F3AF /* nop.w */);
+    const std::uint64_t with = run(0xF0C0'F892 /* pld [r2, #192] */);
+    CHECK(with < without * 6 / 10);
+    CHECK(run(0xF0C0'F8B2 /* pldw [r2, #192] */) < without * 6 / 10);
+}
+
 TEST(arm_caches_on_a_core) {
     struct Clock : Device {
         std::function<void()> on_read;
