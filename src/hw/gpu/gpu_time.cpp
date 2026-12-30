@@ -2,12 +2,21 @@
 
 #include <algorithm>
 #include <bit>
+#include <cmath>
 
 namespace vitaemu {
 
 namespace {
 constexpr unsigned kTile = 32, kPortion = 1024, kFew = 32;  // draws of fewer shapes are not counted for a portion
-constexpr double kPipes = 15;                               // instructions a clock that the four cores' sixteen reach
+constexpr double kPipes = 15.6;                             // instructions a clock that the four cores' sixteen reach
+constexpr double kLoaded = 0.16;  // clocks for each word that programs read from memory themselves
+constexpr double kTexel = 0.39;   // nanoseconds for each byte of a texture
+constexpr double kPixel = 0.69;   // the same for each pixel that goes to memory
+constexpr double kVertex = 18.5;  // for each vertex, of 20 bytes
+constexpr double kShape = 47;     // for each shape of a picture, once there are more than the chip has room for
+constexpr double kRoom = 1000;
+
+double in_clocks(double nanoseconds, double mhz) { return nanoseconds * mhz / 1000; }
 
 unsigned tiles(unsigned size) { return (size + kTile - 1) / kTile; }
 }  // namespace
@@ -27,7 +36,8 @@ std::uint32_t vertices_fetched(std::span<const std::uint32_t> corners, std::span
 }
 
 void GeometryTime::draw(const Draw& draw) {
-    tiles_ += draw.tiles;
+    tiles_ += std::max(0.0, draw.tiles - draw.shapes);  // the first of each shape costs nothing more
+    vertices_ += draw.vertices;
     const double work =
         std::max({95.0, 6.9 * draw.shapes, 2.9 * draw.shapes + draw.vertices * std::max(7.0, draw.instructions / 4.0)});
     cores_[core_] += draw.changed ? 75 : 0;
@@ -51,37 +61,46 @@ void GeometryTime::fence(std::uint64_t clocks) {
     cores_.fill(*std::ranges::max_element(cores_) + static_cast<double>(clocks));
 }
 
-std::uint64_t GeometryTime::clocks(unsigned width, unsigned height, unsigned samples) const {
+std::uint64_t GeometryTime::clocks(unsigned width, unsigned height, unsigned samples, double mhz) const {
     // The tiler has a place for each tile of the next larger power of two.
     const auto places = [](unsigned size) { return std::max(std::bit_ceil(size), kTile) / kTile; };
     const double across = places(width * (samples == 4 ? 2 : 1));
     const double down = places(height * (samples > 1 ? 2 : 1));
-    return static_cast<std::uint64_t>(30'000 + std::max(0.0, (samples > 1 ? 20.5 : 25.5) * across * down - 1'800) +
-                                      11.5 * tiles_ + *std::ranges::max_element(cores_));
+    const double all = (samples > 1 ? 0.8 : 1) * across * down;
+    return static_cast<std::uint64_t>(22'000 + 9.6 * all + in_clocks(100'000 + std::max(0.0, 129 * all - 10'000), mhz) +
+                                      11.5 * tiles_ +
+                                      std::max(*std::ranges::max_element(cores_), in_clocks(kVertex * vertices_, mhz)));
 }
 
 void PictureTime::draw(const Draw& draw) {
-    any_ = true;
-    const double each =
-        std::max({1.45, draw.instructions + (draw.asked ? 1.6 : 0) + (draw.late ? 1.7 : 0) + (draw.opaque ? 0 : 0.2),
-                  1.8 * draw.textures});
-    const double all = draw.pixels * each / kPipes + draw.texels / 36;
-    clocks_ += 3.0 * draw.shapes;
-    if (draw.opaque) {
-        opaque_ += draw.pixels;
-        opaque_clocks_ += all;
-    } else {
-        clocks_ += all;
-    }
+    // While some pixels wait for memory the cores go on with others, so the slower of the two counts.
+    const double each = std::max(
+        {1.5,
+         draw.instructions + (draw.asked ? 0.7 * draw.textures : 0) + (draw.late ? 1.7 : 0) + (draw.opaque ? 0 : 0.1),
+         1.8 * draw.textures, kLoaded * kPipes * draw.loads});
+    work_.push_back({draw.pixels, draw.pixels * each / kPipes, kTexel * draw.texels, draw.opaque});
+    shapes_ += draw.shapes;
+    far_ += draw.pixels > 0 ? draw.shapes : 0;
+    tiles_ += draw.tiles;
 }
 
-std::uint64_t PictureTime::clocks(const Picture& p) const {
+std::uint64_t PictureTime::clocks(const Picture& p, double mhz) const {
     const double pixels = double{1} * p.width * p.height;
-    double all = 37'700 + 29.0 * tiles(p.width) * tiles(p.height) * p.samples + clocks_;
-    if (opaque_ > 0)
-        all += opaque_clocks_ * std::min(1.0, pixels / opaque_);
-    if (any_)  // the background is seen where nothing opaque is; alone it costs nothing
-        all += std::max(0.0, pixels - opaque_) * 0.096;
+    const double touched = std::min(pixels, tiles_ * kTile * kTile);
+    double opaque = 0;
+    double opaque_clocks = 0;
+    double shading = 0;
+    for (const Work& w : work_) {
+        const double took = std::hypot(w.clocks, in_clocks(w.memory, mhz));
+        (w.opaque ? opaque_clocks : shading) += took;
+        opaque += w.opaque ? w.pixels : 0;
+    }
+    if (opaque > 0)
+        shading += opaque_clocks * std::min(1.0, pixels / opaque);
+    shading += std::max(0.0, touched - opaque) * 0.096;  // the background; tiles without a shape cost nothing
+    double all = 27'500 + 27.0 * tiles(p.width) * tiles(p.height) * p.samples + in_clocks(115'000, mhz);
+    all += std::max(shading, in_clocks(kPixel * touched, mhz));
+    all += 3.0 * shapes_ + in_clocks(kShape * std::max(0.0, far_ - kRoom), mhz);
     all += pixels * ((p.stores ? 0.21 : 0) + (p.loads ? 0.165 : 0) + (p.wide ? 0.105 : 0));
     return static_cast<std::uint64_t>(all);
 }

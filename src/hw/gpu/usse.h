@@ -361,6 +361,12 @@ public:
     // counts: all ones for the lanes that matter. The others get 0 where they reach for what is not there.
     void run(const UsseProgram& program, Uniforms& secondary, const std::vector<const Texture*>& textures,
              unsigned lanes, GpuView* memory = nullptr, bool neighbours = true, const Register* counts = nullptr);
+    // Where the runs from now on add what they did, for the lanes that count, or nothing: how many lanes, and the
+    // instructions that each came to, whether or not its predicate let them do anything.
+    struct Ran {
+        std::uint64_t lanes = 0, instructions = 0, loads = 0;  // loads: words of memory
+    };
+    Ran* ran = nullptr;
     bool killed(unsigned lane) const { return killed_[lane] != 0; }  // by the last run
     // What the last run is to leave in memory, in order. Whoever ran it does so, as far as the lanes count.
     struct Write {
@@ -383,6 +389,7 @@ private:
     void step(const UsseProgram& program, std::size_t number, const std::vector<const Texture*>& textures);
     void run_apart(const UsseProgram& program, const std::vector<const Texture*>& textures);
     void run_code(const UsseTranslation& translation, const std::uint8_t* code);
+    void count(const UsseInstruction& op, unsigned come) const;  // so many lanes came to it
     void run_pieces(const UsseProgram& program, const UsseTranslation& translation,
                     const std::vector<const Texture*>& textures);
     static UsseEights look_up(UsseProgram& program, std::size_t number);  // without a kernel if there is none for it
@@ -430,6 +437,7 @@ private:
     Register killed_{}, deep_{}, depth_{};
     bool all_ = true, neighbours_ = true, marked_ = false;  // marked_: some of killed_ or deep_ are not 0
     const Register* counts_ = nullptr;
+    bool counts(unsigned lane) const { return !counts_ || (*counts_)[lane]; }
     const UsseInstruction* pending_ = nullptr;  // the first of a pair: its result is in held_
     Uniforms* secondary_ = nullptr;
     std::unordered_map<std::uint64_t, std::uint32_t> local_;  // by address and lane

@@ -42,14 +42,15 @@ TEST(gpu_time_as_measured) {
                           {2048, 1024, 1, 802, 808},
                           {960, 544, 2, 678, 613},
                           {960, 544, 4, 1026, 877}}) {
-        CHECK(near_to(static_cast<double>(GeometryTime{}.clocks(b.width, b.height, b.samples)), b.geometry - kDriver,
-                      0.15));
-        CHECK(near_to(static_cast<double>(PictureTime{}.clocks({b.width, b.height, b.samples})), b.picture, 0.10));
+        CHECK(near_to(static_cast<double>(GeometryTime{}.clocks(b.width, b.height, b.samples, kMhz)),
+                      b.geometry - kDriver, 0.15));
+        CHECK(
+            near_to(static_cast<double>(PictureTime{}.clocks({b.width, b.height, b.samples}, kMhz)), b.picture, 0.10));
     }
 
     struct Vertices {
-        std::uint32_t draws, shapes, vertices, instructions;
-        double took;
+        std::uint32_t draws, shapes, vertices;
+        double instructions, took;
     };
     for (const Vertices& v :
          std::vector<Vertices>{{1, 100, 300, 4, 563},
@@ -73,7 +74,7 @@ TEST(gpu_time_as_measured) {
         GeometryTime time;
         for (std::uint32_t n = 0; n < v.draws; n++)
             time.draw({.shapes = v.shapes, .vertices = v.vertices, .instructions = v.instructions});
-        CHECK(near_to(static_cast<double>(time.clocks(kWidth, kHeight, 1)), v.took - kDriver, 0.15));
+        CHECK(near_to(static_cast<double>(time.clocks(kWidth, kHeight, 1, kMhz)), v.took - kDriver, 0.15));
     }
 
     struct Sheets {
@@ -81,8 +82,9 @@ TEST(gpu_time_as_measured) {
         PictureTime::Draw each;
         double picture;
     };
-    const auto sheet = [](std::uint32_t instructions, bool opaque = true) {
-        return PictureTime::Draw{.pixels = kAll, .shapes = 2, .instructions = instructions, .opaque = opaque};
+    const auto sheet = [](double instructions, bool opaque = true) {
+        return PictureTime::Draw{
+            .pixels = kAll, .shapes = 2, .instructions = instructions, .tiles = kCovered, .opaque = opaque};
     };
     auto kills = sheet(2, false);
     auto one = sheet(0);
@@ -110,19 +112,19 @@ TEST(gpu_time_as_measured) {
         PictureTime time;
         for (unsigned n = 0; n < s.count; n++)
             time.draw(s.each);
-        CHECK(near_to(static_cast<double>(time.clocks({kWidth, kHeight, 1})), s.picture, 0.15));
+        CHECK(near_to(static_cast<double>(time.clocks({kWidth, kHeight, 1}, kMhz)), s.picture, 0.15));
     }
     PictureTime stored;
     PictureTime small;
     stored.draw(sheet(0));
-    CHECK(near_to(static_cast<double>(stored.clocks({kWidth, kHeight, 1, false, false, true})), 1937, 0.05) &&
-          near_to(static_cast<double>(stored.clocks({kWidth, kHeight, 1, false, true, true})), 2709, 0.05));
-    small.draw({.shapes = 20000});  // too small for a pixel, before an empty background
-    CHECK(near_to(static_cast<double>(small.clocks({kWidth, kHeight, 1})), 1009 + 452, 0.05));
+    CHECK(near_to(static_cast<double>(stored.clocks({kWidth, kHeight, 1, false, false, true}, kMhz)), 1937, 0.05) &&
+          near_to(static_cast<double>(stored.clocks({kWidth, kHeight, 1, false, true, true}, kMhz)), 2709, 0.05));
+    small.draw({.shapes = 20000});  // too small for a pixel
+    CHECK(near_to(static_cast<double>(small.clocks({kWidth, kHeight, 1}, kMhz)), 1009, 0.05));
     GeometryTime sheets;
     for (unsigned n = 0; n < 16; n++)
         sheets.draw({.shapes = 2, .vertices = 4, .instructions = 4, .tiles = kCovered});
-    CHECK(near_to(static_cast<double>(sheets.clocks(kWidth, kHeight, 1)), 1479 - kDriver, 0.05));
+    CHECK(near_to(static_cast<double>(sheets.clocks(kWidth, kHeight, 1, kMhz)), 1479 - kDriver, 0.05));
 
     // Of 960 x 544: a fill, copies of 32 and 16 bits, a halving
     constexpr std::uint64_t kPixels = kWidth * kHeight;
@@ -130,6 +132,81 @@ TEST(gpu_time_as_measured) {
           near_to(static_cast<double>(transfer_clocks(kPixels, 4, false, false)), 1460 - kDriver, 0.05));
     CHECK(near_to(static_cast<double>(transfer_clocks(kPixels, 2, false, false)), 865 - kDriver, 0.05) &&
           near_to(static_cast<double>(transfer_clocks(kPixels, 0, false, true)), 2456 - kDriver, 0.05));
+}
+
+// Microseconds of an own program on a Vita of the shops, until GXM's notification of a scene's geometry and of its
+// picture, with the GPU at 111, 166 and 222 MHz: what waits for memory takes as long at each of them.
+TEST(gpu_time_at_every_clock) {
+    constexpr double kAll = 960 * 544;
+    constexpr double kCovered = 557;
+    constexpr double kBefore = 45;  // microseconds before the GPU has its work
+    constexpr std::array kClocks{111.0, 166.0, 222.0};
+    struct Sheets {
+        unsigned count;
+        PictureTime::Draw each;
+        std::array<double, 3> picture;
+    };
+    const auto sheet = [](double instructions, double loads = 0, unsigned textures = 0) {
+        return PictureTime::Draw{.pixels = kAll,
+                                 .shapes = 2,
+                                 .instructions = instructions,
+                                 .loads = loads,
+                                 .tiles = kCovered,
+                                 .textures = textures,
+                                 .texels = 4 * kAll * textures,
+                                 .opaque = false};
+    };
+    auto opaque = sheet(2);
+    opaque.opaque = true;
+    for (const Sheets& s : std::vector<Sheets>{{0, {}, {517, 391, 329}},
+                                               {1, opaque, {1089, 770, 689}},
+                                               {8, sheet(3), {8047, 5414, 4122}},
+                                               {2, sheet(50), {30439, 20327, 15284}},
+                                               {2, sheet(26, 4), {16452, 11003, 8282}},
+                                               {2, sheet(35, 16), {24420, 16647, 12766}},
+                                               {2, sheet(47, 32), {46658, 31506, 24213}},
+                                               {2, sheet(71, 64), {98936, 67067, 51336}},
+                                               {2, sheet(33, 4), {20712, 13866, 10446}},
+                                               {2, sheet(41, 8), {26303, 17722, 13477}},
+                                               {8, sheet(2, 0, 1), {9890, 8142, 7545}},
+                                               {8, sheet(14, 0, 1), {34170, 22845, 17209}}}) {
+        PictureTime time;
+        for (unsigned n = 0; n < s.count; n++)
+            time.draw(s.each);
+        for (std::size_t n = 0; n < kClocks.size(); n++) {
+            const double took = static_cast<double>(time.clocks({960, 544, 1}, kClocks[n])) / kClocks[n];
+            CHECK(std::abs(took - s.picture[n]) <= 0.15 * s.picture[n]);
+        }
+    }
+    struct Shapes {
+        std::uint32_t shapes;
+        std::array<double, 3> geometry, picture;
+    };
+    // Triangles of 4 x 4 pixels side by side, in lines from the top
+    for (const Shapes& s : std::vector<Shapes>{{0, {559, 465, 418}, {517, 391, 329}},
+                                               {300, {629, 512, 457}, {545, 425, 372}},
+                                               {1000, {787, 615, 534}, {562, 438, 381}},
+                                               {4000, {810, 689, 633}, {860, 691, 627}},
+                                               {10000, {1254, 1048, 968}, {1433, 1192, 1099}},
+                                               {19000, {1754, 1534, 1474}, {2339, 1937, 1817}}}) {
+        GeometryTime geometry;
+        PictureTime picture;
+        if (s.shapes) {
+            const double tiles = 1.15 * s.shapes;
+            geometry.draw({.shapes = s.shapes, .vertices = 3 * s.shapes, .instructions = 4, .tiles = tiles});
+            // They touch the tiles down to their last line, each many times
+            picture.draw({.pixels = 7.8 * s.shapes,
+                          .shapes = s.shapes,
+                          .instructions = 2,
+                          .tiles = std::min(tiles, s.shapes / 20'000.0 * kAll / 1024)});
+        }
+        for (std::size_t n = 0; n < kClocks.size(); n++) {
+            const double first = static_cast<double>(geometry.clocks(960, 544, 1, kClocks[n])) / kClocks[n] + kBefore;
+            const double then = static_cast<double>(picture.clocks({960, 544, 1}, kClocks[n])) / kClocks[n];
+            CHECK(std::abs(first - s.geometry[n]) <= 0.2 * s.geometry[n]);
+            CHECK(std::abs(then - s.picture[n]) <= 0.2 * s.picture[n]);
+        }
+    }
 }
 
 TEST(gpu_time_vertices_fetched) {
@@ -253,8 +330,71 @@ TEST(gpu_time_of_pictures) {
     };
     CHECK(as_wide(held(0, 1), 1) && as_wide(held(2, 1), -0.2f) && as_wide(held(3, 1), 0.2f));
     CHECK(as_wide(held(2, -0.2f), -0.2f));
-    CHECK(held(1, 1) < static_cast<double>(away.picture));  // not looked at: not even the background is seen
+    CHECK(held(1, 1) < static_cast<double>(half.picture));  // not looked at
     CHECK(held(3, -0.2f) < held(3, 1) && held(3, -0.2f) < held(2, -0.2f));
+}
+
+// A program that branches takes what each pixel or vertex goes through and not what it has, however many threads draw.
+TEST(gpu_time_of_branches) {
+    const auto skip = [](unsigned when, unsigned by) { return op(0x1F, {{56, when}, {38, 1}, {0, by}}); };
+    // p0: pa0, a whole number, is not above zero
+    const auto none =
+        op(0x09, {{48, 1}, {42, 1}, {40, 1}, {30, kPrimary}, {28, kImmediate}, {18, 1}, {14, 7}, {7, 0}, {0, 0}});
+    constexpr unsigned kLong = 400;
+    using Program = std::vector<std::array<std::uint32_t, 2>>;
+    const auto with = [&](const Program& first, unsigned more, const Program& last) {
+        Program out{kStart};
+        out.insert(out.end(), first.begin(), first.end());
+        out.insert(out.end(), more, show(0, 0));
+        out.insert(out.end(), last.begin(), last.end());
+        return out;
+    };
+    struct Time {
+        double geometry, picture;
+    };
+    // The left part of the picture has a zero in pa0, the rest has not
+    const auto time = [&](const Program& pixels, const Program& corners_program, float left, unsigned workers = 0,
+                          unsigned layers = 1) {
+        Scene s(workers);
+        s.renderer.apart(workers != 0);
+        s.plain_values();
+        s.pixels = pixels;
+        s.corners_program = corners_program;
+        const float edge = 2 * left - 1;
+        const auto part = [&](float from, float to, std::uint32_t number) {
+            const float value = std::bit_cast<float>(number);
+            s.draw(corners({corner(from, -1, 0, 1, value, 0, 0, 1), corner(to, -1, 0, 1, value, 0, 0, 1),
+                            corner(from, 1, 0, 1, value, 0, 0, 1), corner(to, 1, 0, 1, value, 0, 0, 1)}),
+                   {0, 1, 2, 3}, 3);
+        };
+        for (unsigned n = 0; n < layers; n++) {
+            part(-1, edge, 0);
+            part(edge, 1, bits(1.0f));
+        }
+        const auto c = s.command();
+        const auto geometry = static_cast<double>(s.renderer.geometry(kDirectory, c, s.bases));
+        const auto picture = static_cast<double>(s.renderer.scene(kDirectory, c, s.bases));
+        s.renderer.finish();
+        return Time{geometry, picture};
+    };
+    const Program usual = Scene().corners_program;
+    const Program end{show(0, 0), kEnd};
+    const auto picture = [&](const Program& program, float left = 0.5f, unsigned workers = 0) {
+        return time(program, usual, left, workers).picture;
+    };
+    const auto close = [](double a, double b) { return std::abs(a - b) <= 0.01 * b; };
+    const double brief = picture(with({none, show(0, 0)}, 0, end));
+    const double all = picture(with({none, show(0, 0)}, kLong, end));
+    CHECK(all > 2 * brief);
+    const Program always = with({none, skip(0, kLong + 1)}, kLong, end);
+    const Program some = with({none, skip(1, kLong + 1)}, kLong, end);  // those with a zero
+    CHECK(close(picture(always), brief));
+    CHECK(close(picture(some, 0.5f), (all + brief) / 2));
+    CHECK(close(picture(some, 0.8f), all * 0.2 + brief * 0.8));
+    for (const unsigned workers : {1u, 4u})
+        CHECK(picture(some, 0.8f, workers) == picture(some, 0.8f));
+    // What is opaque is only worked out where it is seen, here too
+    CHECK(close(time(some, usual, 0.5f, 0, 5).picture, picture(some, 0.5f)));
 }
 
 // Commands of the driver's: what a transfer leaves behind is not there before its time, and to be

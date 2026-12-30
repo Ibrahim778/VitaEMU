@@ -83,6 +83,7 @@ public:
     // A picture whose programs read memory or write to it, or that goes to memory without gates,
     // is drawn at once.
     void apart(bool on);
+    void set_clock(std::uint64_t hz) { mhz_ = static_cast<double>(hz) / 1e6; }  // for how many clocks memory takes
     // The start of a new frame: waits for the pictures from before the last one, and throws
     // what was thrown for the first of them that failed. The same for all pictures.
     void frame();
@@ -124,6 +125,7 @@ private:
         // Of the picture, about: how many of its shapes are in it, their pixels and the tiles that they touch
         std::uint32_t seen = 0;
         double pixels = 0, tiles = 0;
+        double within = 0;                   // tiles of the smallest box that has all of its shapes
         unsigned bytes = 0;                  // that its values take in the geometry memory, for each vertex
         std::uint64_t began = 0, ended = 0;  // in clocks of its geometry
         std::uint64_t at(std::size_t shape) const {
@@ -201,7 +203,7 @@ private:
     static void prepare(Job& job, Hand& hand);  // its triangles, from the vertices
     static void prepare(Job& job, Portion& portion);
     void draw_picture(Job& job, Hand& hand);
-    void hand_over(std::unique_ptr<Job> job);
+    void hand_over(std::unique_ptr<Job>& job);  // which is still there if it is drawn at once
     void wait_for(std::uint64_t picture);  // and all before it
     void wait_for_loads(std::uint64_t picture);
     void draw_jobs(bool quick);  // what the other threads do
@@ -231,6 +233,7 @@ private:
 
     // The pictures that are drawn apart, numbered from 1 on.
     bool apart_ = false;
+    double mhz_ = 111;
     std::uint64_t handed_ = 0, last_frame_ = 0;
     std::mutex mutex_;  // of all that follows
     std::condition_variable more_, drawn_;

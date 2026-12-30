@@ -82,6 +82,7 @@ void Sgx::run_microkernel(bool itself) {
 
 void Sgx::set_clock(std::uint64_t hz) {
     parts_.set_clock(hz);
+    renderer_.set_clock(hz);
     if (units_)
         units_->set_clock(hz);
 }
