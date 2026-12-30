@@ -1171,14 +1171,18 @@ void FolderCard::keep_watch() {
     using namespace std::chrono_literals;
     std::unique_lock lock(mutex_);
     Clock::time_point next = Clock::now() + 1s;
-    while (!wake_.wait_for(lock, 100ms, [this] { return stop_; })) {
+    Clock::duration pause = 100ms;
+    while (!wake_.wait_for(lock, pause, [this] { return stop_; })) {
+        pause = 100ms;
         const Clock::time_point now = Clock::now();
         const bool quiet = now - last_write_ > 500ms;
         if (keep_ && ((written_ && (quiet || now - first_write_ > 10s)) || (again_ && quiet))) {
             lock.unlock();
             settle();
             lock.lock();
-        } else if (now > next && quiet && now - last_look_ > 50ms) {
+        } else if (now > next && quiet && now - last_look_ <= 50ms) {
+            pause = 15ms;  // or whoever reads every 100 ms would always just have done so
+        } else if (now > next && quiet) {
             lock.unlock();
             try {
                 look_at_folder();
