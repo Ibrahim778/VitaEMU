@@ -1026,6 +1026,22 @@ TEST(gpu_picture_copies) {
     CHECK(s.at(5, 5) == 0xFFFF'FFFF && s.at(35, 40) == 0xFFFF'FFFF && s.at(60, 5) == 0xFF00'0000);
 }
 
+// The library marks the indices of such a draw in bit 0 of their address, whichever size they have
+TEST(gpu_picture_precomputed_draw) {
+    for (const bool wide : {true, false}) {
+        Scene s;
+        s.draw(sheet(-1, -1, 0, 1, 0, 1, 0, 0, 1), wide ? Words{0, 1, 2, 3} : Words{1 << 16, 3 << 16 | 2}, 3);
+        std::uint32_t* const words = &s.stream[s.stream.size() - 6];
+        words[1] |= 1;
+        if (!wide) {
+            words[0] += 2;  // four of them in two words
+            words[2] = 0;
+        }
+        s.render();
+        CHECK(s.at(5, 5) == 0xFF00'00FF && s.at(35, 40) == 0xFF00'00FF && s.at(60, 5) == 0xFF00'0000);
+    }
+}
+
 TEST(gpu_picture_samples) {
     const auto four = [](Scene& s) {
         s.samples = 0xC000'0000;

@@ -215,6 +215,10 @@ program that loads a vertex goes by the vertex's number, or, with bit 17 of `678
 copy's. That instruction multiplies 16 bits of the number by the stride. For numbers of 32 bits
 three more follow: `67810030` (the upper half), `F7301030` (moved up by 16) and `47606070` (added).
 
+Bit 0 of the indices' address is no part of it: the library sets it for a draw that was worked out before
+(`sceGxmDrawPrecomputed`), and leaves it 0 for any other. Whether the chip does something else by it is not
+known. Test: `gpu_picture_precomputed_draw`.
+
 A vertex program can also ask for the two numbers themselves (the semantics `INDEX` and `INSTANCE`). They are
 not in memory: `07800006` moves the vertex's to a register, `07840006` the copy's. Bits 9:8 and 5:4, which are
 alike, and 17:12 say which word of the data has the register's number, in its bits 15:8. The library

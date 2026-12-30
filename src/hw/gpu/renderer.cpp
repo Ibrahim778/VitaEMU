@@ -1043,6 +1043,8 @@ void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, con
     Draw& draw = of.draw;
     of.begun = true;
     of.words = words;
+    // The library sets bit 0 for a draw that was worked out before (sceGxmDrawPrecomputed). It is not of the address.
+    const std::uint32_t indices = of.words[1] &= ~1u;
     draw.state = state;
     if (any_side)  // else it is a triangle, with the three that a draw starts with
         draw.ends = shape == Lines ? 2 : 1;
@@ -1075,8 +1077,8 @@ void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, con
     // Its corners are read by whoever numbers them.
     const std::uint32_t size = std::min(count, each) * (words[2] >> 24 & 1 ? 4 : 2);
     asking(kAsksIndices, [&] {
-        for (std::uint32_t done = 0; done < size; done += GpuView::kPage - (words[1] + done) % GpuView::kPage)
-            memory.page(words[1] + done);
+        for (std::uint32_t done = 0; done < size; done += GpuView::kPage - (indices + done) % GpuView::kPage)
+            memory.page(indices + done);
     });
     // What a vertex is given: by one run for all of them, whose numbers are left open, or by one for each.
     std::optional<PdsProgram> together =
@@ -1087,7 +1089,7 @@ void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, con
     } else {
         PdsNumbers first{};
         if (size) {
-            asking(kAsksIndices, [&] { memory.read(words[1], first.data(), size / std::min(count, each)); });
+            asking(kAsksIndices, [&] { memory.read(indices, first.data(), size / std::min(count, each)); });
             first[0] &= 0xFF'FFFF;
         }
         of.fetch = run_pds_for_vertex(memory, of.starts(), of.rows(), first);
