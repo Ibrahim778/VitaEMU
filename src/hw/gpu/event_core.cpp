@@ -444,7 +444,8 @@ bool EventCore::step(Task& task) {
             task.step[n] = static_cast<std::int8_t>(low >> (24 - 8 * n));
         return true;
     case 2: {
-        const bool now = when(h(11, 9));
+        // Here 3 is "not p0" for the registers' instructions, which have only two bits for it
+        const bool now = what == 6 ? when(h(10, 9), 2) : when(h(11, 9));
         switch (what) {
         case 0:  // everything is there at once
         case 1:
@@ -486,7 +487,7 @@ bool EventCore::step(Task& task) {
             return true;
         }
         case 6: {
-            only(0xFE2B'0E01);  // the last bit: which of the two counters of what is awaited
+            only(0xFE2B'0601);  // the last bit: which of the two counters of what is awaited
             if (!now)
                 return true;
             const std::uint32_t number =

@@ -224,7 +224,7 @@ struct Random {
     }
     Code of_registers() {
         const std::uint32_t at = 4 * (one_in(6) ? 1 + 8 * below(40) : 2 + 8 * below(40));
-        const unsigned now = when() << 9;
+        const unsigned now = (one_in(2) ? below(4) : 0) << 9;  // two bits: 3 is "not p0"
         switch (below(5)) {
         case 0: return join({get(r(reg()), at, below(2)), {now, 0}});
         case 1: return join({{0xFE29'0000 | now, 2u << 28 | (at >> 2 & 127) | (at >> 9) << 14}, second()});
