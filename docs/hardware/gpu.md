@@ -361,11 +361,19 @@ many instructions on, or back, from itself. Vertices and pixels run 64 at once: 
 at a branch, those furthest behind go on first until they meet again. A move that repeats goes on
 two registers each time, or by the steps that an instruction before it gives (`FA10`; `FA14` the
 same). A dot product that repeats writes the next channel each time, of the next four registers,
-the next internal register or both (bits 48:47). A choice between whole numbers, which has only six
-bits for a register, finds its second and third operand so many registers further on as an
-instruction before it says (`FB10`: bits 23:12 and 11:0, until the next one). So do tests and masks of
-32-bit whole numbers, shifts and the like, for their two operands. `FD14` with nothing in its low word
-turns options off that no program has turned on. The orders of channels that `00` can name are the same
+the next internal register or both (bits 48:47). `FB10`, and `FB14` the same, has registers further on
+than their numbers until the next one: bits 47:36 for the target, 35:24, 23:12 and 11:0 for the three operands. A
+compiler needs it where a choice between whole numbers has only six bits for a register. It counts for those choices,
+for multiply and add of 32 bits, and for tests, shifts and the like, whose two operands take the last two; and for moves,
+multiplications and additions of 32-bit floats, where it counts in pairs of registers. Of a test that keeps a mask it
+counts for the second operand alone. It does not count for numbers and constants. How that is known: a value is written under one number and read under
+another, and the pictures of a program with all of these are right only so. The rest stops the run (`gpu_usse_further_on`).
+`FD10` and `FD14` with nothing in
+their low word end the rule that a register of four bytes from 64 on is one of 10-bit fixed point: a program with bytes
+in more than 64 registers begins with it, or has it before them. A compiler puts `FD10` with `100` after such a place. No
+program that was seen has bytes in a high register behind that, so what it says of them is not known, and such a one
+stops the run (`gpu_usse_high_registers_of_bytes`). A test for nothing but the sign of a number shifted to the left
+is one for a bit of it (`gpu_usse_bit_at_sign`). The orders of channels that `00` can name are the same
 for floats of 16 and of 32 bits; all four channels count when it writes an internal register
 (`gpu_usse_orders_of_four`). An address for a load
 is one word short of the first word, unless the instruction says that it is not. So is one for `1E`: an offset that is a
