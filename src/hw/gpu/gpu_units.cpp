@@ -106,6 +106,9 @@ constexpr Answer kAnswers[] = {
     // The counters of the control stream's batches
     {0x435C, 1, 0x4360, 1},
     {0x4368, 1, kSharedTilerStatus, 1},
+    // What the parts that the cores share have of a scene, stored where 0x4804 says and loaded from there
+    {0x4368, 4, kSharedTilerStatus, 4},
+    {0x4368, 2, kSharedTilerStatus, 2},
 };
 // Those that each core may be asked on its own, with the answer in a status of its own
 constexpr Addr kAskedOfCore[] = {0x24C, 0x698};
