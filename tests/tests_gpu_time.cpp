@@ -187,6 +187,7 @@ TEST(gpu_parts_together) {
     CHECK((ended == std::map<std::string, Picoseconds>{{"transfer", 21'000 * kClock}}));
     until(208'000);
     CHECK(ended["pixels"] == 201'000 * kClock && ended["geometry"] == 208'000 * kClock);
+    CHECK((parts.worked() == std::array{63'000 * kClock, 200'000 * kClock, 20'500 * kClock}));
     // A picture that begins later stops it only then
     ended.clear();
     begin(GpuPart::Geometry, 100'000, "geometry");

@@ -183,7 +183,8 @@ public:
     // The same for the program of the three audio mixers.
     void model_mixers();
     // The ARM cores wait for their caches, their memory and their wrong guesses as those of the console do
-    // (ArmCaches), instead of a flat share for each instruction. Before the first `run`.
+    // (ArmCaches), instead of a flat share for each instruction. They start empty: at any time between two runs, or
+    // from what the scheduler calls.
     void time_arm_caches();
     const ArmCaches* arm_caches() const { return arm_caches_.get(); }  // null without that
     // The ARM cores remember their last branches, and their floating-point exceptions interrupt, as the
@@ -276,9 +277,17 @@ public:
         Picoseconds slept = 0;
     };
     const Work& work() const { return work_; }
+    // How long the GPU has worked on geometry, on pixels and on transfers
+    std::array<Picoseconds, 3> gpu_worked() const;
     // The clock has passed another whole second. Called between turns, and not by an event
     // on the clock: that would end a turn, and the run would be another one.
     std::function<void()> on_second;
+    // For a debugger. From inside a turn: it ends now, and before anybody has another one, `run` calls on_pause, which
+    // may keep the machine as it is for as long as it likes. Nothing goes on meanwhile, and no time passes.
+    void pause();
+    std::function<void()> on_pause;
+    // One instruction of an ARM core, with the time it takes. From on_pause.
+    void step(unsigned core);
     // Everything in memory, for comparing two runs.
     std::vector<ByteSpan> memory() const;
     void end_run() { ended_ = true; }  // from a callback: `run` returns after this slice
@@ -447,6 +456,7 @@ private:
     void map_psp();
     void on_psp_words();  // pervasive's words for the PSP's core
     void on_sev(unsigned sender);
+    void price_arm();  // tells the cores what an instruction takes
     void deliver_event();
     bool stays_close() const;
     Picoseconds elapsed(unsigned processor, std::uint64_t count, std::uint64_t& cmep_remainder) const;
@@ -555,6 +565,7 @@ private:
     std::optional<unsigned> until_;
     bool reached_ = false;
     bool ended_ = false;
+    bool pause_ = false;  // see pause
     bool powered_off_ = false;
     std::vector<Progress> progress_;
     Work work_;

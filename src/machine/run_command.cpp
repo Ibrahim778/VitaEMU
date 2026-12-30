@@ -77,29 +77,75 @@ public:
             arm_clocks += work.clocks[p] - last_.clocks[p];
             load[p - 1] = static_cast<double>(work.busy[p] - last_.busy[p]) / 1e10;
         }
+        const std::array<Picoseconds, 3> worked = vm.gpu_worked();
+        std::array<double, 3> gpu{};
+        for (unsigned n = 0; n < 3; n++)
+            gpu[n] = static_cast<double>(worked[n] - gpu_[n]) / 1e9;
+        gpu_ = worked;
         const std::uint64_t motion = vm.motion() ? vm.motion()->instructions() : 0;
         const std::string text = std::format(
             "measure: {:4} s took {:7.2f} s, {:7.2f} s of this thread; ARM {:7.1f} M in {:6.2f} M turns, {:5.2f} "
             "clocks each, cores {:3.0f} {:3.0f} {:3.0f} {:3.0f} % busy, cmep {:6.1f} M in {:5.2f} M, venezia {:6.1f} M "
-            "in {:5.2f} M, vip {:5.1f} M, motion {:5.1f} M; all asleep {:7.2f} ms",
+            "in {:5.2f} M, vip {:5.1f} M, motion {:5.1f} M; all asleep {:7.2f} ms; gpu geometry {:5.1f} ms, pixels "
+            "{:6.1f} ms, "
+            "transfers {:5.1f} ms",
             time / 1'000'000'000'000, std::chrono::duration<double>(host - host_).count(), busy - busy_, millions(arm),
             millions(arm_turns), arm ? static_cast<double>(arm_clocks) / static_cast<double>(arm) : 0.0, load[0],
             load[1], load[2], load[3], millions(work.instructions[0] - last_.instructions[0]),
             millions(work.turns[0] - last_.turns[0]), millions(work.instructions[5] - last_.instructions[5]),
             millions(work.turns[5] - last_.turns[5]), millions(work.instructions[6] - last_.instructions[6]),
-            millions(motion - motion_), static_cast<double>(work.slept - last_.slept) / 1e9);
+            millions(motion - motion_), static_cast<double>(work.slept - last_.slept) / 1e9, gpu[0], gpu[1], gpu[2]);
+        std::string caches;
+        if (vm.arm_caches()) {
+            for (unsigned n = 0; n < 4; n++) {
+                caches += core_line(n, vm.arm_caches()->counts(n), waits_[n],
+                                    work.instructions[n + 1] - last_.instructions[n + 1],
+                                    work.clocks[n + 1] - last_.clocks[n + 1]);
+                waits_[n] = vm.arm_caches()->counts(n);
+            }
+        }
         host_ = host;
         busy_ = busy;
         last_ = work;
         motion_ = motion;
-        return text;
+        return text + caches;
     }
-    void another_machine() { last_ = {}; }
+    void another_machine() {
+        last_ = {};
+        waits_ = {};
+        gpu_ = {};
+    }
 
 private:
+    // What the console's performance monitor would say of a core, by a thousand instructions.
+    static std::string core_line(unsigned n, const ArmCaches::Counts& now, const ArmCaches::Counts& last,
+                                 std::uint64_t instructions, std::uint64_t clocks) {
+        if (instructions == 0 || clocks == 0)
+            return "";
+        const auto each = [&](std::uint64_t a, std::uint64_t b) {
+            return static_cast<double>(a - b) * 1e3 / static_cast<double>(instructions);
+        };
+        const auto part = [&](std::uint64_t a, std::uint64_t b) {
+            return static_cast<double>(a - b) * 100 / ArmCore::kParts / static_cast<double>(clocks);
+        };
+        return std::format(
+            "\nmeasure:        core {}: {:6.1f} M instructions, {:6.1f} M clocks, ipc {:.3f}; for 1000 instructions "
+            "l1i "
+            "{:5.2f}, l1d {:5.2f}, itlb {:5.2f}, dtlb {:5.2f}, wrong branches {:5.2f}; waits for code {:4.1f} %, loads "
+            "{:4.1f} %, stores {:4.1f} %",
+            n, static_cast<double>(instructions) / 1e6, static_cast<double>(clocks) / 1e6,
+            static_cast<double>(instructions) / static_cast<double>(clocks), each(now.code_misses, last.code_misses),
+            each(now.data_misses, last.data_misses), each(now.near_code_misses, last.near_code_misses),
+            each(now.near_data_misses, last.near_data_misses), each(now.mispredicted, last.mispredicted),
+            part(now.code_waits, last.code_waits), part(now.load_waits, last.load_waits),
+            part(now.store_waits, last.store_waits));
+    }
+
+    std::array<ArmCaches::Counts, 4> waits_{};
     std::chrono::steady_clock::time_point host_ = std::chrono::steady_clock::now();
     double busy_ = thread_seconds();
     VitaMachine::Work last_;
+    std::array<Picoseconds, 3> gpu_{};
     std::uint64_t motion_ = 0;  // the chip outlives a machine
 };
 
@@ -321,7 +367,8 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
     std::unique_ptr<VitaMachine> on;
     struct LetGo {
         CpNetwork* kit;
-        explicit LetGo(CpNetwork* network) : kit(network) {}
+        Debugger* debugger;
+        LetGo(CpNetwork* network, Debugger* looks) : kit(network), debugger(looks) {}
         LetGo(const LetGo&) = delete;
         LetGo& operator=(const LetGo&) = delete;
         LetGo(LetGo&&) = delete;
@@ -329,9 +376,11 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         ~LetGo() {
             if (kit)
                 kit->detached();
+            if (debugger)
+                debugger->detached();
         }
-    } let_go{kit.get()};     // before the machine goes, however the run ends
-    Picoseconds before = 0;  // from the first start to the last one, or to now while it is off
+    } let_go{kit.get(), request.debugger.get()};  // before the machine goes, however the run ends
+    Picoseconds before = 0;                       // from the first start to the last one, or to now while it is off
     bool is_off = false;
     const auto time = [&] { return is_off ? before : before + on->scheduler.now(); };
     std::uint64_t instructions_before = 0;
@@ -451,6 +500,8 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         }
         if (kit)
             kit->detached();
+        if (request.debugger)
+            request.debugger->detached();
         on.reset();  // its memory, before there is another
         started = before;
         woken = kept.dram != nullptr;
@@ -636,6 +687,10 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
                     on->scheduler.schedule(kBeat, [next] { (*next)(); });
             };
             on->scheduler.schedule(kBeat, [beat] { (*beat)(); });
+        }
+        if (request.debugger) {
+            request.debugger->quit = request.quit;
+            request.debugger->attached(*on);
         }
         if (request.time_limit) {
             on->scheduler.schedule(*request.time_limit - std::min(before, *request.time_limit), [&] {

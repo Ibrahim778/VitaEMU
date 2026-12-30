@@ -32,6 +32,11 @@ public:
     // The part gets no further until the next reset, neither with what it does now nor with what comes.
     void stop(GpuPart which);
     bool busy(GpuPart part) const { return static_cast<bool>(parts_[static_cast<unsigned>(part)].end); }
+    // How long each part has worked since the start, whatever was reset meanwhile
+    std::array<Picoseconds, 3> worked() {
+        count();
+        return worked_;
+    }
     bool goes_on(GpuPart part) const {  // it is busy, and does not stand still
         const Part& one = parts_[static_cast<unsigned>(part)];
         return one.end && !one.held && !one.stopped;
@@ -57,6 +62,7 @@ private:
     std::function<Picoseconds()> now_;
     Picoseconds clock_ = 1'000'000 / 111;
     std::array<Part, 3> parts_;
+    std::array<Picoseconds, 3> worked_{};
 };
 
 }  // namespace vitaemu

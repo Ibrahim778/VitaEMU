@@ -558,6 +558,19 @@ cores. On ARM64 a block that has not begun now goes to code near the prologue th
 and gives the address of the block again. Whatever is not that simple is still for `vita_exec_tb()`, and until
 `vita_more()` has decided that it changes nothing.
 
+### 0041-stops-and-watches.patch
+
+For a debugger that the guest cannot see.
+
+| Function | What it does |
+|---|---|
+| `uc_err uc_vita_set_stops(uc_engine*, const uint32_t *places, uint32_t count, uc_vita_stop_t ask, void *user_data)` | Before an instruction at one of these virtual addresses `ask` is called. If its answer is not 0, the run ends there: the instruction is not done and does not count. |
+| `uc_err uc_vita_watch_memory(uc_engine*, const uc_vita_watched *all, uint32_t count)` | The same before an instruction reads or writes one of these places, with the address and which of the two it is. |
+
+The stops are looked up while code is translated, and only a block with one in it calls out: all other code is what it
+would be without. Memory is watched by QEMU's own watchpoints, which take the slow way for the pages they are in and no
+other.
+
 ### 0042-thumb-preloads.patch
 
 QEMU's decoder has Thumb's `pld` and `pldw` with the hints that do nothing. They now go to the hook of patch 0031 as ARM's do, so that

@@ -517,12 +517,7 @@ void VitaMachine::map_vip() {
         }
         arm_clock_ = kSecond / hz;
         arm_instruction_ = kArmClocks * arm_clock_;
-        if (arm_caches_)
-            arm_caches_->set_clock(arm_clock_);
-        for (const auto& core : cores_) {
-            core->set_cost(arm_caches_ ? &arm_work_hinted : &arm_cost, static_cast<unsigned>(kDeviceRead / arm_clock_));
-            core->set_caches(arm_caches_.get());
-        }
+        price_arm();
     };
     p.on_venezia_clock = [this](unsigned mhz) {
         const Picoseconds at = std::max(time_[kVenezia], now());
@@ -564,7 +559,20 @@ void VitaMachine::time_devices() {
     }
 }
 
+std::array<Picoseconds, 3> VitaMachine::gpu_worked() const { return gpu_->worked(); }
+
+void VitaMachine::price_arm() {
+    if (arm_caches_)
+        arm_caches_->set_clock(arm_clock_);
+    for (const auto& core : cores_) {
+        core->set_cost(arm_caches_ ? &arm_work_hinted : &arm_cost, static_cast<unsigned>(kDeviceRead / arm_clock_));
+        core->set_caches(arm_caches_.get());
+    }
+}
+
 void VitaMachine::time_arm_caches() {
+    if (arm_caches_)
+        return;
     arm_caches_ = std::make_unique<ArmCaches>();
     if (!options_.dram2_bytes)  // a console from a shop
         arm_caches_->have_retail_memory();
@@ -573,6 +581,10 @@ void VitaMachine::time_arm_caches() {
     pl310_->on_drop_ways = [caches](std::uint32_t ways) { caches->drop_shared(ways); };
     pl310_->on_drop_line = [caches](std::uint32_t line) { caches->drop_shared_line(line); };
     pl310_->count = [caches](unsigned event) { return caches->shared(event); };
+    if (arm_clock_ != options_.arm_ps_per_instruction) {  // it runs already: else the clock's first change does it
+        caches->set_shared(pl310_->on());
+        price_arm();
+    }
 }
 
 void VitaMachine::watch_arm() {
@@ -1768,6 +1780,31 @@ VitaMachine::End VitaMachine::run(std::uint64_t max_instructions, std::optional<
     return cmep.diag.stopped() ? End::Stopped : end;
 }
 
+void VitaMachine::pause() { pause_ = true; }
+
+void VitaMachine::step(unsigned core) {
+    ArmCore& on = *cores_.at(core);
+    const unsigned p = kArm0 + core;
+    running_ = p;
+    slice_start_ = on.clocks();
+    cmep.diag.select_processor(diagnostics_number(p));
+    const auto over = [&] {
+        running_ = kNobody;
+        cmep.diag.select_processor(0);
+    };
+    try {
+        const RunResult result = on.step();
+        time_[p] += elapsed(p, on.clocks() - slice_start_, cmep_remainder_);
+        set_asleep(p, result.reason == StopReason::Sleep);
+        deliver_event();
+    } catch (...) {
+        over();
+        throw;
+    }
+    over();
+    apply_reset_write(time_[p]);
+}
+
 bool VitaMachine::stays_asleep(unsigned p) const {
     switch (p) {
     case kCmep: return cmep.cpu.stays_asleep();
@@ -1804,6 +1841,10 @@ VitaMachine::End VitaMachine::run_loop(std::uint64_t max_instructions) {
             return End::PoweredOff;
         if (ended_)
             return End::Ended;
+        if (std::exchange(pause_, false) && on_pause) {
+            on_pause();
+            continue;
+        }
         if (done >= max_instructions)
             return End::Budget;
         if (scheduler.now() >= next_second_) {
@@ -1860,8 +1901,8 @@ VitaMachine::End VitaMachine::run_loop(std::uint64_t max_instructions) {
                 asleep_still |= 1u << p;
                 continue;
             }
-            if (result.reason == StopReason::Budget && result.cycles == 0 &&
-                time_[p] == before)  // it may have waited for its memory
+            if (result.reason == StopReason::Budget && result.cycles == 0 && time_[p] == before &&
+                !pause_)  // it may have waited for its memory
                 cmep.diag.stop("cpu error", "a processor was run and did nothing");  // or this loop would not end
             set_asleep(p, result.reason == StopReason::Sleep);
             done += result.cycles;

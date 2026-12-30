@@ -35,6 +35,7 @@
 #include "firmware/installer.h"
 #include "firmware/keys.h"
 #include "firmware/keys_page.h"
+#include "host/debug/gdb_port.h"
 #include "host/kit/kit_port.h"
 #include "host/net/net_record.h"
 #include "host/net/outside.h"
@@ -75,7 +76,7 @@ void usage(std::FILE* to) {
         "              [--sd-card <file or folder> | --memory-stick <file> [--memory-card <file>] |\n"
         "               --sd-adapter <file> [--sd-driver] [--sd-wiring <wires>]]\n"
         "              [--scene room] [--keep-writes] [--resume <file>]\n"
-        "              [--cp-time <seconds>] [--kit-port <n>] [--battery <percent>]\n"
+        "              [--cp-time <seconds>] [--kit-port <n>] [--gdb <port>] [--battery <percent>]\n"
         "              [--gpu-model] [--mixer-model] [--arm-caches] [--arm-watch] [--bus-errors] [--device-times] "
         "[--media-times] [--psp-times] [--psp-exact] [--accurate]\n"
         "              [--retail-memory | --retail-handheld | --retail-tv] [--interpreter <processors>] [--measure]\n"
@@ -152,6 +153,10 @@ void usage(std::FILE* to) {
         "--microphone is what the console's own microphone and a headset's hear: a WAV file of 16 bits, from the\n"
         "       start of the run on the machine's clock, and silence after it. Without it the\n"
         "       console hears silence. The PC's microphone is never used.\n"
+        "--gdb lets GDB debug the programs on the console, at that port of 127.0.0.1: target remote\n"
+        "       :<port>. It sees the program's threads, stops where and when it likes, and is there when\n"
+        "       the program crashes; monitor help says what else there is. Nothing in the console's\n"
+        "       memory is changed, and no time passes while it is held. docs/debugging.md has more.\n"
         "--picture writes what the panel shows at the end of the run to a PNG file.\n"
         "--hdmi connects a monitor to the kit's HDMI socket: with --window, M shows its picture in\n"
         "       place of the panel's, and with a file, that gets what it shows at the end of the run\n"
@@ -306,6 +311,7 @@ const std::map<std::string, bool> kOptions = {{"console", true},
                                               {"usb-device", true},
                                               {"cp-time", true},
                                               {"kit-port", true},
+                                              {"gdb", true},
                                               {"network", true},
                                               {"network-lan", false},
                                               {"network-imported", false},
@@ -632,6 +638,15 @@ RunRequest request_from(const Options& options) {
         if (port < 1 || port > 65535)
             throw UsageError("--kit-port takes a port, from 1 to 65535");
         request.kit = std::make_shared<KitPort>(static_cast<std::uint16_t>(port), [](const std::string& line) {
+            std::printf("%s\n", line.c_str());
+            std::fflush(stdout);
+        });
+    }
+    if (const auto it = options.find("gdb"); it != options.end()) {
+        const std::uint64_t port = instruction_count("--gdb", it->second, false);
+        if (port < 1 || port > 65535)
+            throw UsageError("--gdb takes a port, from 1 to 65535");
+        request.debugger = std::make_shared<GdbPort>(static_cast<std::uint16_t>(port), [](const std::string& line) {
             std::printf("%s\n", line.c_str());
             std::fflush(stdout);
         });
