@@ -74,6 +74,8 @@ public:
     // The sound transfers as far as they are by now. For whoever is about to change what a
     // sound device does; they are caught up by themselves as each tag ends.
     void catch_up_sound() { catch_up(now_(), nullptr); }
+    // Nothing goes over any more for a time before this frame.
+    std::uint64_t sound_known() const;
 
     const char* name() const override { return name_.c_str(); }
     std::uint32_t read(Addr offset, unsigned size) override;

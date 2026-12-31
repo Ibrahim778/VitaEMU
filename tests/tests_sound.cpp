@@ -3,6 +3,7 @@
 #include <cstdlib>
 #include <memory>
 #include <numbers>
+#include <thread>
 #include <vector>
 
 #include "core/bus.h"
@@ -559,6 +560,37 @@ void goes_its_way(bool programs) {
 
 TEST(sound_goes_its_way) { goes_its_way(false); }
 TEST(sound_goes_through_programs) { goes_its_way(true); }
+
+// Who listens is told as soon as it is mixed, of the same sound, and what the others are told of stays as it is.
+TEST(sound_is_heard_soon) {
+    Way w(true);
+    std::vector<std::pair<std::uint64_t, SoundFrame>> soon;
+    const auto hear = [&] {
+        return w.path->hear(w.dmac.sound_known(), [&](Picoseconds from, ByteSpan samples) {
+            for (std::size_t n = 0; n < samples.size(); n += 4) {
+                if (const std::uint32_t both = rd32(samples, n)) {
+                    soon.emplace_back(sound_frame(from) + n / 4, SoundFrame{static_cast<std::int16_t>(both),
+                                                                            static_cast<std::int16_t>(both >> 16)});
+                }
+            }
+        });
+    };
+    CHECK(hear() == 0);
+    w.fill(0x1000'0000, 960, 0x0010'0010);
+    w.transfer(0, 0x1000'0000, 0xE04A'0100, Way::kIn | 4 * 960);
+    w.rest(960);
+    w.scheduler.advance(5 * kMillisecond);
+    CHECK(hear() == 0 && soon.empty());  // the pieces are not over
+    w.volume(6);                         // what has played by now is as loud as it was
+    CHECK(hear() == 240 && soon.size() == 240);
+    w.scheduler.advance(20 * kMillisecond);
+    CHECK(w.heard.size() == 240);
+    while (hear() < 1200)  // it does not wait for the mixers
+        std::this_thread::yield();
+    CHECK(soon.size() == 960);
+    w.path->finish();
+    CHECK(w.heard == soon && soon[239].second != soon[240].second);
+}
 
 // What a register changes counts from the frame on in which it is written, and what was mixed on another
 // thread is told of on this one, a little later but always at the same time.

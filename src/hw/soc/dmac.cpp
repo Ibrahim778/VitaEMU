@@ -391,6 +391,15 @@ void Dmac::catch_up(Picoseconds until, const Channel* over) {
     }
 }
 
+std::uint64_t Dmac::sound_known() const {
+    std::uint64_t known = sound_frame(scheduler_.now());
+    for (const Channel& c : channels_) {
+        if (c.event && c.rate == SoundRate{})  // one at another rate goes into a mixer, and is not heard itself
+            known = std::min(known, sound_frame(c.began) + c.before + c.moved);
+    }
+    return known;
+}
+
 void Dmac::start(Channel& channel, const Tag& tag) {
     const std::uint32_t length = tag.length & kLength;
     const std::uint32_t from = tag.length >> 24 & 0xF;

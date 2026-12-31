@@ -403,17 +403,26 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
     if (request.sound_file)
         sound_file = std::make_unique<SoundFile>(*request.sound_file);
     const auto listen = [&](Picoseconds until) {
-        if (!sound_file && !request.play)
-            return;
-        const std::vector<std::int16_t> samples = track.take(until);
         if (sound_file)
-            sound_file->add(samples);
-        if (request.play && !leaving)
+            sound_file->add(track.take(until));
+    };
+    // A piece is known once it is over, so the track is taken as it was this long ago.
+    constexpr Picoseconds kLongestPiece = 1'000'000'000'000;
+    // Who listens has a track of his own, which goes as far as all is known: a sound is to be heard with its picture.
+    // The firmware's pieces have up to 20 ms, and between sounds it is as late, or each first one would come too late.
+    constexpr Picoseconds kUsualPiece = 20'000'000'000;
+    SoundTrack live;
+    const auto hear = [&] {
+        if (!request.play)
+            return;
+        const Picoseconds known =
+            on->hear([&](Picoseconds from, ByteSpan samples) { live.add(before + from, samples); });
+        const Picoseconds now = time();
+        const std::vector<std::int16_t> samples =
+            live.take(std::min(before + known, now - std::min(now, kUsualPiece)));
+        if (!leaving && !samples.empty())
             request.play(samples);
     };
-    // A piece is known once it is over, so the track is taken as it was this long ago. Who only listens gets it sooner:
-    // the home screen's pieces come up to 0.14 s late, and one that comes later still is heard from then on.
-    const Picoseconds longest_piece = sound_file ? 1'000'000'000'000 : 250'000'000'000;
     // The firmware sleeps 16 s after the button. It passes over it for 3 s after it woke. Before its
     // shell is ready, after 19 s, it does take it, but its drivers do not come back from such a sleep
     // (docs/hardware/board-power.md).
@@ -620,7 +629,7 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
                            "arm" + std::to_string(n) + ": " + (what.starts_with(own) ? what.substr(own.size()) : what));
             };
         }
-        if (sound_file || request.play) {
+        if (sound_file) {
             on->on_sound =
                 on->on_hdmi_sound = [&](Picoseconds from, ByteSpan samples) { track.add(before + from, samples); };
         }
@@ -654,10 +663,13 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         // What the user does is looked at with each picture.
         const auto look = [&, give_up, look_at_threads] {
             look_at_threads();
-            if (request.pace && !leaving)
+            hear();
+            if (request.pace && !leaving) {
                 request.pace(time());
-            if (time() > longest_piece)
-                listen(time() - longest_piece);
+                hear();  // what the mixers made during the wait
+            }
+            if (time() > kLongestPiece)
+                listen(time() - kLongestPiece);
             if (!leaving && request.quit && request.quit()) {
                 if (request.keep_sleeping && (woken || time() - started >= kStarting)) {
                     say("the console is put to sleep");
@@ -716,8 +728,9 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
                 on->end_run();
             });
         }
-        if (request.measure || request.pace) {
+        if (request.measure || request.pace || request.play) {
             on->on_second = [&] {
+                hear();  // without a picture nobody else asks
                 if (request.measure)
                     say(meter.second(*on, time()));
                 if (request.pace && !leaving)
@@ -859,6 +872,8 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
     if (end == VitaMachine::End::PoweredOff && time_is_up)
         end = VitaMachine::End::Ended;
     listen(time());
+    if (!is_off)
+        hear();
     if (const std::string heard = vm.sd_adapter() ? vm.sd_adapter()->report() : std::string(); !heard.empty())
         say("sd adapter: " + heard);
     if (request.measure) {

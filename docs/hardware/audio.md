@@ -76,7 +76,8 @@ It runs about 870 instructions a frame with nothing to do, 1,440 for one input a
 
 **How it runs here.** Translated for the PC ([translators.md](../translators.md)) that is about 0.06 s of its time for a second of sound, interpreted 0.29 s.
 Each mixer has a host thread of its own (`Lane`), and `AudioPath` tells of what
-is heard at most a tenth of a second later. When that is depends on the console's clock alone: two runs give the same sound to the last bit. Only while something is recorded
+is heard at most a tenth of a second later. When that is depends on the console's clock alone: two runs give the same sound to the last bit.
+Who listens to a window is told sooner, as soon as a mixer has made a piece (`AudioPath::hear`), and the console does not notice. Only while something is recorded
 has the emulator to wait for mixer 2, which took about 0.4 s of a second when it was interpreted, and was not measured since.
 
 ### The model
