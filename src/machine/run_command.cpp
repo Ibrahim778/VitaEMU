@@ -34,6 +34,7 @@
 #include "hw/syscon/nvs_journal.h"
 #include "machine/cmep_machine.h"
 #include "machine/plugs.h"
+#include "machine/syscon_keeper.h"
 #include "machine/vita_machine.h"
 
 namespace vitaemu {
@@ -491,6 +492,17 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
     };
     // A panel that gets no more pictures is dark, while the window would go on showing the last one.
     std::optional<Picoseconds> last_picture;  // none: it is dark
+    SysconKeeper keeper;
+    const auto keep_syscon_changes = [&] {
+        if (!request.keep_syscon || !on->ernie())
+            return;
+        try {
+            if (const ErnieBoard::Memory memory = on->ernie()->memory(); keeper.wants(memory))
+                request.keep_syscon(memory);
+        } catch (const std::exception&) {
+            // Its journal is being written, or the folder cannot be: the run's end tries again, and says so.
+        }
+    };
     const auto go_dark = [&] {
         if (std::exchange(last_picture, std::nullopt) && request.show && !leaving && !monitor_wanted())
             request.show(black(960, 544));
@@ -661,7 +673,20 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
                                    look_at_threads);
         }
         // What the user does is looked at with each picture.
-        const auto look = [&, give_up, look_at_threads] {
+        const auto look_for_the_end = [&, give_up] {
+            if (leaving || !request.quit || !request.quit())
+                return;
+            if (request.keep_sleeping && (woken || time() - started >= kStarting)) {
+                say("the console is put to sleep");
+                leaving = std::max(time(), started + kWakingUp);
+                on->scheduler.schedule(kGoingToSleep, give_up);
+            } else {
+                if (request.keep_sleeping)
+                    say("the console is still starting: it ends, and does not sleep until the next run");
+                on->end_run();
+            }
+        };
+        const auto look = [&, look_for_the_end, look_at_threads] {
             look_at_threads();
             hear();
             if (request.pace && !leaving) {
@@ -670,17 +695,7 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
             }
             if (time() > kLongestPiece)
                 listen(time() - kLongestPiece);
-            if (!leaving && request.quit && request.quit()) {
-                if (request.keep_sleeping && (woken || time() - started >= kStarting)) {
-                    say("the console is put to sleep");
-                    leaving = std::max(time(), started + kWakingUp);
-                    on->scheduler.schedule(kGoingToSleep, give_up);
-                } else {
-                    if (request.keep_sleeping)
-                        say("the console is still starting: it ends, and does not sleep until the next run");
-                    on->end_run();
-                }
-            }
+            look_for_the_end();
             take_input();
         };
         on->on_picture = [&, look] {
@@ -728,8 +743,10 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
                 on->end_run();
             });
         }
-        if (request.measure || request.pace || request.play) {
-            on->on_second = [&] {
+        if (request.measure || request.pace || request.play || request.quit || request.keep_syscon) {
+            on->on_second = [&, look_for_the_end] {
+                keep_syscon_changes();
+                look_for_the_end();
                 hear();  // without a picture nobody else asks
                 if (request.measure)
                     say(meter.second(*on, time()));

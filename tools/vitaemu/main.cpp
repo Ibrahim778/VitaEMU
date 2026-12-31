@@ -7,8 +7,10 @@
 #include <cstdlib>
 #endif
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <chrono>
+#include <csignal>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -703,6 +705,28 @@ const char* slot_option(const RunRequest& request) {
     return request.sd_adapter ? "sd-adapter" : "memory-stick";
 }
 
+// Ctrl-C, a terminal that is closed and kill end the run as the window's button does: a console that is kept is saved
+// first. The second time they end it at once.
+std::atomic<bool> asked_to_end = false;
+static_assert(std::atomic<bool>::is_always_lock_free);
+
+extern "C" void on_asked_to_end(int signal) {
+    asked_to_end = true;
+    std::signal(signal, SIG_DFL);
+}
+
+void end_in_order_when_asked() {
+    for (const int signal : {
+             SIGINT, SIGTERM,
+#ifdef SIGHUP
+             SIGHUP,
+#endif
+         }) {
+        if (std::signal(signal, on_asked_to_end) == SIG_IGN)
+            std::signal(signal, SIG_IGN);  // as nohup has it
+    }
+}
+
 int run(const Options& options) {
     // With --keep-writes one run at a time has the console. The one before may still be putting it
     // to sleep, with its window closed already. The sign is a file that nothing changes.
@@ -911,9 +935,12 @@ int run(const Options& options) {
             request.controls = [&window] { return window->controls(); };
         speaker = std::make_unique<Speaker>();
         request.play = [&speaker](const std::vector<std::int16_t>& samples) { speaker->play(samples); };
-        request.quit = [&window] { return window->closed(); };
         request.two_threads_turned = [&window] { return window->threads_turned(); };
     }
+    if (window || options.contains("keep-writes"))
+        request.quit = [&window] { return asked_to_end || (window && window->closed()); };
+    if (options.contains("keep-writes"))
+        end_in_order_when_asked();
     if (!options.contains("resume"))
         return run_second_loader(*storage, console, keys, request);
 

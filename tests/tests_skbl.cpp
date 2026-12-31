@@ -35,6 +35,7 @@
 #include "host/usb/usbip_server.h"
 #include "hw/board/card_auth.h"
 #include "machine/run_command.h"
+#include "machine/syscon_keeper.h"
 #include "machine/stage0.h"
 #include "machine/vita_machine.h"
 #include "storage/emmc_layout.h"
@@ -977,6 +978,23 @@ TEST(kit_text_real_365) {
         std::printf("  %s %u lines\n", who.c_str(), count);
     CHECK(!beyond && pc->machines == 1 && !pc->there && switched);
     CHECK(pc->lines.size() == 4 && pc->lines["[kernel 0]"] >= 20);
+}
+
+TEST(syscon_keeper) {
+    SysconKeeper keeper;
+    ErnieBoard::Memory memory{Bytes(4, 0xFF), Bytes(4, 0), 1};
+    CHECK(!keeper.wants(memory));  // may be half of a change
+    memory.clock++;
+    CHECK(keeper.wants(memory));
+    memory.clock++;
+    CHECK(!keeper.wants(memory));  // the clock alone goes on
+    memory.nvs[1] = 0;
+    CHECK(!keeper.wants(memory));
+    memory.nvs[2] = 0;
+    CHECK(!keeper.wants(memory));  // still at it
+    CHECK(keeper.wants(memory) && !keeper.wants(memory));
+    memory.scratchpad[0] = 1;
+    CHECK(!keeper.wants(memory) && keeper.wants(memory) && !keeper.wants(memory));
 }
 
 TEST(run_command_real_to_a9) {

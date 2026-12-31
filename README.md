@@ -418,7 +418,7 @@ does not come back can also be the PC's own: Windows notes hardware errors in it
 - `--keep-writes` puts what the console writes to its storage into the image or the overlay, and what
   it writes to a card in the slot into the file of `--sd-card`, `--sd-adapter` or `--memory-stick`.
   Without it the writes last as long as the run. The console's clock is kept too, and goes on by
-  the PC's time while the emulator is off. A second run with the same console waits for the end of the first.
+  the PC's time while the emulator is off. Closing the window or Ctrl-C ends the run in order; a second Ctrl-C ends it at once. A second run with the same console waits for the end of the first.
 - `--resume <file>` lets the console sleep between two runs. If it sleeps as the run ends, it is kept in that file (about
   50 MB), and the next run with the same options wakes it. Closing the window puts it to sleep first, unless it started
   less than 24 seconds ago. The file is used once. If the storage has changed since, or the file is damaged, the console

@@ -62,7 +62,7 @@ struct RunRequest {  // NOLINT(bugprone-exception-escape): MSVC's std::map alloc
     // that needs a key stops the run with the key's name.
     std::optional<KeyStore> psp_keys;
     std::function<void(const std::string& line)> out;  // every line of the report
-    // What the syscon holds when the run is over, to be kept with the storage's writes.
+    // What the syscon holds, to be kept with the storage's writes: as the run ends, and a second or two after each change.
     std::function<void(const ErnieBoard::Memory&)> keep_syscon;
     // A console that an earlier run left asleep, over the same storage: its button is pressed in
     // place of a start. It is taken out. One that does not wake is dropped, and the console starts.
