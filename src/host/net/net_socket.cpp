@@ -5,18 +5,18 @@
 #include <utility>
 
 #ifdef _WIN32
-#define WIN32_LEAN_AND_MEAN
 #include <winsock2.h>
+
 #include <ws2tcpip.h>
 #else
 #include <arpa/inet.h>
-#include <cerrno>
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#include <cerrno>
 #endif
 
 namespace vitaemu {
@@ -28,8 +28,15 @@ constexpr int kSendFlags = 0;
 constexpr int kShutSend = SD_SEND;
 void start() {
     struct Winsock {
-        Winsock() { WSADATA data; WSAStartup(MAKEWORD(2, 2), &data); }
+        Winsock() {
+            WSADATA data;
+            WSAStartup(MAKEWORD(2, 2), &data);
+        }
         ~Winsock() { WSACleanup(); }
+        Winsock(const Winsock&) = delete;
+        Winsock& operator=(const Winsock&) = delete;
+        Winsock(Winsock&&) = delete;
+        Winsock& operator=(Winsock&&) = delete;
     };
     static Winsock once;
 }
@@ -41,22 +48,12 @@ void make_non_blocking(Socket s) {
 }
 #else
 using Socket = int;
-#ifdef MSG_NOSIGNAL
 constexpr int kSendFlags = MSG_NOSIGNAL;
-#else
-constexpr int kSendFlags = 0;
-#endif
 constexpr int kShutSend = SHUT_WR;
 void start() {}
 bool would_block() { return errno == EWOULDBLOCK || errno == EAGAIN || errno == EINPROGRESS; }
 void shut(Socket s) { ::close(s); }
-void make_non_blocking(Socket s) {
-#ifdef SO_NOSIGPIPE  // older versions of macOS have only this against the signal of a closed connection
-    const int on = 1;
-    setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on);
-#endif
-    fcntl(s, F_SETFL, fcntl(s, F_GETFL, 0) | O_NONBLOCK);
-}
+void make_non_blocking(Socket s) { fcntl(s, F_SETFL, fcntl(s, F_GETFL, 0) | O_NONBLOCK); }
 #endif
 
 Socket sock(std::intptr_t handle) { return static_cast<Socket>(handle); }
@@ -110,10 +107,11 @@ NetStream NetStream::connect_loopback(std::uint16_t port) {
         return stream;
     const sockaddr_in to = loopback(port);
     if (connect(sock(stream.handle_), reinterpret_cast<const sockaddr*>(&to), sizeof(to)) != 0) {
-        if (would_block())
+        if (would_block()) {
             stream.connecting_ = true;
-        else
+        } else {
             stream.close();
+        }
     }
     return stream;
 }
@@ -124,7 +122,8 @@ NetStream::State NetStream::state() {
     if (!connecting_)
         return State::Open;
     // Writable when connected. A refusal is an "exception" on Windows, writable elsewhere.
-    fd_set writable, failed;
+    fd_set writable;
+    fd_set failed;
     FD_ZERO(&writable);
     FD_ZERO(&failed);
     FD_SET(sock(handle_), &writable);
@@ -175,7 +174,7 @@ std::size_t NetStream::receive(Bytes& in, std::size_t max) {
     return got;
 }
 
-void NetStream::finish_sending() {
+void NetStream::finish_sending() const {
     if (handle_ != -1)
         shutdown(sock(handle_), kShutSend);
 }
@@ -208,7 +207,7 @@ bool NetListener::listen_loopback(std::uint16_t port) {
     return true;
 }
 
-std::optional<NetStream> NetListener::accept() {
+std::optional<NetStream> NetListener::accept() const {
     if (handle_ == -1)
         return std::nullopt;
     const Socket s = ::accept(sock(handle_), nullptr, nullptr);

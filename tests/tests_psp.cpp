@@ -1,7 +1,6 @@
 // The PSP side: its address space, system devices, lines, DMA and display (src/hw/psp). The
 // ARM's part is played here; where the core runs, it runs small programs of ours.
 #include <functional>
-#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -13,8 +12,9 @@
 #include "hw/psp/kermit.h"
 #include "test_util.h"
 
-using namespace vitaemu;
-using namespace vitaemu::allegrexasm;
+namespace vitaemu {
+
+using namespace allegrexasm;
 
 namespace {
 
@@ -76,17 +76,14 @@ struct Rig {
         CHECK(kermit.bus().bus().write_block(pspmap::sram, a.bytes()));
         kermit.set_reset(false);
     }
-    void healthy() {
+    void healthy() const {
         if (diag.stopped())
             throw TestFailure("stopped: " + diag.report().kind + ": " + diag.report().detail);
     }
     // True if this stopped the run; the report's detail must say `about`.
-    bool stops(const std::function<void()>& f, const std::string& about) {
+    bool stops(const std::function<void()>& f, const std::string& about) const {
         CHECK(!diag.stopped());
-        try {
-            f();
-        } catch (const TestFailure&) {
-        }
+        (void)throws<TestFailure>(f);  // a check in f may fail, as the run has stopped
         return diag.stopped() && diag.report().detail.find(about) != std::string::npos;
     }
 };
@@ -100,7 +97,7 @@ void set(Asm& a, Addr at, std::uint32_t value) {
     a.sw(t1, 0, t0);
 }
 
-void psp_memories() {
+TEST(psp_memories) {
     Rig rig;
     rig.banks();
     // One word, seen from both sides through each window.
@@ -154,7 +151,7 @@ void psp_memories() {
     CHECK(rig.diag.stopped() && rig.diag.report().detail.find("08000000") != std::string::npos);
 }
 
-void psp_refusals() {
+TEST(psp_refusals) {
     {
         Rig rig;  // the SRAM is the PSP's alone while the access mode is 0
         rig.aw(kRegbus + 4, 0);
@@ -212,7 +209,7 @@ void psp_refusals() {
     CHECK(keyed.pr(pspmap::interrupts) & 1u << pspirq::kirk);
 }
 
-void psp_system() {
+TEST(psp_system) {
     Rig rig;
     CHECK(rig.pr(pspmap::sysreg) == 0);  // no cause of an NMI
     rig.pw(pspmap::sysreg + 4, ~0u);     // and all of them cleared
@@ -297,7 +294,7 @@ void psp_system() {
     CHECK(again.pr(pspmap::sysreg + 0x4C) == 0);
 }
 
-void psp_power() {
+TEST(psp_power) {
     Rig rig;
     rig.banks();
     Asm a(kBoot);  // counts for ever
@@ -335,7 +332,7 @@ void psp_power() {
 }
 
 // Reset of the SonyRegbus: its access words are as after power-on.
-void psp_regbus_reset() {
+TEST(psp_regbus_reset) {
     Rig rig;
     for (Addr at = 0; at < 0x10; at += 4) {
         CHECK(rig.ar(kRegbus + at) == 4);
@@ -357,13 +354,16 @@ void psp_regbus_reset() {
 }
 
 // The chip's serial number: this console's own, made of what the console is told apart by.
-void psp_serial() {
+TEST(psp_serial) {
     const auto of = [](Rig& r, std::uint8_t seed) {
         r.kermit.set_keys(KeyStore{}, Bytes(16, seed));
         const std::uint64_t low = r.pr(pspmap::sysreg + 0x90);
         return low | std::uint64_t{r.pr(pspmap::sysreg + 0x94)} << 32;
     };
-    Rig a, b, c, none;
+    Rig a;
+    Rig b;
+    Rig c;
+    Rig none;
     const std::uint64_t one = of(a, 0x5A);
     CHECK(one != 0 && one >> 32 != 0 && (one & 0xFFFFFFFF) != 0 && (one >> 32) != (one & 0xFFFFFFFF));
     CHECK(of(b, 0x5A) == one && of(c, 0x5B) != one);
@@ -375,7 +375,7 @@ void psp_serial() {
     CHECK(none.stops([&] { none.pr(pspmap::sysreg + 0x90); }, "serial number"));
 }
 
-void psp_lines() {
+TEST(psp_lines) {
     Rig rig;
     rig.kermit.set_hold(true);
     rig.kermit.set_reset(false);
@@ -432,12 +432,13 @@ void psp_lines() {
     CHECK(core.raised == std::vector<unsigned>{5});
 }
 
-void psp_timers() {
+TEST(psp_timers) {
     Rig rig;
-    const Addr t2 = pspmap::timers + 0x20, copy = pspmap::timers + 0x120;
+    const Addr t2 = pspmap::timers + 0x20;
+    const Addr copy = pspmap::timers + 0x120;
     rig.pw(t2, 0x80000000);  // as the driver takes a timer
     rig.pw(t2 + 8, 1);
-    rig.pw(t2 + 12, 48);  // a tick a microsecond
+    rig.pw(t2 + 12, 48);                                 // a tick a microsecond
     rig.pw(t2, 0x80000000 | 1u << 22 | 1u << 23 | 999);  // a round of 1000, interrupting
     rig.kermit.run(kMicrosecond * 400);
     CHECK(rig.pr(t2 + 4) == 599);
@@ -455,7 +456,7 @@ void psp_timers() {
     CHECK(rig.pr(copy) >> 24 == 0);
     rig.kermit.run(kMicrosecond * 1000);
     CHECK(rig.pr(pspmap::interrupts) & 1u << 17);  // and it goes on
-    rig.pw(t2, rig.pr(copy) & ~(1u << 23));         // stopped
+    rig.pw(t2, rig.pr(copy) & ~(1u << 23));        // stopped
     const std::uint32_t left = rig.pr(t2 + 4);
     rig.pr(t2);
     rig.kermit.run(kMillisecond * 5);
@@ -494,7 +495,7 @@ void psp_timers() {
 
 // A program that polls a timer's word, which also takes the rounds, gets no further and no
 // less far than one that polls the copy of it: looking does not break up the core's turn.
-void psp_timer_poll() {
+TEST(psp_timer_poll) {
     const auto cycles = [](Addr word, bool rounds_too) {
         Rig rig;
         rig.banks();
@@ -523,7 +524,7 @@ void psp_timer_poll() {
     cycles(pspmap::timers, true);
 }
 
-void psp_system_time() {
+TEST(psp_system_time) {
     Rig rig;
     const Addr t = pspmap::system_time;
     const auto due = [&] { return (rig.pr(pspmap::interrupts) & 1u << pspirq::system_time) != 0; };
@@ -566,10 +567,67 @@ void psp_system_time() {
     CHECK(other.stops([&] { other.pr(t + 0x10); }, "read"));
 }
 
-void psp_dma() {
+// With be_exact the second and the last mirror of the video RAM have its depth buffers in the order of their rows,
+// for the core, whatever the size, and for copies.
+TEST(psp_mirrors) {
     Rig rig;
     rig.banks();
-    const Addr list = pspmap::main + 0x1000, src = pspmap::main + 0x2000, dst = pspmap::main + 0x8000;
+    constexpr Addr kOdd = pspmap::edram + pspmap::edram_size;
+    constexpr Addr kWide = pspmap::edram + 3 * pspmap::edram_size;
+    rig.pw(kOdd + 0x40, 5);
+    CHECK(rig.pr(pspmap::edram + 0x40) == 5);  // all alike to begin with
+    rig.kermit.be_exact();
+    rig.pw(pspmap::ge_edram + 0x70, 0);
+    rig.pw(pspmap::ge_edram + 0x80,
+           0x100);  // rows of 0x200 bytes: with the low bits, bits 6 and 12 the other way round
+    rig.pw(kOdd + 0x40, 6);
+    CHECK(rig.pr(pspmap::edram + 0x40) == 5 && rig.pr(pspmap::edram + 0x1000) == 6);
+    CHECK(rig.pr(pspmap::edram + 2 * pspmap::edram_size + 0x1000) == 6);
+    rig.pw(pspmap::edram + (0x40 ^ 0x1040), 0x11223344);  // the last one turns bits 5 to 8 round first: 0x20 is 0x40
+    CHECK(rig.pr(kWide + 0x20) == 0x11223344);
+
+    const std::uint32_t words = 2u << 18 | 2u << 21 | 1u << 26 | 1u << 27;
+    for (std::uint32_t i = 0; i < 256; i++)
+        rig.pw(kWide + 0x4000 + 4 * i, i * 7 + 3);
+    int moved = 0;
+    for (std::uint32_t i = 0; i < 256; i++)
+        moved += rig.pr(pspmap::edram + 0x4000 + 4 * i) != i * 7 + 3;
+    CHECK(moved > 200);
+    rig.pw(pspmap::dmacplus + 0x1C0, kWide + 0x4000);
+    rig.pw(pspmap::dmacplus + 0x1C4, pspmap::main + 0x9000);
+    rig.pw(pspmap::dmacplus + 0x1C8, 0);
+    rig.pw(pspmap::dmacplus + 0x1CC, words | 256);
+    rig.pw(pspmap::dmacplus + 0x1D0, 0xC001);
+    for (std::uint32_t i = 0; i < 256; i++)
+        CHECK(rig.pr(pspmap::main + 0x9000 + 4 * i) == i * 7 + 3);
+
+    Asm a(kBoot);
+    a.li(t0, 0xA0000000u | (kWide + 0x4004));
+    a.li(t2, kUncachedMain);
+    a.lw(t1, 0, t0);
+    a.sw(t1, 0, t2);
+    a.lbu(t1, 0, t0);
+    a.sw(t1, 4, t2);
+    a.li(t1, 0x55);
+    a.sb(t1, 5, t0);
+    a.halt();
+    rig.boot(a);
+    rig.kermit.run(kMillisecond);
+    rig.healthy();
+    CHECK(rig.pr(pspmap::main) == 10 && rig.pr(pspmap::main + 4) == 10 && rig.pr(kWide + 0x4008) == 0x5511);
+    // Another bank does not take the order away, and one that no driver sets stops.
+    rig.aw(kGrab + 0x120, 0);
+    CHECK(rig.pr(kWide + 0x20) == 0x11223344);
+    rig.pw(pspmap::ge_edram + 0x80, 0x180);
+    CHECK(rig.stops([&] { rig.pr(kWide); }, "order"));
+}
+
+TEST(psp_dma) {
+    Rig rig;
+    rig.banks();
+    const Addr list = pspmap::main + 0x1000;
+    const Addr src = pspmap::main + 0x2000;
+    const Addr dst = pspmap::main + 0x8000;
     for (std::uint32_t i = 0; i < 256; i++)
         rig.pw(src + 4 * i, i * 3 + 1);
     const std::uint32_t words = 2u << 18 | 2u << 21 | 1u << 26 | 1u << 27;
@@ -595,7 +653,8 @@ void psp_dma() {
     CHECK((rig.pr(pspmap::dmacplus + 0x1D0) & 1) == 0);
 
     // A general controller: it does nothing until the controller is enabled.
-    const Addr dmac = pspmap::dmac1, c3 = dmac + 0x160;
+    const Addr dmac = pspmap::dmac1;
+    const Addr c3 = dmac + 0x160;
     rig.pw(pspmap::interrupts + 0x08, 1u << 23);
     rig.pw(c3, src);
     rig.pw(c3 + 4, dst + 0x1000);
@@ -620,6 +679,77 @@ void psp_dma() {
     CHECK(rig.stops([&] { rig.pw(c3 + 16, 0xC801); }, "peripheral"));
 }
 
+// With take_time a copy is over when the bus can have done it: at 111 MHz, 126, 222, 308 and 240 million bytes a
+// second, as they were measured on a PSP.
+TEST(psp_dma_takes_time) {
+    Rig rig;
+    rig.banks();
+    rig.kermit.take_time();
+    rig.pw(pspmap::dividers, 340 << 16 | 511);      // of 333 MHz: 222
+    rig.pw(pspmap::dividers + 4, 340 << 16 | 511);  // and 111
+    CHECK(rig.kermit.bus_hz() / 100'000 == 1107 || rig.kermit.bus_hz() / 100'000 == 1108);
+    const std::uint32_t kBytes = 0x3000;
+    const std::uint32_t words = 2u << 18 | 2u << 21 | 1u << 26 | 1u << 27 | 1u << 31 | kBytes / 4;
+    const Addr main = pspmap::main + 0x2000;
+    const Addr video = pspmap::edram + 0x2000;
+    rig.pw(pspmap::dmac0 + 0x30, 1);
+    rig.pw(pspmap::interrupts + 0x08, 1u << 21 | 1u << 22);
+    struct Way {
+        Addr from, to;
+        double rate;
+    };
+    for (const Way way : {Way{main, main + 0x10000, 126e6},
+                          {main, video, 222e6},
+                          {video, main, 308e6},
+                          {video, video + 0x10000, 240e6}}) {
+        for (const bool plus : {true, false}) {
+            const Addr c = plus ? pspmap::dmacplus + 0x1C0 : pspmap::dmac0 + 0x140;
+            const Addr controller = plus ? pspmap::dmacplus : pspmap::dmac0;
+            const std::uint32_t channel = plus ? 1u << 4 : 1u << 2;
+            const std::uint32_t line = plus ? 1u << 21 : 1u << 22;
+            rig.pw(way.from, rig.pr(way.from) + 77);
+            rig.pw(c, way.from);
+            rig.pw(c + 4, way.to);
+            rig.pw(c + 8, 0);
+            rig.pw(c + 12, words);
+            rig.pw(c + 16, 0xC001);
+            const auto busy = [&] {
+                return (rig.pr(c + 16) & 1) && !(rig.pr(controller + 0x14) & channel) &&
+                       !(rig.pr(pspmap::interrupts) & line);
+            };
+            CHECK(busy() && (plus || rig.pr(controller + 0x1C) == channel));
+            const double picoseconds = kBytes / way.rate * 1e12;
+            rig.kermit.run(static_cast<Picoseconds>(picoseconds * 0.97));
+            CHECK(busy());
+            rig.kermit.run(static_cast<Picoseconds>(picoseconds * 0.06));
+            CHECK(!(rig.pr(c + 16) & 1) && (rig.pr(controller + 0x14) & channel) &&
+                  (rig.pr(pspmap::interrupts) & line));
+            CHECK(rig.pr(way.to) == rig.pr(way.from) && (plus || rig.pr(controller + 0x1C) == 0));
+            rig.pw(controller + 0x08, channel);
+        }
+    }
+    // One that is taken back tells nothing, and neither does one that a reset ends.
+    const Addr c = pspmap::dmac0 + 0x140;
+    for (const bool reset : {false, true}) {
+        rig.pw(pspmap::dmac0 + 0x30, 1);
+        rig.pw(c, main);
+        rig.pw(c + 4, video);
+        rig.pw(c + 8, 0);
+        rig.pw(c + 12, words);
+        rig.pw(c + 16, 0xC001);
+        CHECK(rig.pr(c + 16) & 1);
+        if (reset) {
+            rig.kermit.set_reset(false);
+            rig.kermit.set_reset(true);
+        } else {
+            rig.pw(c + 16, 0xC000);
+        }
+        rig.kermit.run(1'000'000'000);
+        CHECK(rig.pr(pspmap::dmac0 + 0x14) == 0 && !(rig.pr(c + 16) & 1));
+    }
+    rig.healthy();
+}
+
 // The driver's LCD timing: a line of 525 pixels of three dots, 286 lines.
 void lcdc_on(Rig& rig) {
     const std::uint32_t timing[8] = {123, 6, 6, 1440, 2, 1, 10, 273};
@@ -629,7 +759,7 @@ void lcdc_on(Rig& rig) {
     rig.pw(pspmap::lcdc, 3);
 }
 
-void psp_line_timer() {
+TEST(psp_line_timer) {
     Rig rig;
     const Addr t = pspmap::line_timer;
     const auto start = [&](Rig& r) {  // as the display driver does
@@ -681,15 +811,15 @@ void display_on(Rig& rig, std::uint32_t address, std::uint32_t format, std::uint
 // The values of compat.c's enter-running-state.
 void lcd_dma_start(Rig& rig, Addr buffer) {
     const std::pair<Addr, std::uint32_t> writes[] = {
-        {0x24, 0xFF0000}, {0x28, 0}, {0xC0, 0}, {0x34, 480}, {0x38, 0}, {0x3C, 272}, {0x40, 0}, {0x4C, buffer},
-        {0x78, 0},        {0x84, 0}, {0x50, 2048}, {0x94, 2}, {0x98, 1}, {0xC0, 0x1000000}, {0x04, 1}};
+        {0x24, 0xFF0000}, {0x28, 0}, {0xC0, 0},    {0x34, 480}, {0x38, 0}, {0x3C, 272},       {0x40, 0}, {0x4C, buffer},
+        {0x78, 0},        {0x84, 0}, {0x50, 2048}, {0x94, 2},   {0x98, 1}, {0xC0, 0x1000000}, {0x04, 1}};
     for (const auto& [at, value] : writes)
         rig.aw(kLcdDma + at, value);
 }
 
 // The driver's way to switch the PSP off: its two ports stopped, then the banks emptied under
 // the running core, then the power. The core must not get at a memory that has gone.
-void psp_ports() {
+TEST(psp_ports) {
     Rig rig;
     rig.banks();
     unsigned let_go = 0;
@@ -710,7 +840,7 @@ void psp_ports() {
     std::uint32_t before = rig.ar(kVideo);
     CHECK(before > 1000);
     // Each of its ports, for reading and for writing, holds it; the GPU's do not.
-    for (const Addr word : {0x200u, 0x204u})
+    for (const Addr word : {0x200u, 0x204u}) {
         for (const std::uint32_t port : {0x40u, 0x80u, 0xFFFu}) {
             rig.aw(kGrabPorts + word, port);
             CHECK(rig.ar(kGrabPorts + word) == port);
@@ -723,10 +853,11 @@ void psp_ports() {
             CHECK(rig.kermit.running());
             rig.kermit.run(kMicrosecond * 30);
             CHECK(rig.kermit.cpu().cycles() - cycles < 10'100);  // its count stood still too
-            const std::uint32_t after = rig.ar(kVideo);  // it went on, and did not start again
+            const std::uint32_t after = rig.ar(kVideo);          // it went on, and did not start again
             CHECK(after > before + 3300 && after < before + 3340);
             before = after;
         }
+    }
     CHECK(let_go == 7);
     rig.aw(kGrabPorts + 0x204, 0xF00);
     CHECK(rig.kermit.running());
@@ -756,10 +887,11 @@ void psp_ports() {
     CHECK(secure.stops([&] { secure.aw(kGrab + 0x200, 0xC0); }, "0x200"));
 }
 
-void psp_display() {
+TEST(psp_display) {
     Rig rig;
     rig.banks();
-    const Addr picture = pspmap::main + 0x100000, buffer = kDram + 0x1000;
+    const Addr picture = pspmap::main + 0x100000;
+    const Addr buffer = kDram + 0x1000;
     lcd_dma_start(rig, buffer);
     CHECK(rig.ar(kLcdDma + 0xC0) & 0x1000000);
     CHECK((rig.ar(kLcdDma + 0x30) & 3) == 0);
@@ -787,9 +919,9 @@ void psp_display() {
     const struct {
         std::uint32_t format, pixel, expected;
     } cases[] = {
-        {0, 0x001F, 0xFF0000FF}, {0, 0x07E0, 0xFF00FF00}, {0, 0xF800, 0xFFFF0000}, {0, 0x8410, 0xFF848284},
-        {1, 0x801F, 0xFF0000FF}, {1, 0x03E0, 0xFF00FF00}, {1, 0x7C00, 0xFFFF0000}, {1, 0x4210, 0xFF848484},
-        {2, 0xF00F, 0xFF0000FF}, {2, 0x00F0, 0xFF00FF00}, {2, 0x0F00, 0xFFFF0000}, {2, 0x0321, 0xFF332211},
+        {0, 0x001F, 0xFF0000FF},     {0, 0x07E0, 0xFF00FF00}, {0, 0xF800, 0xFFFF0000}, {0, 0x8410, 0xFF848284},
+        {1, 0x801F, 0xFF0000FF},     {1, 0x03E0, 0xFF00FF00}, {1, 0x7C00, 0xFFFF0000}, {1, 0x4210, 0xFF848484},
+        {2, 0xF00F, 0xFF0000FF},     {2, 0x00F0, 0xFF00FF00}, {2, 0x0F00, 0xFFFF0000}, {2, 0x0321, 0xFF332211},
         {3, 0x00563412, 0xFF563412},
     };
     for (const auto& c : cases) {
@@ -829,7 +961,7 @@ void psp_display() {
 
 // Count goes on while the core is halted and not run: the time it slept is made up when
 // something wakes it.
-void psp_sleep_counts() {
+TEST(psp_sleep_counts) {
     Rig rig;
     rig.banks();
     Asm a(kBoot);
@@ -858,7 +990,7 @@ void psp_sleep_counts() {
 
 // The PSP brings its display in step with the ARM's over line 10: it switches the
 // controller off, asks, waits for the answer and switches it on.
-void psp_in_step() {
+TEST(psp_in_step) {
     Rig rig;
     lcdc_on(rig);
     Asm a(kBoot);
@@ -889,15 +1021,16 @@ void psp_in_step() {
 
 // Stage 3's aim: the ARM's part played, a PSP program that shows a picture, and the picture
 // in the ARM's buffer 60 times a second.
-void psp_picture_to_arm() {
+TEST(psp_picture_to_arm) {
     Rig rig;
     rig.banks();  // compat.c's four windows
     const Addr buffer = kDram;
     // A hand-made picture at PSP address 0x08200000, 5-6-5, lines of 512.
     const auto colour = [](std::uint32_t x, std::uint32_t y) { return ((x / 16) & 31) | (y & 63) << 5 | 0x0800; };
-    for (std::uint32_t y = 0; y < 272; y++)
+    for (std::uint32_t y = 0; y < 272; y++) {
         for (std::uint32_t x = 0; x < 480; x++)
             CHECK(rig.arm.write(kVideo + 0x200000 + (y * 512 + x) * 2, 2, colour(x, y)));
+    }
 
     Asm a(kBoot);
     const std::uint32_t timing[8] = {123, 6, 6, 1440, 2, 1, 10, 273};
@@ -921,12 +1054,14 @@ void psp_picture_to_arm() {
     rig.kermit.run(kMillisecond * 1001);  // 60 frames of 59.94 a second
     rig.healthy();
     CHECK(rig.pictures == 60);
-    for (std::uint32_t y = 0; y < 272; y += 17)
+    for (std::uint32_t y = 0; y < 272; y += 17) {
         for (std::uint32_t x = 0; x < 480; x += 19) {
-            const std::uint32_t r = (x / 16) & 31, g = y & 63;
+            const std::uint32_t r = (x / 16) & 31;
+            const std::uint32_t g = y & 63;
             const std::uint32_t expected = (r << 3 | r >> 2) | (g << 2 | g >> 4) << 8 | 8u << 16 | 0xFF000000u;
             CHECK(rig.ar(buffer + y * 2048 + x * 4) == expected);
         }
+    }
     // A picture changed by the ARM is in the buffer a frame later.
     CHECK(rig.arm.write(kVideo + 0x200000, 2, 0xFFFF));
     rig.kermit.run(kMillisecond * 17);
@@ -935,24 +1070,4 @@ void psp_picture_to_arm() {
 
 }  // namespace
 
-void register_psp_tests(std::map<std::string, std::function<void()>>& tests) {
-#define T(name) tests[#name] = name
-    T(psp_memories);
-    T(psp_refusals);
-    T(psp_system);
-    T(psp_power);
-    T(psp_lines);
-    T(psp_timers);
-    T(psp_timer_poll);
-    T(psp_system_time);
-    T(psp_line_timer);
-    T(psp_ports);
-    T(psp_regbus_reset);
-    T(psp_serial);
-    T(psp_dma);
-    T(psp_display);
-    T(psp_sleep_counts);
-    T(psp_in_step);
-    T(psp_picture_to_arm);
-#undef T
-}
+}  // namespace vitaemu

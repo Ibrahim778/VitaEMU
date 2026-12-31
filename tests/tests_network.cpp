@@ -6,7 +6,7 @@
 #include "machine/vita_machine.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 
@@ -19,9 +19,17 @@ struct FakeNetwork : NetLink {
     unsigned ins = 0, outs = 0;
     Scheduler* scheduler = nullptr;
     Turn turn;
-    void attached(Scheduler& s, Turn t) override { ins++, scheduler = &s, turn = std::move(t); }
-    void detached() override { outs++, scheduler->now(), scheduler = nullptr; }  // the clock is still there
-    void send(ByteSpan) override {}
+    void attached(Scheduler& s, Turn t) override {
+        ins++;
+        scheduler = &s;
+        turn = std::move(t);
+    }
+    void detached() override {
+        outs++;
+        scheduler->now();
+        scheduler = nullptr;
+    }  // the clock is still there
+    void send(ByteSpan /*frame*/) override {}
 };
 
 struct Rig {
@@ -34,33 +42,46 @@ struct Rig {
         put(kPort + 0x50, 1);
         put(kPort + 0x54, 0x1000);
     }
-    void put(Addr at, std::uint32_t value) { CHECK(m->arm_bus.write(at, 4, value)); }
-    std::uint32_t port() {
+    void put(Addr at, std::uint32_t value) const { CHECK(m->arm_bus.write(at, 4, value)); }
+    std::uint32_t port() const {
         std::uint32_t v = 0;
         CHECK(m->arm_bus.read(kPort + 0x54, 4, v));
         return v;
     }
     // The vendor and the product, asked for as the host controller does: one queue head, a SETUP and an IN.
-    std::uint32_t who() {
-        constexpr Addr kHead = armmap::dram + 0x1000, kFirst = kHead + 0x80, kSecond = kHead + 0xC0, kLast = kHead + 0x100,
-                       kAsked = kHead + 0x200, kData = kHead + 0x300;
+    std::uint32_t who() const {
+        constexpr Addr kHead = armmap::dram + 0x1000;
+        constexpr Addr kFirst = kHead + 0x80;
+        constexpr Addr kSecond = kHead + 0xC0;
+        constexpr Addr kLast = kHead + 0x100;
+        constexpr Addr kAsked = kHead + 0x200;
+        constexpr Addr kData = kHead + 0x300;
         const auto transfer = [&](Addr at, Addr next, std::uint32_t token, Addr buffer) {
-            put(at, next), put(at + 4, 1), put(at + 8, token), put(at + 12, buffer);
+            put(at, next);
+            put(at + 4, 1);
+            put(at + 8, token);
+            put(at + 12, buffer);
             for (unsigned i = 1; i < 5; i++)
                 put(at + 12 + 4 * i, 0);
         };
-        put(kAsked, 0x01000680), put(kAsked + 4, 0x00120000);
+        put(kAsked, 0x01000680);
+        put(kAsked + 4, 0x00120000);
         transfer(kFirst, kSecond, 8u << 16 | 0xE80, kAsked);
         transfer(kSecond, kLast, 0x80000000 | 18u << 16 | 0xD80, kData);
         transfer(kLast, 1, 0x80000000 | 0x8C80, 0);
-        put(kHead, kHead | 2), put(kHead + 4, 64u << 16 | 0xE000), put(kHead + 8, 0x40000000), put(kHead + 12, 0);
-        put(kHead + 16, kFirst), put(kHead + 20, 1);
+        put(kHead, kHead | 2);
+        put(kHead + 4, 64u << 16 | 0xE000);
+        put(kHead + 8, 0x40000000);
+        put(kHead + 12, 0);
+        put(kHead + 16, kFirst);
+        put(kHead + 20, 1);
         for (unsigned i = 6; i < 12; i++)
             put(kHead + 4 * i, 0);
         put(kPort + 0x28, kHead);
         put(kPort + 0x10, 0x21);
         m->scheduler.advance(10 * kMs);
-        std::uint32_t token = 0, out = 0;
+        std::uint32_t token = 0;
+        std::uint32_t out = 0;
         CHECK((m->arm_bus.read(kLast + 8, 4, token) && !(token & 0xC0)));
         CHECK(m->arm_bus.read(kData + 8, 4, out));
         return out;
@@ -92,7 +113,36 @@ void plug_kind(NetAdapter::Kind kind, std::uint32_t who) {
     CHECK(g.network.outs == 2 && !g.network.on_frame);
 }
 
-void plug() {
+// The kernel's crash path wipes the DRAM and has the console restarted, and stops no device before. The controller then
+// finds lists that lead to address 0, the secure memory that this path runs from, which is not for it to read.
+TEST(network_lists_wiped) {
+    Rig g;
+    g.m->set_network_adapter(true);
+    g.put(kPort + 0x54, 0x1100);
+    g.m->scheduler.advance(20 * kMs);
+    g.put(kPort + 0x54, 0x1000);
+    constexpr Addr kList = armmap::dram + 0x4000;
+    for (unsigned i = 0; i < 1024; i++)
+        g.put(kList + 4 * i, 1);
+    g.put(kPort + 0x24, kList);
+    CHECK(g.who() == 0x95000424);
+    g.put(kPort + 0x10, 0x31);
+    g.m->scheduler.advance(5 * kMs);
+    const auto status = [&] {
+        std::uint32_t v = 0;
+        CHECK(g.m->arm_bus.read(kPort + 0x14, 4, v));
+        return v;
+    };
+    CHECK(!(status() & 0x1010));
+    for (Addr at = 0; at < 0x40; at += 4)
+        g.put(armmap::scratch + at, 0xF3BF'B677);
+    for (Addr at = armmap::dram; at < armmap::dram + 0x8000; at += 4)
+        g.put(at, 0);
+    g.m->scheduler.advance(5 * kMs);
+    CHECK(!g.m->cmep.diag.stopped() && (status() & 0x1010) == 0x1010);
+}
+
+TEST(network_plug) {
     plug_kind(NetAdapter::Kind::Smsc, 0x95000424);
     plug_kind(NetAdapter::Kind::Realtek, 0x81520BDA);
 }
@@ -116,18 +166,18 @@ void hub_kind(NetAdapter::Kind kind) {
     CHECK(g.network.outs == 2);
 }
 
-void hub() {
+TEST(network_hub) {
     hub_kind(NetAdapter::Kind::Smsc);
     hub_kind(NetAdapter::Kind::Realtek);
 }
 
-void refused() {
+TEST(network_refused) {
     Rig g;
     CHECK(throws<std::logic_error>([&] { g.m->attach_network(g.network, kMac); }));
     struct Program : MtpProgram {
-        void attached(MtpLink&) override {}
+        void attached(MtpLink& /*link*/) override {}
         void detached() override {}
-        void event(const MtpMessage&) override {}
+        void event(const MtpMessage& /*message*/) override {}
     };
     g.m->attach_usb(std::make_unique<Program>(), [](const std::string&) {});
     g.m->set_usb_cable(true);
@@ -144,8 +194,4 @@ void refused() {
 
 }  // namespace
 
-void register_network_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["network_plug"] = plug;
-    tests["network_hub"] = hub;
-    tests["network_refused"] = refused;
-}
+}  // namespace vitaemu

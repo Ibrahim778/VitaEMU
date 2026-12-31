@@ -26,6 +26,10 @@ public:
     ~UsbHost();
     UsbHost(const UsbHost&) = delete;
     UsbHost& operator=(const UsbHost&) = delete;
+    UsbHost(UsbHost&&) = delete;
+    UsbHost& operator=(UsbHost&&) = delete;
+    // A packet takes the time of its bytes, and not 10 us whatever its size.
+    void time_packets() { by_bytes_ = true; }
 
 private:
     enum class State {
@@ -45,13 +49,14 @@ private:
 
     void changed();
     void wake(Picoseconds delay);
+    Picoseconds packet(std::size_t bytes) const;
     void service();
     void unplug();
     void after(Picoseconds delay, void (UsbHost::*next)());
     void reset_bus();
     void release_bus();
     void start_enumeration();
-    void request(State state, std::uint8_t type, std::uint8_t request, std::uint16_t value, std::uint16_t length);
+    void request(State state, std::uint8_t type, std::uint8_t code, std::uint16_t value, std::uint16_t length);
     void answered();
     void refuse(const std::string& why);
     void frames();
@@ -66,6 +71,7 @@ private:
     UsbControl control_;
     std::unique_ptr<MtpPipe> pipe_;
     MtpEndpoints endpoints_;
+    bool by_bytes_ = false;
     unsigned packet_size_ = 64;  // of endpoint 0
     std::uint16_t vendor_ = 0, product_ = 0, config_length_ = 0;
     std::uint8_t configuration_ = 0;

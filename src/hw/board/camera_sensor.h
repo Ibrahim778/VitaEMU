@@ -37,7 +37,7 @@ public:
     std::optional<CameraPicture> see(std::uint64_t number, unsigned width, unsigned height);
 
 private:
-    struct Window {  // the part of the sensor that the picture shows, in its pixels
+    struct Window {                      // the part of the sensor that the picture shows, in its pixels
         double left, top, across, down;  // the last two from one of the picture's to the next
     };
     void clear();

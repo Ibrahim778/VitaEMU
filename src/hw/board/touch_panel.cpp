@@ -1,7 +1,7 @@
 #include "hw/board/touch_panel.h"
 
 #include <algorithm>
-#include <cstdio>
+#include <format>
 
 namespace vitaemu {
 
@@ -15,16 +15,16 @@ struct Object {
 };
 // The objects the syscon looks for, one of each. docs/STANDINS.md, 101.
 constexpr Object kObjects[] = {
-    {6, 6},     // commands
-    {7, 4},     // power
-    {9, 36},    // the touch screen
-    {18, 2},    // communication
-    {20, 12},   // grip
-    {22, 17},   // noise
-    {25, 15},   // self test
-    {28, 7},    // CTE
-    {34, 0x90}, // the report
-    {38, 64},   // what the maker left
+    {6, 6},      // commands
+    {7, 4},      // power
+    {9, 36},     // the touch screen
+    {18, 2},     // communication
+    {20, 12},    // grip
+    {22, 17},    // noise
+    {25, 15},    // self test
+    {28, 7},     // CTE
+    {34, 0x90},  // the report
+    {38, 64},    // what the maker left
     {51, 16},
 };
 constexpr std::uint32_t kReport = 0x0E, kTested = 0x62;  // in object 34
@@ -47,11 +47,12 @@ TouchPanel::TouchPanel(unsigned number, Diagnostics& diag) : number_(number), di
 void TouchPanel::set_up() {
     memory_.assign(where(0), 0);
     const std::uint8_t info[kInfo] = {0x80, 0x0A, 0x24, 0x01, 16, 14, static_cast<std::uint8_t>(std::size(kObjects))};
-    std::copy(std::begin(info), std::end(info), memory_.begin());
+    std::ranges::copy(info, memory_.begin());
     std::size_t at = kInfo;
     for (const Object& o : kObjects) {
         const std::uint32_t start = where(o.type);
-        for (const std::uint32_t v : {std::uint32_t{o.type}, start & 0xFF, start >> 8, std::uint32_t{o.size} - 1, 0u, 0u})
+        for (const std::uint32_t v :
+             {std::uint32_t{o.type}, start & 0xFF, start >> 8, std::uint32_t{o.size} - 1, 0u, 0u})
             memory_[at++] = static_cast<std::uint8_t>(v);
     }
     for (unsigned id = 0; id < kTouches; id++)
@@ -74,9 +75,7 @@ std::uint8_t TouchPanel::exchange(std::uint8_t sent) {
     }
     const std::uint32_t at = (address_ >> 1) + n - 2;
     if (at >= memory_.size()) {
-        char text[80];
-        std::snprintf(text, sizeof text, "touch panel %u: a register at 0x%x", number_, static_cast<unsigned>(at));
-        diag_.stop("unknown touch register", text);
+        diag_.stop("unknown touch register", std::format("touch panel {}: a register at 0x{:x}", number_, at));
         return 0;
     }
     if (address_ & 1)
@@ -86,7 +85,8 @@ std::uint8_t TouchPanel::exchange(std::uint8_t sent) {
 }
 
 void TouchPanel::written(std::uint32_t at, std::uint8_t value) {
-    constexpr std::uint32_t kCommands = where(6), kTest = where(25);
+    constexpr std::uint32_t kCommands = where(6);
+    constexpr std::uint32_t kTest = where(25);
     if (at < kInfo + kEntry * std::size(kObjects) + kChecksum) {
         diag_.stop("unknown touch register", "a write to what the controller says of itself");
         return;
@@ -117,6 +117,13 @@ void TouchPanel::up(unsigned id) {
     std::uint8_t* r = &memory_[where(34) + kReport + 6 * id];
     std::fill(r, r + 6, std::uint8_t{0});
     r[0] = kNone;
+}
+
+void TouchPanel::state(State& s) {
+    s.bytes(memory_);
+    s.value(selected_);
+    s.value(count_);
+    s.value(address_);
 }
 
 }  // namespace vitaemu

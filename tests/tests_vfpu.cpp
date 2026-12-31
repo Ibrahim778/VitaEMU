@@ -4,6 +4,7 @@
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <numbers>
 #include <string>
 #include <vector>
 
@@ -11,15 +12,17 @@
 #include "core/bus.h"
 #include "core/diagnostics.h"
 #include "cpu/allegrex/allegrex.h"
+#include "cpu/allegrex/vfpu_exact.h"
 #include "test_util.h"
 
-using namespace vitaemu;
-using namespace vitaemu::allegrexasm;
+namespace vitaemu {
+
+using namespace allegrexasm;
 
 namespace {
 
 constexpr std::uint32_t kMain = 0x88000000, kVector = 0x88070000, kData = 0x88080000;
-constexpr double kPi = 3.14159265358979323846;
+constexpr double kPi = std::numbers::pi;
 
 // Fixed parts of the instructions.
 constexpr std::uint32_t vadd = 0x60000000, vsub = 0x60800000, vsbn = 0x61000000, vdiv = 0x63800000, vmul = 0x64000000,
@@ -27,15 +30,14 @@ constexpr std::uint32_t vadd = 0x60000000, vsub = 0x60800000, vsbn = 0x61000000,
                         vcmp = 0x6C000000, vmin = 0x6D000000, vmax = 0x6D800000, vscmp = 0x6E800000, vsge = 0x6F000000,
                         vslt = 0x6F800000, vmov = 0xD0000000, vabs = 0xD0010000, vneg = 0xD0020000, vidt = 0xD0030000,
                         vsat0 = 0xD0040000, vsat1 = 0xD0050000, vzero = 0xD0060000, vone = 0xD0070000,
-                        vrcp = 0xD0100000, vrsq = 0xD0110000, vsin = 0xD0120000, vcos = 0xD0130000,
-                        vexp2 = 0xD0140000, vlog2 = 0xD0150000, vsqrt = 0xD0160000, vasin = 0xD0170000,
-                        vnrcp = 0xD0180000, vnsin = 0xD01A0000, vrexp2 = 0xD01C0000, vrnds = 0xD0200000,
-                        vrndi = 0xD0210000, vrndf1 = 0xD0220000, vrndf2 = 0xD0230000, vf2h = 0xD0320000,
-                        vh2f = 0xD0330000, vsbz = 0xD0360000, vlgb = 0xD0370000, vuc2i = 0xD0380000,
-                        vc2i = 0xD0390000, vus2i = 0xD03A0000, vs2i = 0xD03B0000, vi2uc = 0xD03C0000,
-                        vi2c = 0xD03D0000, vi2us = 0xD03E0000, vi2s = 0xD03F0000, vsrt1 = 0xD0400000,
-                        vsrt2 = 0xD0410000, vbfy1 = 0xD0420000, vbfy2 = 0xD0430000, vocp = 0xD0440000,
-                        vsocp = 0xD0450000, vfad = 0xD0460000, vavg = 0xD0470000, vsrt3 = 0xD0480000,
+                        vrcp = 0xD0100000, vrsq = 0xD0110000, vsin = 0xD0120000, vcos = 0xD0130000, vexp2 = 0xD0140000,
+                        vlog2 = 0xD0150000, vsqrt = 0xD0160000, vasin = 0xD0170000, vnrcp = 0xD0180000,
+                        vnsin = 0xD01A0000, vrexp2 = 0xD01C0000, vrnds = 0xD0200000, vrndi = 0xD0210000,
+                        vrndf1 = 0xD0220000, vrndf2 = 0xD0230000, vf2h = 0xD0320000, vh2f = 0xD0330000,
+                        vsbz = 0xD0360000, vlgb = 0xD0370000, vuc2i = 0xD0380000, vc2i = 0xD0390000, vus2i = 0xD03A0000,
+                        vs2i = 0xD03B0000, vi2uc = 0xD03C0000, vi2c = 0xD03D0000, vi2us = 0xD03E0000, vi2s = 0xD03F0000,
+                        vsrt1 = 0xD0400000, vsrt2 = 0xD0410000, vbfy1 = 0xD0420000, vbfy2 = 0xD0430000,
+                        vocp = 0xD0440000, vsocp = 0xD0450000, vfad = 0xD0460000, vavg = 0xD0470000, vsrt3 = 0xD0480000,
                         vsrt4 = 0xD0490000, vsgn = 0xD04A0000, vmfvc = 0xD0500000, vmtvc = 0xD0510000,
                         vt4444 = 0xD0590000, vt5551 = 0xD05A0000, vt5650 = 0xD05B0000, vcst = 0xD0600000,
                         vf2in = 0xD2000000, vf2iz = 0xD2200000, vf2iu = 0xD2400000, vf2id = 0xD2600000,
@@ -57,7 +59,11 @@ struct Rig {
         cpu.cop0[c0::status] = c0status::cu0 | c0status::cu1 | c0status::cu2;
         cpu.cop0[c0::ebase] = kVector;
     }
+    ~Rig() = default;
     Rig(const Rig&) = delete;
+    Rig& operator=(const Rig&) = delete;
+    Rig(Rig&&) = delete;
+    Rig& operator=(Rig&&) = delete;
     float f(int reg) const { return std::bit_cast<float>(cpu.vfpu.v[reg]); }
     void set(int reg, float value) { cpu.vfpu.v[reg] = std::bit_cast<std::uint32_t>(value); }
     // Fills the column vector at column c of matrix m.
@@ -83,7 +89,7 @@ struct Rig {
 };
 
 template <typename F>
-void program(Rig& rig, F&& body) {
+void program(Rig& rig, const F& body) {
     Asm a(kMain);
     body(a);
     a.halt();
@@ -96,7 +102,7 @@ void program(Rig& rig, F&& body) {
 }
 
 template <typename F>
-bool stops(F&& body) {
+bool stops(const F& body) {
     Rig rig;
     Asm a(kMain);
     body(a);
@@ -111,22 +117,26 @@ bool stops(F&& body) {
 int expected_single(int name, int size, int i) {
     if (size == 1)
         return name;
-    const int c = name & 3, m = name >> 2 & 7, turned = name >> 5 & 1;
+    const int c = name & 3;
+    const int m = name >> 2 & 7;
+    const int turned = name >> 5 & 1;
     const int first = size == 3 ? name >> 6 & 1 : (name >> 6 & 1) * 2;
     const int along = (first + i) % 4;
     return turned ? Asm::S(m, along, c) : Asm::S(m, c, along);
 }
 
-void vfpu_register_names() {
-    for (int size = 1; size <= 4; size++)
+TEST(vfpu_register_names) {
+    for (int size = 1; size <= 4; size++) {
         for (int name = 0; name < 128; name++) {
             Rig rig;
             for (int i = 0; i < 128; i++)
                 rig.cpu.vfpu.v[i] = 1000 + i;
             program(rig, [&](Asm& a) { a.v2(vmov, size, Asm::C(7, 0), name); });
-            for (int i = 0; i < size; i++)
-                if (rig.cpu.vfpu.v[Asm::S(7, 0, i)] != static_cast<std::uint32_t>(1000 + expected_single(name, size, i)))
+            for (int i = 0; i < size; i++) {
+                if (rig.cpu.vfpu.v[Asm::S(7, 0, i)] !=
+                    static_cast<std::uint32_t>(1000 + expected_single(name, size, i)))
                     throw TestFailure("vector " + std::to_string(name) + " of " + std::to_string(size));
+            }
             // The same name as the target.
             Rig to;
             to.column(7, 0, 1, 2, 3, 4);
@@ -134,25 +144,28 @@ void vfpu_register_names() {
             for (int i = 0; i < size; i++)
                 CHECK(to.f(expected_single(name, size, i)) == static_cast<float>(i + 1));
         }
+    }
     // Matrices: column j of the name is the vector that starts j columns further on.
-    for (int size = 2; size <= 4; size++)
+    for (int size = 2; size <= 4; size++) {
         for (int name = 0; name < 128; name++) {
             Rig rig;
             for (int i = 0; i < 128; i++)
                 rig.cpu.vfpu.v[i] = 1000 + i;
             const int target = name >> 2 & 1 ? Asm::M(0) : Asm::M(1);
             program(rig, [&](Asm& a) { a.v2(vmmov, size, target, name); });
-            for (int j = 0; j < size; j++)
+            for (int j = 0; j < size; j++) {
                 for (int i = 0; i < size; i++) {
                     const int column = (name & 3) + j;
                     const int source = expected_single((name & ~3) | column % 4, size, i);
                     if (rig.cpu.vfpu.v[Asm::S(target >> 2 & 7, j, i)] != static_cast<std::uint32_t>(1000 + source))
                         throw TestFailure("matrix " + std::to_string(name) + " of " + std::to_string(size));
                 }
+            }
         }
+    }
 }
 
-void vfpu_loads_and_moves() {
+TEST(vfpu_loads_and_moves) {
     Rig rig;
     for (int i = 0; i < 16; i++)
         rig.poke(kData + 4 * i, 100 + i);
@@ -217,12 +230,13 @@ void vfpu_loads_and_moves() {
     }
 }
 
-void vfpu_arithmetic() {
+TEST(vfpu_arithmetic) {
     Rig rig;
     rig.column(0, 0, 8, 6, -4, 9);
     rig.column(0, 1, 2, -3, 4, 0.5f);
     program(rig, [](Asm& a) {
-        const int s = Asm::C(0, 0), t = Asm::C(0, 1);
+        const int s = Asm::C(0, 0);
+        const int t = Asm::C(0, 1);
         a.v3(vadd, 4, Asm::C(1, 0), s, t);
         a.v3(vsub, 4, Asm::C(1, 1), s, t);
         a.v3(vmul, 4, Asm::C(1, 2), s, t);
@@ -303,13 +317,15 @@ constexpr std::uint32_t absolute(int i) { return 1u << (8 + i); }
 constexpr std::uint32_t constant(int i) { return 1u << (12 + i); }
 constexpr std::uint32_t negate(int i) { return 1u << (16 + i); }
 
-void vfpu_prefixes() {
+TEST(vfpu_prefixes) {
     Rig rig;
     rig.column(0, 0, 1, -2, 3, -4);
     rig.column(0, 1, 10, 20, 30, 40);
     rig.cpu.gpr[a0] = kData;
     program(rig, [](Asm& a) {
-        const int s = Asm::C(0, 0), t = Asm::C(0, 1), zeroes = Asm::C(7, 0);
+        const int s = Asm::C(0, 0);
+        const int t = Asm::C(0, 1);
+        const int zeroes = Asm::C(7, 0);
         a.vpfxs(swizzle(3, 2, 1, 0));
         a.v2(vmov, 4, Asm::C(1, 0), s);
         a.v2(vmov, 4, Asm::C(1, 1), s);  // the prefix is gone
@@ -353,7 +369,7 @@ void vfpu_prefixes() {
     CHECK(rig.column_is(3, 2, {-2, 1, 3, -4}));
 }
 
-void vfpu_compare_and_move() {
+TEST(vfpu_compare_and_move) {
     Rig rig;
     rig.column(0, 0, 1, 5, 3, std::bit_cast<float>(0x7FC00000u));
     rig.column(0, 1, 2, 4, 3, 0);
@@ -362,7 +378,8 @@ void vfpu_compare_and_move() {
     rig.column(1, 2, 9, 9, 9, 9);
     rig.column(1, 3, 9, 9, 9, 9);
     program(rig, [](Asm& a) {
-        const int s = Asm::C(0, 0), t = Asm::C(0, 1);
+        const int s = Asm::C(0, 0);
+        const int t = Asm::C(0, 1);
         a.v3(vcmp, 4, 2, s, t);  // less
         a.mfv(t0, 128 + vfpuctrl::cc);
         a.v2(vcmovt | 6 << 16, 4, Asm::C(1, 0), s);  // element by element
@@ -399,10 +416,11 @@ void vfpu_compare_and_move() {
 
     // Each condition on one pair of numbers: the low bit of cc.
     const float values[] = {-1, 0, 2, std::numeric_limits<float>::infinity(), std::bit_cast<float>(0x7FC00000u)};
-    for (float x : values)
+    for (float x : values) {
         for (float y : values) {
-            const bool expected[16] = {false,  x == y, x < y,  x <= y, true,  x != y, x >= y, x > y,
-                                       x == 0, std::isnan(x), std::isinf(x), !std::isfinite(x),
+            const bool expected[16] = {false,  x == y,         x < y,          x <= y,
+                                       true,   x != y,         x >= y,         x > y,
+                                       x == 0, std::isnan(x),  std::isinf(x),  !std::isfinite(x),
                                        x != 0, !std::isnan(x), !std::isinf(x), std::isfinite(x)};
             for (int cond = 0; cond < 16; cond++) {
                 Rig r;
@@ -412,9 +430,10 @@ void vfpu_compare_and_move() {
                 CHECK((r.cpu.vfpu.ctrl[vfpuctrl::cc] & 1) == std::uint32_t{expected[cond]});
             }
         }
+    }
 }
 
-void vfpu_conversions() {
+TEST(vfpu_conversions) {
     Rig rig;
     rig.column(0, 0, 2.5f, -2.5f, 3e9f, -0.75f);
     program(rig, [](Asm& a) {
@@ -432,9 +451,10 @@ void vfpu_conversions() {
     });
     const auto ints = [&](int column, std::int64_t x, std::int64_t y, std::int64_t z, std::int64_t w) {
         const std::int64_t expected[4] = {x, y, z, w};
-        for (int i = 0; i < 4; i++)
+        for (int i = 0; i < 4; i++) {
             if (rig.cpu.vfpu.v[Asm::S(1, column, i)] != static_cast<std::uint32_t>(expected[i]))
                 return false;
+        }
         return true;
     };
     CHECK(ints(0, 2, -2, 0x7FFFFFFF, -1));
@@ -484,7 +504,7 @@ void vfpu_conversions() {
     CHECK(word(4, 2, 0) == 0x07E0001F && word(4, 2, 1) == 0xF8008410);
 }
 
-void vfpu_matrices() {
+TEST(vfpu_matrices) {
     // vrot builds the rotation by a quarter turn times 1/3 and its inverse; their product
     // is the identity, and vtfm agrees with the columns' dot products.
     Rig rig;
@@ -495,8 +515,8 @@ void vfpu_matrices() {
         // A rotation about z: column 0 is (c, s, 0, 0), column 1 is (-s, c, 0, 0).
         const auto rotation = [&a](int m, int angle) {
             a.v1(vmidt, 4, Asm::M(m));
-            a.v2(vrot | (0 | 1 << 2) << 16, 4, Asm::C(m, 0), angle);             // cos at 0, sin at 1
-            a.v2(vrot | (1 | 0 << 2 | 16) << 16, 4, Asm::C(m, 1), angle);        // cos at 1, -sin at 0
+            a.v2(vrot | (0 | 1 << 2) << 16, 4, Asm::C(m, 0), angle);       // cos at 0, sin at 1
+            a.v2(vrot | (1 | 0 << 2 | 16) << 16, 4, Asm::C(m, 1), angle);  // cos at 1, -sin at 0
         };
         rotation(1, Asm::S(0, 0, 0));
         rotation(2, Asm::S(0, 0, 1));
@@ -510,7 +530,8 @@ void vfpu_matrices() {
         a.v3(vtfm4, 4, Asm::C(6, 2), Asm::E(1), Asm::C(3, 0));  // by the transpose
         a.v3(vmmul, 4, Asm::M(7), Asm::E(1), Asm::M(1));
     });
-    const float c = static_cast<float>(std::cos(kPi / 6)), s = static_cast<float>(std::sin(kPi / 6));
+    const auto c = static_cast<float>(std::cos(kPi / 6));
+    const auto s = static_cast<float>(std::sin(kPi / 6));
     CHECK(rig.column_is(1, 0, {c, s, 0, 0}, 1e-7f));
     CHECK(rig.column_is(1, 1, {-s, c, 0, 0}, 1e-7f));
     CHECK(rig.column_is(1, 2, {0, 0, 1, 0}));
@@ -532,8 +553,8 @@ void vfpu_matrices() {
     for (int col = 0; col < 4; col++)
         other.column(1, col, float(col), 1, 2, 3);
     other.set(Asm::S(0, 0, 0), 2);
-    other.column(0, 1, 1, 2, 3, 4);    // a quaternion
-    other.column(0, 2, 0, 0, 0, 1);    // and the one that changes nothing
+    other.column(0, 1, 1, 2, 3, 4);  // a quaternion
+    other.column(0, 2, 0, 0, 0, 1);  // and the one that changes nothing
     other.column(3, 2, 5, 5, 5);
     program(other, [](Asm& a) {
         a.v3(vmscl, 4, Asm::M(2), Asm::M(1), Asm::S(0, 0, 0));
@@ -551,7 +572,7 @@ void vfpu_matrices() {
     CHECK(other.column_is(5, 2, {8, 16, 24, 16 - 1 - 4 - 9}));  // q times q
 }
 
-void vfpu_functions() {
+TEST(vfpu_functions) {
     const auto f = [](std::uint32_t op, float x) {
         Rig rig;
         rig.set(Asm::S(0, 0, 0), x);
@@ -578,8 +599,9 @@ void vfpu_functions() {
             a.v1(vcst | which[i] << 16, 1, Asm::S(i / 4, i % 4, 0));
         a.v1(vcst | 9 << 16, 4, Asm::C(3, 0));
     });
-    const double expected[] = {3.4028234663852886e38, std::sqrt(2.0), std::sqrt(0.5), 2 / kPi, kPi,
-                               std::exp(1.0), std::log2(std::exp(1.0)), 2 * kPi, std::log10(2.0), std::sqrt(3.0) / 2};
+    const double expected[] = {
+        3.4028234663852886e38, std::numbers::sqrt2, std::sqrt(0.5), 2 / kPi,         kPi,
+        std::numbers::e,       std::numbers::log2e, 2 * kPi,        std::log10(2.0), std::numbers::sqrt3 / 2};
     for (int i = 0; i < 10; i++)
         CHECK(constants.f(Asm::S(i / 4, i % 4, 0)) == static_cast<float>(expected[i]));
     CHECK(constants.column_is(3, 0, {float(kPi), float(kPi), float(kPi), float(kPi)}));
@@ -596,13 +618,15 @@ void vfpu_functions() {
             a.v1(vrndf2, 4, Asm::C(1, 3));
         });
         for (int i = 0; i < 4; i++) {
-            const float one = rig.f(Asm::S(1, 2, i)), two = rig.f(Asm::S(1, 3, i));
+            const float one = rig.f(Asm::S(1, 2, i));
+            const float two = rig.f(Asm::S(1, 3, i));
             CHECK(one >= 1 && one < 2 && two >= 2 && two < 4);
         }
         std::vector<std::uint32_t> out;
-        for (int c = 0; c < 2; c++)
+        for (int c = 0; c < 2; c++) {
             for (int r = 0; r < 4; r++)
                 out.push_back(rig.cpu.vfpu.v[Asm::S(1, c, r)]);
+        }
         return out;
     };
     CHECK(draw(5) == draw(5));
@@ -610,7 +634,131 @@ void vfpu_functions() {
     CHECK(draw(5)[0] != draw(5)[1]);
 }
 
-void vfpu_control_and_stops() {
+// The same instructions with exact_vectors: which sum or product each is made of, and what differs from the other way.
+TEST(vfpu_exact_instructions) {
+    struct Exact : Rig {
+        Exact() { cpu.exact_vectors(true); }
+        void bits(int m, int c, std::vector<std::uint32_t> values) {
+            for (std::size_t i = 0; i < values.size(); i++)
+                cpu.vfpu.v[Asm::S(m, c, static_cast<int>(i))] = values[i];
+        }
+        std::uint32_t at(int m, int c, int r) const { return cpu.vfpu.v[Asm::S(m, c, r)]; }
+        bool is(int m, int c, std::vector<std::uint32_t> values) const {
+            for (std::size_t i = 0; i < values.size(); i++) {
+                if (at(m, c, static_cast<int>(i)) != values[i])
+                    return false;
+            }
+            return true;
+        }
+    };
+    constexpr std::uint32_t kNan = 0x7F800001;
+    constexpr std::uint32_t kMinus = 0x80000000;
+    constexpr std::uint32_t kInfinity = 0x7F800000;
+    // Whole numbers: every operation gives what it gives otherwise.
+    Exact plain;
+    Rig other;
+    for (Rig* rig : {static_cast<Rig*>(&plain), &other}) {
+        rig->column(0, 0, 1, 2, 3, 4);
+        rig->column(0, 1, -5, 6, 7, -8);
+        rig->column(0, 2, 9, -10, 11, 12);
+        rig->column(0, 3, 2, 3, -4, 5);
+        program(*rig, [](Asm& a) {
+            const int s = Asm::C(0, 0);
+            const int t = Asm::C(0, 1);
+            a.v3(vadd, 4, Asm::C(1, 0), s, t);
+            a.v3(vsub, 4, Asm::C(1, 1), s, t);
+            a.v3(vmul, 4, Asm::C(1, 2), s, t);
+            a.v3(vdiv, 4, Asm::C(1, 3), t, s);
+            a.v3(vdot, 4, Asm::S(2, 0, 0), s, t);
+            a.v3(vdot, 3, Asm::S(2, 0, 1), s, t);
+            a.v3(vdot, 2, Asm::S(2, 0, 2), s, t);
+            a.v3(vhdp, 4, Asm::S(2, 0, 3), s, t);
+            a.v3(vhdp, 3, Asm::S(2, 1, 0), s, t);
+            a.v3(vdet, 2, Asm::S(2, 1, 1), s, t);
+            a.v2(vfad, 4, Asm::S(2, 1, 2), s);
+            a.v2(vavg, 4, Asm::S(2, 1, 3), s);
+            a.v2(vavg, 2, Asm::S(2, 2, 0), s);
+            a.v2(vavg, 3, Asm::S(2, 2, 1), Asm::C(0, 0));
+            a.v3(vscl, 4, Asm::C(2, 3), s, Asm::S(0, 3, 0));
+            a.v3(vcrs, 3, Asm::C(3, 0), s, t);
+            a.v3(vcrsp, 3, Asm::C(3, 1), s, t);
+            a.v3(vcrsp, 4, Asm::C(3, 2), s, t);
+            a.v2(vbfy1, 4, Asm::C(3, 3), s);
+            a.v2(vbfy2, 4, Asm::C(4, 0), s);
+            a.v2(vocp, 4, Asm::C(4, 1), s);
+            a.v3(vtfm4, 4, Asm::C(4, 2), Asm::M(0), t);
+            a.v3(vtfm4, 3, Asm::C(4, 3), Asm::M(0), t);
+            a.v3(vmmul, 4, Asm::M(5), Asm::M(0), Asm::M(0));
+            a.v3(vmmul, 3, Asm::M(6), Asm::M(0), Asm::M(0));
+            a.v3(vmscl, 4, Asm::M(7), Asm::M(0), Asm::S(0, 0, 1));
+        });
+    }
+    for (int i = 4; i < 128; i++) {
+        if (plain.cpu.vfpu.v[i] != other.cpu.vfpu.v[i]) {
+            throw TestFailure("register " + std::to_string(i) + ": " + std::to_string(plain.f(i)) + ", not " +
+                              std::to_string(other.f(i)));
+        }
+    }
+
+    Exact r;
+    // A sum of products keeps two bits more, a product alone is rounded; a NaN is another one, denormals are nothing.
+    r.bits(0, 0, {0x3F800001, 0, 0, 0});
+    r.bits(0, 1, {0x3FC00000, 0, 0, 0});
+    r.bits(0, 2, {kInfinity, 1, 0x00800000, 0xBF800000});
+    r.bits(0, 3, {0, 0x4B000000, 0x3F000000, kInfinity});
+    program(r, [](Asm& a) {
+        a.v3(vdot, 4, Asm::S(1, 0, 0), Asm::C(0, 0), Asm::C(0, 1));
+        a.v3(vmul, 1, Asm::S(1, 0, 1), Asm::S(0, 0, 0), Asm::S(0, 1, 0));
+        a.v3(vmul, 4, Asm::C(1, 1), Asm::C(0, 2), Asm::C(0, 3));
+        a.v3(vadd, 4, Asm::C(1, 2), Asm::C(0, 2), Asm::C(0, 2));
+        // The three that turn the sign over do so whatever the prefix says.
+        a.vpfxs(kVfpuSamePrefix | 1 << 16);
+        a.v2(vnrcp, 1, Asm::S(2, 0, 0), Asm::S(0, 1, 0));
+        a.v2(vnrcp, 1, Asm::S(2, 0, 1), Asm::S(0, 1, 0));
+        a.vpfxs(kVfpuSamePrefix | 1 << 16);
+        a.v2(vrexp2, 1, Asm::S(2, 0, 2), Asm::S(0, 1, 0));
+        a.v2(vnsin, 1, Asm::S(2, 0, 3), Asm::S(0, 1, 0));
+        a.vpfxs(kVfpuSamePrefix | 1 << 16);
+        a.v2(vrcp, 1, Asm::S(2, 1, 0), Asm::S(0, 1, 0));
+        a.v2(vrot | 4 << 16, 2, Asm::C(3, 0), Asm::S(0, 1, 0));         // cosine, sine
+        a.v2(vrot | (16 | 4) << 16, 2, Asm::C(3, 1), Asm::S(0, 1, 0));  // and the sine turned over
+    });
+    CHECK(r.at(1, 0, 0) == 0x3FC00001 && r.at(1, 0, 1) == 0x3FC00002);
+    CHECK(r.is(1, 1, {kNan, 0, 0, kInfinity | kMinus}));
+    CHECK(r.is(1, 2, {kInfinity, 0, 0x01000000, 0xC0000000}));
+    const std::uint32_t third = vfpu_exact::reciprocal(0x3FC00000);
+    CHECK(third == 0x3F2AAAA8 &&
+          r.is(2, 0, {third | kMinus, third | kMinus, vfpu_exact::power(0xBFC00000), vfpu_exact::sine(0xBFC00000)}));
+    CHECK(r.at(2, 1, 0) == (third | kMinus));
+    CHECK(r.is(3, 0, {vfpu_exact::cosine(0x3FC00000), vfpu_exact::sine(0x3FC00000)}));
+    CHECK(r.is(3, 1, {vfpu_exact::cosine(0x3FC00000), vfpu_exact::sine(0xBFC00000)}));
+
+    // Random numbers, the last element first, as a PSP gave them; the control registers keep twenty bits.
+    Exact random;
+    random.bits(0, 0, {0, 0x3F800000, 0xFFFFFFFF});
+    CHECK(random.cpu.vfpu.ctrl[vfpuctrl::rcx0] == 0x3F800001 && random.cpu.vfpu.ctrl[vfpuctrl::rcx0 + 7] == 0x3F800000);
+    program(random, [](Asm& a) {
+        a.v2(vrnds, 1, 0, Asm::S(0, 0, 0));
+        a.v1(vrndi, 4, Asm::C(1, 0));
+        a.v1(vrndi, 4, Asm::C(1, 1));
+        a.v2(vrnds, 1, 0, Asm::S(0, 0, 1));
+        a.v1(vrndi, 4, Asm::C(1, 2));
+        a.v1(vrndf1, 4, Asm::C(1, 2));
+        a.v2(vrnds, 1, 0, Asm::S(0, 0, 1));
+        a.v1(vrndi, 4, Asm::C(1, 3));
+        a.v1(vrndf2, 4, Asm::C(1, 3));
+        a.word(vmtvc | Asm::S(0, 0, 2) << 8 | (128 + vfpuctrl::rcx0 + 1));
+    });
+    CHECK(random.is(1, 0, {0xC35937CC, 0x1C5983F7, 0x00010DCE, 0x00000001}));
+    CHECK(random.is(1, 1, {0x63132A58, 0xE3CC94B3, 0xE723057A, 0x2E130A5D}));
+    CHECK(random.is(1, 2, {0x3FE87BF7, 0x3FD01414, 0x3FC63FBF, 0x3FF0ECE5}));
+    CHECK(random.is(1, 3, {0x40687BF7, 0x40501414, 0x40463FBF, 0x4070ECE5}));
+    CHECK(random.cpu.vfpu.ctrl[vfpuctrl::rcx0 + 1] == 0x3F8FFFFF);
+    random.cpu.reset();
+    CHECK(random.cpu.vfpu.ctrl[vfpuctrl::rcx0 + 3] == 0x3F800008);
+}
+
+TEST(vfpu_control_and_stops) {
     Rig rig;
     rig.cpu.vfpu.ctrl[vfpuctrl::cc] = 0x2A;
     rig.cpu.vfpu.v[Asm::S(0, 0, 1)] = 77;
@@ -627,10 +775,22 @@ void vfpu_control_and_stops() {
     const std::uint32_t named[] = {vsbn, vsbz, vlgb, vwbn};
     for (std::uint32_t op : named)
         CHECK(stops([op](Asm& a) { a.v3(op, 1, 0, 0, 0); }));
-    CHECK(stops([](Asm& a) { a.vpfxs(0); a.v1(vmzero, 4, Asm::M(0)); }));
-    CHECK(stops([](Asm& a) { a.vpfxd(1); a.v3(vmmul, 4, Asm::M(0), Asm::M(1), Asm::M(2)); }));
-    CHECK(stops([](Asm& a) { a.vpfxs(swizzle(3, 0, 0, 0)); a.v2(vmov, 2, 0, 0); }));  // outside the vector
-    CHECK(stops([](Asm& a) { a.vpfxd(1); a.v2(vf2iz, 1, 0, 0); }));
+    CHECK(stops([](Asm& a) {
+        a.vpfxs(0);
+        a.v1(vmzero, 4, Asm::M(0));
+    }));
+    CHECK(stops([](Asm& a) {
+        a.vpfxd(1);
+        a.v3(vmmul, 4, Asm::M(0), Asm::M(1), Asm::M(2));
+    }));
+    CHECK(stops([](Asm& a) {
+        a.vpfxs(swizzle(3, 0, 0, 0));
+        a.v2(vmov, 2, 0, 0);
+    }));  // outside the vector
+    CHECK(stops([](Asm& a) {
+        a.vpfxd(1);
+        a.v2(vf2iz, 1, 0, 0);
+    }));
     CHECK(stops([](Asm& a) { a.v1(vcst | 25 << 16, 1, 0); }));
     CHECK(stops([](Asm& a) { a.v3(vtfm2, 4, 0, 0, 0); }));  // no such size
     CHECK(stops([](Asm& a) { a.v3(vcrsp, 2, 0, 0, 0); }));
@@ -640,16 +800,4 @@ void vfpu_control_and_stops() {
 
 }  // namespace
 
-void register_vfpu_tests(std::map<std::string, std::function<void()>>& tests) {
-#define T(name) tests[#name] = name
-    T(vfpu_register_names);
-    T(vfpu_loads_and_moves);
-    T(vfpu_arithmetic);
-    T(vfpu_prefixes);
-    T(vfpu_compare_and_move);
-    T(vfpu_conversions);
-    T(vfpu_matrices);
-    T(vfpu_functions);
-    T(vfpu_control_and_stops);
-#undef T
-}
+}  // namespace vitaemu

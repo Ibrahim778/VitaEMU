@@ -14,10 +14,10 @@ struct CountTime {
 };
 
 struct PixelClockWords {
-    std::uint32_t resets[3] = {};        // +0x00: of the first stage, of the second, of what comes out
-    std::uint32_t config = 0;            // +0x24: bit 4, the first stage is used
-    std::uint32_t first[3] = {};         // +0x30
-    std::uint32_t second[3] = {};        // +0x40
+    std::uint32_t resets[3] = {};  // +0x00: of the first stage, of the second, of what comes out
+    std::uint32_t config = 0;      // +0x24: bit 4, the first stage is used
+    std::uint32_t first[3] = {};   // +0x30
+    std::uint32_t second[3] = {};  // +0x40
 };
 
 // How long one count of a line takes: two of the clock that the words make.

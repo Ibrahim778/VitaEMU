@@ -14,8 +14,22 @@ namespace vitaemu {
 class AvcSlice {
 public:
     // The tables, each written from its start in every row of macroblocks.
-    enum Table { kMacroblocks, kIntraModes, kChromaModes, kReferences, kVectors, kLuma, kCb, kCr, kPcmLuma, kPcmCb, kPcmCr, kTables };
+    enum Table {
+        kMacroblocks,
+        kIntraModes,
+        kChromaModes,
+        kReferences,
+        kVectors,
+        kLuma,
+        kCb,
+        kCr,
+        kPcmLuma,
+        kPcmCb,
+        kPcmCr,
+        kTables
+    };
     enum Type { kP, kB, kI };
+    static constexpr std::uint8_t kSubVectors[4] = {1, 2, 2, 4};  // of each sub_mb_type of P
     struct Setup {
         Type type = kI;
         std::array<unsigned, 2> references = {};  // of each list, less one, and 2 for more
@@ -39,7 +53,7 @@ public:
 private:
     void layer(Tables& tables);
     void intra_modes(Tables& tables, bool nxn);
-    void motion(Tables& tables, unsigned type, const std::array<std::uint8_t, 4>& parts);
+    void motion(Tables& tables, unsigned type, const std::array<std::uint8_t, 4>& quarters);
     std::uint32_t luma(Tables& tables, bool intra16, unsigned pattern);
     std::uint32_t chroma(Tables& tables, unsigned pattern);
     unsigned block(std::int16_t* out, int context, unsigned count, bool scanned);

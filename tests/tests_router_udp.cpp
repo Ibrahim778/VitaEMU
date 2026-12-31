@@ -7,20 +7,21 @@
 #include <memory>
 #include <random>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
 #ifdef _WIN32
-#define WIN32_LEAN_AND_MEAN
 #include <winsock2.h>
+
 #include <ws2tcpip.h>
 #else
 #include <arpa/inet.h>
-#include <cerrno>
 #include <netinet/in.h>
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#include <cerrno>
 #endif
 
 #include "host/net/name_filter.h"
@@ -29,21 +30,24 @@
 #include "host/net/router_udp.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 
 constexpr Picoseconds kMs = 1'000'000'000, kSecond = 1000 * kMs;
-constexpr std::uint32_t kGw = 0x0A560001, kMe = 0x0A560002, kFar = 0x5DB8D822, kOther = 0x08080404, kServer = 0xC0A80101;
+constexpr std::uint32_t kGw = 0x0A560001, kMe = 0x0A560002, kFar = 0x5DB8D822, kOther = 0x08080404,
+                        kServer = 0xC0A80101;
 constexpr std::uint32_t kHere = 0x7F000001;
 
-void test_name_filter() {
-    for (const char* name : {"playstation.net", "a0.ww.np.dl.playstation.net", "PlayStation.NET", "AUTH.API.SONYENTERTAINMENTNETWORK.COM",
-                             "www.playstation.com", "x.playstation.org", "playstation.net.", "fus01.psp2.update.playstation.net",
-                             "account.sonyentertainmentnetwork.com", "us.scea.com", "ps3.scee.net"})
+TEST(name_filter) {
+    for (const char* name :
+         {"playstation.net", "a0.ww.np.dl.playstation.net", "PlayStation.NET", "AUTH.API.SONYENTERTAINMENTNETWORK.COM",
+          "www.playstation.com", "x.playstation.org", "playstation.net.", "fus01.psp2.update.playstation.net",
+          "account.sonyentertainmentnetwork.com", "us.scea.com", "ps3.scee.net"})
         CHECK(net::name_refused(name));
-    for (const char* name : {"notplaystation.net", "playstation.net.example", "playstation", "net", "", ".", "example.com",
-                             "playstation-net.com", "playstationxnet", "laystation.net", "sony.com", "scea.com.example", "playstation.net.."})
+    for (const char* name : {"notplaystation.net", "playstation.net.example", "playstation", "net", "", ".",
+                             "example.com", "playstation-net.com", "playstationxnet", "laystation.net", "sony.com",
+                             "scea.com.example", "playstation.net.."})
         CHECK(!net::name_refused(name));
     std::mt19937 random(5);
     for (int i = 0; i < 20000; i++) {
@@ -78,6 +82,10 @@ struct FakeOutside : Outside {
         FakeOutside& world;
         std::shared_ptr<FakeSocket> s;
         Socket(FakeOutside& world, std::shared_ptr<FakeSocket> s) : world(world), s(std::move(s)) {}
+        Socket(const Socket&) = delete;
+        Socket& operator=(const Socket&) = delete;
+        Socket(Socket&&) = delete;
+        Socket& operator=(Socket&&) = delete;
         ~Socket() override { s->closed = true; }
         bool send(std::uint32_t to, std::uint16_t port, ByteSpan data) override {
             if (world.send_fails)
@@ -88,7 +96,9 @@ struct FakeOutside : Outside {
         bool receive(std::uint32_t& from, std::uint16_t& port, Bytes& data) override {
             if (s->coming.empty())
                 return false;
-            from = s->coming.front().address, port = s->coming.front().port, data = s->coming.front().data;
+            from = s->coming.front().address;
+            port = s->coming.front().port;
+            data = s->coming.front().data;
             s->coming.pop_front();
             return true;
         }
@@ -98,7 +108,7 @@ struct FakeOutside : Outside {
         const auto it = refused.find(address);
         return it == refused.end() ? std::string() : it->second;
     }
-    std::unique_ptr<Stream> connect(std::uint32_t, std::uint16_t) override { return nullptr; }
+    std::unique_ptr<Stream> connect(std::uint32_t /*address*/, std::uint16_t /*port*/) override { return nullptr; }
     std::unique_ptr<Datagrams> datagrams() override {
         if (no_socket)
             return nullptr;
@@ -128,14 +138,18 @@ struct Rig {
                        world};
 
     std::size_t dropped(const std::string& part) const {
-        return std::count_if(drops.begin(), drops.end(), [&](const std::string& s) { return s.find(part) != std::string::npos; });
+        return std::count_if(drops.begin(), drops.end(),
+                             [&](const std::string& s) { return s.find(part) != std::string::npos; });
     }
 
     // A datagram of the console's to the outside, as the router hands it on.
-    void send(std::uint16_t from_port, std::uint32_t to, std::uint16_t to_port, const Bytes& data, std::uint32_t from = kMe) {
+    void send(std::uint16_t from_port, std::uint32_t to, std::uint16_t to_port, const Bytes& data,
+              std::uint32_t from = kMe) {
         const Bytes segment = net::make_udp({from_port, to_port, data}, from, to);
         net::Ipv4 ip;
-        ip.protocol = net::kUdp, ip.from = from, ip.to = to;
+        ip.protocol = net::kUdp;
+        ip.from = from;
+        ip.to = to;
         const Bytes packet = net::make_ipv4(ip, segment);
         net::Ipv4 read;
         CHECK(net::read_ipv4(packet, read));
@@ -168,9 +182,9 @@ struct Rig {
     }
 };
 
-Bytes bytes_of(ByteSpan s) { return Bytes(s.begin(), s.end()); }
+Bytes bytes_of(ByteSpan s) { return {s.begin(), s.end()}; }
 
-void test_refused() {
+TEST(router_udp_refused) {
     Rig rig;
     rig.world.refused = {{kFar, "the home network"}};
     rig.send(4000, kFar, 9, {1, 2, 3, 4, 5, 6, 7, 8, 9, 10});
@@ -192,13 +206,14 @@ void test_refused() {
     CHECK(rig.dropped("UDP to this PC") == 1);
 }
 
-void test_forward() {
+TEST(router_udp_forward) {
     Rig rig;
     CHECK(!rig.udp.busy());
     rig.send(4000, kFar, 9, {1, 2, 3});
     CHECK(rig.udp.busy() && rig.world.sockets.size() == 1);
     const auto first = rig.world.sockets[0];
-    CHECK(first->sent.size() == 1 && first->sent[0].address == kFar && first->sent[0].port == 9 && first->sent[0].data == (Bytes{1, 2, 3}));
+    CHECK(first->sent.size() == 1 && first->sent[0].address == kFar && first->sent[0].port == 9 &&
+          first->sent[0].data == (Bytes{1, 2, 3}));
     // The same console port: the same socket. Another port or address of the console: another.
     rig.send(4000, kOther, 10, {4});
     CHECK(rig.world.sockets.size() == 1 && first->sent.size() == 2);
@@ -207,7 +222,7 @@ void test_forward() {
     CHECK(rig.world.sockets.size() == 3);
     // Answers come back as from whom they came, to the port that asked.
     first->coming.push_back({kFar, 9, {7, 7}});
-    first->coming.push_back({kOther, 999, {8}});  // another port of one it has sent to
+    first->coming.push_back({kOther, 999, {8}});    // another port of one it has sent to
     first->coming.push_back({0x01020304, 9, {9}});  // a stranger
     rig.world.sockets[2]->coming.push_back({kFar, 9, {}});
     CHECK(rig.got.empty());
@@ -239,7 +254,7 @@ void test_forward() {
     CHECK(rig.got.size() == 10 && first->coming.empty());
 }
 
-void test_expiry() {
+TEST(router_udp_expiry) {
     Rig rig;
     rig.send(4000, kFar, 9, {1});
     const auto socket = rig.world.sockets[0];
@@ -269,7 +284,7 @@ void test_expiry() {
     CHECK(!rig.udp.busy() && rig.world.sockets[1]->closed && rig.world.sockets[2]->closed);
 }
 
-void test_limits() {
+TEST(router_udp_limits) {
     Rig rig;
     for (std::uint16_t port = 0; port < 128; port++)
         rig.send(static_cast<std::uint16_t>(1000 + port), kFar, 9, {1});
@@ -311,7 +326,8 @@ Bytes qname(const std::string& name) {
     for (std::size_t at = 0; at < name.size();) {
         const std::size_t dot = std::min(name.find('.', at), name.size());
         out.push_back(static_cast<std::uint8_t>(dot - at));
-        out.insert(out.end(), name.begin() + at, name.begin() + dot);
+        const std::string_view label = std::string_view(name).substr(at, dot - at);
+        out.insert(out.end(), label.begin(), label.end());
         at = dot + 1;
     }
     out.push_back(0);
@@ -334,11 +350,12 @@ Bytes query(unsigned id, const std::string& name) { return message(id, 0x0100, q
 std::uint16_t id_of(const Bytes& m) { return net::be16(m, 0); }
 
 Bytes with_id(Bytes m, unsigned id) {
-    m.at(0) = static_cast<std::uint8_t>(id >> 8), m.at(1) = static_cast<std::uint8_t>(id);
+    m.at(0) = static_cast<std::uint8_t>(id >> 8);
+    m.at(1) = static_cast<std::uint8_t>(id);
     return m;
 }
 
-void test_names_refused() {
+TEST(router_names_refused) {
     Rig rig;
     CHECK(rig.ask(query(0xBEEF, "Auth.API.PlayStation.net")));
     CHECK(rig.world.sockets.empty() && !rig.udp.busy());
@@ -372,7 +389,7 @@ void test_names_refused() {
     CHECK(past.world.sockets.at(0)->sent.size() == 2);
 }
 
-void test_names_forwarded() {
+TEST(router_names_forwarded) {
     Rig rig;
     // What follows the question goes on too, as it came.
     const Bytes asked = message(0xBEEF, 0x0100, qname("Example.com"), {9, 9, 9});
@@ -427,7 +444,7 @@ void test_names_forwarded() {
     CHECK(odd.world.sockets.empty() && !odd.udp.busy() && odd.dropped("written as no question is") == 1);
 }
 
-void test_names_strangers() {
+TEST(router_names_strangers) {
     Rig rig;
     CHECK(rig.ask(query(7, "example.com")));
     const auto socket = rig.world.sockets[0];
@@ -437,11 +454,11 @@ void test_names_strangers() {
     two[5] = 2;
     Bytes other_type = message(ours, 0x8180, qname("example.com"), {}, 28);
     const std::vector<Datagram> wrong = {
-        {kOther, 53, good},                                               // not the server
-        {kServer, 54, good},                                              // not its port
-        {kServer, 53, with_id(good, ours + 1)},                           // not our number
-        {kServer, 53, message(ours, 0x0100, qname("example.com"))},       // not an answer
-        {kServer, 53, message(ours, 0x8180, qname("example.org"))},       // not the question
+        {kOther, 53, good},                                          // not the server
+        {kServer, 54, good},                                         // not its port
+        {kServer, 53, with_id(good, ours + 1)},                      // not our number
+        {kServer, 53, message(ours, 0x0100, qname("example.com"))},  // not an answer
+        {kServer, 53, message(ours, 0x8180, qname("example.org"))},  // not the question
         {kServer, 53, other_type},
         {kServer, 53, two},
         {kServer, 53, Bytes(good.begin(), good.end() - 1)},
@@ -462,7 +479,7 @@ void test_names_strangers() {
     CHECK(rig.got.size() == 1);
 }
 
-void test_names_timeouts() {
+TEST(router_names_timeouts) {
     Rig rig;
     CHECK(rig.ask(query(7, "example.com")));
     const auto socket = rig.world.sockets[0];
@@ -485,8 +502,8 @@ void test_names_timeouts() {
     std::vector<std::uint16_t> ids;
     for (const Datagram& d : full.world.sockets[0]->sent)
         ids.push_back(id_of(d.data));
-    std::sort(ids.begin(), ids.end());
-    CHECK(std::adjacent_find(ids.begin(), ids.end()) == ids.end());
+    std::ranges::sort(ids);
+    CHECK(std::ranges::adjacent_find(ids) == ids.end());
     // A few answers at each tick.
     for (const Datagram& d : full.world.sockets[0]->sent) {
         Bytes reply = d.data;
@@ -504,7 +521,7 @@ Bytes noise(std::mt19937& random, std::size_t most) {
     return out;
 }
 
-void test_random() {
+TEST(router_udp_garbage) {
     std::mt19937 random(1);
     Rig rig;
     for (int i = 0; i < 20000; i++) {
@@ -523,10 +540,13 @@ void test_random() {
                 back[2] |= 0x80;
             if (random() % 2 && !back.empty())
                 back[random() % back.size()] = static_cast<std::uint8_t>(random());
-            socket->coming.push_back({random() % 2 ? kServer : kFar + static_cast<std::uint32_t>(random() % 4), static_cast<std::uint16_t>(random() % 2 ? 53 : 9), back});
+            socket->coming.push_back({static_cast<std::uint32_t>(random() % 2 ? kServer : kFar + random() % 4),
+                                      static_cast<std::uint16_t>(random() % 2 ? 53 : 9), back});
         }
         rig.tick(random() % 100 * kMs);
-        rig.got.clear(), rig.drops.clear(), rig.log.clear();
+        rig.got.clear();
+        rig.drops.clear();
+        rig.log.clear();
         if (i % 1000 == 999) {
             rig.udp.close_all();
             rig.world.sockets.clear();
@@ -537,7 +557,7 @@ void test_random() {
 }
 
 // The whole router with the made-up world: the parts are ticked by the machine's clock while they have something.
-void test_through_router() {
+TEST(router_udp_through) {
     Scheduler scheduler;
     std::vector<Bytes> got;
     auto owned = std::make_unique<FakeOutside>();
@@ -548,7 +568,9 @@ void test_through_router() {
     const net::Mac me = {2, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE};
     const auto send = [&](std::uint32_t to, std::uint16_t port, const Bytes& data) {
         net::Ipv4 ip;
-        ip.protocol = net::kUdp, ip.from = kMe, ip.to = to;
+        ip.protocol = net::kUdp;
+        ip.from = kMe;
+        ip.to = to;
         router.send(net::make_ethernet(Router::kGatewayMac, me, net::kTypeIpv4,
                                        net::make_ipv4(ip, net::make_udp({5000, port, data}, kMe, to))));
     };
@@ -569,7 +591,8 @@ void test_through_router() {
     // Port 67 of somebody outside is a port like any other: only the router's own is for DHCP.
     send(kFar, 67, {4});
     CHECK(router.drops().empty() && world.sockets.size() == 1 && world.sockets[0]->sent.size() == 2);
-    CHECK(world.sockets[0]->sent[1].address == kFar && world.sockets[0]->sent[1].port == 67 && world.sockets[0]->sent[1].data == Bytes{4});
+    CHECK(world.sockets[0]->sent[1].address == kFar && world.sockets[0]->sent[1].port == 67 &&
+          world.sockets[0]->sent[1].data == Bytes{4});
     send(kGw, 53, query(9, "example.com"));
     CHECK(world.sockets.size() == 2);
     Bytes reply = world.sockets[1]->sent.at(0).data;
@@ -587,7 +610,7 @@ void test_through_router() {
 
 // The sockets.
 
-void test_outside_refusal() {
+TEST(outside_refusal) {
     const std::vector<std::uint32_t> own = {0xC0A80132, 0x52000001, 0xA9FE0909};
     const auto is = [&](std::uint32_t address, const char* closed, const char* open) {
         CHECK(net::refusal_of(address, own, false) == closed);
@@ -596,21 +619,51 @@ void test_outside_refusal() {
     const auto never = [&](std::uint32_t address, const char* why) { is(address, why, why); };
     const auto home = [&](std::uint32_t address) { is(address, "the home network", ""); };
     const auto may = [&](std::uint32_t address) { is(address, "", ""); };
-    never(0x7F000001, "this PC"), never(0x7F000000, "this PC"), never(0x7FFFFFFF, "this PC");
+    never(0x7F000001, "this PC");
+    never(0x7F000000, "this PC");
+    never(0x7FFFFFFF, "this PC");
     for (const std::uint32_t mine : own)
         never(mine, "this PC");
-    never(0x00000000, "an address nothing is at"), never(0x00FFFFFF, "an address nothing is at");
-    never(0xA9FE0000, "a link-local address"), never(0xA9FEFFFF, "a link-local address");
-    never(0xE0000000, "multicast"), never(0xEFFFFFFF, "multicast");
-    never(0xF0000000, "a reserved or broadcast address"), never(0xFFFFFFFF, "a reserved or broadcast address");
-    never(0x0A560000, "the emulated network"), never(0x0A560001, "the emulated network"), never(0x0A5600FF, "the emulated network");
-    home(0x0A000000), home(0x0AFFFFFF), home(0x0A560100), home(0x0A55FFFF);
-    home(0xAC100000), home(0xAC1FFFFF);
-    home(0xC0A80000), home(0xC0A8FFFF), home(0xC0A80131);
-    home(0x64400000), home(0x647FFFFF);
-    may(0x01000000), may(0x09FFFFFF), may(0x0B000000), may(0x7EFFFFFF), may(0x80000000);
-    may(0xAC0FFFFF), may(0xAC200000), may(0xC0A7FFFF), may(0xC0A90000), may(0x643FFFFF), may(0x64800000);
-    may(0xA9FDFFFF), may(0xA9FF0000), may(0xDFFFFFFF), may(kFar), may(0x08080808), may(0xC0000201), may(0xC6120001);
+    never(0x00000000, "an address nothing is at");
+    never(0x00FFFFFF, "an address nothing is at");
+    never(0xA9FE0000, "a link-local address");
+    never(0xA9FEFFFF, "a link-local address");
+    never(0xE0000000, "multicast");
+    never(0xEFFFFFFF, "multicast");
+    never(0xF0000000, "a reserved or broadcast address");
+    never(0xFFFFFFFF, "a reserved or broadcast address");
+    never(0x0A560000, "the emulated network");
+    never(0x0A560001, "the emulated network");
+    never(0x0A5600FF, "the emulated network");
+    home(0x0A000000);
+    home(0x0AFFFFFF);
+    home(0x0A560100);
+    home(0x0A55FFFF);
+    home(0xAC100000);
+    home(0xAC1FFFFF);
+    home(0xC0A80000);
+    home(0xC0A8FFFF);
+    home(0xC0A80131);
+    home(0x64400000);
+    home(0x647FFFFF);
+    may(0x01000000);
+    may(0x09FFFFFF);
+    may(0x0B000000);
+    may(0x7EFFFFFF);
+    may(0x80000000);
+    may(0xAC0FFFFF);
+    may(0xAC200000);
+    may(0xC0A7FFFF);
+    may(0xC0A90000);
+    may(0x643FFFFF);
+    may(0x64800000);
+    may(0xA9FDFFFF);
+    may(0xA9FF0000);
+    may(0xDFFFFFFF);
+    may(kFar);
+    may(0x08080808);
+    may(0xC0000201);
+    may(0xC6120001);
     CHECK(!net::may_send(kServer, 53, 0x01020304, true));
     CHECK(net::may_send(kServer, 53, kServer, true));
     CHECK(!net::may_send(kServer, 54, kServer, true));
@@ -621,11 +674,13 @@ void test_outside_refusal() {
 #ifdef _WIN32
 using Fd = SOCKET;
 constexpr Fd kNoFd = INVALID_SOCKET;
+constexpr int kSendFlags = 0;
 void close_fd(Fd s) { closesocket(s); }
 bool was_reset() { return WSAGetLastError() == WSAECONNRESET; }
 #else
 using Fd = int;
 constexpr Fd kNoFd = -1;
+constexpr int kSendFlags = MSG_NOSIGNAL;  // an error, not the end of the program
 void close_fd(Fd s) { ::close(s); }
 bool was_reset() { return errno == ECONNRESET; }
 #endif
@@ -633,7 +688,7 @@ bool was_reset() { return errno == ECONNRESET; }
 void pause_ms(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
 
 template <typename F>
-bool eventually(F&& f) {
+bool eventually(const F& f) {
     const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     while (std::chrono::steady_clock::now() < end) {
         if (f())
@@ -651,12 +706,6 @@ bool readable(Fd s, int ms) {
     return select(static_cast<int>(s) + 1, &set, nullptr, nullptr, &wait) == 1;
 }
 
-#ifdef MSG_NOSIGNAL
-constexpr int kSendFlags = MSG_NOSIGNAL;  // an error, not the end of the program
-#else
-constexpr int kSendFlags = 0;
-#endif
-
 sockaddr_in here(std::uint16_t port) {
     sockaddr_in a{};
     a.sin_family = AF_INET;
@@ -670,6 +719,8 @@ struct Local {
     Fd s = kNoFd;
     std::uint16_t port = 0;
     Local() = default;
+    Local(const Local&) = delete;
+    Local& operator=(const Local&) = delete;
     Local(Local&& o) noexcept : s(o.s), port(o.port) { o.s = kNoFd; }
     Local& operator=(Local&& o) noexcept {
         std::swap(s, o.s);
@@ -682,6 +733,16 @@ struct Local {
             close_fd(s);
         s = kNoFd;
     }
+    // A Mac sends datagrams of 9216 bytes at most, unless told, and a signal for a send after a reset.
+    void as_elsewhere([[maybe_unused]] int type) const {
+#ifdef __APPLE__
+        const int on = 1;
+        const int whole = 65535;
+        setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on);
+        if (type == SOCK_DGRAM)
+            setsockopt(s, SOL_SOCKET, SO_SNDBUF, &whole, sizeof whole);
+#endif
+    }
     static Local bound(int type) {
 #ifdef _WIN32
         WSADATA data;
@@ -690,10 +751,7 @@ struct Local {
         Local l;
         l.s = socket(AF_INET, type, 0);
         CHECK(l.s != kNoFd);
-#ifdef __APPLE__
-        if (const int most = 65535; type == SOCK_DGRAM)  // else a datagram may have 9,216 bytes
-            CHECK(setsockopt(l.s, SOL_SOCKET, SO_SNDBUF, &most, sizeof most) == 0);
-#endif
+        l.as_elsewhere(type);
         sockaddr_in at = here(0);
         socklen_t size = sizeof at;
         CHECK(bind(l.s, reinterpret_cast<sockaddr*>(&at), size) == 0);
@@ -711,21 +769,23 @@ struct Local {
         Local l;
         l.s = accept(s, nullptr, nullptr);
         CHECK(l.s != kNoFd);
+        l.as_elsewhere(SOCK_STREAM);
         return l;
     }
     void write(const Bytes& data) const {
-        CHECK(::send(s, reinterpret_cast<const char*>(data.data()), static_cast<int>(data.size()), kSendFlags) == static_cast<int>(data.size()));
+        CHECK(::send(s, reinterpret_cast<const char*>(data.data()), static_cast<int>(data.size()), kSendFlags) ==
+              static_cast<int>(data.size()));
     }
     // -1: reset; -2: nothing came; else the number of bytes, 0 for an end in order.
     int read(Bytes& in, int ms = 10000) const {
         if (!readable(s, ms))
             return -2;
         char buffer[65536];
-        const int n = static_cast<int>(recv(s, buffer, sizeof buffer, 0));
+        const std::ptrdiff_t n = recv(s, buffer, sizeof buffer, 0);
         if (n < 0)
             return was_reset() ? -1 : -3;
         in.insert(in.end(), buffer, buffer + n);
-        return n;
+        return static_cast<int>(n);
     }
     void end() const {
 #ifdef _WIN32
@@ -753,7 +813,7 @@ std::unique_ptr<Stream> connected(const Local& listener, Local& peer) {
     return stream;
 }
 
-void test_outside_streams() {
+TEST(outside_streams) {
     const auto outside = make_outside(false);  // starts the sockets
     const Local listener = Local::listener();
     Local peer;
@@ -783,7 +843,6 @@ void test_outside_streams() {
     CHECK(eventually([&] { return stream->ended(); }));
     CHECK(stream->state() == State::Open);
     CHECK(stream->receive(in, 100) == 0);
-
 }
 
 // Sends to a peer that does not read until the stream takes no more: some of it is then still on this side.
@@ -809,7 +868,7 @@ std::pair<std::size_t, bool> drain(const Local& peer) {
     return {all.size(), n == 0};
 }
 
-void test_outside_closing() {
+TEST(outside_closing) {
     const auto outside = make_outside(false);
     const Local listener = Local::listener();
     const int small = 4096;  // the peers take little before they read
@@ -834,7 +893,7 @@ void test_outside_closing() {
     CHECK(got.first < taken && !got.second);
 }
 
-void test_outside_resets() {
+TEST(outside_resets) {
     const auto outside = make_outside(false);
     const Local listener = Local::listener();
     Local peer;
@@ -874,12 +933,12 @@ void test_outside_resets() {
     CHECK(stream->state() == State::Lost);
 }
 
-void test_outside_connect() {
+TEST(outside_connect) {
     const auto outside = make_outside(false);
     // Nobody listens: refused.
     Local closed = Local::bound(SOCK_STREAM);
 #ifdef __APPLE__
-    closed.close();  // macOS says nothing for a port that is taken and does not listen
+    closed.close();  // a Mac answers nothing for a port that is taken and not listened to
 #endif
     auto stream = net::open_stream(kHere, closed.port);
     Bytes in;
@@ -917,7 +976,7 @@ void test_outside_connect() {
     }
 }
 
-void test_outside_datagrams() {
+TEST(outside_datagrams) {
     const auto outside = make_outside(false);
     const Local server = Local::bound(SOCK_DGRAM);
     auto socket = net::open_datagrams();
@@ -963,22 +1022,4 @@ void test_outside_datagrams() {
 
 }  // namespace
 
-void register_router_udp_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["name_filter"] = test_name_filter;
-    tests["router_udp_refused"] = test_refused;
-    tests["router_udp_forward"] = test_forward;
-    tests["router_udp_expiry"] = test_expiry;
-    tests["router_udp_limits"] = test_limits;
-    tests["router_udp_garbage"] = test_random;
-    tests["router_udp_through"] = test_through_router;
-    tests["router_names_refused"] = test_names_refused;
-    tests["router_names_forwarded"] = test_names_forwarded;
-    tests["router_names_strangers"] = test_names_strangers;
-    tests["router_names_timeouts"] = test_names_timeouts;
-    tests["outside_refusal"] = test_outside_refusal;
-    tests["outside_connect"] = test_outside_connect;
-    tests["outside_streams"] = test_outside_streams;
-    tests["outside_resets"] = test_outside_resets;
-    tests["outside_closing"] = test_outside_closing;
-    tests["outside_datagrams"] = test_outside_datagrams;
-}
+}  // namespace vitaemu

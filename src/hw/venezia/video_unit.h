@@ -9,8 +9,8 @@
 #include "core/bus.h"
 #include "core/device.h"
 #include "hw/venezia/avc_slice.h"
-#include "hw/venezia/m4v_unit.h"
 #include "hw/venezia/avc_writer.h"
+#include "hw/venezia/m4v_unit.h"
 
 namespace vitaemu {
 
@@ -26,6 +26,7 @@ public:
 private:
     static constexpr unsigned kRegisters = 0x100;
 
+    void forget();
     void load(Addr descriptor);
     void run(std::uint32_t count);
     void run_m4v(std::uint32_t count);

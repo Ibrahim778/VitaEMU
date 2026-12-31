@@ -21,9 +21,11 @@ bool BitReader::execute(std::uint16_t code, std::uint32_t& rn, std::uint32_t rm)
         return true;
     case kSkip: {
         // As many bits as there are beyond the word move into it; the rest is asked for.
-        if (rn > 32)
+        // 33 for a code of 32 zeros, in damaged streams.
+        if (rn > 33)
             return false;
-        const std::uint32_t have = std::min(rn, reg_[kExtraCount]), left = reg_[kExtraCount] - have;
+        const std::uint32_t have = std::min(rn, reg_[kExtraCount]);
+        const std::uint32_t left = reg_[kExtraCount] - have;
         reg_[kWord] = shift_left(reg_[kWord], have) | reg_[kExtra] >> left;
         reg_[kExtra] &= (1u << left) - 1;
         reg_[kExtraCount] = left;
@@ -32,12 +34,11 @@ bool BitReader::execute(std::uint16_t code, std::uint32_t& rn, std::uint32_t rm)
         return true;
     }
     case kPush:
-        if (rn == 0 || rn > 32 || reg_[kExtraCount] != 0)
+        if (rn == 0 || rn > 33 || reg_[kExtraCount] != 0)
             return false;
         push(rn, static_cast<std::uint8_t>(rm));
         return true;
-    default:
-        break;
+    default: break;
     }
     const unsigned which = code & 0xF;
     if (which >= kRegisters)
@@ -55,13 +56,16 @@ bool BitReader::execute(std::uint16_t code, std::uint32_t& rn, std::uint32_t rm)
 
 void BitReader::push(std::uint32_t& wanted, std::uint8_t byte) {
     const std::uint32_t before = reg_[kStatus] & kLast;
-    std::uint32_t now = byte ? kOther : before == kZero || before == kZeros ? kZeros : kZero;
+    std::uint32_t now = kOther;
+    if (!byte)
+        now = before == kZero || before == kZeros ? kZeros : kZero;
     if (before == kZeros && byte == 1 && (reg_[kControl] & kFindStarts))
         now = kStart;
     reg_[kStatus] = (reg_[kStatus] & ~kLast) | now;
     if (before == kZeros && byte == 3 && (reg_[kControl] & kDropEscapes))
         return;  // an emulation prevention byte: as if it had not been there
-    const std::uint32_t taken = std::min(wanted, 8u), left = 8 - taken;
+    const std::uint32_t taken = std::min(wanted, 8u);
+    const std::uint32_t left = 8 - taken;
     reg_[kWord] = reg_[kWord] << taken | byte >> left;
     reg_[kExtra] = byte & ((1u << left) - 1);
     reg_[kExtraCount] = left;

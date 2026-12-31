@@ -17,12 +17,18 @@
 namespace vitaemu {
 
 struct ErnieConfig {
-    Bytes flash;               // 256 KiB: the firmware, and the NVS journal (hw/syscon/nvs_journal.h)
-    Bytes scratchpad;          // 0x100 bytes, which the chip keeps over a reset
-    bool power_button = true;  // held from the start (with a clock: from 1.2 s on) until 20 ms after the link opens; false: never pressed
+    Bytes flash;       // 256 KiB: the firmware, and the NVS journal (hw/syscon/nvs_journal.h)
+    Bytes scratchpad;  // 0x100 bytes, which the chip keeps over a reset
+    // A PS TV's: a short press at 1.2 s, which it goes on after.
+    bool power_button = true;  // held from the start (with a clock: from 1.2 s on) until 20 ms after the link opens;
+                               // false: never pressed
     Battery battery{};         // as the power chips see it (ErnieBoard::set_battery)
-    std::optional<unsigned> battery_percent{};  // in its place one that empties and charges (BatteryCell)
-    std::optional<std::uint32_t> clock{};  // kept like the scratchpad: half seconds; none: the chip is new to its battery
+    std::optional<unsigned> battery_percent;  // in its place one that empties and charges (BatteryCell)
+    std::optional<std::uint32_t> clock;  // kept like the scratchpad: half seconds; none: the chip is new to its battery
+    // The chip's clocks, its divider and its converter take their time, and so does an address in a
+    // register that was just written (docs/hardware/k0r.md, "With --device-times").
+    bool device_times = false;
+    Picoseconds from = 0;  // where its time begins
 };
 
 class ErnieBoard {
@@ -34,6 +40,24 @@ public:
     ~ErnieBoard();
     ErnieBoard(const ErnieBoard&) = delete;
     ErnieBoard& operator=(const ErnieBoard&) = delete;
+    ErnieBoard(ErnieBoard&&) = delete;
+    ErnieBoard& operator=(ErnieBoard&&) = delete;
+
+    // Asleep, with the SoC off and nothing held or plugged in: all that the chip holds, for a board
+    // of the next run. NotAtRest while it is not so, or while something is under way: it may be
+    // in a moment. It has the storage and RAM in it, which hold secrets.
+    Bytes state();
+    // The board that this was. `config` gives the flash but not its storage, and if it says how
+    // full the battery is, that counts. FormatError for bytes that are no such state.
+    ErnieBoard(ErnieConfig config, ByteSpan state, Diagnostics& diagnostics);
+    // Its clock goes on by so many half seconds at once: those between two runs. An alarm that was
+    // due in them comes now, and one that comes while the SoC is off switches it on.
+    void time_passes(std::uint32_t half_seconds);
+    // The same chip after a reset of its own, at the same time: it has its flash, the scratchpad, the clock and what
+    // is plugged in and held. `button`: and it is switched on. Throws what the constructor does.
+    std::unique_ptr<ErnieBoard> anew(bool button) const;
+    // Somebody holds the power button until 20 ms after the link is open.
+    void press_power();
 
     // One instruction or interrupt entry; or, asleep with nothing to do, the way to the
     // next event. False once the run has stopped.

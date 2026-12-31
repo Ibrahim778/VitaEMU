@@ -1,9 +1,10 @@
 #include "hw/soc/soc_timer.h"
 
 #include <algorithm>
-#include <cstdio>
 #include <optional>
 #include <utility>
+
+#include "common/numbers.h"
 
 namespace vitaemu {
 
@@ -18,37 +19,37 @@ namespace {
 constexpr std::uint32_t kStatusBits = 3;
 constexpr Picoseconds kMicrosecond = 1'000'000;
 
-std::string hex(std::uint32_t value) {
-    char text[11];
-    std::snprintf(text, sizeof text, "0x%08x", static_cast<unsigned>(value));
-    return text;
-}
-
 std::uint64_t with_word(std::uint64_t whole, bool high, std::uint32_t word) {
     return high ? (whole & 0xFFFFFFFF) | std::uint64_t{word} << 32 : (whole & ~std::uint64_t{0xFFFFFFFF}) | word;
 }
 
-}  // namespace
-
 // Megahertz of the clock a control word chooses; 0: there is none, and it does not tick. Nothing:
 // not modelled. Those are the displays' frames, lines and pixels and the audio clock, which no module asks for.
-static std::optional<std::uint32_t> clock_of(std::uint32_t control) {
+std::optional<std::uint32_t> clock_of(std::uint32_t control) {
     switch (control >> 20 & 0xF) {
     case 0: return 222;
     case 1: return 37;
     case 2:
         switch (control >> 8 & 7) {
         case 0: return 27;
-        case 1: case 6: case 7: return 0;
+        case 1:
+        case 6:
+        case 7: return 0;
         default: return std::nullopt;
         }
     case 3: return 48;
-    case 4: case 5: case 8: case 9: return std::nullopt;
+    case 4:
+    case 5:
+    case 8:
+    case 9: return std::nullopt;
     default: return 0;
     }
 }
 
-SocTimer::SocTimer(std::string name, Kind kind, Diagnostics& diag, Scheduler& scheduler, std::function<Picoseconds()> now)
+}  // namespace
+
+SocTimer::SocTimer(std::string name, Kind kind, Diagnostics& diag, Scheduler& scheduler,
+                   std::function<Picoseconds()> now)
     : name_(std::move(name)), kind_(kind), diag_(diag), scheduler_(scheduler), now_(std::move(now)) {}
 
 SocTimer::~SocTimer() { scheduler_.cancel(event_); }
@@ -68,7 +69,8 @@ std::uint64_t SocTimer::count() const {
     const Picoseconds now = running_ ? now_() : 0;
     if (!running_ || now <= started_)
         return start_;
-    const std::uint64_t ticks = (now - started_) / kMicrosecond * mhz_ + (now - started_) % kMicrosecond * mhz_ / kMicrosecond;
+    const std::uint64_t ticks =
+        (now - started_) / kMicrosecond * mhz_ + (now - started_) % kMicrosecond * mhz_ / kMicrosecond;
     const std::uint64_t whole = start_ + ticks / divider_;
     if ((control_ & kAgain) && limit_)
         return whole % limit_;
@@ -153,21 +155,24 @@ std::uint32_t SocTimer::read(Addr offset, unsigned size) {
 
 void SocTimer::write(Addr offset, unsigned size, std::uint32_t value) {
     enum class Register { Count, CountHigh, Limit, LimitHigh, Control, Status, Unused, None };
-    static constexpr Register kLong[] = {Register::Count, Register::CountHigh, Register::Limit, Register::LimitHigh,
-                                         Register::Unused, Register::Unused, Register::Status, Register::Control};
-    static constexpr Register kWord[] = {Register::Limit, Register::Count, Register::Control, Register::Unused,
-                                         Register::None, Register::Status, Register::None, Register::None};
-    const Register which = size != 4 || offset % 4 || offset > 0x1C ? Register::None : (kind_ == Kind::Long ? kLong : kWord)[offset / 4];
+    static constexpr Register kLong[] = {Register::Count,  Register::CountHigh, Register::Limit,  Register::LimitHigh,
+                                         Register::Unused, Register::Unused,    Register::Status, Register::Control};
+    static constexpr Register kWord[] = {Register::Limit, Register::Count,  Register::Control, Register::Unused,
+                                         Register::None,  Register::Status, Register::None,    Register::None};
+    const Register which =
+        size != 4 || offset % 4 || offset > 0x1C ? Register::None : (kind_ == Kind::Long ? kLong : kWord)[offset / 4];
     switch (which) {
     case Register::None: throw UnmappedOffset(name(), offset);
     case Register::Unused:
         if (value)
-            unknown("offset " + hex(offset) + " written with " + hex(value));
+            unknown("offset " + hex_number(offset) + " written with " + hex_number(value));
         return;
     case Register::Count:
     case Register::CountHigh:
-        if (running_)
-            return unknown("its count written while it runs");
+        if (running_) {
+            unknown("its count written while it runs");
+            return;
+        }
         start_ = with_word(start_, which == Register::CountHigh, value);
         return;
     case Register::Limit:
@@ -177,8 +182,10 @@ void SocTimer::write(Addr offset, unsigned size, std::uint32_t value) {
         limit_ = with_word(limit_, which == Register::LimitHigh, value);
         break;
     case Register::Status:
-        if (value & ~kStatusBits)
-            return unknown("its status written with " + hex(value));
+        if (value & ~kStatusBits) {
+            unknown("its status written with " + hex_number(value));
+            return;
+        }
         // Which of the two bits is the match is not known. Every handler clears bit 1.
         if (value & 2)
             set_status(0);
@@ -186,8 +193,10 @@ void SocTimer::write(Addr offset, unsigned size, std::uint32_t value) {
     case Register::Control: {
         const std::uint32_t mode = value & 0xFF;
         if ((mode & ~kModes) || (mode & kLimit) == 4 || ((mode & kFull) && (kind_ == Kind::Long || (mode & kLimit))) ||
-            ((mode & kAgain) && !(mode & kLimit)) || ((value & kRun) && !clock_of(value)))
-            return unknown("control written with " + hex(value));
+            ((mode & kAgain) && !(mode & kLimit)) || ((value & kRun) && !clock_of(value))) {
+            unknown("control written with " + hex_number(value));
+            return;
+        }
         if (value == control_)
             return;
         settle();

@@ -16,13 +16,21 @@ namespace vitaemu {
 class K0rHostLink {
 public:
     // `ram` is the processor's, from K0rCpu::kRamBase, and must outlive this.
-    K0rHostLink(std::span<std::uint8_t> ram, K0rRegisters& registers, K0rInterruptUnit& interrupts, Scheduler& scheduler, Diagnostics& diagnostics);
+    K0rHostLink(std::span<std::uint8_t> ram, K0rRegisters& registers, K0rInterruptUnit& interrupts,
+                Scheduler& scheduler, Diagnostics& diagnostics);
+    ~K0rHostLink() = default;
     K0rHostLink(const K0rHostLink&) = delete;
+    K0rHostLink& operator=(const K0rHostLink&) = delete;
+    K0rHostLink(K0rHostLink&&) = delete;
+    K0rHostLink& operator=(K0rHostLink&&) = delete;
 
     // The other end: takes the byte sent and gives the one received, at the end of the
     // byte. Without it a transfer stops the run.
     std::function<std::uint8_t(std::uint8_t)> on_byte;
     std::function<void(bool on)> on_channel2;  // it is started or stopped: the registers are shared
+
+    bool busy() const { return busy_; }
+    void state(State& s);  // with no byte on its way
 
 private:
     static constexpr std::uint16_t kEndOfByte = 0x1E, kDmaDone[2] = {0x1A, 0x1C};
@@ -30,8 +38,8 @@ private:
     void send(std::uint8_t value);
     std::uint8_t receive();
     void finished();
-    void move(unsigned channel);
-    void start(unsigned channel, std::uint16_t value, std::uint16_t old);
+    void move(unsigned n);
+    void start(unsigned n, std::uint16_t value, std::uint16_t old);
 
     std::span<std::uint8_t> ram_;
     K0rRegisters& registers_;

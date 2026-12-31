@@ -3,7 +3,8 @@
 namespace vitaemu {
 namespace {
 
-constexpr std::uint32_t kPhase = 1, kPolarity = 2, kMaster = 4, kEnabled = 0x40, kLsbFirst = 0x80, kSelected = 0x100, kSoftware = 0x200;
+constexpr std::uint32_t kPhase = 1, kPolarity = 2, kMaster = 4, kEnabled = 0x40, kLsbFirst = 0x80, kSelected = 0x100,
+                        kSoftware = 0x200;
 constexpr std::uint32_t kRxDma = 1, kTxDma = 2, kErrorInterrupt = 0x20;
 constexpr std::uint32_t kReceived = 1, kSendEmpty = 2, kOverrun = 0x40;
 constexpr Addr kDataRegister = 0x4000380C;
@@ -71,9 +72,7 @@ std::uint32_t Stm32Spi::load(Addr offset) {
     case 0x00: return cr1_;
     case 0x04: return cr2_;
     case 0x08: return sr_;
-    case 0x0C:
-        sr_ &= ~kReceived;
-        return rx_;
+    case 0x0C: sr_ &= ~kReceived; return rx_;
     case 0x10: return crc_;
     case 0x1C: return i2s_;
     default: missing(offset);

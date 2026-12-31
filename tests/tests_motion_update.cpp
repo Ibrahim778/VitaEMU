@@ -2,12 +2,12 @@
 #include <cstdio>
 #include <filesystem>
 #include <functional>
-#include <map>
 #include <string>
 
 #include "../tools/vitaemu/motion_keys.h"
 #include "boot/install.h"
 #include "common/io.h"
+#include "console/console_data.h"
 #include "firmware/motion_update.h"
 #include "firmware/sce.h"
 #include "hw/motion/motion_calibration.h"
@@ -15,7 +15,7 @@
 #include "test_firmware.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 
@@ -44,14 +44,14 @@ Bytes made_package(const Bytes& code, std::uint16_t version = 0x1234) {
     return out;
 }
 
-void motion_update_parses() {
+TEST(motion_update_parses) {
     const Bytes code = made_code();
     const MotionProgram program = parse_motion_program(made_package(code));
     CHECK(program.version == 0x1234 && program.address == 0x08003000 && program.code == code);
     CHECK(parse_motion_program(made_package(made_code(100))).code == made_code(100));
 }
 
-void motion_update_refuses() {
+TEST(motion_update_refuses) {
     const Bytes good = made_package(made_code(1000));
     const auto refused = [&](const std::function<void(Bytes&)>& change) {
         Bytes bad = good;
@@ -73,7 +73,7 @@ void motion_update_refuses() {
     CHECK(throws<FormatError>([] { (void)parse_motion_program(made_package(made_code(50177))); }));
 }
 
-void motion_flash_layout() {
+TEST(motion_flash_layout) {
     const MotionProgram program = parse_motion_program(made_package(made_code(1000)));
     const Bytes flash = motion_flash_image(program, 7);
     CHECK(flash.size() == 0x10000);
@@ -91,7 +91,7 @@ void motion_flash_layout() {
     CHECK(throws<FormatError>([&] { (void)motion_flash_image(program, 7, Bytes(100)); }));
 }
 
-void motion_console_folder() {
+TEST(motion_console_folder) {
     const std::filesystem::path dir = scratch_dir("motion_console");
     Console console = testfw::console_a();
     console.save(dir);
@@ -102,14 +102,20 @@ void motion_console_folder() {
     PupImages pup = testfw::firmware().pup;
     pup.motion_updates[7] = made_package(made_code(2000));
     pup.motion_updates[6] = made_package(made_code(3000, 9));
-    adopt_firmware(console, pup, testfw::smi_keys(), testfw::console_seeds());
+    adopt_firmware(console, pup, testfw::smi_keys(), testfw::console_seeds(), testfw::loader_keys());
     console.save_state(dir);
     Console loaded = Console::load(dir);
     Bytes expected = motion_flash_image(parse_motion_program(pup.motion_updates[7]), 7);
-    const Bytes inertial = neutral_inertial_block({}, 7), compass = neutral_compass_block({});
+    const Bytes inertial = neutral_inertial_block({}, 7);
+    const Bytes compass = neutral_compass_block({});
     put(expected, 0xFC00, inertial);
     put(expected, 0xF800, compass);
     CHECK(loaded.motion_flash() == expected && read_file(dir / "motion_flash.bin") == expected);
+
+    // And its version goes where the updater keeps it: sector 2, word 2.
+    const Bytes versions = open_snvs_sector(2, ByteSpan(loaded.nvs()).subspan(2 * 32, 32),
+                                            derive_console_keys(loaded, testfw::console_seeds()));
+    CHECK(rd32(versions, 8) == parse_motion_program(pup.motion_updates[7]).version);
 
     // The chip writes its flash; a later installation replaces the program and keeps that.
     loaded.motion_flash()[0x3000] ^= 1;
@@ -127,7 +133,8 @@ void motion_console_folder() {
     // Block 0 as it was made at first, with the accelerometer in whole counts, is made anew; one
     // that is not ours stays.
     SensorScale whole;
-    whole.accel_zero /= 16, whole.accel_per_g /= 16;
+    whole.accel_zero /= 16;
+    whole.accel_per_g /= 16;
     for (const bool ours : {true, false}) {
         put(loaded.motion_flash(), 0xFC00, neutral_inertial_block(whole, 7));
         loaded.motion_flash()[0xFC04] = ours ? 0 : 1;
@@ -142,13 +149,14 @@ void motion_console_folder() {
     std::filesystem::remove_all(dir);
 }
 
-void motion_script() {
-    const auto steps = parse_input_script("10 tilt 45 -30\n"
-                                          "20 turn -180\n"
-                                          "30 shake\n"
-                                          "40 still\n"
-                                          "50 tilt -90 180\n"
-                                          "60 turn 7\n");
+TEST(motion_script) {
+    const auto steps = parse_input_script(
+        "10 tilt 45 -30\n"
+        "20 turn -180\n"
+        "30 shake\n"
+        "40 still\n"
+        "50 tilt -90 180\n"
+        "60 turn 7\n");
     CHECK(steps.size() == 6);
     CHECK(steps[0].controls.motion == (Controls::Motion{450, -300, 0, false}));
     CHECK(steps[1].controls.motion == (Controls::Motion{450, -300, -1800, false}));
@@ -158,13 +166,18 @@ void motion_script() {
     // Slowly: a step every 10 ms, the last at the end; over the half turn it takes the short way.
     const auto slow = parse_input_script("0 turn 170\n1000 turn -170 in 200\n2000 tilt 30 -9 in 25\n");
     CHECK(slow.size() == 23 && slow[1].at == 1'010'000'000'000 && slow[20].at == 1'200'000'000'000);
-    CHECK(slow[1].controls.motion.yaw == 1710 && slow[9].controls.motion.yaw == 1790 && slow[10].controls.motion.yaw == -1800 && slow[20].controls.motion.yaw == -1700);
-    CHECK(slow[21].controls.motion == (Controls::Motion{150, -45, -1700, false}) && slow[22].controls.motion == (Controls::Motion{300, -90, -1700, false}));
+    CHECK(slow[1].controls.motion.yaw == 1710 && slow[9].controls.motion.yaw == 1790 &&
+          slow[10].controls.motion.yaw == -1800 && slow[20].controls.motion.yaw == -1700);
+    CHECK(slow[21].controls.motion == (Controls::Motion{150, -45, -1700, false}) &&
+          slow[22].controls.motion == (Controls::Motion{300, -90, -1700, false}));
     CHECK(slow[22].at == 2'025'000'000'000);
     const auto uneven = parse_input_script("0 turn 1 in 70\n");
     CHECK(uneven.size() == 7 && uneven[0].controls.motion.yaw == 1 && uneven[6].controls.motion.yaw == 10);
-    for (const char* bad : {"10 turn 5 in", "10 turn 5 in 9", "10 turn 5 in 600001", "10 turn 5 on 100", "10 tilt 5 5 in 100 1", "10 tilt", "10 tilt 1", "10 tilt 91 0", "10 tilt -91 0", "10 tilt 0 181", "10 tilt 0 -181", "10 turn 181",
-                            "10 turn -181", "10 turn", "10 turn -", "10 turn 1.5", "10 turn +1", "10 turn --1", "10 turn 1 2", "10 shake 1"}) {
+    for (const char* bad :
+         {"10 turn 5 in",   "10 turn 5 in 9", "10 turn 5 in 600001", "10 turn 5 on 100", "10 tilt 5 5 in 100 1",
+          "10 tilt",        "10 tilt 1",      "10 tilt 91 0",        "10 tilt -91 0",    "10 tilt 0 181",
+          "10 tilt 0 -181", "10 turn 181",    "10 turn -181",        "10 turn",          "10 turn -",
+          "10 turn 1.5",    "10 turn +1",     "10 turn --1",         "10 turn 1 2",      "10 shake 1"}) {
         std::string said;
         try {
             (void)parse_input_script(std::string("1 lift\n") + bad);
@@ -175,7 +188,7 @@ void motion_script() {
     }
 }
 
-void motion_drag() {
+TEST(motion_drag) {
     namespace keys = motion_keys;
     Controls::Motion m;
     keys::drag(m, 100, 100, 140, 60);  // right and up
@@ -210,13 +223,17 @@ void motion_drag() {
     keys::upright(m);
     CHECK(m == (Controls::Motion{0, 0, 300, false}));
 
-    CHECK(keys::title(m) == "VitaEMU");
+    CHECK(keys::title(m) == "VitaEMU" && keys::title(m, true) == "VitaEMU - the monitor on HDMI");
+    CHECK(keys::title({125, 0, 0, false}, true) == "VitaEMU - the monitor on HDMI - pitch 12.5, roll 0");
     CHECK(keys::title({125, -5, 0, false}) == "VitaEMU - pitch 12.5, roll -0.5");
     CHECK(keys::title({0, -900, 0, false}) == "VitaEMU - pitch 0, roll -90");
+    CHECK(keys::title({}, false, "60 FPS / 100% Speed") == "VitaEMU - 60 FPS / 100% Speed");
+    CHECK(keys::title({125, 0, 0, false}, true, "9 FPS / 15% Speed") ==
+          "VitaEMU - the monitor on HDMI - 9 FPS / 15% Speed - pitch 12.5, roll 0");
 }
 
 // The 3.65 update: numbers only, never contents. Its programs stay in memory.
-void motion_update_real() {
+TEST(motion_update_real) {
     const std::filesystem::path firmware = env_or_skip("VITAEMU_FW_365");
     const KeyStore keys = KeyStore::load_sceutils_dir(env_or_skip("VITAEMU_KEYS"));
     const Bytes file = read_file(firmware / "PSP2UPDAT.PUP");
@@ -226,7 +243,8 @@ void motion_update_real() {
         const std::optional<Bytes> package = find_motion_package(file, keys, type);
         CHECK(package && pup.motion_updates.at(type) == *package);
         const MotionProgram program = parse_motion_program(*package);  // the sum is right
-        std::printf("  type %u version 0x%04x address 0x%08x, %zu bytes\n", type, program.version, program.address, program.code.size());
+        std::printf("  type %u version 0x%04x address 0x%08x, %zu bytes\n", type, program.version, program.address,
+                    program.code.size());
         CHECK(program.version == version && program.address == 0x08003000 && program.code.size() == 50176);
     }
     CHECK(!find_motion_package(file, keys, 8));
@@ -234,14 +252,4 @@ void motion_update_real() {
 
 }  // namespace
 
-void register_motion_update_tests(std::map<std::string, std::function<void()>>& tests) {
-#define T(name) tests[#name] = name
-    T(motion_update_parses);
-    T(motion_update_refuses);
-    T(motion_flash_layout);
-    T(motion_console_folder);
-    T(motion_script);
-    T(motion_drag);
-    T(motion_update_real);
-#undef T
-}
+}  // namespace vitaemu

@@ -31,11 +31,8 @@ bool BinWriter::execute(std::uint16_t code, std::uint32_t& rn, std::uint32_t rm)
         reg_[kFilling] = 0;
         reg_[kFree] = 32;
         return true;
-    case kSwap:
-        rn = rm << 24 | (rm & 0xFF00) << 8 | (rm >> 8 & 0xFF00) | rm >> 24;
-        return true;
-    default:
-        break;
+    case kSwap: rn = rm << 24 | (rm & 0xFF00) << 8 | (rm >> 8 & 0xFF00) | rm >> 24; return true;
+    default: break;
     }
     const unsigned which = code & 0xF;
     if (which >= kRegisters)

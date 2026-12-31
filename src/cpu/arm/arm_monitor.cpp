@@ -1,6 +1,6 @@
 #include "cpu/arm/arm_monitor.h"
 
-#include <cstdio>
+#include <format>
 #include <optional>
 #include <string>
 
@@ -9,14 +9,28 @@ namespace vitaemu {
 namespace {
 
 // PMCR: implementer ARM, this processor, six counters.
-constexpr std::uint32_t kIdentity = 0x4109'3000, kEnable = 1, kResetEvents = 2, kResetCycles = 4, kDivide = 8, kKept = 0x39;
+constexpr std::uint32_t kIdentity = 0x4109'3000, kEnable = 1, kResetEvents = 2, kResetCycles = 4, kDivide = 8,
+                        kKept = 0x39;
 
-// How often an event has happened, or nothing if it is not modelled. One instruction is one cycle
-// here, and there are no caches, no lookaside buffers, no branch prediction and no waiting: what
-// counts their misses and stalls stays at zero (docs/STANDINS.md).
+// How often an event has happened, or nothing if it is not modelled. A cycle is one of
+// ArmCore::clocks. What counts misses, wrong predictions and stalls goes by ArmCaches and stays at zero
+// without it; so do the other stalls in any case (docs/STANDINS.md).
 std::optional<std::uint64_t> count_of(unsigned event, const ArmCounts& n) {
     switch (event) {
     case 0x00: return 0;  // only by software: see PMSWINC
+    case 0x01: return n.code_misses;
+    case 0x02: return n.near_code_misses;
+    case 0x03: return n.data_misses;
+    case 0x05: return n.near_data_misses;
+    case 0x10: return n.mispredicted;
+    case 0x50: return n.asked_others - n.others_had;
+    case 0x51: return n.others_had;
+    case 0x60: return n.code_waits;
+    case 0x61: return n.load_waits;
+    case 0x62: return n.table_walks * 5;
+    case 0x65: return n.evictions;
+    case 0x81: return n.store_waits;
+    case 0x85: return n.near_data_misses * 4 + n.table_walks * 3;
     case 0x04: return n.accesses;  // the data cache is looked at
     case 0x06: return n.loads;
     case 0x07: return n.stores;
@@ -25,7 +39,7 @@ std::optional<std::uint64_t> count_of(unsigned event, const ArmCounts& n) {
     case 0x0B: return n.contexts;
     case 0x0C: return n.jumps;
     case 0x0D: return n.immediate_branches;
-    case 0x11: return n.instructions;  // cycles
+    case 0x11: return n.clocks;
     case 0x12: return n.branches;
     case 0x68: return n.instructions;
     case 0x72: return n.accesses;  // instructions for the load and store unit
@@ -33,13 +47,26 @@ std::optional<std::uint64_t> count_of(unsigned event, const ArmCounts& n) {
     case 0x91: return n.dsb;
     case 0x92: return n.dmb;
     case 0x93: return n.interrupts;
-    case 0x01: case 0x02: case 0x03: case 0x05: case 0x10:  // misses, wrong predictions
-    case 0x40: case 0x41: case 0x42:                        // Java byte codes
-    case 0x50: case 0x51:                                   // misses that other cores answer
-    case 0x60: case 0x61: case 0x62: case 0x63: case 0x64: case 0x65: case 0x66: case 0x67:  // stalls, and strex below
-    case 0x80: case 0x81: case 0x82: case 0x83: case 0x84: case 0x85: case 0x86:             // stalls
-    case 0x8A: case 0x8B:                                   // clocks switched off
-    case 0xA0: case 0xA1: case 0xA2: case 0xA3: case 0xA4: case 0xA5:                        // the preload engine
+    case 0xA0: return n.preload_asked;
+    case 0xA1: return n.preload_skipped;
+    case 0xA2: return n.preload_flushed;
+    case 0xA3: return n.preload_done;
+    case 0xA4: return n.preload_refused;
+    case 0xA5: return n.preload_programmed;
+    case 0x40:
+    case 0x41:
+    case 0x42:  // Java byte codes
+    case 0x63:
+    case 0x64:
+    case 0x66:
+    case 0x67:  // strex below, and stalls
+    case 0x80:
+    case 0x82:
+    case 0x83:
+    case 0x84:
+    case 0x86:  // stalls
+    case 0x8A:
+    case 0x8B:                               // clocks switched off
         if (event == 0x63 || event == 0x64)  // strex that stored, and that did not
             return std::nullopt;
         return 0;
@@ -49,7 +76,16 @@ std::optional<std::uint64_t> count_of(unsigned event, const ArmCounts& n) {
 
 bool from_code(unsigned event) {
     switch (event) {
-    case 0x04: case 0x06: case 0x07: case 0x0C: case 0x0D: case 0x12: case 0x72: case 0x90: case 0x91: case 0x92: return true;
+    case 0x04:
+    case 0x06:
+    case 0x07:
+    case 0x0C:
+    case 0x0D:
+    case 0x12:
+    case 0x72:
+    case 0x90:
+    case 0x91:
+    case 0x92: return true;
     default: return false;
     }
 }
@@ -75,19 +111,19 @@ void ArmMonitor::settle(const ArmCounts& now) {
     };
     for (unsigned n = 0; n < kEvents; n++)
         add(counters_[n], n, count_of(counters_[n].event, now).value_or(0));
-    add(cycles_, kCycles, now.instructions);
+    add(cycles_, kCycles, now.clocks);
 }
 
 // Nothing may run that counts something else than it says.
 void ArmMonitor::check() const {
     if (!(control_ & kEnable))
         return;
-    for (unsigned n = 0; n < kEvents; n++)
+    for (unsigned n = 0; n < kEvents; n++) {
         if ((enabled_ >> n & 1) && !count_of(counters_[n].event, {})) {
-            char text[80];
-            std::snprintf(text, sizeof text, "the performance monitor is to count event 0x%02x, which is not modelled", counters_[n].event);
-            throw Refused(text);
+            throw Refused(std::format("the performance monitor is to count event 0x{:02x}, which is not modelled",
+                                      counters_[n].event));
         }
+    }
 }
 
 ArmMonitor::Counter& ArmMonitor::selected() {
@@ -97,10 +133,12 @@ ArmMonitor::Counter& ArmMonitor::selected() {
 }
 
 bool ArmMonitor::needs_code() const {
-    if (control_ & kEnable)
-        for (unsigned n = 0; n < kEvents; n++)
+    if (control_ & kEnable) {
+        for (unsigned n = 0; n < kEvents; n++) {
             if ((enabled_ >> n & 1) && from_code(counters_[n].event))
                 return true;
+        }
+    }
     return false;
 }
 
@@ -127,9 +165,10 @@ void ArmMonitor::write(unsigned which, std::uint32_t value, const ArmCounts& now
     switch (which) {
     case 0xC0:
         control_ = value & kKept;
-        if (value & kResetEvents)
+        if (value & kResetEvents) {
             for (Counter& c : counters_)
                 c.value = 0;
+        }
         if (value & kResetCycles) {
             cycles_.value = 0;
             part_ = 0;
@@ -139,9 +178,11 @@ void ArmMonitor::write(unsigned which, std::uint32_t value, const ArmCounts& now
     case 0xC2: enabled_ &= ~value; break;
     case 0xC3: overflow_ &= ~value; break;
     case 0xC4:
-        for (unsigned n = 0; n < kEvents; n++)
-            if ((value >> n & 1) && counters_[n].event == 0 && (control_ & kEnable) && (enabled_ >> n & 1) && ++counters_[n].value == 0)
+        for (unsigned n = 0; n < kEvents; n++) {
+            if ((value >> n & 1) && counters_[n].event == 0 && (control_ & kEnable) && (enabled_ >> n & 1) &&
+                ++counters_[n].value == 0)
                 overflow_ |= 1u << n;
+        }
         break;
     case 0xC5: select_ = value & 0x1F; break;
     case 0xD0:

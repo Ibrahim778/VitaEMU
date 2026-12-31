@@ -6,7 +6,7 @@
 #include "hw/usb/lan9500.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 
@@ -14,9 +14,9 @@ using Answer = UsbLink::Answer;
 
 const Lan9500::Mac kMac = {0x02, 0x11, 0x22, 0x33, 0x44, 0x55};
 
-constexpr unsigned kIdRev = 0x00, kIntSts = 0x08, kRxCfg = 0x0C, kTxCfg = 0x10, kHwCfg = 0x14, kPmCtrl = 0x20, kE2pCmd = 0x30,
-                   kE2pData = 0x34, kBurstCap = 0x38, kIntEpCtl = 0x68, kMacCr = 0x100, kAddrH = 0x104, kAddrL = 0x108,
-                   kHashH = 0x10C, kHashL = 0x110, kMiiAddr = 0x114, kMiiData = 0x118, kCoeCr = 0x130;
+constexpr unsigned kIdRev = 0x00, kIntSts = 0x08, kRxCfg = 0x0C, kTxCfg = 0x10, kHwCfg = 0x14, kPmCtrl = 0x20,
+                   kE2pCmd = 0x30, kE2pData = 0x34, kBurstCap = 0x38, kIntEpCtl = 0x68, kMacCr = 0x100, kAddrH = 0x104,
+                   kAddrL = 0x108, kHashH = 0x10C, kHashL = 0x110, kMiiAddr = 0x114, kMiiData = 0x118, kCoeCr = 0x130;
 constexpr std::uint32_t kRxOn = 4, kTxOn = 8;
 
 struct Rig {
@@ -43,10 +43,10 @@ struct Rig {
     }
 
     Answer setup(unsigned type, unsigned request, unsigned value, unsigned index, unsigned length) {
-        const std::uint8_t packet[8] = {static_cast<std::uint8_t>(type),       static_cast<std::uint8_t>(request),
-                                        static_cast<std::uint8_t>(value),      static_cast<std::uint8_t>(value >> 8),
-                                        static_cast<std::uint8_t>(index),      static_cast<std::uint8_t>(index >> 8),
-                                        static_cast<std::uint8_t>(length),     static_cast<std::uint8_t>(length >> 8)};
+        const std::uint8_t packet[8] = {static_cast<std::uint8_t>(type),   static_cast<std::uint8_t>(request),
+                                        static_cast<std::uint8_t>(value),  static_cast<std::uint8_t>(value >> 8),
+                                        static_cast<std::uint8_t>(index),  static_cast<std::uint8_t>(index >> 8),
+                                        static_cast<std::uint8_t>(length), static_cast<std::uint8_t>(length >> 8)};
         return chip.setup(packet);
     }
     // A request without data: the status stage is an empty IN.
@@ -57,7 +57,8 @@ struct Rig {
     }
     Bytes read(unsigned type, unsigned request, unsigned value, unsigned index, unsigned length) {
         CHECK(setup(type, request, value, index, length) == Answer::Ack);
-        Bytes all, packet;
+        Bytes all;
+        Bytes packet;
         do {
             CHECK(chip.in(0, packet) == Answer::Ack);
             all.insert(all.end(), packet.begin(), packet.end());
@@ -107,7 +108,8 @@ struct Rig {
     }
     // One whole bulk IN transfer; `packets` counts them, the one that ends it included.
     Bytes transfer(int* packets = nullptr) {
-        Bytes all, packet;
+        Bytes all;
+        Bytes packet;
         int count = 0;
         for (;;) {
             CHECK(chip.in(1, packet) == Answer::Ack);
@@ -121,7 +123,9 @@ struct Rig {
             *packets = count;
         return all;
     }
-    bool stopped_for(const char* part) { return diag.stopped() && diag.report().detail.find(part) != std::string::npos; }
+    bool stopped_for(const char* part) const {
+        return diag.stopped() && diag.report().detail.find(part) != std::string::npos;
+    }
 };
 
 // A frame to the adapter, or to `to`, with a counting body.
@@ -129,7 +133,7 @@ Bytes frame(std::size_t size, unsigned type = 0x0800, const Lan9500::Mac& to = k
     Bytes f(size);
     for (std::size_t i = 0; i < size; i++)
         f[i] = static_cast<std::uint8_t>(i * 7 + seed);
-    std::copy(to.begin(), to.end(), f.begin());
+    std::ranges::copy(to, f.begin());
     f[12] = static_cast<std::uint8_t>(type >> 8);
     f[13] = static_cast<std::uint8_t>(type);
     return f;
@@ -144,7 +148,8 @@ void put32(Bytes& out, std::uint32_t v) {
         out.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
 }
 // One send command behind what the transfer holds already, at the next multiple of 4.
-void command(Bytes& out, const Bytes& data, std::uint32_t a_more = 0x3000, std::uint32_t b_more = 0, unsigned offset = 0) {
+void command(Bytes& out, const Bytes& data, std::uint32_t a_more = 0x3000, std::uint32_t b_more = 0,
+             unsigned offset = 0) {
     out.resize((out.size() + 3) / 4 * 4);
     put32(out, static_cast<std::uint32_t>(offset << 16 | a_more | data.size()));
     put32(out, static_cast<std::uint32_t>(b_more | data.size()));
@@ -160,11 +165,12 @@ Bytes command(const Bytes& data) {
 // The CRC-32 as Ethernet defines it, high bit first; `reflect` turns it into the check sequence's byte order.
 std::uint32_t wire_crc(const Bytes& data) {
     std::uint32_t crc = ~0u;
-    for (const std::uint8_t byte : data)
+    for (const std::uint8_t byte : data) {
         for (int bit = 0; bit < 8; bit++) {
             const std::uint32_t top = (crc >> 31) ^ (byte >> bit & 1);
             crc = crc << 1 ^ (top ? 0x04C11DB7 : 0);
         }
+    }
     return crc;
 }
 std::uint32_t check_sequence(const Bytes& data) {
@@ -194,7 +200,8 @@ std::vector<Got> parse(const Bytes& data, unsigned offset = 2, unsigned checked 
     std::vector<Got> out;
     for (std::size_t at = 0; at < data.size();) {
         const std::uint32_t status = rd32(data, at);
-        const std::size_t length = status >> 16 & 0x3FFF, size = length - 4 - checked;
+        const std::size_t length = status >> 16 & 0x3FFF;
+        const std::size_t size = length - 4 - checked;
         const ByteSpan body = sub(data, at + 4 + offset, length);
         Got got{status, Bytes(body.begin(), body.begin() + static_cast<std::ptrdiff_t>(size)), rd32(body, size),
                 Bytes(body.end() - checked, body.end())};
@@ -208,7 +215,7 @@ std::vector<Got> parse(const Bytes& data, unsigned offset = 2, unsigned checked 
     return out;
 }
 
-void descriptors() {
+TEST(lan9500_descriptors) {
     Rig rig(false);
     CHECK(!rig.chip.pulled_up());
     rig.chip.set_powered(true);
@@ -223,7 +230,8 @@ void descriptors() {
     CHECK((d.size() == 8 && d[1] == 1 && d[7] == 64));
     rig.nothing(0x00, 5, 7);
     d = rig.read(0x80, 6, 0x100, 0, 18);
-    CHECK((d.size() == 18 && rd16(d, 2) == 0x200 && d[4] == 0xFF && rd16(d, 8) == 0x0424 && rd16(d, 10) == 0x9500 && d[17] == 1));
+    CHECK((d.size() == 18 && rd16(d, 2) == 0x200 && d[4] == 0xFF && rd16(d, 8) == 0x0424 && rd16(d, 10) == 0x9500 &&
+           d[17] == 1));
     d = rig.read(0x80, 6, 0x200, 0, 9);
     CHECK((d.size() == 9 && d[1] == 2 && rd16(d, 2) == 39));
     d = rig.read(0x80, 6, 0x200, 0, 255);
@@ -259,7 +267,7 @@ void descriptors() {
 }
 
 // The console driver's order of accesses, as numbers: what it writes, and what it must read back.
-void start() {
+TEST(lan9500_start) {
     Rig rig;
     struct Step {
         char what;  // w: write, r: read `mask` and expect `value`, p: PHY write, q: PHY read
@@ -267,36 +275,73 @@ void start() {
         std::uint32_t value, mask;
     };
     const Step steps[] = {
-        {'w', kHwCfg, 0x1008, 0},      {'r', kHwCfg, 0x1000, 0x1008}, {'w', kPmCtrl, 0x10, 0},        {'r', kPmCtrl, 0, 0x10},
-        {'r', kHwCfg, 0x1000, ~0u},    {'w', kHwCfg, 0x1422, 0},      {'w', kBurstCap, 37, 0},        {'w', 0x6C, 0x2000, 0},
-        {'w', kIntEpCtl, 0x48000, 0},  {'w', kMacCr, 0, 0},           {'w', 0x120, 0x8100, 0},        {'w', kCoeCr, 0x10001, 0},
-        {'w', 0x2C, 0xF830A1, 0},      {'w', 0x24, 0x1110000, 0},     {'w', 0x28, 0xFE01018F, 0},     {'q', 29, 0, 0},
+        {'w', kHwCfg, 0x1008, 0},
+        {'r', kHwCfg, 0x1000, 0x1008},
+        {'w', kPmCtrl, 0x10, 0},
+        {'r', kPmCtrl, 0, 0x10},
+        {'r', kHwCfg, 0x1000, ~0u},
+        {'w', kHwCfg, 0x1422, 0},
+        {'w', kBurstCap, 37, 0},
+        {'w', 0x6C, 0x2000, 0},
+        {'w', kIntEpCtl, 0x48000, 0},
+        {'w', kMacCr, 0, 0},
+        {'w', 0x120, 0x8100, 0},
+        {'w', kCoeCr, 0x10001, 0},
+        {'w', 0x2C, 0xF830A1, 0},
+        {'w', 0x24, 0x1110000, 0},
+        {'w', 0x28, 0xFE01018F, 0},
+        {'q', 29, 0, 0},
         {'p', 30, 0x50, 0},
         // Set the link: restart negotiation with everything advertised, then reset the PHY.
-        {'p', 0, 0x3300, 0},           {'p', 4, 0x1E1, 0},            {'q', 0, 0x3100, 0xFFFF},       {'p', 0, 0xB100, 0},
+        {'p', 0, 0x3300, 0},
+        {'p', 4, 0x1E1, 0},
+        {'q', 0, 0x3100, 0xFFFF},
+        {'p', 0, 0xB100, 0},
         {'q', 0, 0, 0x8000},
         // The MAC address.
         {'r', kE2pCmd, 0x200, 0x80000200},
-        {'w', kE2pCmd, 0x80000001, 0}, {'r', kE2pCmd, 0, 0x80000400}, {'r', kE2pData, 0x02, ~0u},
-        {'w', kE2pCmd, 0x80000006, 0}, {'r', kE2pData, 0x55, ~0u},
-        {'w', kAddrL, 0x33221102, 0},  {'w', kAddrH, 0x5544, 0},
+        {'w', kE2pCmd, 0x80000001, 0},
+        {'r', kE2pCmd, 0, 0x80000400},
+        {'r', kE2pData, 0x02, ~0u},
+        {'w', kE2pCmd, 0x80000006, 0},
+        {'r', kE2pData, 0x55, ~0u},
+        {'w', kAddrL, 0x33221102, 0},
+        {'w', kAddrH, 0x5544, 0},
         // The link, then open.
-        {'q', 1, 0x24, 0x24},          {'q', 0, 0x1000, 0x1000},      {'q', 5, 0x100, 0x100},         {'q', 4, 0x100, 0x100},
-        {'w', kMacCr, 0x100000, 0},    {'w', kMacCr, 0x100008, 0},    {'w', kTxCfg, 4, 0},            {'w', kMacCr, 0x10000C, 0},
+        {'q', 1, 0x24, 0x24},
+        {'q', 0, 0x1000, 0x1000},
+        {'q', 5, 0x100, 0x100},
+        {'q', 4, 0x100, 0x100},
+        {'w', kMacCr, 0x100000, 0},
+        {'w', kMacCr, 0x100008, 0},
+        {'w', kTxCfg, 4, 0},
+        {'w', kMacCr, 0x10000C, 0},
         // Multicast list, promiscuous on and off.
-        {'w', kMacCr, 0x10200C, 0},    {'w', kHashH, 0x80000000, 0},  {'w', kHashL, 1, 0},            {'w', kMacCr, 0x14200C, 0},
+        {'w', kMacCr, 0x10200C, 0},
+        {'w', kHashH, 0x80000000, 0},
+        {'w', kHashL, 1, 0},
+        {'w', kMacCr, 0x14200C, 0},
         {'w', kMacCr, 0x10200C, 0},
         // Close: stop sending, flush, stop receiving, flush.
-        {'w', kTxCfg, 2, 0},           {'r', kTxCfg, 0, 6},           {'w', kMacCr, 0x102004, 0},     {'w', kTxCfg, 1, 0},
-        {'r', kTxCfg, 0, 1},           {'w', kIntSts, 0x10000, 0},    {'r', kIntSts, 0, 0x10000},     {'r', kMacCr, 0x102004, ~0u},
-        {'w', kMacCr, 0x102000, 0},    {'r', kIntSts, 0x10000, 0x10000}, {'w', kRxCfg, 1, 0},         {'r', kRxCfg, 0, 1},
+        {'w', kTxCfg, 2, 0},
+        {'r', kTxCfg, 0, 6},
+        {'w', kMacCr, 0x102004, 0},
+        {'w', kTxCfg, 1, 0},
+        {'r', kTxCfg, 0, 1},
+        {'w', kIntSts, 0x10000, 0},
+        {'r', kIntSts, 0, 0x10000},
+        {'r', kMacCr, 0x102004, ~0u},
+        {'w', kMacCr, 0x102000, 0},
+        {'r', kIntSts, 0x10000, 0x10000},
+        {'w', kRxCfg, 1, 0},
+        {'r', kRxCfg, 0, 1},
     };
     for (const Step& s : steps) {
-        if (s.what == 'w')
+        if (s.what == 'w') {
             rig.set(s.reg, s.value);
-        else if (s.what == 'p')
+        } else if (s.what == 'p') {
             rig.phy(s.reg, static_cast<std::uint16_t>(s.value));
-        else {
+        } else {
             const std::uint32_t got = s.what == 'r' ? rig.get(s.reg) : rig.phy(s.reg);
             if ((got & (s.what == 'q' && !s.mask ? 0 : s.mask)) != s.value)
                 throw TestFailure("step " + std::to_string(&s - steps) + " read " + std::to_string(got));
@@ -310,7 +355,7 @@ void start() {
     CHECK(rig.get(0x28) == 0xFE01018F);
 }
 
-void eeprom() {
+TEST(lan9500_eeprom) {
     Rig rig;
     const auto byte = [&](unsigned at) {
         rig.set(kE2pCmd, 0x80000000 | at);
@@ -340,7 +385,7 @@ void eeprom() {
     CHECK(!rig.diag.stopped());
 }
 
-void phy() {
+TEST(lan9500_phy) {
     Rig rig;
     CHECK(rig.phy(0) == 0x3100);
     CHECK(rig.phy(1) == 0x782D);
@@ -400,7 +445,61 @@ void phy() {
     CHECK(!rig.diag.stopped());
 }
 
-void send() {
+// If it takes time, the link comes up 1.284 s after the chip begins, and 84 ms after a cable that comes.
+TEST(lan9500_link_takes_time) {
+    constexpr Picoseconds kMs = 1'000'000'000;
+    Scheduler clock;
+    int alarms = 0;
+    {
+        Rig rig(false);
+        rig.chip.take_time(clock, [&] { return clock.now(); }, [&] { alarms++; });
+        rig.chip.set_cable(true);
+        CHECK(alarms == 0 && clock.until_next_event() == UINT64_MAX);
+        rig.chip.set_powered(true);
+        rig.enumerate();
+        rig.open();
+        rig.set(kIntEpCtl, 0x8000);
+        rig.phy(30, 0x50);
+        CHECK((alarms == 1 && rig.phy(1) == 0x7809 && rig.phy(29) == 0));
+        const Bytes f = padded(frame(100));
+        rig.chip.receive(f);
+        clock.advance(1283 * kMs);
+        CHECK(rig.phy(1) == 0x7809);
+        Bytes packet;
+        CHECK(rig.chip.in(3, packet) == Answer::Nak);
+        rig.changes = 0;
+        clock.advance(2 * kMs);
+        CHECK(rig.changes == 1 && rig.chip.in(3, packet) == Answer::Ack);
+        CHECK((rig.phy(1) == 0x782D && rig.phy(29) == 0xC0 && rig.phy(5) == 0x41E1));
+        // Asked to begin again, and in the middle of it once more.
+        rig.phy(0, 0x1200);
+        CHECK((rig.phy(1) == 0x7809 && rig.phy(29) == 0x10));
+        clock.advance(1000 * kMs);
+        rig.phy(0, 0x1200);
+        clock.advance(1000 * kMs);
+        CHECK(rig.phy(1) == 0x7809);
+        clock.advance(300 * kMs);
+        CHECK(rig.phy(1) == 0x782D);
+        // The cable. Out: nothing is waited for any more.
+        rig.chip.set_cable(false);
+        CHECK((rig.phy(1) == 0x7809 && clock.until_next_event() == UINT64_MAX));
+        rig.chip.set_cable(true);
+        rig.chip.set_cable(true);
+        clock.advance(83 * kMs);
+        CHECK(rig.phy(1) == 0x7809);
+        clock.advance(2 * kMs);
+        CHECK(rig.phy(1) == 0x782D);
+        // Without negotiation nobody waits; and nothing is left when the adapter goes.
+        rig.phy(0, 0x2100);
+        rig.phy(1);
+        CHECK(rig.phy(1) == 0x780D && clock.until_next_event() == UINT64_MAX);
+        rig.phy(0, 0x8000);
+        CHECK(clock.until_next_event() != UINT64_MAX && !rig.diag.stopped());
+    }
+    CHECK(clock.until_next_event() == UINT64_MAX);
+}
+
+TEST(lan9500_send) {
     Rig rig;
     rig.open();
     for (std::size_t size = 14; size <= 1514; size++) {
@@ -433,7 +532,7 @@ void send() {
     }
 
     // Exact multiples of 512, with and without the empty packet; the next transfer follows.
-    for (bool empty : {true, false})
+    for (bool empty : {true, false}) {
         for (std::size_t size : {504, 1016}) {
             rig.sent.clear();
             rig.send(command(frame(size)), empty);
@@ -441,6 +540,7 @@ void send() {
             rig.send(command(frame(61)), empty);
             CHECK((rig.sent.size() == 2 && rig.sent[1] == frame(61)));
         }
+    }
     // A multiple of 512 made of padding behind the last frame.
     transfer = command(frame(501));
     transfer.resize(512);
@@ -459,7 +559,8 @@ void send() {
     // Checksum insertion: two words in front; the field holds the pseudo header's part already.
     for (std::size_t size : {54, 101, 1514}) {
         Bytes f = frame(size);
-        f[50] = 0x12, f[51] = 0x34;
+        f[50] = 0x12;
+        f[51] = 0x34;
         Bytes data;
         put32(data, 34u | 50u << 16);
         data.insert(data.end(), f.begin(), f.end());
@@ -467,8 +568,9 @@ void send() {
         command(transfer, data, 0x3000, 0x4000);
         rig.sent.clear();
         rig.send(transfer);
-        const std::uint16_t value = static_cast<std::uint16_t>(~sum_of(f, 34));
-        f[50] = static_cast<std::uint8_t>(value >> 8), f[51] = static_cast<std::uint8_t>(value);
+        const auto value = static_cast<std::uint16_t>(~sum_of(f, 34));
+        f[50] = static_cast<std::uint8_t>(value >> 8);
+        f[51] = static_cast<std::uint8_t>(value);
         CHECK((rig.sent.size() == 1 && rig.sent[0] == padded(f)));
         CHECK(sum_of(rig.sent[0], 34) == 0xFFFF - 0x1234);  // the receiver adds the pseudo header and gets all ones
     }
@@ -515,7 +617,7 @@ void send() {
     refused(with(summed, 0x3000, 0x4000), "COE_CR", 0x10000C, 4, 1);
 }
 
-void receive() {
+TEST(lan9500_receive) {
     for (unsigned offset = 0; offset < 4; offset++) {
         Rig rig;
         rig.open();
@@ -627,9 +729,10 @@ void allow(std::uint32_t (&table)[2], const Lan9500::Mac& address) {
     table[index >> 5] |= 1u << (index & 31);
 }
 
-void filter() {
-    const Lan9500::Mac other = {0x02, 0x11, 0x22, 0x33, 0x44, 0x56}, high = {0x02, 0x11, 0x22, 0x33, 0x45, 0x55},
-                       all = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+TEST(lan9500_filter) {
+    const Lan9500::Mac other = {0x02, 0x11, 0x22, 0x33, 0x44, 0x56};
+    const Lan9500::Mac high = {0x02, 0x11, 0x22, 0x33, 0x45, 0x55};
+    const Lan9500::Mac all = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
     std::vector<Lan9500::Mac> groups;
     for (std::uint8_t i = 1; i <= 40; i++)
         groups.push_back({0x01, 0x00, 0x5E, 0, 0, i});
@@ -684,7 +787,7 @@ void filter() {
     CHECK(!rig.diag.stopped());
 }
 
-void queue() {
+TEST(lan9500_queue) {
     Rig rig;
     rig.open();
     // 1000 bytes make 1012 in the queue: 20 fit in 20 KB.
@@ -701,7 +804,8 @@ void queue() {
         rig.chip.receive(frame(1000, 0x800, kMac, i));
     CHECK(rig.chip.dropped() == 7);
     got = parse(rig.transfer());
-    CHECK((got.size() == 18 && got[0].frame == frame(1000, 0x800, kMac, 18) && got[2].frame == frame(1000, 0x800, kMac, 25)));
+    CHECK((got.size() == 18 && got[0].frame == frame(1000, 0x800, kMac, 18) &&
+           got[2].frame == frame(1000, 0x800, kMac, 25)));
     CHECK(parse(rig.transfer()).size() == 2);
     Bytes packet;
     CHECK(rig.chip.in(1, packet) == Answer::Nak);
@@ -718,12 +822,14 @@ void queue() {
     CHECK(!rig.diag.stopped());
 }
 
-void unknown() {
+TEST(lan9500_unknown) {
     const auto stops = [](const char* why, const std::function<void(Rig&)>& what) {
         Rig rig;
         what(rig);
-        if (!rig.stopped_for(why))
-            throw TestFailure(std::string("no stop for ") + why + (rig.diag.stopped() ? ": " + rig.diag.report().detail : ""));
+        if (!rig.stopped_for(why)) {
+            throw TestFailure(std::string("no stop for ") + why +
+                              (rig.diag.stopped() ? ": " + rig.diag.report().detail : ""));
+        }
         CHECK(rig.diag.report().detail.find("lan9500") != std::string::npos);
     };
     stops("read of register 0x44", [](Rig& r) { r.get(0x44); });
@@ -765,7 +871,7 @@ void unknown() {
     });
 }
 
-void power() {
+TEST(lan9500_power) {
     Rig rig;
     rig.open();
     rig.phy(30, 0x50);
@@ -811,7 +917,7 @@ void power() {
 }
 
 // Behind a hub of USB 1.1, or at the companion controller: packets of 64 bytes.
-void full_speed() {
+TEST(lan9500_full_speed) {
     Rig rig(false);
     rig.chip.set_powered(true);
     rig.chip.set_cable(true);
@@ -836,7 +942,7 @@ void full_speed() {
         int packets = 0;
         const Bytes got = rig.transfer(&packets);
         CHECK((got.size() >= size + 4 && packets == int(got.size() / 64) + 1));
-        CHECK(std::search(got.begin(), got.end(), f.begin(), f.end()) != got.end());
+        CHECK(!std::ranges::search(got, f).empty());
     }
     // A burst is at most the driver's buffer.
     for (int i = 0; i < 8; i++)
@@ -851,16 +957,4 @@ void full_speed() {
 
 }  // namespace
 
-void register_lan9500_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["lan9500_descriptors"] = descriptors;
-    tests["lan9500_start"] = start;
-    tests["lan9500_eeprom"] = eeprom;
-    tests["lan9500_phy"] = phy;
-    tests["lan9500_send"] = send;
-    tests["lan9500_receive"] = receive;
-    tests["lan9500_filter"] = filter;
-    tests["lan9500_queue"] = queue;
-    tests["lan9500_full_speed"] = full_speed;
-    tests["lan9500_unknown"] = unknown;
-    tests["lan9500_power"] = power;
-}
+}  // namespace vitaemu

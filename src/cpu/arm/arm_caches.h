@@ -1,0 +1,183 @@
+// How long the Cortex-A9 cores of the console wait for their memory: the level 1 caches, the level 2
+// cache, the memory behind them, and the prediction of branches.
+//
+// Only time is decided here, never what is read: every core and device sees one memory. That is what a
+// guest that keeps the rules for its caches sees on hardware too. docs/hardware/cortex-a9.md, "The caches".
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <optional>
+#include <utility>
+#include <vector>
+
+#include "core/bus.h"
+#include "cpu/arm/arm_cost.h"
+
+namespace vitaemu {
+
+class ArmCaches {
+public:
+    static constexpr unsigned kCores = 4, kSeen = 1024;  // kSeen: a power of 2
+    static constexpr Addr kLine = 32;
+
+    enum class Access : std::uint8_t {
+        Load,
+        Store,
+        Fetch,
+        Preload,
+        Clean,
+        Drop,
+        CleanAndDrop,  // of the line of an address
+        Way,           // of a set and way: `slack` is 1 to clean it, 2 to drop it, 3 for both
+        Barrier,
+    };
+    // What the page tables say of the memory.
+    static constexpr std::uint32_t kInner = 0x3, kOuter = 0xC;  // 0: not kept in a cache
+    static constexpr std::uint32_t kNormal = 0x10, kGlobal = 0x40, kDataOn = 0x80, kFetchOn = 0x100, kWalked = 0x200;
+    static constexpr unsigned kPageShift = 10;  // 0: 4 KiB, 1: 64 KiB, 2: 1 MiB, 3: 16 MiB
+    struct Touch {
+        std::uint32_t address = 0, physical = 0;
+        Access what = Access::Load;
+        unsigned size = 4;  // in bytes, of what is in one line
+        std::uint32_t memory = 0;
+        std::uint32_t space = 0;  // ASID
+        std::uint32_t slack = 0;  // ArmHint
+        bool blocks = false;      // ArmHint
+        std::uint32_t tag = 0;    // of the line at that address, for `seen`
+        std::uint64_t at = 0;     // the core's time, in parts of a clock (ArmCore::kParts)
+    };
+
+    struct Counts {
+        std::uint64_t code_misses = 0, data_misses = 0, evictions = 0, mispredicted = 0;
+        std::uint64_t near_code_misses = 0, near_data_misses = 0, table_walks = 0;  // of the TLBs
+        std::uint64_t asked_others = 0, others_had = 0;                 // for a line that the first cache did not have
+        std::uint64_t code_waits = 0, load_waits = 0, store_waits = 0;  // in parts of a clock
+    };
+    // Of the level 2 cache: what its event counters can count, by their numbers.
+    struct Shared {
+        std::uint64_t evictions = 0, read_hits = 0, reads = 0, write_hits = 0, writes = 0, written_through = 0,
+                      fetch_hits = 0, fetches = 0, allocated = 0;
+    };
+
+    ArmCaches();
+
+    // How long a clock of the cores is, from now on.
+    void set_clock(std::uint64_t picoseconds);
+
+    // What stands for a line of 32 bytes in `seen`, in the regime (0 to 15) that its address is of.
+    static constexpr std::uint32_t tag(std::uint32_t address, unsigned regime) {
+        return (address / kLine << 4 | regime) + 1;
+    }
+    static constexpr std::uint32_t tagged(std::uint32_t tag) { return (tag - 1) >> 4; }  // address / 32
+
+    // What the core waits for this, in parts of a clock.
+    unsigned touch(unsigned n, const Touch& t);
+    // The same for a branch at `from` after which the core runs what is at `to`; `next` is what is behind it.
+    unsigned branch(unsigned n, ArmBranch what, std::uint32_t from, std::uint32_t next, std::uint32_t to);
+    // The core's preload engine asks for a line (physical address / 32), for the level 2 cache alone.
+    void preload(unsigned n, std::uint32_t line, std::uint64_t at);
+
+    // For each core the lines that a load, a store or a fetch finds in the first cache at once, whatever
+    // else has happened: at address / 32 % kSeen the tag. Whoever has one there need not ask. All may be cleared.
+    std::uint32_t* seen(unsigned core, Access what) { return cores_[core].seen[static_cast<unsigned>(what)].data(); }
+
+    void reset(unsigned core);
+    void reset();
+    void drop_code(unsigned n, std::optional<Addr> line);
+    void drop_translations(unsigned n);
+
+    // The level 2 cache's controller
+    void set_shared(bool on);
+    void drop_shared(std::uint32_t ways);  // by a bit for each
+    void drop_shared_line(Addr physical);
+
+    const Counts& counts(unsigned core) const { return cores_[core].counts; }
+    const Shared& shared() const { return shared_counts_; }
+    std::uint64_t shared(unsigned event) const;  // by the numbers of the controller's event counters
+
+private:
+    static constexpr unsigned kWays = 4, kSets = 256, kSharedWays = 16, kSharedSets = 4096;
+    static constexpr unsigned kFills = 4, kStores = 4, kReturns = 8, kHistory = 16, kCounters = 2048;
+    static constexpr unsigned kTargetSets = 256, kNearPages = 32, kPageSets = 64, kLikely = 64;
+    static constexpr std::uint32_t kNone = ~0u;
+
+    enum class State : std::uint8_t { Shared, Exclusive, Modified };
+    struct Line {
+        std::uint32_t line = kNone;  // physical address / 32
+        State state = State::Shared;
+        std::uint64_t ready = 0;                      // when it is there
+        std::array<std::uint32_t, 2> tag{}, place{};  // in `seen`, for loads (and fetches) and for stores
+    };
+    using Cache = std::vector<Line>;
+    struct Store {                   // a line that is being written to and that the first cache does not have
+        std::uint32_t line = kNone;  // none: it is on its way
+        std::uint32_t bytes = 0;     // written so far, by a bit for each
+        bool outer = false;
+        std::uint64_t done = 0;
+    };
+    struct Target {
+        std::uint32_t from = kNone, to = 0;
+    };
+    struct Core {
+        std::array<std::vector<std::uint32_t>, 3> seen;
+        Cache data, code;
+        std::array<std::uint64_t, kFills> fills{};
+        std::array<Store, kStores> stores{};
+        std::uint64_t shared_free = 0, memory_free = 0;
+        std::array<std::pair<std::uint32_t, std::uint64_t>, 8>
+            preloaded{};  // lines on their way to the level 2 cache, and when they are there
+        unsigned next_preloaded = 0;
+        std::uint64_t preloads_until = 0;
+        std::uint32_t last_far = 0, last_plain = kNone, last_code = kNone;  // lines: of the memory, not kept, of code
+        std::uint64_t last_plain_at = 0, last_plain_ready = 0;
+        std::uint32_t last_plain_store = kNone;
+        std::uint64_t stall_from = 0, stall_until = 0;                      // the last wait for a load
+        std::array<std::array<std::uint64_t, kNearPages>, 2> near_pages{};  // the first TLBs, for data and for code
+        std::array<unsigned, 2> next_near{};
+        std::array<std::array<std::uint8_t, kLikely>, 2> likely_near{};  // where a page was found last: only for speed
+        std::array<std::array<std::uint64_t, 2>, kPageSets> pages{};
+        std::uint32_t random = 1;
+        std::vector<std::uint8_t> counters;  // of the branch predictor
+        std::vector<std::array<Target, 2>> targets;
+        std::uint32_t history = 0;
+        std::array<std::uint32_t, kReturns> returns{};
+        unsigned top = 0;
+        Counts counts;
+    };
+    struct SharedLine {
+        std::uint32_t line = kNone;
+        bool dirty = false;
+    };
+
+    static Line* find(Cache& cache, std::uint32_t line);
+    static void forget(Core& core, Line& line, bool code);
+    static void note(Core& core, Line& line, const Touch& t, unsigned which);
+    Line& make_room(unsigned n, Cache& cache, std::uint32_t line, bool code, std::uint64_t at);
+    bool in_shared(std::uint32_t line, bool write, bool fetch, bool& threw_out_dirty);
+    std::uint64_t fill(unsigned n, std::uint32_t line, bool own, bool fetch, bool outer, std::uint64_t at);
+    std::uint64_t from_memory(Core& core, std::uint32_t line, bool dirty, std::uint64_t at);
+    void send(unsigned n, Store& s, std::uint64_t at);
+    unsigned translate(unsigned n, const Touch& t);
+    static void ask_again(Core& core, std::uint64_t key, bool code);
+    unsigned load(unsigned n, const Touch& t);
+    unsigned store(unsigned n, const Touch& t);
+    unsigned fetch(unsigned n, const Touch& t);
+    unsigned not_kept(unsigned n, const Touch& t);
+    unsigned barrier(unsigned n, const Touch& t);
+    void clean(unsigned n, Line& line);
+
+    std::array<Core, kCores> cores_;
+    std::vector<SharedLine> shared_;
+    std::uint32_t shared_random_ = 1;
+    bool shared_on_ = false;
+    Shared shared_counts_;
+    // In parts of a clock
+    struct Memory {
+        unsigned latency = 0, each = 0, plain_latency = 0, plain_each = 0, plain_write = 0;
+    };
+    Memory main_, video_;
+    unsigned far_ = 0, far_each_ = 0, write_back_ = 0, write_whole_ = 0;
+};
+
+}  // namespace vitaemu

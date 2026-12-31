@@ -4,7 +4,7 @@
 
 #include <algorithm>
 #include <array>
-#include <cstdio>
+#include <format>
 #include <new>
 #include <utility>
 
@@ -18,31 +18,42 @@ constexpr char kDeviceId[] = "VITAEMU-BRIDGE-NOT-A-CONSOLE";
 
 // PTP/IP packet types. A packet is: length (of all of it), type, body.
 enum : std::uint32_t {
-    kInitCommand = 1, kInitCommandAck = 2, kInitEvent = 3, kInitEventAck = 4, kCommand = 6, kResponse = 7,
-    kEvent = 8, kStartData = 9, kData = 10, kCancel = 11, kEndData = 12, kPing = 13, kPong = 14,
+    kInitCommand = 1,
+    kInitCommandAck = 2,
+    kInitEvent = 3,
+    kInitEventAck = 4,
+    kCommand = 6,
+    kResponse = 7,
+    kEvent = 8,
+    kStartData = 9,
+    kData = 10,
+    kCancel = 11,
+    kEndData = 12,
+    kPing = 13,
+    kPong = 14,
 };
 
-constexpr std::size_t kChunk = 32756;         // data bytes a packet, as VitaMTP sends them
-constexpr std::size_t kOutBatch = 256 * 1024; // of data packets made ahead of the socket
-constexpr std::size_t kMaxPacket = 16 << 20;  // from QCMA; its own are far smaller
-constexpr std::size_t kPerLook = 32 << 20;    // read at most this, then let the machine run
+constexpr std::size_t kChunk = 32756;          // data bytes a packet, as VitaMTP sends them
+constexpr std::size_t kOutBatch = 256 * 1024;  // of data packets made ahead of the socket
+constexpr std::size_t kMaxPacket = 16 << 20;   // from QCMA; its own are far smaller
+constexpr std::size_t kPerLook = 32 << 20;     // read at most this, then let the machine run
 
 constexpr std::uint16_t kOpenSession = 0x1002, kCloseSession = 0x1003, kOk = 0x2001, kAlreadyOpen = 0x201E;
 
 // The request's data-phase field says "none" whatever follows, so the operation decides:
 // these are the ones VitaMTP sends data with (standard MTP, then Sony's).
 bool sends_data(std::uint16_t code) {
-    constexpr std::array<std::uint16_t, 14> ops = {0x100C, 0x100D, 0x1016, 0x9804, 0x9515, 0x9516, 0x951C,
-                                                   0x9520, 0x9523, 0x9529, 0x952C, 0x9533, 0x9535, 0x953C};
-    return std::find(ops.begin(), ops.end(), code) != ops.end();
+    constexpr std::array<std::uint16_t, 14> kCodes = {0x100C, 0x100D, 0x1016, 0x9804, 0x9515, 0x9516, 0x951C,
+                                                      0x9520, 0x9523, 0x9529, 0x952C, 0x9533, 0x9535, 0x953C};
+    return std::ranges::find(kCodes, code) != kCodes.end();
 }
 
 // And these it waits for data from: it must get a data phase even when the data is empty.
 bool gets_data(std::uint16_t code) {
-    constexpr std::array<std::uint16_t, 20> ops = {0x1001, 0x1007, 0x1009, 0x101B, 0x9803, 0x9511, 0x9514, 0x951F,
-                                                   0x9524, 0x9528, 0x952B, 0x952E, 0x952F, 0x9534, 0x9536, 0x9537,
-                                                   0x953B, 0x1004, 0x1005, 0x1008};
-    return std::find(ops.begin(), ops.end(), code) != ops.end();
+    constexpr std::array<std::uint16_t, 20> kCodes = {0x1001, 0x1007, 0x1009, 0x101B, 0x9803, 0x9511, 0x9514,
+                                                      0x951F, 0x9524, 0x9528, 0x952B, 0x952E, 0x952F, 0x9534,
+                                                      0x9536, 0x9537, 0x953B, 0x1004, 0x1005, 0x1008};
+    return std::ranges::find(kCodes, code) != kCodes.end();
 }
 
 void add16(Bytes& out, std::uint16_t v) {
@@ -70,11 +81,7 @@ void add_message(Bytes& out, std::uint32_t type, const MtpMessage& m, std::size_
         add32(out, m.parameters[i]);
 }
 
-std::string name_of(std::uint16_t code) {
-    char text[8];
-    std::snprintf(text, sizeof(text), "0x%04X", code);
-    return text;
-}
+std::string name_of(std::uint16_t code) { return std::format("0x{:04X}", code); }
 
 }  // namespace
 
@@ -128,7 +135,7 @@ void QcmaBridge::close_all() {
     collecting_.reset();
     ready_.reset();
     waiting_ = false;
-    incoming_ = {};
+    incoming_.clear();
     incoming_at_ = 0;
     response_.clear();
 }
@@ -157,7 +164,7 @@ void QcmaBridge::tick() {
     // MTP has no way to tell the console that the PC went away: close its session for it.
     if (close_session_ && !link_->busy()) {
         close_session_ = session_open_ = false;
-        link_->transact({kCloseSession, ++transaction_, {}}, nullptr, [](MtpLink::Result) {});
+        link_->transact({kCloseSession, ++transaction_, {}}, nullptr, [](const MtpLink::Result&) {});
     }
     if (stage_ > Stage::Waiting && stage_ < Stage::Session && Clock::now() >= deadline_) {
         retry_later(stage_ == Stage::Connecting ? "" : "QCMA did not finish connecting; trying again");
@@ -165,22 +172,21 @@ void QcmaBridge::tick() {
     }
     switch (stage_) {
     case Stage::Off:
-    case Stage::Refused:
-        break;
+    case Stage::Refused: break;
     case Stage::Waiting:
         if (Clock::now() >= deadline_)
             connect();
         break;
     case Stage::Connecting:
         switch (control_.stream.state()) {
-        case NetStream::State::Connecting:
-            break;
+        case NetStream::State::Connecting: break;
         case NetStream::State::Closed: {
             std::string why;
-            if (!told_absent_)
+            if (!told_absent_) {
                 why = "QCMA is not running, or its wireless listening is off (nothing answers on 127.0.0.1:" +
                       std::to_string(ports_.qcma) +
-                      "; QCMA's settings, tab \"Other\", \"Disable Wi-Fi monitoring\" must be off); trying every 2 s";
+                      R"(; QCMA's settings, tab "Other", "Disable Wi-Fi monitoring" must be off); trying every 2 s)";
+            }
             told_absent_ = true;
             retry_later(why);
             break;
@@ -209,9 +215,7 @@ void QcmaBridge::tick() {
             stage_ = Stage::Calling;
         accept_calls();
         break;
-    case Stage::Calling:
-        accept_calls();
-        break;
+    case Stage::Calling: accept_calls(); break;
     case Stage::Session:
         pump();
         events_.flush();
@@ -230,22 +234,24 @@ void QcmaBridge::read_reply() {
     const std::string reply(control_.in.begin(), control_.in.end());
     const std::size_t end = reply.find("\r\n");
     if (end == std::string::npos) {
-        if (control_.stream.state() == NetStream::State::Closed)
+        if (control_.stream.state() == NetStream::State::Closed) {
             retry_later("QCMA closed the connection without an answer; trying again");
-        else if (reply.size() > 1024)
+        } else if (reply.size() > 1024) {
             retry_later("bad answer from QCMA to CONNECT; trying again");
+        }
         return;
     }
     const std::string status = reply.substr(0, end);
-    if (status.rfind("HTTP/1.1 605", 0) == 0) {
-        log_("QCMA answered 605: it does not know this console and wants a PIN registration, which this bridge "
-             "does not do; unplug the cable to try again");
+    if (status.starts_with("HTTP/1.1 605")) {
+        log_(
+            "QCMA answered 605: it does not know this console and wants a PIN registration, which this bridge "
+            "does not do; unplug the cable to try again");
         close_all();
         stage_ = Stage::Refused;
         return;
     }
     // 210 says "registered already", which is what QCMA answers to every ID.
-    if (status.rfind("HTTP/1.1 210", 0) != 0 && status.rfind("HTTP/1.1 200", 0) != 0) {
+    if (!status.starts_with("HTTP/1.1 210") && !status.starts_with("HTTP/1.1 200")) {
         retry_later("bad answer from QCMA to CONNECT; trying again");
         return;
     }
@@ -280,7 +286,8 @@ bool QcmaBridge::serve(Channel& channel, bool commands) {
         total += got;
         std::size_t at = 0;
         while (channel.in.size() - at >= 8) {
-            const std::uint32_t length = rd32(channel.in, at), type = rd32(channel.in, at + 4);
+            const std::uint32_t length = rd32(channel.in, at);
+            const std::uint32_t type = rd32(channel.in, at + 4);
             if (length < 8 || length > kMaxPacket) {
                 retry_later("bad packet from QCMA: length " + std::to_string(length) + "; dropping the connection");
                 return false;
@@ -341,10 +348,11 @@ bool QcmaBridge::packet(Channel& channel, bool commands, std::uint32_t type, Byt
             body.size() - 4 > expected_ - collecting_->data->size())
             return bad("data that does not fit its start");
         collecting_->data->insert(collecting_->data->end(), body.begin() + 4, body.end());
-        if (collecting_->data->size() == expected_)
+        if (collecting_->data->size() == expected_) {
             ready_ = std::exchange(collecting_, std::nullopt);
-        else if (type == kEndData)
+        } else if (type == kEndData) {
             return bad("data shorter than announced");
+        }
     } else if (type == kCancel && commands) {
         collecting_.reset();  // the console has not heard of it yet
     } else {
@@ -356,8 +364,9 @@ bool QcmaBridge::packet(Channel& channel, bool commands, std::uint32_t type, Byt
 
 bool QcmaBridge::command(ByteSpan body) {
     if (body.size() < 10 || body.size() > 30 || (body.size() - 10) % 4 != 0 || ready_) {
-        retry_later("bad packet from QCMA: a command of the wrong size or before the last was done; "
-                    "dropping the connection");
+        retry_later(
+            "bad packet from QCMA: a command of the wrong size or before the last was done; "
+            "dropping the connection");
         return false;
     }
     Command next;
@@ -385,21 +394,25 @@ void QcmaBridge::issue() {
     ready_.reset();
     waiting_ = true;
     // The callback keeps the data alive for as long as the link may read it.
-    link_->transact(sent.message, sent.data.get(), [this, sent, generation = generation_](MtpLink::Result result) {
-        if (generation == generation_)
-            answered(sent, std::move(result));
-        else if (sent.message.code == kOpenSession && result.response.code == kOk)
-            close_session_ = session_open_ = true;  // opened for a PC that has gone
-    });
+    link_->transact(sent.message, sent.data.get(),
+                    [this, sent = sent, generation = generation_](MtpLink::Result result) {
+                        if (generation == generation_) {
+                            answered(sent, std::move(result));
+                        } else if (sent.message.code == kOpenSession && result.response.code == kOk) {
+                            close_session_ = session_open_ = true;  // opened for a PC that has gone
+                        }
+                    });
 }
 
 void QcmaBridge::answered(const Command& command, MtpLink::Result result) {
     waiting_ = false;
-    const std::uint16_t op = command.message.code, code = result.response.code;
-    if (op == kOpenSession && (code == kOk || code == kAlreadyOpen))
+    const std::uint16_t op = command.message.code;
+    const std::uint16_t code = result.response.code;
+    if (op == kOpenSession && (code == kOk || code == kAlreadyOpen)) {
         session_open_ = true;
-    else if (op == kCloseSession)
+    } else if (op == kCloseSession) {
         session_open_ = false;
+    }
     response_.clear();
     add_message(response_, kResponse, result.response, 5);
     // QCMA takes a response in place of the data as a failure, which it is.
@@ -442,7 +455,7 @@ void QcmaBridge::pump() {
 
 void QcmaBridge::event(const MtpMessage& message) {
     if (stage_ != Stage::Session)
-        return;  // nobody to tell
+        return;                                    // nobody to tell
     add_message(events_.out, kEvent, message, 3);  // VitaMTP reads at most three
     events_.flush();
 }

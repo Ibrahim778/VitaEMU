@@ -50,7 +50,7 @@ public:
     // offers. Throws std::invalid_argument for another size, std::logic_error before begin().
     std::array<std::uint8_t, 64> answer(ByteSpan card_challenge);
     // Command 0x4A: the host's proof {mac[8], reserved[24]} (32 bytes). The card accepts it.
-    void accept_proof(ByteSpan proof);
+    static void accept_proof(ByteSpan proof);
     const Identity& identity() const { return identity_; }
     // The 512-byte certificate the card presents at command 0x4B, or nullopt if it has none.
     const std::optional<std::array<std::uint8_t, 512>>& certificate() const { return certificate_; }

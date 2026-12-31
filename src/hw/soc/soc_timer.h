@@ -23,6 +23,8 @@ public:
     ~SocTimer() override;
     SocTimer(const SocTimer&) = delete;
     SocTimer& operator=(const SocTimer&) = delete;
+    SocTimer(SocTimer&&) = delete;
+    SocTimer& operator=(SocTimer&&) = delete;
 
     std::function<void(bool)> on_interrupt;  // the line's level changed
     std::function<void()> on_alarm_set;      // an access has made something due
@@ -35,8 +37,8 @@ public:
 private:
     std::uint64_t count() const;
     Picoseconds time_of(std::uint64_t ticks) const;
-    void settle();      // the count so far becomes the start of what follows
-    void arrange();     // the interrupt that is due, if any
+    void settle();   // the count so far becomes the start of what follows
+    void arrange();  // the interrupt that is due, if any
     void matched();
     void set_status(std::uint32_t status);
     void unknown(const std::string& what);
@@ -50,12 +52,12 @@ private:
     std::uint32_t control_ = 0;
     bool running_ = false;
     std::uint32_t mhz_ = 0, divider_ = 1;  // of its clock, while it runs
-    std::uint64_t start_ = 0;        // the count at started_, or while it stands still
-    std::uint64_t rounds_ = 0;       // of one that repeats, since started_
+    std::uint64_t start_ = 0;              // the count at started_, or while it stands still
+    std::uint64_t rounds_ = 0;             // of one that repeats, since started_
     Picoseconds started_ = 0;
     std::uint64_t limit_ = 0;
     std::uint32_t status_ = 0;
-    std::uint64_t event_ = 0;        // in the scheduler; 0: none
+    std::uint64_t event_ = 0;  // in the scheduler; 0: none
 };
 
 }  // namespace vitaemu

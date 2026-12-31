@@ -55,16 +55,16 @@ private:
     std::uint32_t run();
     struct Block;
     std::uint32_t open(std::uint32_t mode, bool header_only, Block& block);
-    std::uint32_t decrypt_block();             // 1, 3
-    std::uint32_t bind_block();                // 2
-    std::uint32_t check_header();              // 10
+    std::uint32_t decrypt_block();                   // 1, 3
+    std::uint32_t bind_block();                      // 2
+    std::uint32_t check_header();                    // 10
     std::uint32_t cipher(bool encrypt, bool fused);  // 4, 5, 7, 8
-    std::uint32_t hash();                      // 11
-    void key_pair();                           // 12
-    void multiply();                           // 13
-    std::uint32_t sign();                      // 16
-    std::uint32_t verify();                    // 17
-    std::uint32_t certificate();               // 18
+    std::uint32_t hash();                            // 11
+    void key_pair();                                 // 12
+    void multiply();                                 // 13
+    std::uint32_t sign();                            // 16
+    std::uint32_t verify();                          // 17
+    std::uint32_t certificate();                     // 18
 
     Bytes load(std::uint32_t address, std::size_t size);
     void store(std::uint32_t address, ByteSpan data);

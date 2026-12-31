@@ -1,5 +1,6 @@
 // Allegrex tests: small programs of ours, assembled by allegrex_asm.h, run on the interpreter.
 #include <bit>
+#include <format>
 #include <memory>
 #include <random>
 #include <string>
@@ -11,8 +12,9 @@
 #include "cpu/allegrex/allegrex.h"
 #include "test_util.h"
 
-using namespace vitaemu;
-using namespace vitaemu::allegrexasm;
+namespace vitaemu {
+
+using namespace allegrexasm;
 
 namespace {
 
@@ -23,18 +25,19 @@ struct TestDevice : Device {
     Allegrex* cpu = nullptr;
     std::uint32_t value = 0;
     const char* name() const override { return "test device"; }
-    std::uint32_t read(Addr offset, unsigned) override {
+    std::uint32_t read(Addr offset, unsigned /*size*/) override {
         if (offset == 0)
             return value;
         throw UnmappedOffset("test device", offset);
     }
-    void write(Addr offset, unsigned, std::uint32_t v) override {
-        if (offset == 0 && v == 1)
+    void write(Addr offset, unsigned /*size*/, std::uint32_t v) override {
+        if (offset == 0 && v == 1) {
             cpu->end_run();
-        else if (offset == 0)
+        } else if (offset == 0) {
             cpu->set_irq(v - 2, false);
-        else
+        } else {
             throw UnmappedOffset("test device", offset);
+        }
     }
 };
 
@@ -57,6 +60,10 @@ struct Rig {
         cpu.cop0[c0::ebase] = kVector;
     }
     Rig(const Rig&) = delete;
+    Rig& operator=(const Rig&) = delete;
+    Rig(Rig&&) = delete;
+    Rig& operator=(Rig&&) = delete;
+    ~Rig() = default;
 
     void load(const Asm& a, std::uint32_t base = kMain) { CHECK(bus.write_block(base & 0x1FFFFFFF, a.bytes())); }
     std::uint32_t mem32(std::uint32_t addr) {
@@ -75,7 +82,7 @@ struct Rig {
 
 // Assembles what `body` writes, adds a halt and runs it.
 template <typename F>
-void program(Rig& rig, F&& body) {
+void program(Rig& rig, const F& body) {
     Asm a(kMain);
     body(a);
     a.halt();
@@ -86,7 +93,7 @@ void program(Rig& rig, F&& body) {
 
 // The registers after one instruction on two values: rs = a0, rt = a1, result in v0.
 template <typename F>
-std::uint32_t one(std::uint32_t x, std::uint32_t y, F&& instruction) {
+std::uint32_t one(std::uint32_t x, std::uint32_t y, const F& instruction) {
     Rig rig;
     rig.cpu.gpr[a0] = x;
     rig.cpu.gpr[a1] = y;
@@ -96,28 +103,36 @@ std::uint32_t one(std::uint32_t x, std::uint32_t y, F&& instruction) {
 
 // ---------------------------------------------------------------- the table
 
-void allegrex_decode_table() {
+TEST(allegrex_decode_table) {
     const auto table = allegrex_table();
     CHECK(table.size() > 100);
     std::mt19937 random(1);
     for (const AllegrexInsn& row : table) {
         CHECK((row.match & ~row.mask) == 0);
-        for (const AllegrexInsn& other : table)
+        for (const AllegrexInsn& other : table) {
             if (&other != &row && ((row.match ^ other.match) & row.mask & other.mask) == 0)
-                throw TestFailure(std::string("overlap: ") + row.name + " and " + other.name);
+                throw TestFailure(std::format("overlap: {} and {}", row.name, other.name));
+        }
+        // The bits that the table leaves free: none of them, all of them, then any
+        const auto free_bits = [&](int k) -> std::uint32_t {
+            if (k == 0)
+                return 0;
+            return k == 1 ? ~row.mask : random() & ~row.mask;
+        };
         for (int k = 0; k < 200; k++) {
-            const std::uint32_t word = row.match | (k == 0 ? 0 : k == 1 ? ~row.mask : random() & ~row.mask);
+            const std::uint32_t word = row.match | free_bits(k);
             if (allegrex_decode(word) != &row)
-                throw TestFailure(std::string("decodes wrong: ") + row.name);
+                throw TestFailure(std::format("decodes wrong: {}", row.name));
         }
     }
     unsigned refused = 0;
     for (int k = 0; k < 200000; k++) {
         const std::uint32_t word = random();
         const AllegrexInsn* expected = nullptr;
-        for (const AllegrexInsn& row : table)
+        for (const AllegrexInsn& row : table) {
             if ((word & row.mask) == row.match)
                 expected = &row;
+        }
         CHECK(allegrex_decode(word) == expected);
         refused += !expected;
     }
@@ -131,7 +146,7 @@ void allegrex_decode_table() {
 
 // ---------------------------------------------------------------- integer
 
-void allegrex_arithmetic() {
+TEST(allegrex_arithmetic) {
     CHECK(one(7, 9, [](Asm& a) { a.addu(v0, a0, a1); }) == 16);
     CHECK(one(7, 9, [](Asm& a) { a.subu(v0, a0, a1); }) == 0xFFFFFFFE);
     CHECK(one(0xF0F0, 0xFF00, [](Asm& a) { a.and_(v0, a0, a1); }) == 0xF000);
@@ -150,9 +165,18 @@ void allegrex_arithmetic() {
     CHECK(one(1, 0, [](Asm& a) { a.ori(v0, a0, 0x8000); }) == 0x8001);
     CHECK(one(0xFFFF, 0, [](Asm& a) { a.xori(v0, a0, 0x8000); }) == 0x7FFF);
     CHECK(one(0, 0, [](Asm& a) { a.lui(v0, 0x8765); }) == 0x87650000);
-    CHECK(one(3, 4, [](Asm& a) { a.addu(zero, a0, a1); a.move(v0, zero); }) == 0);
-    CHECK(one(5, 0, [](Asm& a) { a.move(v0, a1); a.movz(v0, a0, a1); }) == 5);
-    CHECK(one(5, 1, [](Asm& a) { a.move(v0, a1); a.movz(v0, a0, a1); }) == 1);
+    CHECK(one(3, 4, [](Asm& a) {
+              a.addu(zero, a0, a1);
+              a.move(v0, zero);
+          }) == 0);
+    CHECK(one(5, 0, [](Asm& a) {
+              a.move(v0, a1);
+              a.movz(v0, a0, a1);
+          }) == 5);
+    CHECK(one(5, 1, [](Asm& a) {
+              a.move(v0, a1);
+              a.movz(v0, a0, a1);
+          }) == 1);
     CHECK(one(5, 1, [](Asm& a) { a.movn(v0, a0, a1); }) == 5);
     CHECK(one(5, 0, [](Asm& a) { a.movn(v0, a0, a1); }) == 0);
     CHECK(one(0x00010000, 0, [](Asm& a) { a.clz(v0, a0); }) == 15);
@@ -161,7 +185,7 @@ void allegrex_arithmetic() {
     CHECK(one(0xFFFFFFFF, 0, [](Asm& a) { a.clo(v0, a0); }) == 32);
 }
 
-void allegrex_shifts_and_fields() {
+TEST(allegrex_shifts_and_fields) {
     CHECK(one(0, 0x80000001, [](Asm& a) { a.sll(v0, a1, 4); }) == 0x10);
     CHECK(one(0, 0x80000010, [](Asm& a) { a.srl(v0, a1, 4); }) == 0x08000001);
     CHECK(one(0, 0x80000010, [](Asm& a) { a.sra(v0, a1, 4); }) == 0xF8000001);
@@ -174,8 +198,14 @@ void allegrex_shifts_and_fields() {
     CHECK(one(0xABCD1234, 0, [](Asm& a) { a.ext(v0, a0, 8, 12); }) == 0xD12);
     CHECK(one(0xABCD1234, 0, [](Asm& a) { a.ext(v0, a0, 0, 32); }) == 0xABCD1234);
     CHECK(one(0xABCD1234, 0, [](Asm& a) { a.ext(v0, a0, 31, 1); }) == 1);
-    CHECK(one(0xFFFFFF05, 0x11223344, [](Asm& a) { a.move(v0, a1); a.ins(v0, a0, 8, 8); }) == 0x11220544);
-    CHECK(one(0xCAFEBABE, 0x11223344, [](Asm& a) { a.move(v0, a1); a.ins(v0, a0, 0, 32); }) == 0xCAFEBABE);
+    CHECK(one(0xFFFFFF05, 0x11223344, [](Asm& a) {
+              a.move(v0, a1);
+              a.ins(v0, a0, 8, 8);
+          }) == 0x11220544);
+    CHECK(one(0xCAFEBABE, 0x11223344, [](Asm& a) {
+              a.move(v0, a1);
+              a.ins(v0, a0, 0, 32);
+          }) == 0xCAFEBABE);
     CHECK(one(1, 0, [](Asm& a) { a.ins(v0, a0, 31, 1); }) == 0x80000000);
     CHECK(one(0, 0x11223344, [](Asm& a) { a.wsbh(v0, a1); }) == 0x22114433);
     CHECK(one(0, 0x11223344, [](Asm& a) { a.wsbw(v0, a1); }) == 0x44332211);
@@ -184,7 +214,7 @@ void allegrex_shifts_and_fields() {
     CHECK(one(0, 0x80000006, [](Asm& a) { a.bitrev(v0, a1); }) == 0x60000001);
 }
 
-void allegrex_multiply_divide() {
+TEST(allegrex_multiply_divide) {
     const auto pair = [](std::uint32_t x, std::uint32_t y, auto&& body) {
         Rig rig;
         rig.cpu.gpr[a0] = x;
@@ -211,10 +241,16 @@ void allegrex_multiply_divide() {
     CHECK(pair(5, 0, [](Asm& a) { a.divu(a0, a1); }) == (5ull << 32 | 0xFFFF));
     CHECK(pair(0x10000, 0, [](Asm& a) { a.divu(a0, a1); }) == (0x10000ull << 32 | 0xFFFFFFFF));
     CHECK(pair(0x80000000, 0xFFFFFFFF, [](Asm& a) { a.div(a0, a1); }) == (0xFFFFFFFFull << 32 | 0x80000000));
-    CHECK(one(0x123, 0x456, [](Asm& a) { a.mthi(a0); a.mtlo(a1); a.mfhi(v0); a.mflo(v1); a.addu(v0, v0, v1); }) == 0x579);
+    CHECK(one(0x123, 0x456, [](Asm& a) {
+              a.mthi(a0);
+              a.mtlo(a1);
+              a.mfhi(v0);
+              a.mflo(v1);
+              a.addu(v0, v0, v1);
+          }) == 0x579);
 }
 
-void allegrex_branches() {
+TEST(allegrex_branches) {
     // Every branch, taken and not: bit n of v0 is set when branch n is taken, and the
     // delay slot (counted in v1) runs either way; a "likely" one only when taken.
     Rig rig;
@@ -223,7 +259,8 @@ void allegrex_branches() {
     int n = 0;
     program(rig, [&](Asm& a) {
         const auto t = [&](auto&& branch) {
-            const std::string yes = "yes" + std::to_string(n), end = "end" + std::to_string(n);
+            const std::string yes = "yes" + std::to_string(n);
+            const std::string end = "end" + std::to_string(n);
             branch(yes);
             a.addiu(v1, v1, 1);
             a.b(end);
@@ -233,22 +270,22 @@ void allegrex_branches() {
             a.label(end);
             n++;
         };
-        t([&](const std::string& l) { a.beq(a1, a1, l); });     // 0 taken
-        t([&](const std::string& l) { a.beq(a0, a1, l); });     // 1
-        t([&](const std::string& l) { a.bne(a0, a1, l); });     // 2 taken
-        t([&](const std::string& l) { a.blez(a0, l); });        // 3 taken
-        t([&](const std::string& l) { a.blez(a1, l); });        // 4
-        t([&](const std::string& l) { a.bgtz(a1, l); });        // 5 taken
-        t([&](const std::string& l) { a.bgtz(zero, l); });      // 6
-        t([&](const std::string& l) { a.bltz(a0, l); });        // 7 taken
-        t([&](const std::string& l) { a.bgez(zero, l); });      // 8 taken
-        t([&](const std::string& l) { a.bgez(a0, l); });        // 9
-        t([&](const std::string& l) { a.beql(a1, a1, l); });    // 10 taken
-        t([&](const std::string& l) { a.beql(a0, a1, l); });    // 11 not: slot skipped
-        t([&](const std::string& l) { a.bnel(a1, a1, l); });    // 12 not: skipped
-        t([&](const std::string& l) { a.blezl(zero, l); });     // 13 taken
-        t([&](const std::string& l) { a.bgtzl(a0, l); });       // 14 not: skipped
-        t([&](const std::string& l) { a.bltzl(a1, l); });       // 15 not: skipped
+        t([&](const std::string& l) { a.beq(a1, a1, l); });   // 0 taken
+        t([&](const std::string& l) { a.beq(a0, a1, l); });   // 1
+        t([&](const std::string& l) { a.bne(a0, a1, l); });   // 2 taken
+        t([&](const std::string& l) { a.blez(a0, l); });      // 3 taken
+        t([&](const std::string& l) { a.blez(a1, l); });      // 4
+        t([&](const std::string& l) { a.bgtz(a1, l); });      // 5 taken
+        t([&](const std::string& l) { a.bgtz(zero, l); });    // 6
+        t([&](const std::string& l) { a.bltz(a0, l); });      // 7 taken
+        t([&](const std::string& l) { a.bgez(zero, l); });    // 8 taken
+        t([&](const std::string& l) { a.bgez(a0, l); });      // 9
+        t([&](const std::string& l) { a.beql(a1, a1, l); });  // 10 taken
+        t([&](const std::string& l) { a.beql(a0, a1, l); });  // 11 not: slot skipped
+        t([&](const std::string& l) { a.bnel(a1, a1, l); });  // 12 not: skipped
+        t([&](const std::string& l) { a.blezl(zero, l); });   // 13 taken
+        t([&](const std::string& l) { a.bgtzl(a0, l); });     // 14 not: skipped
+        t([&](const std::string& l) { a.bltzl(a1, l); });     // 15 not: skipped
     });
     CHECK(rig.cpu.gpr[v0] == (1u << 0 | 1u << 2 | 1u << 3 | 1u << 5 | 1u << 7 | 1u << 8 | 1u << 10 | 1u << 13));
     CHECK(rig.cpu.gpr[v1] == 12);  // 16 branches, four of them "likely" and not taken
@@ -301,7 +338,7 @@ void allegrex_branches() {
     CHECK(links.cpu.gpr[v0] == 11);
 }
 
-void allegrex_load_store() {
+TEST(allegrex_load_store) {
     Rig rig;
     rig.poke(kData, 0x83828180);
     rig.poke(kData + 4, 0x87868584);
@@ -383,7 +420,7 @@ void allegrex_load_store() {
     CHECK(linked.cpu.gpr[s0] == 0 && linked.cpu.gpr[s1] == 1 && linked.mem32(kData) == 6);
 }
 
-void allegrex_unknown_stops() {
+TEST(allegrex_unknown_stops) {
     const auto stopped = [](auto&& body, const char* kind) {
         Rig rig;
         Asm a(kMain);
@@ -397,11 +434,37 @@ void allegrex_unknown_stops() {
         CHECK(rig.cpu.pc() == rig.diag.report().pc);
         return rig.cpu.pc();
     };
-    CHECK(stopped([](Asm& a) { a.nop(); a.word(0x00000001); }, "unknown instruction") == kMain + 4);
-    CHECK(stopped([](Asm& a) { a.li(t0, 0x89000000); a.lw(t1, 0, t0); }, "unmapped access") == kMain + 8);
-    CHECK(stopped([](Asm& a) { a.li(t0, 0x89000000); a.sw(t1, 0, t0); }, "unmapped access") == kMain + 8);
-    CHECK(stopped([](Asm& a) { a.li(t0, 0x89000000); a.jr(t0); a.nop(); }, "unmapped access") == 0x89000000);
-    CHECK(stopped([](Asm& a) { a.li(t0, kDevice + 0x80); a.lw(t1, 0, t0); }, "unmapped access") == kMain + 8);
+    CHECK(stopped(
+              [](Asm& a) {
+                  a.nop();
+                  a.word(0x00000001);
+              },
+              "unknown instruction") == kMain + 4);
+    CHECK(stopped(
+              [](Asm& a) {
+                  a.li(t0, 0x89000000);
+                  a.lw(t1, 0, t0);
+              },
+              "unmapped access") == kMain + 8);
+    CHECK(stopped(
+              [](Asm& a) {
+                  a.li(t0, 0x89000000);
+                  a.sw(t1, 0, t0);
+              },
+              "unmapped access") == kMain + 8);
+    CHECK(stopped(
+              [](Asm& a) {
+                  a.li(t0, 0x89000000);
+                  a.jr(t0);
+                  a.nop();
+              },
+              "unmapped access") == 0x89000000);
+    CHECK(stopped(
+              [](Asm& a) {
+                  a.li(t0, kDevice + 0x80);
+                  a.lw(t1, 0, t0);
+              },
+              "unmapped access") == kMain + 8);
     stopped([](Asm& a) { a.word(0x7000003E); }, "unknown instruction");  // dret: the debug unit is not modelled
     stopped([](Asm& a) { a.mfc0(t0, 7); }, "unknown register");
     stopped([](Asm& a) { a.mtc0(t0, 7); }, "unknown register");
@@ -414,7 +477,7 @@ constexpr std::uint32_t bits(float f) { return std::bit_cast<std::uint32_t>(f); 
 
 // fd = f0 after an instruction on fs = f1 and ft = f2.
 template <typename F>
-std::uint32_t fpu(std::uint32_t x, std::uint32_t y, F&& instruction, std::uint32_t control = 0) {
+std::uint32_t fpu(std::uint32_t x, std::uint32_t y, const F& instruction, std::uint32_t control = 0) {
     Rig rig;
     rig.cpu.fpr[1] = x;
     rig.cpu.fpr[2] = y;
@@ -423,7 +486,7 @@ std::uint32_t fpu(std::uint32_t x, std::uint32_t y, F&& instruction, std::uint32
     return rig.cpu.fpr[0];
 }
 
-void allegrex_fpu_arithmetic() {
+TEST(allegrex_fpu_arithmetic) {
     CHECK(fpu(bits(1.5f), bits(2.25f), [](Asm& a) { a.add_s(0, 1, 2); }) == bits(3.75f));
     CHECK(fpu(bits(1.5f), bits(2.25f), [](Asm& a) { a.sub_s(0, 1, 2); }) == bits(-0.75f));
     CHECK(fpu(bits(1.5f), bits(2.25f), [](Asm& a) { a.mul_s(0, 1, 2); }) == bits(3.375f));
@@ -448,14 +511,16 @@ void allegrex_fpu_arithmetic() {
     CHECK(rig.cpu.gpr[t1] == 0x3351);
 }
 
-void allegrex_fpu_rounding() {
+TEST(allegrex_fpu_rounding) {
     // 1 + 2^-25 lies between 1 and the next float above it.
-    const std::uint32_t one_ = bits(1.0f), tiny = bits(0x1p-25f), up = one_ + 1;
+    const std::uint32_t one = bits(1.0f);
+    const std::uint32_t tiny = bits(0x1p-25f);
+    const std::uint32_t up = one + 1;
     const auto add = [](Asm& a) { a.add_s(0, 1, 2); };
-    CHECK(fpu(one_, tiny, add, 0) == one_);  // nearest
-    CHECK(fpu(one_, tiny, add, 1) == one_);  // towards zero
-    CHECK(fpu(one_, tiny, add, 2) == up);    // up
-    CHECK(fpu(one_, tiny, add, 3) == one_);  // down
+    CHECK(fpu(one, tiny, add, 0) == one);  // nearest
+    CHECK(fpu(one, tiny, add, 1) == one);  // towards zero
+    CHECK(fpu(one, tiny, add, 2) == up);   // up
+    CHECK(fpu(one, tiny, add, 3) == one);  // down
     CHECK(fpu(bits(-1.0f), bits(-0x1p-25f), add, 3) == bits(-1.0f) + 1);
     CHECK(fpu(0x01000001, 0, [](Asm& a) { a.cvt_s_w(0, 1); }, 2) == 0x4B800001);
     CHECK(fpu(0x01000001, 0, [](Asm& a) { a.cvt_s_w(0, 1); }, 0) == 0x4B800000);
@@ -464,7 +529,7 @@ void allegrex_fpu_rounding() {
     CHECK(fpu(bits(0x1p-126f), bits(0.5f), [](Asm& a) { a.mul_s(0, 1, 2); }, 1u << 24) == 0);
 }
 
-void allegrex_fpu_convert() {
+TEST(allegrex_fpu_convert) {
     const auto to_word = [](float x, void (Asm::*op)(int, int), std::uint32_t control = 0) {
         return static_cast<std::int32_t>(fpu(bits(x), 0, [op](Asm& a) { (a.*op)(0, 1); }, control));
     };
@@ -486,12 +551,12 @@ void allegrex_fpu_convert() {
     CHECK(fpu(static_cast<std::uint32_t>(-7), 0, [](Asm& a) { a.cvt_s_w(0, 1); }) == bits(-7.0f));
 }
 
-void allegrex_fpu_compare() {
+TEST(allegrex_fpu_compare) {
     // The condition for each of the 16 compares on less, equal, greater and unordered.
     const std::uint32_t nan = 0x7FC00000;
-    const std::uint32_t pairs[4][2] = {{bits(1.0f), bits(2.0f)}, {bits(2.0f), bits(2.0f)},
-                                       {bits(3.0f), bits(2.0f)}, {nan, bits(2.0f)}};
-    for (int cond = 0; cond < 16; cond++)
+    const std::uint32_t pairs[4][2] = {
+        {bits(1.0f), bits(2.0f)}, {bits(2.0f), bits(2.0f)}, {bits(3.0f), bits(2.0f)}, {nan, bits(2.0f)}};
+    for (int cond = 0; cond < 16; cond++) {
         for (int k = 0; k < 4; k++) {
             Rig rig;
             rig.cpu.fpr[1] = pairs[k][0];
@@ -510,6 +575,7 @@ void allegrex_fpu_compare() {
             const bool expected = (k == 0 && (cond & 4)) || (k == 1 && (cond & 2)) || (k == 3 && (cond & 1));
             CHECK(rig.cpu.gpr[v0] == (expected ? 1u : 2u));
         }
+    }
     Rig rig;
     program(rig, [](Asm& a) {
         a.li(t0, 1u << 23);
@@ -528,7 +594,7 @@ void allegrex_fpu_compare() {
     CHECK(rig.cpu.gpr[v0] == 3);
 }
 
-void allegrex_fpu_exceptions() {
+TEST(allegrex_fpu_exceptions) {
     // An enabled cause traps; the destination keeps its value.
     const auto trapped = [](std::uint32_t x, std::uint32_t y, std::uint32_t control, auto&& op) {
         Rig rig;
@@ -545,13 +611,18 @@ void allegrex_fpu_exceptions() {
     };
     const auto divide = [](Asm& a) { a.div_s(0, 1, 2); };
     const auto multiply = [](Asm& a) { a.mul_s(0, 1, 2); };
-    CHECK(trapped(bits(1.0f), 0, 0x0E00, divide));                        // division by zero
-    CHECK(trapped(0, 0, 0x0E00, divide));                                 // invalid
-    CHECK(trapped(bits(3e38f), bits(10.0f), 0x0E00, multiply));           // overflow
-    CHECK(!trapped(bits(1.0f), 0, 0x0800, divide));                       // not enabled
+    CHECK(trapped(bits(1.0f), 0, 0x0E00, divide));               // division by zero
+    CHECK(trapped(0, 0, 0x0E00, divide));                        // invalid
+    CHECK(trapped(bits(3e38f), bits(10.0f), 0x0E00, multiply));  // overflow
+    CHECK(!trapped(bits(1.0f), 0, 0x0800, divide));              // not enabled
     Rig rig;
     rig.cpu.fpr[1] = bits(1.0f);
-    program(rig, [&](Asm& a) { a.div_s(0, 1, 2); a.cfc1(t0, 31); a.add_s(3, 1, 1); a.cfc1(t1, 31); });
+    program(rig, [&](Asm& a) {
+        a.div_s(0, 1, 2);
+        a.cfc1(t0, 31);
+        a.add_s(3, 1, 1);
+        a.cfc1(t1, 31);
+    });
     CHECK(rig.cpu.gpr[t0] == ((1u << 15) | (1u << 5)));  // cause Z and flag Z
     CHECK(rig.cpu.gpr[t1] == (1u << 5));                 // the flag stays, the cause does not
     // Traps for inexact and underflow are not modelled: enabling one stops.
@@ -578,7 +649,7 @@ void noting_handler(Rig& rig) {
     rig.load(h, kVector);
 }
 
-void allegrex_cop0() {
+TEST(allegrex_cop0) {
     Rig rig;
     program(rig, [](Asm& a) {
         a.li(t0, 0x12345678);
@@ -607,7 +678,7 @@ void allegrex_cop0() {
     CHECK(rig.cpu.gpr[s7] == 0 && rig.cpu.gpr[t7] == 1);
 }
 
-void allegrex_exceptions() {
+TEST(allegrex_exceptions) {
     struct Case {
         unsigned code;
         void (*body)(Asm&);
@@ -616,13 +687,44 @@ void allegrex_exceptions() {
     const Case cases[] = {
         {excode::syscall, [](Asm& a) { a.syscall(0x123); }, 0},
         {excode::breakpoint, [](Asm& a) { a.brk(7); }, 0},
-        {excode::overflow, [](Asm& a) { a.lui(t0, 0x7FFF); a.add(t1, t0, t0); }, 0},
-        {excode::overflow, [](Asm& a) { a.lui(t0, 0x8000); a.addiu(t2, zero, 1); a.sub(t1, t0, t2); }, 0},
-        {excode::overflow, [](Asm& a) { a.lui(t0, 0x8000); a.addi(t1, t0, -1); }, 0},
+        {excode::overflow,
+         [](Asm& a) {
+             a.lui(t0, 0x7FFF);
+             a.add(t1, t0, t0);
+         },
+         0},
+        {excode::overflow,
+         [](Asm& a) {
+             a.lui(t0, 0x8000);
+             a.addiu(t2, zero, 1);
+             a.sub(t1, t0, t2);
+         },
+         0},
+        {excode::overflow,
+         [](Asm& a) {
+             a.lui(t0, 0x8000);
+             a.addi(t1, t0, -1);
+         },
+         0},
         {excode::trap, [](Asm& a) { a.teq(zero, zero); }, 0},
-        {excode::address_load, [](Asm& a) { a.li(t0, kData + 1); a.lw(t1, 0, t0); }, kData + 1},
-        {excode::address_load, [](Asm& a) { a.li(t0, kData + 1); a.lh(t1, 0, t0); }, kData + 1},
-        {excode::address_store, [](Asm& a) { a.li(t0, kData + 2); a.sw(t1, 0, t0); }, kData + 2},
+        {excode::address_load,
+         [](Asm& a) {
+             a.li(t0, kData + 1);
+             a.lw(t1, 0, t0);
+         },
+         kData + 1},
+        {excode::address_load,
+         [](Asm& a) {
+             a.li(t0, kData + 1);
+             a.lh(t1, 0, t0);
+         },
+         kData + 1},
+        {excode::address_store,
+         [](Asm& a) {
+             a.li(t0, kData + 2);
+             a.sw(t1, 0, t0);
+         },
+         kData + 2},
     };
     for (const Case& c : cases) {
         Rig rig;
@@ -645,11 +747,14 @@ void allegrex_exceptions() {
     // No trap taken when the condition is false.
     Rig no;
     noting_handler(no);
-    program(no, [](Asm& a) { a.tne(zero, zero); a.li(v0, 1); });
+    program(no, [](Asm& a) {
+        a.tne(zero, zero);
+        a.li(v0, 1);
+    });
     CHECK(no.cpu.gpr[v0] == 1 && no.cpu.gpr[s0] == 0);
 }
 
-void allegrex_exception_delay_slot() {
+TEST(allegrex_exception_delay_slot) {
     Rig rig;
     noting_handler(rig);
     program(rig, [](Asm& a) {
@@ -684,13 +789,16 @@ void allegrex_exception_delay_slot() {
     h.eret();
     h.li(s2, 1);  // eret has no delay slot
     nested.load(h, kVector);
-    program(nested, [](Asm& a) { a.syscall(0); a.li(v0, 7); });
+    program(nested, [](Asm& a) {
+        a.syscall(0);
+        a.li(v0, 7);
+    });
     CHECK(nested.cpu.gpr[s0] == 2 && nested.cpu.gpr[s1] == kMain && nested.cpu.gpr[s2] == 0);
     CHECK(nested.cpu.gpr[v0] == 7);
     CHECK(!(nested.cpu.cop0[c0::status] & c0status::exl));
 }
 
-void allegrex_privileges() {
+TEST(allegrex_privileges) {
     // Without CU1 an FPU instruction is refused, with the unit's number.
     Rig rig;
     noting_handler(rig);
@@ -714,15 +822,37 @@ void allegrex_privileges() {
         });
         CHECK((r.cpu.gpr[s0] >> 2 & 31) == code);
     };
-    in_user([](Asm& a) { a.lui(t0, 0x8808); a.lw(t1, 0, t0); }, excode::address_load);
-    in_user([](Asm& a) { a.lui(t0, 0x8808); a.sw(t1, 0, t0); }, excode::address_store);
+    in_user(
+        [](Asm& a) {
+            a.lui(t0, 0x8808);
+            a.lw(t1, 0, t0);
+        },
+        excode::address_load);
+    in_user(
+        [](Asm& a) {
+            a.lui(t0, 0x8808);
+            a.sw(t1, 0, t0);
+        },
+        excode::address_store);
     in_user([](Asm& a) { a.mfc0(t0, c0::status); }, excode::unusable);
     in_user([](Asm& a) { a.cache(0x08, 0, zero); }, excode::unusable);
-    in_user([](Asm& a) { a.lui(t0, 0x8800); a.jr(t0); a.nop(); }, excode::address_load);
-    in_user([](Asm& a) { a.lui(t0, 0x4808); a.lw(t1, 0, t0); a.syscall(0); }, excode::syscall);
+    in_user(
+        [](Asm& a) {
+            a.lui(t0, 0x8800);
+            a.jr(t0);
+            a.nop();
+        },
+        excode::address_load);
+    in_user(
+        [](Asm& a) {
+            a.lui(t0, 0x4808);
+            a.lw(t1, 0, t0);
+            a.syscall(0);
+        },
+        excode::syscall);
 }
 
-void allegrex_interrupts() {
+TEST(allegrex_interrupts) {
     // A line ends a halt; with interrupts on it is taken, the handler lowers it, eret goes on.
     Rig rig;
     Asm h(kVector);
@@ -831,7 +961,7 @@ void allegrex_interrupts() {
     CHECK(ended.cpu.gpr[v0] == 5);
 }
 
-void allegrex_timer() {
+TEST(allegrex_timer) {
     Rig rig;
     noting_handler(rig);
     Asm a(kMain);
@@ -882,7 +1012,7 @@ void allegrex_timer() {
     CHECK(away.cpu.cop0[c0::cause] & c0cause::timer);
 }
 
-void allegrex_reset_nmi() {
+TEST(allegrex_reset_nmi) {
     Rig rig;
     rig.cpu.reset();
     CHECK(rig.cpu.pc() == 0xBFC00000);
@@ -936,11 +1066,11 @@ void rewriting(Rig& rig, void (*maintain)(Asm&)) {
     });
 }
 
-void allegrex_code_cache() {
+TEST(allegrex_code_cache) {
     Rig stale;
     rewriting(stale, [](Asm&) {});
     CHECK(stale.cpu.gpr[v0] == 1 && stale.cpu.gpr[v1] == 1);  // as a real instruction cache would
-    for (int kind : {0x08, 0x04, 0x00}) {                        // a line by address; by index
+    for (int kind : {0x08, 0x04, 0x00}) {                     // a line by address; by index
         Rig rig;
         static int op;
         op = kind;
@@ -980,7 +1110,7 @@ void allegrex_code_cache() {
 }
 
 // A program that does a bit of everything, run whole, in slices and without kept code.
-void allegrex_same_run() {
+TEST(allegrex_same_run) {
     const auto run = [](std::uint64_t slice, bool keep) {
         Rig rig;
         rig.cpu.keep_code(keep);
@@ -1043,28 +1173,4 @@ void allegrex_same_run() {
 
 }  // namespace
 
-void register_allegrex_tests(std::map<std::string, std::function<void()>>& tests) {
-#define T(name) tests[#name] = name
-    T(allegrex_decode_table);
-    T(allegrex_arithmetic);
-    T(allegrex_shifts_and_fields);
-    T(allegrex_multiply_divide);
-    T(allegrex_branches);
-    T(allegrex_load_store);
-    T(allegrex_unknown_stops);
-    T(allegrex_fpu_arithmetic);
-    T(allegrex_fpu_rounding);
-    T(allegrex_fpu_convert);
-    T(allegrex_fpu_compare);
-    T(allegrex_fpu_exceptions);
-    T(allegrex_cop0);
-    T(allegrex_exceptions);
-    T(allegrex_exception_delay_slot);
-    T(allegrex_privileges);
-    T(allegrex_interrupts);
-    T(allegrex_timer);
-    T(allegrex_reset_nmi);
-    T(allegrex_code_cache);
-    T(allegrex_same_run);
-#undef T
-}
+}  // namespace vitaemu

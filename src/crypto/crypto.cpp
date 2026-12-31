@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
-
 #include <string>
 
 #define MBEDTLS_ALLOW_PRIVATE_ACCESS  // the state of a hash between its blocks
@@ -18,21 +17,26 @@
 #include <mbedtls/hmac_drbg.h>
 #include <mbedtls/md.h>
 #include <mbedtls/pk.h>
+#include <mbedtls/platform_util.h>
 #include <mbedtls/rsa.h>
 #include <mbedtls/sha1.h>
 #include <mbedtls/sha256.h>
 #include <miniz.h>
+
+#include "common/numbers.h"
 
 namespace vitaemu {
 
 namespace {
 
 struct AesContext {
-    mbedtls_aes_context ctx;
+    mbedtls_aes_context ctx{};
     AesContext() { mbedtls_aes_init(&ctx); }
     ~AesContext() { mbedtls_aes_free(&ctx); }
     AesContext(const AesContext&) = delete;
     AesContext& operator=(const AesContext&) = delete;
+    AesContext(AesContext&&) = delete;
+    AesContext& operator=(AesContext&&) = delete;
 };
 
 void check_cbc_arguments(ByteSpan key, ByteSpan iv, ByteSpan data) {
@@ -47,17 +51,16 @@ void check_cbc_arguments(ByteSpan key, ByteSpan iv, ByteSpan data) {
 Bytes aes_cbc(ByteSpan key, ByteSpan iv, ByteSpan data, bool encrypt) {
     check_cbc_arguments(key, iv, data);
     AesContext aes;
-    const unsigned bits = static_cast<unsigned>(key.size() * 8);
+    const auto bits = static_cast<unsigned>(key.size() * 8);
     const int set = encrypt ? mbedtls_aes_setkey_enc(&aes.ctx, key.data(), bits)
                             : mbedtls_aes_setkey_dec(&aes.ctx, key.data(), bits);
     if (set != 0)
         throw std::runtime_error("AES key setup failed");
-    std::array<unsigned char, 16> chain;
+    std::array<unsigned char, 16> chain{};
     std::memcpy(chain.data(), iv.data(), 16);
     Bytes out(data.size());
-    if (!data.empty() &&
-        mbedtls_aes_crypt_cbc(&aes.ctx, encrypt ? MBEDTLS_AES_ENCRYPT : MBEDTLS_AES_DECRYPT, data.size(),
-                              chain.data(), data.data(), out.data()) != 0)
+    if (!data.empty() && mbedtls_aes_crypt_cbc(&aes.ctx, encrypt ? MBEDTLS_AES_ENCRYPT : MBEDTLS_AES_DECRYPT,
+                                               data.size(), chain.data(), data.data(), out.data()) != 0)
         throw std::runtime_error("AES-CBC failed");
     return out;
 }
@@ -79,7 +82,7 @@ Bytes aes_ctr_crypt(ByteSpan key, ByteSpan iv, ByteSpan data) {
     AesContext aes;
     if (mbedtls_aes_setkey_enc(&aes.ctx, key.data(), static_cast<unsigned>(key.size() * 8)) != 0)
         throw std::runtime_error("AES key setup failed");
-    std::array<unsigned char, 16> counter;
+    std::array<unsigned char, 16> counter{};
     std::array<unsigned char, 16> stream{};
     std::memcpy(counter.data(), iv.data(), 16);
     std::size_t offset = 0;
@@ -97,15 +100,16 @@ Bytes aes_ecb(ByteSpan key, ByteSpan data, bool encrypt) {
     if (data.size() % 16 != 0)
         throw std::invalid_argument("AES-ECB data must be a multiple of 16 bytes");
     AesContext aes;
-    const unsigned bits = static_cast<unsigned>(key.size() * 8);
+    const auto bits = static_cast<unsigned>(key.size() * 8);
     if ((encrypt ? mbedtls_aes_setkey_enc(&aes.ctx, key.data(), bits)
                  : mbedtls_aes_setkey_dec(&aes.ctx, key.data(), bits)) != 0)
         throw std::runtime_error("AES key setup failed");
     Bytes out(data.size());
-    for (std::size_t i = 0; i < data.size(); i += 16)
+    for (std::size_t i = 0; i < data.size(); i += 16) {
         if (mbedtls_aes_crypt_ecb(&aes.ctx, encrypt ? MBEDTLS_AES_ENCRYPT : MBEDTLS_AES_DECRYPT, data.data() + i,
                                   out.data() + i) != 0)
             throw std::runtime_error("AES-ECB failed");
+    }
     return out;
 }
 }  // namespace
@@ -120,8 +124,8 @@ Bytes aes_cmac(ByteSpan key, ByteSpan data) {
         mbedtls_cipher_info_from_type(key.size() == 16 ? MBEDTLS_CIPHER_AES_128_ECB : MBEDTLS_CIPHER_AES_256_ECB);
     Bytes out(16);
     static const std::uint8_t none = 0;
-    if (!info || mbedtls_cipher_cmac(info, key.data(), key.size() * 8, data.empty() ? &none : data.data(),
-                                     data.size(), out.data()) != 0)
+    if (!info || mbedtls_cipher_cmac(info, key.data(), key.size() * 8, data.empty() ? &none : data.data(), data.size(),
+                                     out.data()) != 0)
         throw std::runtime_error("AES-CMAC failed");
     return out;
 }
@@ -133,7 +137,8 @@ Bytes aes_cmac_end(ByteSpan key, ByteSpan chain, ByteSpan rest) {
     Bytes out(16);
     mbedtls_cipher_context_t ctx;
     mbedtls_cipher_init(&ctx);
-    bool good = mbedtls_cipher_setup(&ctx, mbedtls_cipher_info_from_values(MBEDTLS_CIPHER_ID_AES, bits, MBEDTLS_MODE_ECB)) == 0 &&
+    bool good = mbedtls_cipher_setup(
+                    &ctx, mbedtls_cipher_info_from_values(MBEDTLS_CIPHER_ID_AES, bits, MBEDTLS_MODE_ECB)) == 0 &&
                 mbedtls_cipher_cmac_starts(&ctx, key.data(), key.size() * 8) == 0;
     if (good) {
         std::memcpy(ctx.cmac_ctx->state, chain.data(), 16);
@@ -158,13 +163,16 @@ Bytes des(ByteSpan key, ByteSpan data, ByteSpan iv, bool encrypt) {
     mbedtls_des3_context ctx;
     mbedtls_des3_init(&ctx);
     int rc = encrypt ? mbedtls_des3_set3key_enc(&ctx, keys) : mbedtls_des3_set3key_dec(&ctx, keys);
-    Bytes out(data.size()), chain(iv.begin(), iv.end());
-    if (rc == 0 && !iv.empty())
-        rc = mbedtls_des3_crypt_cbc(&ctx, encrypt ? MBEDTLS_DES_ENCRYPT : MBEDTLS_DES_DECRYPT, data.size(), chain.data(), data.data(), out.data());
+    Bytes out(data.size());
+    Bytes chain(iv.begin(), iv.end());
+    if (rc == 0 && !iv.empty()) {
+        rc = mbedtls_des3_crypt_cbc(&ctx, encrypt ? MBEDTLS_DES_ENCRYPT : MBEDTLS_DES_DECRYPT, data.size(),
+                                    chain.data(), data.data(), out.data());
+    }
     for (std::size_t at = 0; rc == 0 && iv.empty() && at < data.size(); at += 8)
         rc = mbedtls_des3_crypt_ecb(&ctx, data.data() + at, out.data() + at);
     mbedtls_des3_free(&ctx);
-    std::memset(keys, 0, sizeof keys);
+    mbedtls_platform_zeroize(keys, sizeof keys);
     if (rc != 0)
         throw std::runtime_error("DES failed");
     return out;
@@ -185,13 +193,14 @@ Bytes aes_xts128(ByteSpan data_key, ByteSpan tweak_key, ByteSpan tweak16, ByteSp
     std::memcpy(key + 16, tweak_key.data(), 16);
     mbedtls_aes_xts_context ctx;
     mbedtls_aes_xts_init(&ctx);
-    const int rc_key = encrypt ? mbedtls_aes_xts_setkey_enc(&ctx, key, 256) : mbedtls_aes_xts_setkey_dec(&ctx, key, 256);
+    const int rc_key =
+        encrypt ? mbedtls_aes_xts_setkey_enc(&ctx, key, 256) : mbedtls_aes_xts_setkey_dec(&ctx, key, 256);
     Bytes out(data.size());
     const int rc = rc_key ? rc_key
-                          : mbedtls_aes_crypt_xts(&ctx, encrypt ? MBEDTLS_AES_ENCRYPT : MBEDTLS_AES_DECRYPT, data.size(),
-                                                  tweak16.data(), data.data(), out.data());
+                          : mbedtls_aes_crypt_xts(&ctx, encrypt ? MBEDTLS_AES_ENCRYPT : MBEDTLS_AES_DECRYPT,
+                                                  data.size(), tweak16.data(), data.data(), out.data());
     mbedtls_aes_xts_free(&ctx);
-    std::memset(key, 0, sizeof key);
+    mbedtls_platform_zeroize(key, sizeof key);
     if (rc != 0)
         throw std::runtime_error("XTS-AES failed");
     return out;
@@ -215,8 +224,8 @@ Bytes sha1(ByteSpan data) {
 namespace {
 // Goes on from `state` with `data`. With `end`, gives the digest; without, `state` is moved on.
 template <class Context>
-Bytes hash_on(Context& ctx, HashState& state, ByteSpan data, bool end, int (*update)(Context*, const unsigned char*, std::size_t),
-              int (*finish)(Context*, unsigned char*)) {
+Bytes hash_on(Context& ctx, HashState& state, ByteSpan data, bool end,
+              int (*update)(Context*, const unsigned char*, std::size_t), int (*finish)(Context*, unsigned char*)) {
     std::copy_n(state.words.begin(), std::size(ctx.state), ctx.state);
     ctx.total[0] = static_cast<std::uint32_t>(state.bytes);
     ctx.total[1] = static_cast<std::uint32_t>(state.bytes >> 32);
@@ -240,7 +249,10 @@ Bytes hash_on(HashKind kind, HashState& state, ByteSpan data, bool end) {
     }
     mbedtls_sha256_context ctx;
     mbedtls_sha256_init(&ctx);
-    return hash_on<mbedtls_sha256_context>(ctx, state, data, end, mbedtls_sha256_update, mbedtls_sha256_finish);
+    Bytes digest = hash_on<mbedtls_sha256_context>(ctx, state, data, end, mbedtls_sha256_update, mbedtls_sha256_finish);
+    if (end && kind == HashKind::Sha224)
+        digest.resize(28);  // the same, from other words and without its last one
+    return digest;
 }
 
 Bytes hmac_block(ByteSpan key, std::uint8_t with) {
@@ -255,10 +267,13 @@ Bytes hmac_block(ByteSpan key, std::uint8_t with) {
 
 HashState hash_begin(HashKind kind) {
     HashState state;
-    if (kind == HashKind::Sha1)
+    if (kind == HashKind::Sha1) {
         state.words = {0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0};
-    else
+    } else if (kind == HashKind::Sha224) {
+        state.words = {0xC1059ED8, 0x367CD507, 0x3070DD17, 0xF70E5939, 0xFFC00B31, 0x68581511, 0x64F98FA7, 0xBEFA4FA4};
+    } else {
         state.words = {0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A, 0x510E527F, 0x9B05688C, 0x1F83D9AB, 0x5BE0CD19};
+    }
     return state;
 }
 
@@ -281,16 +296,33 @@ Bytes hmac_end(HashKind kind, const HashState& state, ByteSpan key, ByteSpan res
     return hash_end(kind, outer, hash_end(kind, state, rest));
 }
 
+Bytes hash_kept(const HashState& state) {
+    Bytes kept(40);
+    for (unsigned n = 0; n < 8; n++)
+        wr32(kept, 4 * n, state.words[n]);
+    wr32(kept, 32, static_cast<std::uint32_t>(state.bytes));
+    wr32(kept, 36, static_cast<std::uint32_t>(state.bytes >> 32));
+    return kept;
+}
+
+HashState hash_from(ByteSpan kept) {
+    HashState state;
+    for (unsigned n = 0; n < 8; n++)
+        state.words[n] = rd32(kept, 4 * n);
+    state.bytes = rd64(kept, 32);
+    return state;
+}
+
 Bytes hmac_sha256(ByteSpan key, ByteSpan data) {
     Bytes out(32);
-    if (mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), key.data(), key.size(), data.data(),
-                        data.size(), out.data()) != 0)
+    if (mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), key.data(), key.size(), data.data(), data.size(),
+                        out.data()) != 0)
         throw std::runtime_error("HMAC-SHA256 failed");
     return out;
 }
 
 struct Sha256Stream::Impl {
-    mbedtls_sha256_context ctx;
+    mbedtls_sha256_context ctx{};
     bool open = true;
     Impl() {
         mbedtls_sha256_init(&ctx);
@@ -298,6 +330,10 @@ struct Sha256Stream::Impl {
             throw std::runtime_error("SHA-256 failed");
     }
     ~Impl() { mbedtls_sha256_free(&ctx); }
+    Impl(const Impl&) = delete;
+    Impl& operator=(const Impl&) = delete;
+    Impl(Impl&&) = delete;
+    Impl& operator=(Impl&&) = delete;
 };
 
 Sha256Stream::Sha256Stream() : impl_(std::make_unique<Impl>()) {}
@@ -331,9 +367,13 @@ Bytes bigmac_derive_slot(ByteSpan master_value, ByteSpan seed) {
 // ---------------------------------------------------------------- random
 
 struct Random::Impl {
-    mbedtls_hmac_drbg_context drbg;
+    mbedtls_hmac_drbg_context drbg{};
     Impl() { mbedtls_hmac_drbg_init(&drbg); }
     ~Impl() { mbedtls_hmac_drbg_free(&drbg); }
+    Impl(const Impl&) = delete;
+    Impl& operator=(const Impl&) = delete;
+    Impl(Impl&&) = delete;
+    Impl& operator=(Impl&&) = delete;
 };
 
 Random::Random(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
@@ -352,7 +392,7 @@ Random Random::from_seed(ByteSpan seed) {
 Random Random::from_host() {
     mbedtls_entropy_context entropy;
     mbedtls_entropy_init(&entropy);
-    std::array<unsigned char, 48> seed;
+    std::array<unsigned char, 48> seed{};
     const int got = mbedtls_entropy_func(&entropy, seed.data(), seed.size());
     mbedtls_entropy_free(&entropy);
     if (got != 0)
@@ -388,31 +428,34 @@ int random_callback(void* random, unsigned char* out, std::size_t size) {
 }
 
 struct PkContext {
-    mbedtls_pk_context pk;
+    mbedtls_pk_context pk{};
     PkContext() { mbedtls_pk_init(&pk); }
     ~PkContext() { mbedtls_pk_free(&pk); }
     PkContext(const PkContext&) = delete;
     PkContext& operator=(const PkContext&) = delete;
-    mbedtls_rsa_context* rsa() { return mbedtls_pk_rsa(pk); }
+    PkContext(PkContext&&) = delete;
+    PkContext& operator=(PkContext&&) = delete;
+    mbedtls_rsa_context* rsa() const { return mbedtls_pk_rsa(pk); }
 };
 
 struct RsaContext {
-    mbedtls_rsa_context rsa;
+    mbedtls_rsa_context rsa{};
     RsaContext() { mbedtls_rsa_init(&rsa); }
     ~RsaContext() { mbedtls_rsa_free(&rsa); }
     RsaContext(const RsaContext&) = delete;
     RsaContext& operator=(const RsaContext&) = delete;
+    RsaContext(RsaContext&&) = delete;
+    RsaContext& operator=(RsaContext&&) = delete;
 };
 
 void load_public(RsaContext& ctx, const RsaPublicKey& key) {
     if (key.modulus.size() != kRsaBytes)
         throw std::invalid_argument("RSA modulus must be 256 bytes");
-    const unsigned char e[4] = {static_cast<unsigned char>(key.exponent >> 24),
-                                static_cast<unsigned char>(key.exponent >> 16),
-                                static_cast<unsigned char>(key.exponent >> 8),
-                                static_cast<unsigned char>(key.exponent)};
-    if (mbedtls_rsa_import_raw(&ctx.rsa, key.modulus.data(), key.modulus.size(), nullptr, 0, nullptr, 0, nullptr, 0,
-                               e, sizeof e) != 0 ||
+    const unsigned char e[4] = {
+        static_cast<unsigned char>(key.exponent >> 24), static_cast<unsigned char>(key.exponent >> 16),
+        static_cast<unsigned char>(key.exponent >> 8), static_cast<unsigned char>(key.exponent)};
+    if (mbedtls_rsa_import_raw(&ctx.rsa, key.modulus.data(), key.modulus.size(), nullptr, 0, nullptr, 0, nullptr, 0, e,
+                               sizeof e) != 0 ||
         mbedtls_rsa_complete(&ctx.rsa) != 0)
         throw std::invalid_argument("RSA public key is not usable");
 }
@@ -477,13 +520,18 @@ Bytes rsa_public(const RsaPublicKey& key, ByteSpan block) {
 
 Bytes mod_exp(ByteSpan base, ByteSpan exponent, ByteSpan modulus) {
     struct Mpi {
-        mbedtls_mpi v;
+        mbedtls_mpi v{};
         Mpi() { mbedtls_mpi_init(&v); }
         ~Mpi() { mbedtls_mpi_free(&v); }
         Mpi(const Mpi&) = delete;
         Mpi& operator=(const Mpi&) = delete;
+        Mpi(Mpi&&) = delete;
+        Mpi& operator=(Mpi&&) = delete;
     };
-    Mpi a, e, n, x;
+    Mpi a;
+    Mpi e;
+    Mpi n;
+    Mpi x;
     if (modulus.empty() || (modulus.back() & 1) == 0)
         throw std::invalid_argument("mod_exp needs an odd modulus");
     if (mbedtls_mpi_read_binary(&a.v, base.data(), base.size()) != 0 ||
@@ -495,7 +543,8 @@ Bytes mod_exp(ByteSpan base, ByteSpan exponent, ByteSpan modulus) {
     Bytes out(modulus.size());
     if (mbedtls_mpi_cmp_int(&n.v, 1) == 0)
         return out;  // everything is 0 modulo 1
-    if (mbedtls_mpi_exp_mod(&x.v, &a.v, &e.v, &n.v, nullptr) != 0 || mbedtls_mpi_write_binary(&x.v, out.data(), out.size()) != 0)
+    if (mbedtls_mpi_exp_mod(&x.v, &a.v, &e.v, &n.v, nullptr) != 0 ||
+        mbedtls_mpi_write_binary(&x.v, out.data(), out.size()) != 0)
         throw std::invalid_argument("mod_exp failed");
     return out;
 }
@@ -503,7 +552,7 @@ Bytes mod_exp(ByteSpan base, ByteSpan exponent, ByteSpan modulus) {
 namespace {
 
 struct Number {
-    mbedtls_mpi v;
+    mbedtls_mpi v{};
     Number() { mbedtls_mpi_init(&v); }
     explicit Number(ByteSpan bytes) : Number() {
         if (mbedtls_mpi_read_binary(&v, bytes.data(), bytes.size()) != 0)
@@ -512,23 +561,29 @@ struct Number {
     ~Number() { mbedtls_mpi_free(&v); }
     Number(const Number&) = delete;
     Number& operator=(const Number&) = delete;
+    Number(Number&&) = delete;
+    Number& operator=(Number&&) = delete;
 };
 
 struct Point {
-    mbedtls_ecp_point v;
+    mbedtls_ecp_point v{};
     Point() { mbedtls_ecp_point_init(&v); }
     ~Point() { mbedtls_ecp_point_free(&v); }
     Point(const Point&) = delete;
     Point& operator=(const Point&) = delete;
+    Point(Point&&) = delete;
+    Point& operator=(Point&&) = delete;
 };
 
 struct Group {
-    mbedtls_ecp_group v;
+    mbedtls_ecp_group v{};
     std::size_t plen = 0;  // bytes of a coordinate, as mbedTLS counts them
     Group() { mbedtls_ecp_group_init(&v); }
     ~Group() { mbedtls_ecp_group_free(&v); }
     Group(const Group&) = delete;
     Group& operator=(const Group&) = delete;
+    Group(Group&&) = delete;
+    Group& operator=(Group&&) = delete;
 };
 
 // x||y with halves of any length into a point of the group; false if it is not on the curve.
@@ -542,10 +597,11 @@ bool load_point(const Group& group, ByteSpan xy, mbedtls_ecp_point& out) {
         const ByteSpan from = xy.subspan(i * half, half);
         for (std::size_t n = 0; n < half; n++) {
             const std::size_t weight = half - 1 - n;  // of this byte, counted from the low end
-            if (weight < group.plen)
+            if (weight < group.plen) {
                 encoded[1 + i * group.plen + group.plen - 1 - weight] = from[n];
-            else if (from[n] != 0)
+            } else if (from[n] != 0) {
                 return false;
+            }
         }
     }
     return mbedtls_ecp_point_read_binary(&group.v, &out, encoded.data(), encoded.size()) == 0 &&
@@ -557,14 +613,9 @@ bool load_point(const Group& group, ByteSpan xy, mbedtls_ecp_point& out) {
 bool load_generator(Group& group, ByteSpan xy) {
     if (xy.empty() || xy.size() % 2 != 0)
         return false;
-    static const char digits[] = "0123456789abcdef";
-    std::string half[2];
-    for (std::size_t i = 0; i < xy.size(); i++) {
-        std::string& to = half[i < xy.size() / 2 ? 0 : 1];
-        to += digits[xy[i] >> 4];
-        to += digits[xy[i] & 15];
-    }
-    return mbedtls_ecp_point_read_string(&group.v.G, 16, half[0].c_str(), half[1].c_str()) == 0 &&
+    const std::string x = hex_text(xy.first(xy.size() / 2));
+    const std::string y = hex_text(xy.last(xy.size() / 2));
+    return mbedtls_ecp_point_read_string(&group.v.G, 16, x.c_str(), y.c_str()) == 0 &&
            mbedtls_ecp_check_pubkey(&group.v, &group.v.G) == 0;
 }
 
@@ -590,7 +641,8 @@ void load_curve(const EcCurve& curve, Group& group) {
 Bytes ec_multiply(const EcCurve& curve, ByteSpan scalar, ByteSpan point) {
     Group group;
     load_curve(curve, group);
-    Point in, out;
+    Point in;
+    Point out;
     const Number d(scalar);
     if (!load_point(group, point, in.v) || mbedtls_ecp_check_privkey(&group.v, &d.v) != 0)
         return {};
@@ -603,10 +655,12 @@ Bytes ec_multiply(const EcCurve& curve, ByteSpan scalar, ByteSpan point) {
                                        encoded.size()) != 0 ||
         length != encoded.size())
         throw std::runtime_error("elliptic curve multiplication failed");
-    const std::size_t half = point.size() / 2;
-    Bytes xy(point.size());
-    for (unsigned i = 0; i < 2; i++)
-        std::copy_n(encoded.begin() + 1 + i * group.plen, group.plen, xy.begin() + i * half + half - group.plen);
+    const std::size_t half = std::max(point.size() / 2, group.plen);
+    Bytes xy(2 * half);
+    for (unsigned i = 0; i < 2; i++) {
+        std::copy_n(encoded.begin() + static_cast<std::ptrdiff_t>(1 + i * group.plen), group.plen,
+                    xy.begin() + static_cast<std::ptrdiff_t>(i * half + half - group.plen));
+    }
     return xy;
 }
 
@@ -616,7 +670,8 @@ bool ecdsa_verify(const EcCurve& curve, ByteSpan public_point, ByteSpan hash, By
     Point q;
     if (rs.size() % 2 != 0 || !load_point(group, public_point, q.v))
         return false;
-    const Number r(rs.first(rs.size() / 2)), s(rs.subspan(rs.size() / 2));
+    const Number r(rs.first(rs.size() / 2));
+    const Number s(rs.subspan(rs.size() / 2));
     return mbedtls_ecdsa_verify(&group.v, hash.data(), hash.size(), &q.v, &r.v, &s.v) == 0;
 }
 
@@ -626,11 +681,13 @@ Bytes ecdsa_sign(const EcCurve& curve, ByteSpan private_number, ByteSpan hash, R
     const Number d(private_number);
     if (mbedtls_ecp_check_privkey(&group.v, &d.v) != 0)
         return {};
-    Number r, s;
+    Number r;
+    Number s;
     const std::size_t half = private_number.size();
     Bytes rs(2 * half);
     if (mbedtls_ecdsa_sign(&group.v, &r.v, &s.v, &d.v, hash.data(), hash.size(), random_callback, &random) != 0 ||
-        mbedtls_mpi_write_binary(&r.v, rs.data(), half) != 0 || mbedtls_mpi_write_binary(&s.v, rs.data() + half, half) != 0)
+        mbedtls_mpi_write_binary(&r.v, rs.data(), half) != 0 ||
+        mbedtls_mpi_write_binary(&s.v, rs.data() + half, half) != 0)
         throw std::runtime_error("elliptic curve signing failed");
     return rs;
 }
@@ -679,18 +736,19 @@ Bytes zlib_inflate(ByteSpan data, std::size_t max_output) {
     // Ends the stream on every path out of this function, including exceptions.
     struct Inflater {
         mz_stream stream{};
-        bool open = false;
-        ~Inflater() {
-            if (open)
-                mz_inflateEnd(&stream);
+        Inflater() {
+            if (mz_inflateInit(&stream) != MZ_OK)
+                throw std::runtime_error("inflate setup failed");
         }
+        ~Inflater() { mz_inflateEnd(&stream); }
+        Inflater(const Inflater&) = delete;
+        Inflater& operator=(const Inflater&) = delete;
+        Inflater(Inflater&&) = delete;
+        Inflater& operator=(Inflater&&) = delete;
     } inflater;
     mz_stream& stream = inflater.stream;
-    if (mz_inflateInit(&stream) != MZ_OK)
-        throw std::runtime_error("inflate setup failed");
-    inflater.open = true;
     Bytes out;
-    std::array<unsigned char, 1 << 16> chunk;
+    std::array<unsigned char, 1 << 16> chunk{};
     std::size_t consumed = 0;
     int status = MZ_OK;
     while (status != MZ_STREAM_END) {
@@ -705,7 +763,7 @@ Bytes zlib_inflate(ByteSpan data, std::size_t max_output) {
         consumed += feed - stream.avail_in;
         if (produced > max_output - out.size())
             throw FormatError("compressed data expands past the " + std::to_string(max_output) + "-byte limit");
-        out.insert(out.end(), chunk.begin(), chunk.begin() + produced);
+        out.insert(out.end(), chunk.begin(), chunk.begin() + static_cast<std::ptrdiff_t>(produced));
         if (status == MZ_STREAM_END)
             break;
         const bool stalled = produced == 0 && feed == stream.avail_in;

@@ -1,25 +1,34 @@
 #include "cpu/mep/mep.h"
 
-#include <cstdio>
+#include <algorithm>
+#include <bit>
 #include <cstring>
+#include <iterator>
 #include <string>
 
-namespace vitaemu {
-namespace {
+#include "common/numbers.h"
+#include "cpu/mep/mep_translator.h"
 
-std::string hex(std::uint32_t value, int digits) {
-    char buf[16];
-    std::snprintf(buf, sizeof buf, "%0*x", digits, value);
-    return buf;
+namespace vitaemu {
+MepCpu::MepCpu(Bus& bus, Diagnostics& diagnostics) : bus_(bus), diag_(diagnostics) { reset(); }
+MepCpu::~MepCpu() = default;
+
+void MepCpu::translated(bool on) {
+    translate_ = on;
+    if (!on)
+        translator_.reset();
 }
 
-}  // namespace
-
-MepCpu::MepCpu(Bus& bus, Diagnostics& diagnostics) : bus_(bus), diag_(diagnostics) { reset(); }
+void MepCpu::translated_with(MepCpu& other) {
+    if (translate_ && other.translate_ && !other.translator_ && CodeMemory::possible())
+        other.translator_ = std::make_shared<MepTranslator>(other);
+    translate_ = other.translate_;
+    translator_ = other.translator_;
+}
 
 void MepCpu::reset() {
-    std::memset(gpr, 0, sizeof gpr);
-    std::memset(ctrl, 0, sizeof ctrl);
+    std::ranges::fill(gpr, 0);
+    std::ranges::fill(ctrl, 0);
     // Stand-in: the state the first loader's ROM starts in is not known. Bit 4 set
     // selects the vectors at the uncached address; every program clears it early.
     ctrl[mepreg::cfg] = 0x10;
@@ -38,49 +47,39 @@ std::uint32_t MepCpu::read_ctrl(unsigned number) const {
     return ctrl[number];
 }
 
-void MepCpu::write_ctrl(unsigned number, std::uint32_t value) {
-    number &= 31;
+std::uint32_t MepCpu::writable(unsigned number, std::uint32_t value, bool media_core) {
     std::uint32_t mask = 0xFFFFFFFF;
     switch (number) {
     case mepreg::pc:
     case mepreg::id:
     case mepreg::opt:
     case mepreg::rcfg:
-    case mepreg::ccfg:
-        mask = 0;
-        break;
+    case mepreg::ccfg: mask = 0; break;
     case mepreg::lp:
     case mepreg::epc:
     case mepreg::npc:
         mask = media_core ? 0xFFFFFFFF : 0xFFFFFFFE;  // bit 0: the mode to return to
         break;
-    case mepreg::rpb:
-        mask = 0xFFFFFFFE;
-        break;
-    case mepreg::sar:
-        mask = 0x3F;
-        break;
+    case mepreg::rpb: mask = 0xFFFFFFFE; break;
+    case mepreg::sar: mask = 0x3F; break;
     case mepreg::mb0:
     case mepreg::me0:
     case mepreg::mb1:
-    case mepreg::me1:
-        mask = 0xFFFF;
-        break;
-    case mepreg::psw:
-        mask = 0x3FF;
-        break;
-    case mepreg::exc:
-        mask = 0x30F0;
-        break;
+    case mepreg::me1: mask = 0xFFFF; break;
+    case mepreg::psw: mask = 0x3FF; break;
+    case mepreg::exc: mask = 0x30F0; break;
     case mepreg::cfg:
         mask = 0x00C00018;  // the cache bits (0, 1) exist only with a cache, which $ccfg denies
         break;
-    case mepreg::dbg:
-        mask = (value & 0x400) ? 0x180 : 0x580;
-        break;
-    default:
-        break;
+    case mepreg::dbg: mask = (value & 0x400) ? 0x180 : 0x580; break;
+    default: break;
     }
+    return mask;
+}
+
+void MepCpu::write_ctrl(unsigned number, std::uint32_t value) {
+    number &= 31;
+    const std::uint32_t mask = writable(number, value, media_core);
     ctrl[number] = (ctrl[number] & ~mask) | (value & mask);
 }
 
@@ -89,37 +88,69 @@ void MepCpu::fault(BusFault f) {
         return;
     faulted_ = true;
     f.addr = lane(f.addr, f.size);  // as the core named it
-    const char* what = f.access == Access::Read ? "read" : f.access == Access::Write ? "write" : "fetch";
     diag_.stop("unmapped access", pc_,
-               std::string(what) + " of " + std::to_string(f.size) + " bytes at " + hex(f.addr, 8) + " (" +
-                   bus_.region_name(f.addr) + ")");
+               std::string(access_name(f.access)) + " of " + std::to_string(f.size) + " bytes at " +
+                   hex_digits(f.addr, 8) + " (" + bus_.region_name(f.addr) + ")");
 }
 
-// The lowest bits of an address that is not a multiple of the size do not count.
-std::uint32_t MepCpu::load(std::uint32_t addr, unsigned size) {
+void MepCpu::look_at(Bus::Window& window, Addr at) {
+    if (mappings_ != bus_.mappings()) {
+        code_ = data_[0] = data_[1] = {};
+        std::ranges::fill(host_.window, Host::Window{});
+    }
+    mappings_ = bus_.mappings();
+    window = bus_.window(at);
+    if (!translator_ || !window.bytes || window.size > 0xFFFF'FFF8 || (window.base | window.size) & 7)
+        return;
+    for (const Host::Window& known : host_.window) {
+        if (known.bytes && known.base == window.base)
+            return;
+    }
+    Host::Window& place = host_.window[0].bytes ? host_.window[host_.oldest] : host_.window[0];
+    if (&place != &host_.window[0])
+        host_.oldest = host_.oldest % 3 + 1;
+    place = {window.base, static_cast<std::uint32_t>(window.size), window.bytes};
+}
+
+void MepCpu::tell_access() {
+    if (host_.last_access == 1)
+        return;
+    bus_.set_pc(host_.last_access);
+    diag_.set_pc(host_.last_access);
+    host_.last_access = 1;
+}
+
+std::uint32_t MepCpu::load_slowly(Addr at, unsigned size) {
     std::uint32_t value = 0;
     BusFault f;
-    if (!bus_.read(lane(addr & ~(size - 1), size), size, value, &f)) {
+    if (!bus_.read(at, size, value, &f)) {
         fault(f);
-        return 0;
+        value = 0;
     }
+    data_[1] = data_[0];
+    look_at(data_[0], at);
+    elsewhere_ = elsewhere_ || !data_[0].bytes;
     return value;
 }
 
-void MepCpu::store(std::uint32_t addr, unsigned size, std::uint32_t value) {
+void MepCpu::store_slowly(Addr at, unsigned size, std::uint32_t value) {
     BusFault f;
-    if (faulted_)
-        return;  // the load half of a read-modify-write already failed
-    if (!bus_.write(lane(addr & ~(size - 1), size), size, value, &f))
+    if (!bus_.write(at, size, value, &f))
         fault(f);
+    data_[1] = data_[0];
+    look_at(data_[0], at);
+    elsewhere_ = true;
 }
 
 std::uint32_t MepCpu::control_bus_read(std::uint32_t reg) {
     std::uint32_t value = 0;
-    if (of_the_chip(reg) ? !control_registers->read(reg, value) : !cbus_.read(reg, value) && !(media_core && reg == 1)) {
+    show_pc();
+    if (of_the_chip(reg) ? !control_registers->read(reg, value)
+                         : !cbus_.read(reg, value) && !(media_core && reg == 1)) {
         if (!faulted_) {
             faulted_ = true;
-            diag_.stop("unmapped access", pc_, "read of control bus register " + hex(reg, 4) + ", which is not modelled");
+            diag_.stop("unmapped access", pc_,
+                       "read of control bus register " + hex_digits(reg, 4) + ", which is not modelled");
         }
         return 0;
     }
@@ -130,11 +161,14 @@ std::uint32_t MepCpu::control_bus_read(std::uint32_t reg) {
 }
 
 void MepCpu::control_bus_write(std::uint32_t reg, std::uint32_t value) {
-    if (of_the_chip(reg) ? !control_registers->write(reg, value) : !cbus_.write(reg, value) && !(media_core && reg == 1)) {
+    show_pc();
+    if (of_the_chip(reg) ? !control_registers->write(reg, value)
+                         : !cbus_.write(reg, value) && !(media_core && reg == 1)) {
         if (!faulted_) {
             faulted_ = true;
             diag_.stop("unmapped access", pc_,
-                       "write to control bus register " + hex(reg, 4) + ", which is not modelled, or of a value it does not model");
+                       "write to control bus register " + hex_digits(reg, 4) +
+                           ", which is not modelled, or of a value it does not model");
         }
         return;
     }
@@ -177,18 +211,18 @@ void MepCpu::enter_exception(std::uint32_t return_pc, std::uint32_t cause, std::
 void MepCpu::reserved_instruction(std::uint32_t first, int second) {
     const std::uint32_t at = pc_;
     enter_exception(at, 2, 0x08);
-    std::string words = hex(first & 0xFFFF, 4);
+    std::string words = hex_digits(first & 0xFFFF, 4);
     if (second >= 0)
-        words += " " + hex(static_cast<std::uint32_t>(second) & 0xFFFF, 4);
+        words += " " + hex_digits(static_cast<std::uint32_t>(second) & 0xFFFF, 4);
     if (diag_.masked(at, second >= 0 ? 4 : 2))
         words = "<masked>";  // fetched from a range whose contents are never shown
-    diag_.event(Channel::Event, "reserved instruction " + words + " at " + hex(at, 8));
+    diag_.event(Channel::Event, "reserved instruction " + words + " at " + hex_digits(at, 8));
     if (stop_on_reserved_instruction)
         diag_.stop("unknown instruction", at, words + " is not an instruction this core has");
 }
 
 void MepCpu::zero_divide() {
-    diag_.event(Channel::Event, "division by zero at " + hex(pc_, 8));
+    diag_.event(Channel::Event, "division by zero at " + hex_digits(pc_, 8));
     enter_exception(pc_, 3, 0x0C);
 }
 
@@ -204,6 +238,11 @@ void MepCpu::return_from_exception() {
     psw |= (psw & meppsw::iep) >> 1 | (psw & meppsw::ump) >> 1;
 }
 
+bool MepCpu::interrupted() const {
+    const std::uint32_t psw = ctrl[mepreg::psw];
+    return (psw & meppsw::iec) && (cbus_.request() >= 0 || (psw & ctrl[mepreg::exc] & meppsw::swi_enable));
+}
+
 // Called between instructions, with pc_ at the next one to execute.
 bool MepCpu::take_pending_interrupt() {
     const std::uint32_t psw = ctrl[mepreg::psw];
@@ -217,7 +256,8 @@ bool MepCpu::take_pending_interrupt() {
     const int channel = cbus_.request();
     if (channel >= 0 && (psw & meppsw::hie)) {
         cbus_.accept(static_cast<unsigned>(channel));
-        const std::uint32_t per_channel = (own_vectors || (ctrl[mepreg::cfg] & 0x08)) ? 4u * static_cast<unsigned>(channel) : 0;
+        const std::uint32_t per_channel =
+            (own_vectors || (ctrl[mepreg::cfg] & 0x08)) ? 4u * static_cast<unsigned>(channel) : 0;
         enter_exception(pc_, 0, 0x30 + per_channel);
         pc_ = next_pc_;
         return true;
@@ -225,21 +265,12 @@ bool MepCpu::take_pending_interrupt() {
     return false;
 }
 
-inline bool MepCpu::fetch(std::uint32_t addr, unsigned size, std::uint32_t& value) {
+bool MepCpu::fetch(std::uint32_t addr, unsigned size, std::uint32_t& value) {
     const Addr at = lane(addr, size);
-    if (code_.has(at, size) && code_mappings_ == bus_.mappings()) {
-        const std::uint8_t* const p = code_.bytes + (at - code_.base);
-        value = size == 2 ? std::uint32_t{p[0]} | std::uint32_t{p[1]} << 8 : rd32(ByteSpan(p, 4), 0);
-        return true;
-    }
-    return fetch_slowly(at, size, value);
-}
-
-bool MepCpu::fetch_slowly(Addr at, unsigned size, std::uint32_t& value) {
     BusFault f;
+    show_pc();
     if (bus_.read(at, size, value, &f)) {
-        code_ = bus_.window(at);
-        code_mappings_ = bus_.mappings();
+        look_at(code_, at);
         return true;
     }
     f.access = Access::Execute;
@@ -247,26 +278,37 @@ bool MepCpu::fetch_slowly(Addr at, unsigned size, std::uint32_t& value) {
     return false;
 }
 
-inline bool MepCpu::run_instruction() {
-    std::uint32_t op = 0, ext = 0;
+// One that belongs to no run: it is not in memory, or it is reserved.
+bool MepCpu::run_instruction() {
+    std::uint32_t op = 0;
+    std::uint32_t ext = 0;
+    if (bundles()) {
+        std::uint32_t upper = 0;
+        if (!fetch(pc_, 4, op) || !fetch(pc_ + 4, 4, upper))
+            return false;
+        next_pc_ = pc_ + 8;
+        Step step;
+        VectorPart part;
+        if (decode(std::uint64_t{upper} << 32 | op, step, part)) {
+            run_bundle(step, part);
+        } else {
+            reserved_instruction(op & 0xFFFF, static_cast<int>(op >> 16));
+        }
+        return true;
+    }
     if (!fetch(pc_, 2, op))
         return false;
-    const MepInsn* insn = nullptr;
-    const int row = rows_[op & 0xFFFF];
-    if (row >= 0)
-        insn = &table_[row];
-    const bool two_words = row == -2 || (insn && insn->length == 4);
-    if (two_words) {
-        if (!fetch(pc_ + 2, 2, ext))
-            return false;
-        if (row == -2)
-            insn = mep_decode(static_cast<std::uint16_t>(op), static_cast<std::uint16_t>(ext));
-    }
+    const bool second = mep_needs_second_word(static_cast<std::uint16_t>(op));
+    const MepInsn* insn = second ? nullptr : mep_decode(static_cast<std::uint16_t>(op), 0);
+    const bool two_words = second || (insn && insn->length == 4);
+    if (two_words && !fetch(pc_ + 2, 2, ext))
+        return false;
+    if (second)
+        insn = mep_decode(static_cast<std::uint16_t>(op), static_cast<std::uint16_t>(ext));
+    next_pc_ = pc_ + (two_words ? 4 : 2);
     if (insn) {
-        next_pc_ = pc_ + insn->length;
         insn->exec(*this, op, ext);
     } else {
-        next_pc_ = pc_ + (two_words ? 4 : 2);
         reserved_instruction(op, two_words ? static_cast<int>(ext) : -1);
     }
     return true;
@@ -276,41 +318,164 @@ inline bool MepCpu::run_instruction() {
 // the first slot, which takes three shapes: beside an instruction of 16 bits it has 20
 // bits left; an instruction of 32 bits leaves it none; and a first halfword of the vector
 // unit's own form, 1111 .... .... 0111, gives it the eight bits in the middle as well.
-bool MepCpu::run_bundle() {
-    std::uint32_t low = 0, high = 0;
-    if (!fetch(pc_, 4, low) || !fetch(pc_ + 4, 4, high))
-        return false;
-    const std::uint32_t op = low & 0xFFFF, ext = low >> 16, third = high & 0xFFFF;
+// False: reserved, as far as the core's part goes.
+bool MepCpu::decode(std::uint64_t code, Step& step, VectorPart& part) {
+    const std::uint32_t op = code & 0xFFFF;
+    const std::uint32_t ext = code >> 16 & 0xFFFF;
+    const std::uint32_t third = code >> 32 & 0xFFFF;
+    const auto fourth = static_cast<std::uint32_t>(code >> 48);
     const std::uint32_t short_slot = ext << 4 | third >> 12;
-    next_pc_ = pc_ + 8;
-
-    const MepInsn* insn = nullptr;
-    Ivc2::Writes first, second;
-    bool known = true;
+    step = {};
+    part = {};
+    step.exec = [](MepCpu&, std::uint32_t, std::uint32_t) {};  // the core may have none
+    step.op = static_cast<std::uint16_t>(op);
+    step.ext = static_cast<std::uint16_t>(ext);
+    step.length = 8;
+    part.second = (third & 0xFFF) << 16 | fourth;
     if ((op & 0xF00F) == 0xF007) {
-        known = vector.work_out(Ivc2::Slot::P0, (op >> 4 & 0xFF) << 20 | short_slot, gpr, first);
-    } else if (op >> 14 == 3) {
-        insn = mep_decode(static_cast<std::uint16_t>(op), static_cast<std::uint16_t>(ext));
-        known = insn && insn->length == 4 && third >> 12 == 0;
+        part.slot = Ivc2::Slot::P0;
+        part.first = (op >> 4 & 0xFF) << 20 | short_slot;
     } else {
-        insn = mep_decode(static_cast<std::uint16_t>(op), 0);
-        known = insn && insn->length == 2 && vector.work_out(Ivc2::Slot::P0Short, short_slot, gpr, first);
+        const bool two_words = op >> 14 == 3;
+        const MepInsn* const insn = mep_decode(step.op, two_words ? step.ext : std::uint16_t{0});
+        if (!insn || insn->length != (two_words ? 4 : 2) || (two_words && third >> 12))
+            return false;
+        part.first = two_words ? 0 : short_slot;
+        step.exec = insn->exec;
+        step.touches = insn->touches;
     }
-    if (!known) {
-        reserved_instruction(op, static_cast<int>(ext));
-        return true;
+    step.vector = part.first || part.second;
+    if (step.vector && step.touches == MepTouches::Registers)
+        step.touches = MepTouches::Memory;  // it may be reserved
+    return true;
+}
+
+inline void MepCpu::run_bundle(const Step& step, const VectorPart& part) {
+    Ivc2::Writes first;
+    Ivc2::Writes second;
+    if (part.first && !vector.work_out(part.slot, part.first, gpr, first)) {
+        reserved_instruction(step.op, step.ext);
+        return;
     }
-    if (!vector.work_out(Ivc2::Slot::P1, (third & 0xFFF) << 16 | high >> 16, gpr, second)) {
-        reserved_instruction(third, static_cast<int>(high >> 16));
-        return true;
+    if (part.second && !vector.work_out(Ivc2::Slot::P1, part.second, gpr, second)) {
+        reserved_instruction((part.first & 0xF) << 12 | part.second >> 16, static_cast<int>(part.second & 0xFFFF));
+        return;
     }
     // Every part has read the registers by now, but for the core's instruction, which is
     // why it comes before the results of the others.
-    if (insn)
-        insn->exec(*this, op, ext);
-    vector.commit(first, gpr);
-    vector.commit(second, gpr);
-    return true;
+    step.exec(*this, step.op, step.ext);
+    if (part.first)
+        vector.commit(first, gpr);
+    if (part.second)
+        vector.commit(second, gpr);
+}
+
+// The run that begins where the core is, or none: its bytes are not at hand, or the first is no instruction.
+const MepCpu::Run* MepCpu::run_here() {
+    const Addr first = pc_ & ~7u;
+    if (!at_hand(code_, first, 8))
+        return nullptr;
+    if (runs_.empty())
+        runs_.resize(std::size_t{1} << kRunBits);
+    const bool in_bundles = bundles();
+    const std::uint32_t name = pc_ | (in_bundles ? 1 : 0);
+    Run& run = runs_[(pc_ >> 1 ^ pc_ >> (1 + kRunBits)) & ((1u << kRunBits) - 1)];
+    const std::uint8_t* const bytes = code_.bytes + (first - code_.base);
+    const std::uint64_t there = code_.size - (first - code_.base);
+    const auto group = [&](unsigned n) {
+        std::uint64_t v;
+        std::memcpy(&v, bytes + 8 * n, 8);
+        return v;
+    };
+    if (run.at == name && 8u * run.groups <= there) {
+        std::uint64_t unlike = 0;
+        for (unsigned n = 0; n < run.groups; n++)
+            unlike |= group(n) ^ run.code[n];
+        if (!unlike) {
+            run_code_ = bytes;
+            run_bytes_ = 8u * run.groups;
+            return &run;
+        }
+    }
+    run.count = 0;
+    const unsigned most = static_cast<unsigned>(std::min<std::uint64_t>(8 * Run::kGroups, there & ~7ull));
+    const unsigned start = pc_ - first;
+    const auto halfword = [&](unsigned offset) {
+        std::uint16_t v;
+        std::memcpy(&v, bytes + lane(offset, 2), 2);
+        return v;
+    };
+    unsigned offset = start;
+    while (run.count < Run::kMost && offset + (in_bundles ? 8 : 4) <= most) {
+        Step& step = run.steps[run.count];
+        if (in_bundles) {
+            if (!decode(swapped_lanes ? std::rotl(group(offset / 8), 32) : group(offset / 8), step,
+                        run.parts[run.count]))
+                break;
+        } else {
+            const std::uint16_t op = halfword(offset);
+            const std::uint16_t ext = halfword(offset + 2);
+            const MepInsn* const insn = mep_decode(op, ext);
+            if (!insn)
+                break;
+            step = {insn->exec, op, insn->length == 4 ? ext : std::uint16_t{0}, 0, insn->length, insn->touches};
+        }
+        step.offset = static_cast<std::uint8_t>(offset - start);
+        offset += step.length;
+        run.count++;
+        if (step.touches == MepTouches::Anything)
+            break;
+    }
+    run.at = run.count ? name : Run::kNone;
+    run.length = static_cast<std::uint8_t>(offset - start);
+    run.groups = static_cast<std::uint8_t>((offset + 7) / 8);
+    for (unsigned n = 0; n < run.groups; n++)
+        run.code[n] = group(n);
+    run_code_ = bytes;
+    run_bytes_ = 8u * run.groups;
+    return run.count ? &run : nullptr;
+}
+
+// One instruction or more, at most `most`. Those before the last are over and done with, as many
+// as `before` says; of the last, which was at `at`, run() has yet to do what comes after it.
+bool MepCpu::run_some(std::uint64_t most, std::uint32_t& at, std::uint64_t& before) {
+    const Run* const run = run_here();
+    if (!run)
+        return run_instruction();
+    unsigned count = static_cast<unsigned>(std::min<std::uint64_t>(most, run->count));
+    // The instruction at the end of a repeat block is a last one too.
+    const std::uint32_t start = pc_;
+    if (const std::uint32_t end = (ctrl[mepreg::rpe] & ~1u) - start; end < run->length) {
+        for (unsigned n = 0; n + 1 < count; n++) {
+            if (run->steps[n].offset == end)
+                count = n + 1;
+        }
+    }
+    const std::uint64_t began = instructions_;
+    elsewhere_ = false;
+    for (unsigned n = 0;; n++) {
+        const Step& step = run->steps[n];
+        const bool last = n + 1 == count;
+        if (step.touches == MepTouches::Registers && !last) {
+            step.exec(*this, step.op, step.ext);
+            continue;
+        }
+        pc_ = start + step.offset;
+        next_pc_ = pc_ + step.length;
+        instructions_ = began + n;
+        if (step.vector) {
+            run_bundle(step, run->parts[n]);
+        } else {
+            step.exec(*this, step.op, step.ext);
+        }
+        if (last || branched_ || elsewhere_ || faulted_) {
+            if (clock) [[unlikely]]
+                spent_ = clock->ran(step.length, step.op, step.ext, branched_);
+            at = pc_;
+            before = n;
+            return true;
+        }
+    }
 }
 
 void MepCpu::vector_instruction(std::uint32_t op, std::uint32_t ext) {
@@ -325,15 +490,24 @@ void MepCpu::vector_instruction(std::uint32_t op, std::uint32_t ext) {
 }
 
 RunResult MepCpu::run(std::uint64_t max_cycles) {
-    std::uint64_t done = 0, unreported = 0;
+    std::uint64_t done = 0;
     StopReason reason = StopReason::Budget;
     budget_ = max_cycles;
+    began_ = noted_ = instructions_;
+    if (translate_ && !translator_ && !clock && CodeMemory::possible())
+        translator_ = std::make_shared<MepTranslator>(*this);
+    if (clock) {
+        done = std::min(clock->owed, max_cycles);
+        clock->owed -= done;
+        instructions_ += done;
+        note_progress();
+    }
     for (;;) {
-        if (faulted_ || diag_.stopped()) {
-            reason = StopReason::Fault;
-            break;
-        }
-        if (sleeping_) {
+        if (faulted_ || sleeping_ || diag_.stopped()) [[unlikely]] {
+            if (faulted_ || diag_.stopped()) {
+                reason = StopReason::Fault;
+                break;
+            }
             // A request from the interrupt controller ends the sleep, whether or not
             // $psw then lets the interrupt be taken.
             if (cbus_.request() < 0) {
@@ -345,14 +519,34 @@ RunResult MepCpu::run(std::uint64_t max_cycles) {
         }
         if (done >= budget_)
             break;
-        if (!repeat_tail_ && (ctrl[mepreg::psw] & meppsw::iec))
+        if (!repeat_tail_ && interrupted())
             take_pending_interrupt();
 
-        bus_.set_pc(pc_);
-        diag_.set_pc(pc_);
-        const std::uint32_t at = pc_;
-        branched_ = false;
-        if (!(bundles() ? run_bundle() : run_instruction()) || faulted_) {
+        std::uint32_t at = pc_;  // of the last one
+        std::uint64_t before = 0;
+        std::uint64_t most =
+            repeat_tail_ || cbus_.timer_enabled() || clock ? 1 : std::min(budget_ - done, 64 - done % 64);
+        bool fetched = true;
+        bool finish = false;
+        if (translator_ && !clock && !repeat_tail_ && !cbus_.timer_enabled()) {
+            if (diag_.instructions_before_stop() > budget_ - done + 64)
+                most = std::min<std::uint64_t>(budget_ - done, 1 << 30);
+            auto left = static_cast<std::uint32_t>(most);
+            const auto then = translator_->run(*this, left);
+            done += most - left;
+            note_progress();
+            if (!left || then == MepTranslator::Then::Go)
+                continue;
+            finish = then == MepTranslator::Then::Finish;
+            at = pc_;
+            most = then == MepTranslator::Then::InterpretOne ? 1 : std::min<std::uint64_t>(left, 64 - done % 64);
+        }
+        if (!finish) {
+            branched_ = false;
+            fetched = run_some(most, at, before);
+        }
+        done += before;
+        if (!fetched || faulted_) {
             // the program counter stays on the instruction that failed
             reason = StopReason::Fault;
             break;
@@ -377,17 +571,21 @@ RunResult MepCpu::run(std::uint64_t max_cycles) {
         }
 
         pc_ = next_pc_;
-        if (cbus_.timer_enabled())
-            cbus_.tick();
-        ++done;
-        ++instructions_;
-        if (++unreported == 64) {
-            diag_.note_instructions(unreported);
-            unreported = 0;
+        // What an instruction takes beyond this run is owed to the next.
+        std::uint64_t spent = 1;
+        if (clock) [[unlikely]] {
+            spent = std::min<std::uint64_t>(spent_, budget_ > done ? budget_ - done : 1);
+            clock->owed += spent_ - spent;
+            spent_ = 1;
         }
+        for (std::uint64_t n = 0; n < spent && cbus_.timer_enabled(); n++)
+            cbus_.tick();
+        instructions_ += spent;
+        done += spent;
+        note_progress();
     }
-    if (unreported)
-        diag_.note_instructions(unreported);
+    if (done % 64)
+        diag_.note_instructions(done % 64);
     return RunResult{done, reason};
 }
 

@@ -1,0 +1,454 @@
+// What the ARM cores wait for: ArmCaches by itself, a core with it, and the level 2 cache's controller.
+//
+#include <algorithm>
+#include <cstdint>
+#include <cstring>
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "core/bus.h"
+#include "core/diagnostics.h"
+#include "cpu/arm/arm_caches.h"
+#include "cpu/arm/arm_core.h"
+#include "cpu/arm/arm_cost.h"
+#include "cpu/arm/arm_monitor.h"
+#include "hw/arm/pl310.h"
+#include "machine/vita_machine.h"
+#include "test_util.h"
+
+namespace vitaemu {
+
+namespace {
+
+using Access = ArmCaches::Access;
+constexpr unsigned kClock = ArmCore::kParts;
+constexpr std::uint32_t kKept =
+    ArmCaches::kInner | ArmCaches::kOuter | ArmCaches::kNormal | ArmCaches::kDataOn | ArmCaches::kFetchOn;
+constexpr std::uint32_t kPlain = ArmCaches::kNormal | ArmCaches::kDataOn | ArmCaches::kFetchOn;  // not kept in a cache
+constexpr std::uint32_t kMain = 0x4000'0000;
+
+struct Caches : ArmCaches {
+    std::uint64_t at = 0;
+    unsigned core = 0;
+    // The core waits, and then this long after.
+    unsigned go(Access what, std::uint32_t address, unsigned size = 4, std::uint32_t memory = kKept,
+                std::uint32_t slack = 0, std::uint64_t after = 10'000) {
+        Touch t;
+        t.address = t.physical = address;
+        t.what = what;
+        t.size = size;
+        t.memory = memory;
+        t.slack = slack;
+        t.at = at;
+        t.tag = tag(address, 0);
+        const unsigned waited = touch(core, t);
+        at += waited + after;
+        return waited;
+    }
+    unsigned load(std::uint32_t address, std::uint64_t after = 10'000) {
+        return go(Access::Load, address, 4, kKept, 0, after);
+    }
+    unsigned store(std::uint32_t address, std::uint64_t after = 10'000) {
+        return go(Access::Store, address, 4, kKept, 0, after);
+    }
+    bool at_once(Access what, std::uint32_t address) {
+        return seen(core, what)[address / kLine % kSeen] == tag(address, 0);
+    }
+    const Counts& now() const { return counts(core); }
+};
+
+// A line comes from the memory, then from the level 2 cache, and then it is there.
+TEST(arm_caches_levels) {
+    Caches c;
+    const unsigned memory = c.load(kMain);
+    CHECK(memory > 100 * kClock && memory < 130 * kClock && c.now().data_misses == 1);  // about 350 ns at 333 MHz
+    CHECK(c.load(kMain) == 0 && c.load(kMain + 28) == 0 && c.now().data_misses == 1 && c.at_once(Access::Load, kMain));
+    CHECK(!c.at_once(Access::Store, kMain));
+    c.set_clock(6000);  // the memory does not go with the clock
+    const unsigned slower = c.load(kMain + 0x1'0000);
+    CHECK(slower > memory * 45 / 100 && slower < memory * 55 / 100);
+    c.set_clock(3000);
+
+    // Four ways: four lines that share a set stay, and of five one has to go, which nobody finds by itself any longer.
+    for (unsigned round = 0; round < 3; round++) {
+        for (unsigned n = 0; n < 4; n++)
+            c.load(kMain + 0x20 + n * 0x2000);
+    }
+    CHECK(c.now().data_misses == 2 + 4);
+    c.load(kMain + 0x20 + 4 * 0x2000);
+    unsigned found = 0;
+    for (unsigned n = 0; n < 4; n++)
+        found += c.at_once(Access::Load, kMain + 0x20 + n * 0x2000);
+    CHECK(found == 3 && c.now().data_misses == 7);
+
+    // With the level 2 cache it is there faster, and that goes with the clock.
+    c.reset();
+    c.set_shared(true);
+    c.load(kMain);
+    CHECK(c.go(Access::Drop, kMain) == 0 && !c.at_once(Access::Load, kMain));
+    CHECK(c.load(kMain) == 21 * kClock && c.shared().reads == 2 && c.shared().read_hits == 1 && c.shared(3) == 2 &&
+          c.shared(2) == 1);
+    c.go(Access::Drop, kMain);
+    c.drop_shared_line(kMain + 4);
+    CHECK(c.load(kMain) > 100 * kClock);
+    c.go(Access::Drop, kMain);
+    c.drop_shared(0xFFFF);
+    CHECK(c.load(kMain) > 100 * kClock);
+
+    // Nobody waits for what is needed only later, and a load on the way does not stop the core.
+    c.reset();
+    CHECK(c.go(Access::Load, kMain, 4, kKept, memory * 2) == 0);
+    CHECK(c.go(Access::Preload, kMain + 0x20, 4, kKept, 0, 0) == 0);
+    CHECK(c.load(kMain + 0x20) > 90 * kClock);  // the line is on its way, and the core waits for the rest
+    CHECK(c.go(Access::Preload, kMain + 0x40) == 0 && c.load(kMain + 0x40) == 0);
+
+    // What is not kept is fetched each time, and the video memory is the slower one.
+    const unsigned plain = c.go(Access::Load, kMain + 0x100, 4, kPlain);
+    const unsigned video = c.go(Access::Load, 0x2000'0000, 4, kPlain);
+    CHECK(plain > 90 * kClock && c.go(Access::Load, kMain + 0x100, 4, kPlain) > 90 * kClock && video > plain);
+    CHECK(!c.at_once(Access::Load, kMain + 0x100));
+}
+
+// A store waits only if too many are on their way, and a line that is written as a whole is not read before.
+TEST(arm_caches_stores) {
+    Caches c;
+    for (std::uint32_t at = 0; at < 0x400; at += 4)
+        CHECK(c.store(kMain + at) == 0);
+    CHECK(c.now().data_misses == 0);
+    CHECK(c.go(Access::Store, kMain + 0x800, 32) == 0 && c.go(Access::Store, kMain + 0x820, 4) == 0 &&
+          c.now().data_misses == 0);
+    CHECK(c.go(Access::Store, kMain + 0x840, 4) == 0 && c.now().data_misses == 1);  // the line before was not whole
+    c.go(Access::Barrier, 0);
+    CHECK(c.store(kMain + 0x820) == 0 && c.now().data_misses == 2 && c.at_once(Access::Store, kMain + 0x820));
+
+    // One after the other without a rest
+    Caches fast;
+    std::uint64_t waited = 0;
+    for (std::uint32_t n = 0; n < 64; n++)
+        waited += fast.store(kMain + n * 0x40, 8);
+    CHECK(waited > 64 * 20 * kClock && fast.now().store_waits == waited);
+    CHECK(fast.go(Access::Barrier, 0, 4, kKept, 0, 0) > 20 * kClock && fast.go(Access::Barrier, 0) == 0);
+
+    // What has been written goes to the level 2 cache before it is forgotten.
+    c.set_shared(true);
+    const std::uint64_t writes = c.shared().writes;
+    CHECK(c.go(Access::Clean, kMain + 0x820) > 0 && c.shared().writes == writes + 1 &&
+          !c.at_once(Access::Store, kMain + 0x820));
+    CHECK(c.go(Access::Clean, kMain + 0x820) == 0 && c.load(kMain + 0x820) == 0);
+}
+
+// Four cores see one memory: who writes to a line takes it from the others.
+TEST(arm_caches_cores) {
+    Caches c;
+    c.set_shared(true);
+    c.load(kMain);
+    c.load(kMain);
+    c.store(kMain);
+    CHECK(c.at_once(Access::Store, kMain) && c.at_once(Access::Load, kMain) && c.now().others_had == 0);
+    c.core = 1;
+    CHECK(c.load(kMain) == 21 * kClock && c.now().others_had == 1 && c.now().asked_others == 1);
+    c.core = 0;
+    CHECK(!c.at_once(Access::Store, kMain) && c.at_once(Access::Load, kMain));  // it is to ask before it writes again
+    c.store(kMain);
+    c.core = 1;
+    CHECK(!c.at_once(Access::Load, kMain));
+    const std::uint64_t misses = c.now().data_misses;
+    CHECK(c.load(kMain) == 21 * kClock && c.now().data_misses == misses + 1);
+
+    // Operations by address reach all, those on the first core's code do not touch the second's.
+    c.go(Access::CleanAndDrop, kMain);
+    CHECK(!c.at_once(Access::Load, kMain));
+    c.go(Access::Fetch, kMain + 0x1000);
+    c.core = 0;
+    CHECK(!c.at_once(Access::Load, kMain));
+    c.go(Access::Fetch, kMain + 0x1000);
+    c.drop_code(0, kMain + 0x1000);
+    CHECK(!c.at_once(Access::Fetch, kMain + 0x1000) && c.now().code_misses >= 1);
+    c.core = 1;
+    CHECK(c.at_once(Access::Fetch, kMain + 0x1000) && c.go(Access::Fetch, kMain + 0x1000) == 0);
+    c.drop_code(1, std::nullopt);
+    CHECK(!c.at_once(Access::Fetch, kMain + 0x1000) && c.go(Access::Fetch, kMain + 0x1000) > 0);
+
+    // By set and way, as the kernel empties the first cache
+    c.core = 2;
+    c.store(kMain + 0x40);
+    c.go(Access::Barrier, 0);
+    CHECK(c.load(kMain + 0x40) == 0);
+    for (std::uint32_t way = 0; way < 4; way++)
+        c.go(Access::Way, way << 30 | 0x40, 4, 0, 2);
+    CHECK(!c.at_once(Access::Load, kMain + 0x40) && c.load(kMain + 0x40) > 0);
+}
+
+// 32 pages at once, 128 behind them. Of a large page one entry is enough.
+TEST(arm_caches_translations) {
+    const auto round = [](Caches& c, unsigned pages, std::uint32_t apart, std::uint32_t size) {
+        std::uint64_t waited = 0;
+        for (unsigned n = 0; n < pages; n++) {
+            waited += c.go(Access::Load, kMain + n * apart + n * 0x20 % 0x1000, 4,
+                           kKept | ArmCaches::kWalked | ArmCaches::kGlobal | size << ArmCaches::kPageShift);
+        }
+        return waited;
+    };
+    Caches c;
+    round(c, 32, 0x1000, 0);
+    CHECK(c.now().near_data_misses == 32 && c.now().table_walks == 32);
+    CHECK(round(c, 32, 0x1000, 0) == 0 && c.now().near_data_misses == 32);
+    c.drop_translations(0);
+    CHECK(round(c, 32, 0x1000, 0) == 32 * 15 * kClock && c.now().table_walks == 64);
+    round(c, 64, 0x1000, 0);
+    const std::uint64_t walks = c.now().table_walks;
+    CHECK(round(c, 64, 0x1000, 0) == 64 * 7 * kClock &&
+          c.now().table_walks == walks);  // each has gone when its turn comes
+    c.reset();
+    const std::uint64_t before = c.now().near_data_misses;
+    round(c, 64, 0x1000, 2);
+    CHECK(round(c, 64, 0x1000, 2) == 0 && c.now().near_data_misses == before + 1);
+}
+
+// Branches: patterns that the console's cores learn, and those they do not.
+TEST(arm_caches_branches) {
+    constexpr std::uint32_t kLoop = 0x8000;
+    constexpr std::uint32_t kIf = 0x8010;
+    // One that is not taken once in `period` turns of a loop, and how many of 1000 turns are guessed wrongly
+    const auto wrong = [](unsigned period) {
+        ArmCaches c;
+        std::uint64_t before = 0;
+        for (unsigned n = 0; n < 5000; n++) {
+            if (n == 4000)
+                before = c.counts(0).mispredicted;
+            c.branch(0, ArmBranch::If, kIf, kIf + 4, n % period ? kIf + 8 : kIf + 4);
+            c.branch(0, ArmBranch::If, kIf + 8, kIf + 12, kLoop);
+        }
+        return c.counts(0).mispredicted - before;
+    };
+    for (unsigned period = 1; period < 9; period++)
+        CHECK(wrong(period) == 0);
+    CHECK(wrong(20) >= 50 && wrong(20) <= 150);
+
+    ArmCaches c;
+    CHECK(c.branch(0, ArmBranch::If, 0x100, 0x104, 0x104) == 0);  // not known, and not taken
+    CHECK(c.branch(0, ArmBranch::Direct, 0x200, 0x204, 0x300) ==
+          8 * kClock);  // where it goes is seen only when it is there
+    CHECK(c.branch(0, ArmBranch::Direct, 0x200, 0x204, 0x300) == 0);
+    // Three in 16 bytes are more than it keeps.
+    for (unsigned n = 0; n < 10; n++) {
+        for (std::uint32_t at = 0x400; at < 0x40C; at += 4)
+            CHECK(c.branch(0, ArmBranch::Direct, at, at + 4, 0x500) != 0);
+    }
+    // A return goes to where the last call came from, whoever called.
+    c.branch(0, ArmBranch::Call, 0x600, 0x604, 0x700);
+    c.branch(0, ArmBranch::Return, 0x710, 0x714, 0x604);
+    c.branch(0, ArmBranch::Call, 0x640, 0x644, 0x700);
+    CHECK(c.branch(0, ArmBranch::Return, 0x710, 0x714, 0x644) == 0);
+    CHECK(c.branch(0, ArmBranch::Return, 0x710, 0x714, 0x900) == 11 * kClock);
+    // One to a register's address is taken to go where it went last.
+    c.branch(0, ArmBranch::Indirect, 0x800, 0x804, 0x900);
+    CHECK(c.branch(0, ArmBranch::Indirect, 0x800, 0x804, 0x900) == 0 &&
+          c.branch(0, ArmBranch::Indirect, 0x800, 0x804, 0xA00) == 11 * kClock);
+    CHECK(c.counts(1).mispredicted == 0);
+}
+
+// A core with an MMU, caches and a program that reads and writes more than they hold. What it computes is the
+// same as without them, it takes longer, and what comes when does not depend on how long the runs are.
+// What the preload engine asks for is in the level 2 cache then, once the memory has given it.
+TEST(arm_caches_preloaded) {
+    Caches c;
+    c.set_shared(true);
+    const unsigned memory = c.load(kMain);
+    const unsigned shared = [&] {  // of a line that was thrown out of the first cache
+        for (unsigned n = 1; n < 20; n++)
+            c.load(kMain + n * 0x2000);
+        return c.load(kMain);
+    }();
+    CHECK(shared < memory / 3);
+    const std::uint64_t before = c.now().data_misses;
+    const std::uint64_t from = c.at;
+    c.preload(0, (kMain + 0x10'0000) / 32, c.at);
+    CHECK(c.now().data_misses == before && !c.at_once(Access::Load, kMain + 0x10'0000));
+    c.at += 100'000;
+    CHECK(c.load(kMain + 0x10'0000) == shared && c.now().data_misses == before + 1);
+    // Wanted at once it is still on its way, and comes no sooner than by itself.
+    c.preload(0, (kMain + 0x20'0000) / 32, c.at);
+    const unsigned at_once = c.load(kMain + 0x20'0000);
+    CHECK(at_once > memory * 9 / 10 && at_once < memory * 12 / 10);
+    // Of no use without that cache.
+    c.set_shared(false);
+    c.preload(0, (kMain + 0x30'0000) / 32, c.at);
+    c.at += 100'000;
+    CHECK(c.load(kMain + 0x30'0000) > memory * 9 / 10 && c.at > from);
+}
+
+TEST(arm_caches_on_a_core) {
+    struct Clock : Device {
+        std::function<void()> on_read;
+        const char* name() const override { return "clock"; }
+        std::uint32_t read(Addr /*offset*/, unsigned /*size*/) override {
+            on_read();
+            return 0;
+        }
+        void write(Addr offset, unsigned /*size*/, std::uint32_t /*value*/) override {
+            throw UnmappedOffset(name(), offset);
+        }
+        void reset() override {}
+    };
+    struct Seen {
+        std::vector<std::uint64_t> when, instructions;
+        std::vector<std::uint32_t> values, misses;
+        ArmCaches::Counts counts;
+    };
+    const auto run = [](bool with, std::uint64_t (*length)(std::uint32_t&), std::uint32_t state) {
+        constexpr std::uint32_t kSize = 0x20'0000;
+        constexpr std::uint32_t kTables = 0x4000;
+        Bus bus;
+        Diagnostics diag;
+        const auto ram = std::make_shared<Ram>(kSize);
+        const auto clock = std::make_shared<Clock>();
+        bus.map_ram(0, ram, 0, kSize, "ram");
+        bus.map_device(0xE000'0000, 0x100, clock);
+        ArmCaches caches;
+        ArmCore core(0, bus, diag);
+        core.map_ram(0, ram->bytes().data(), kSize);
+        const auto put = [&](std::uint32_t at, std::initializer_list<std::uint32_t> words) {
+            for (const std::uint32_t w : words) {
+                CHECK(bus.write(at, 4, w));
+                at += 4;
+            }
+        };
+        put(kTables, {0x0001'1C0E, 0x0011'1C0E});  // sections, kept in both caches
+        put(kTables + 0xE00 * 4, {0xE000'0C06});   // a device
+        put(0, {0xE3A0'0901u /* mov r0, #0x4000 */, 0xEE02'0F10u /* TTBR0 */, 0xE3E0'0000u /* mvn r0, #0 */,
+                0xEE03'0F10u /* DACR */, 0xEE11'0F10u /* mrc SCTLR */, 0xE380'0B06u /* orr r0, #0x1800 */,
+                0xE380'0005u /* orr r0, #5 */, 0xEE01'0F10u, 0xF57F'F06Fu /* isb */,
+                0xE3A0'120Eu /* mov r1, #0xE0000000 */, 0xE3A0'6000u /* mov r6, #0 */,
+                // Event counter 0 counts what the data cache does not have.
+                0xE3A0'0000u /* mov r0, #0 */, 0xEE09'0FBCu /* PMSELR */, 0xE3A0'0003u /* mov r0, #3 */,
+                0xEE09'0F3Du /* PMXEVTYPER */, 0xE3A0'0001u /* mov r0, #1 */, 0xEE09'0F3Cu /* PMCNTENSET */,
+                0xEE09'0F1Cu /* PMCR */, 0xEA00'002Du /* b 0x104 */});
+        put(0x104,
+            {0xE3A0'2601u /* mov r2, #0x100000 */, 0xE282'3802u /* add r3, r2, #0x20000 */,
+             0xE492'4020u /* 10C: ldr r4, [r2], #32 */, 0xE086'6004u /* add r6, r6, r4 */,
+             0xE286'6001u /* add r6, r6, #1 */, 0xE502'6010u /* str r6, [r2, #-16] */, 0xE312'0060u /* tst r2, #0x60 */,
+             0x0286'6003u /* addeq r6, r6, #3 */, 0xE152'0003u /* cmp r2, r3 */, 0x3AFF'FFF7u /* blo 0x10C */,
+             0xF57F'F05Fu /* dmb */, 0xEE19'8F5Du /* mrc r8, PMXEVCNTR */, 0xE5D1'5000u /* ldrb r5, [r1] */,
+             0xEAFF'FFF1u /* b 0x104 */});
+        Seen seen;
+        clock->on_read = [&] {
+            seen.when.push_back(core.clocks());
+            seen.instructions.push_back(core.instructions());
+            seen.values.push_back(core.reg(6));
+            seen.misses.push_back(core.reg(8));
+        };
+        core.set_cost(with ? &arm_work_hinted : &arm_work, 50);
+        if (with) {
+            caches.set_shared(true);
+            core.set_caches(&caches);
+        }
+        while (seen.when.size() < 6 && !diag.stopped())
+            core.run(length(state));
+        if (diag.stopped())
+            throw TestFailure("the program stopped: " + diag.report().detail);
+        seen.counts = caches.counts(0);
+        seen.misses.resize(6);
+        seen.when.resize(6);
+        seen.instructions.resize(6);
+        seen.values.resize(6);
+        return seen;
+    };
+    const auto whole = [](std::uint32_t&) -> std::uint64_t { return 1'000'000; };
+    const Seen with = run(true, whole, 0);
+    const Seen without = run(false, whole, 0);
+    CHECK(with.values == without.values && with.instructions == without.instructions);
+    const std::uint64_t took = with.when[5] - with.when[4];
+    const std::uint64_t bare = without.when[5] - without.when[4];
+    // 4096 lines, of which few are still in the first cache and nearly all in the second
+    CHECK(took > bare + 4096 * 5 && took < bare + 4096 * 30);
+    CHECK(with.when[1] - with.when[0] < took * 2 && with.when[0] > took + 4096 * 10 &&
+          with.counts.data_misses > 6 * 3000 && with.counts.mispredicted < 100 && with.counts.evictions > 6 * 2000);
+    CHECK(without.misses[5] == 0 && with.misses[5] > 6 * 3000 && with.misses[5] <= with.counts.data_misses);
+    CHECK(run(
+              true, [](std::uint32_t& s) -> std::uint64_t { return (s = s * 1'103'515'245 + 12'345) >> 16 & 255; }, 1)
+              .when == with.when);
+    CHECK(run(true, [](std::uint32_t&) -> std::uint64_t { return 1; }, 0).when == with.when);
+}
+
+// A core that goes takes its caches from the translator, which would still clear what they keep for it when it ends.
+TEST(arm_caches_outlived) {
+    Bus bus;
+    Diagnostics diag;
+    const auto ram = std::make_shared<Ram>(0x1000);
+    bus.map_ram(0, ram, 0, 0x1000, "ram");
+    ArmCaches caches;
+    {
+        ArmCore first(0, bus, diag);
+        ArmCore second(1, bus, diag, &first);
+        first.map_ram(0, ram->bytes().data(), 0x1000);
+        first.set_caches(&caches);
+        for (ArmCore* const core : {&first, &second})
+            core->run(1000);
+        for (unsigned n = 0; n < 2; n++)
+            caches.seen(n, Access::Load)[7] = 0x1234 + n;
+    }
+    CHECK(caches.seen(0, Access::Load)[7] == 0x1234 && caches.seen(1, Access::Load)[7] == 0x1235);
+}
+
+// The controller tells whoever has the cache, and its counters count what that one does.
+TEST(arm_caches_controller) {
+    std::string told;
+    std::uint64_t reads = 5;
+    Pl310 l2;
+    l2.on_control = [&](bool on) { told += on ? "on " : "off "; };
+    l2.on_drop_ways = [&](std::uint32_t ways) { told += "ways " + std::to_string(ways) + " "; };
+    l2.on_drop_line = [&](std::uint32_t line) { told += "line " + std::to_string(line) + " "; };
+    l2.count = [&](unsigned event) { return event == 3 ? reads : 0; };
+    l2.write(0x77C, 4, 0xFFFF);
+    l2.write(0x100, 4, 1);
+    l2.write(0x770, 4, 0x40);
+    l2.write(0x7B0, 4, 0x60);  // to clean one changes nothing here
+    l2.write(0x7FC, 4, 3);
+    CHECK(told == "ways 65535 on line 64 ways 3 ");
+    l2.write(0x208, 4, 3 << 2);
+    l2.write(0x200, 4, 3);
+    reads += 7;
+    CHECK(l2.read(0x210, 4) == 7 && l2.read(0x20C, 4) == 0);
+    l2.write(0x200, 4, 0);
+    reads += 100;
+    CHECK(l2.read(0x210, 4) == 7);
+    l2.write(0x200, 4, 1);
+    reads += 2;
+    CHECK(l2.read(0x210, 4) == 9);
+    l2.reset();
+    CHECK(told.ends_with("off "));
+
+    // The performance monitor of a core counts what the caches say.
+    ArmCounts counts;
+    const std::pair<unsigned, std::uint64_t ArmCounts::*> events[] = {
+        {0x01, &ArmCounts::code_misses},      {0x02, &ArmCounts::near_code_misses}, {0x03, &ArmCounts::data_misses},
+        {0x05, &ArmCounts::near_data_misses}, {0x10, &ArmCounts::mispredicted},     {0x50, &ArmCounts::asked_others},
+        {0x51, &ArmCounts::others_had},       {0x60, &ArmCounts::code_waits},       {0x61, &ArmCounts::load_waits},
+        {0x65, &ArmCounts::evictions},        {0x81, &ArmCounts::store_waits}};
+    for (const auto& [event, member] : events) {
+        ArmMonitor monitor;
+        counts.*member += 9;
+        monitor.write(0xD1, event, counts);
+        monitor.write(0xC1, 1, counts);
+        monitor.write(0xC0, 1, counts);
+        counts.asked_others += 100;  // so that there are as many as were answered
+        const std::uint32_t before = monitor.read(0xD2, counts);
+        counts.*member += 5;
+        CHECK(monitor.read(0xD2, counts) - before == 5);
+    }
+
+    VitaMachine plain;
+    VitaMachine timed;
+    timed.time_arm_caches();
+    CHECK(!plain.arm_caches() && timed.arm_caches());
+    timed.pl310().write(0x208, 4, 3 << 2);
+    timed.pl310().write(0x200, 4, 1);
+    CHECK(timed.pl310().read(0x210, 4) == 0);
+}
+
+}  // namespace
+
+}  // namespace vitaemu

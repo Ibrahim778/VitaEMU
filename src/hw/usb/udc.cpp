@@ -44,7 +44,8 @@ void Udc::changed() {
 }
 
 void Udc::lines() {
-    const bool level = (status_ & ~(mask_ >> 8) & 0xFF) || (events_ & kBusEvents) || (events_ & kOtherEvents & ~events_mask_);
+    const bool level =
+        (status_ & ~(mask_ >> 8) & 0xFF) || (events_ & kBusEvents) || (events_ & kOtherEvents & ~events_mask_);
     if (level != line_) {
         line_ = level;
         if (on_interrupt)
@@ -110,7 +111,7 @@ void Udc::set_cable(bool in) {
 
 // ---- registers
 
-std::uint32_t Udc::status_of(const Endpoint& e) const {
+std::uint32_t Udc::status_of(const Endpoint& e) {
     return e.config | (e.disabled ? kDisabled : 0) | e.state << 9 | std::uint32_t{e.toggle} << 12;
 }
 
@@ -124,8 +125,11 @@ std::uint32_t Udc::read(Addr offset, unsigned size) {
             return endpoint_[n].packet_size;
         if (size == 4 && reg == kEndpointState)
             return status_of(endpoint_[n]);
-        if (size == 4 && reg == kDataSize)
-            return n ? 0 : static_cast<std::uint32_t>(from_host_.empty() ? to_host_.size() : from_host_.size());
+        if (size == 4 && reg == kDataSize) {
+            if (n)
+                return 0;
+            return static_cast<std::uint32_t>(from_host_.empty() ? to_host_.size() : from_host_.size());
+        }
         throw UnmappedOffset(name(), offset);
     }
     if (size != 4)
@@ -145,6 +149,7 @@ std::uint32_t Udc::read(Addr offset, unsigned size) {
             case kDmaPending: return d.pending;
             case kDmaDescriptor: return d.descriptor;
             case kDmaReceived: return d.received;
+            default: break;
             }
         }
         throw UnmappedOffset(name(), offset);
@@ -169,6 +174,7 @@ std::uint32_t Udc::read(Addr offset, unsigned size) {
     case kStatus: return status_ | mask_;
     case kEndpointStatus: return endpoint_status_;
     case kEndpointMask: return endpoint_mask_;
+    default: break;
     }
     throw UnmappedOffset(name(), offset);
 }
@@ -177,19 +183,26 @@ void Udc::write(Addr offset, unsigned size, std::uint32_t value) {
     if (offset >= kEndpointBank && offset < kBankEnd) {
         const unsigned n = (offset - kEndpointBank) / 0x10;
         const Addr reg = offset % 0x10;
-        if (reg == kFifo && n == 0)
-            return fifo_write(size == 1 ? 1 : 2, value);
+        if (reg == kFifo && n == 0) {
+            fifo_write(size == 1 ? 1 : 2, value);
+            return;
+        }
         if (size == 4 && reg == kPacketSize) {
-            if (value > 0x7FF)
-                return stop("a packet size of " + number(value));
+            if (value > 0x7FF) {
+                stop("a packet size of " + number(value));
+                return;
+            }
             endpoint_[n].packet_size = value;
             return;
         }
         if (size == 4 && reg == kEndpointState) {
-            if (value & ~kConfigBits)
-                return stop("unknown bits in the status of endpoint " + number(n) + ": " + number(value));
+            if (value & ~kConfigBits) {
+                stop("unknown bits in the status of endpoint " + number(n) + ": " + number(value));
+                return;
+            }
             endpoint_[n].config = value;
-            return changed();
+            changed();
+            return;
         }
         throw UnmappedOffset(name(), offset);
     }
@@ -200,24 +213,33 @@ void Udc::write(Addr offset, unsigned size, std::uint32_t value) {
         Dma& d = dma_[n];
         const Addr reg = offset & 0xFF;
         if (reg == kDmaPacket) {
-            if (!value || value > 0x7FF)
-                return stop("a DMA packet size of " + number(value));
+            if (!value || value > 0x7FF) {
+                stop("a DMA packet size of " + number(value));
+                return;
+            }
             d.packet_size = value;
             return;
         }
         if (reg == kDmaConfig) {
-            if (value != kDmaConfigured)
-                return stop("unknown DMA configuration: " + number(value));
+            if (value != kDmaConfigured) {
+                stop("unknown DMA configuration: " + number(value));
+                return;
+            }
             d.config = value;
             return;
         }
-        if (n && reg == kDmaControl)
-            return dma_control(n, value);
+        if (n && reg == kDmaControl) {
+            dma_control(n, value);
+            return;
+        }
         if (n && reg == kDmaPending) {
-            if (value & ~kDmaBits)
-                return stop("unknown DMA interrupt bits: " + number(value));
+            if (value & ~kDmaBits) {
+                stop("unknown DMA interrupt bits: " + number(value));
+                return;
+            }
             d.pending &= ~value;
-            return lines();
+            lines();
+            return;
         }
         if (n && reg == kDmaDescriptor) {
             d.descriptor = value;
@@ -226,46 +248,71 @@ void Udc::write(Addr offset, unsigned size, std::uint32_t value) {
         throw UnmappedOffset(name(), offset);
     }
     switch (offset) {
-    case kDmaEnable: dma_enable_ = value; return lines();
+    case kDmaEnable:
+        dma_enable_ = value;
+        lines();
+        return;
     case kDmaOn:
-        if (value > 1)
-            return stop("unknown value at 0x014: " + number(value));
+        if (value > 1) {
+            stop("unknown value at 0x014: " + number(value));
+            return;
+        }
         dma_on_ = value;
-        return lines();
+        lines();
+        return;
     case kEvents:  // bits 0 to 7 are those of 0x220
-        if (value & ~(0xFF | kBusEvents | kOtherEvents))
-            return stop("unknown events acknowledged: " + number(value));
+        if (value & ~(0xFF | kBusEvents | kOtherEvents)) {
+            stop("unknown events acknowledged: " + number(value));
+            return;
+        }
         events_ &= ~value;
         status_ &= ~value;
-        return lines();
+        lines();
+        return;
     case kEventsMask:
-        if (value & ~kOtherEvents)
-            return stop("unknown value at 0x028: " + number(value));
+        if (value & ~kOtherEvents) {
+            stop("unknown value at 0x028: " + number(value));
+            return;
+        }
         events_mask_ = value;
-        return lines();
+        lines();
+        return;
     case kBeforePhy0:
     case kBeforePhy1:
-        if (value)
-            return stop("not 0 at 0x02C or 0x030: " + number(value));
+        if (value) {
+            stop("not 0 at 0x02C or 0x030: " + number(value));
+            return;
+        }
         return;
     case kPower:
-        if (value != 2 && value != 4)
-            return stop("unknown power value: " + number(value));
+        if (value != 2 && value != 4) {
+            stop("unknown power value: " + number(value));
+            return;
+        }
         power_ = value;
         return;
     case kAddress:
-        if (value & ~0x77Fu)
-            return stop("unknown bits of the address and state: " + number(value));
+        if (value & ~0x77Fu) {
+            stop("unknown bits of the address and state: " + number(value));
+            return;
+        }
         address_ = value;
         return;
     case kTestMode:
-        if (value)
-            return stop("a USB test mode, which is not modelled");
+        if (value) {
+            stop("a USB test mode, which is not modelled");
+            return;
+        }
         return;
-    case kCommand: return command(value);
+    case kCommand: {
+        command(value);
+        return;
+    }
     case kStatus: {  // write 1 to clear; the mask is written whole
-        if (value & ~0xFFFFu)
-            return stop("unknown interrupt bits: " + number(value));
+        if (value & ~0xFFFFu) {
+            stop("unknown interrupt bits: " + number(value));
+            return;
+        }
         const bool frames = wants_frames();
         status_ &= ~(value & 0xFF);
         mask_ = value & 0xFF00;
@@ -276,22 +323,32 @@ void Udc::write(Addr offset, unsigned size, std::uint32_t value) {
     }
     case kEndpointStatus: endpoint_status_ &= ~value; return;
     case kEndpointMask: endpoint_mask_ = value; return;
+    default: break;
     }
     throw UnmappedOffset(name(), offset);
 }
 
 void Udc::command(std::uint32_t value) {
-    const unsigned n = value >> 4, code = value & 0xF;
-    if (value > 0xFF || n >= kEndpoints)
-        return stop("unknown command: " + number(value));
+    const unsigned n = value >> 4;
+    const unsigned code = value & 0xF;
+    if (value > 0xFF || n >= kEndpoints) {
+        stop("unknown command: " + number(value));
+        return;
+    }
     // Those of endpoint 0 alone.
-    if (n && (code == 0x1 || code == 0x9 || code == 0xA || code == 0xB || code == 0xC || code == 0xE))
-        return stop("command " + number(code) + " for endpoint " + number(n));
+    if (n && (code == 0x1 || code == 0x9 || code == 0xA || code == 0xB || code == 0xC || code == 0xE)) {
+        stop("command " + number(code) + " for endpoint " + number(n));
+        return;
+    }
     Endpoint& e = endpoint_[n];
     switch (code) {
     case 0x1: setup_done_ = true; break;
     case 0x2: e.toggle = false; break;
-    case 0x3: e.state = kReady, e.toggle = false, e.disabled = false; break;
+    case 0x3:
+        e.state = kReady;
+        e.toggle = false;
+        e.disabled = false;
+        break;
     case 0x4: e.state = kStalled; break;
     case 0x5: e.state = kInvalid; break;
     case 0x7: e.disabled = true; break;
@@ -300,19 +357,28 @@ void Udc::command(std::uint32_t value) {
         for (unsigned i = 1; i < kEndpoints; i++)
             endpoint_[i].state = kInvalid;
         break;
-    case 0xA: pull_up_ = true; break;
+    case 0xA:
+        pull_up_ = true;
+        if (on_pull_up)
+            on_pull_up();
+        break;
     case 0xB: break;  // the SETUP registers have been read; they stay until the next one
     case 0xC:         // the end of a packet shorter than the packet size
     case 0xE:         // send an empty one
-        if (code == 0xE && !to_host_.empty())
-            return stop("an empty packet asked for while the FIFO holds data");
+        if (code == 0xE && !to_host_.empty()) {
+            stop("an empty packet asked for while the FIFO holds data");
+            return;
+        }
         in_ready_ = true;
         break;
     case 0xD:
         if (!n)
             clear_fifo();
         break;
-    default: return stop("unknown command: " + number(value));
+    default: {
+        stop("unknown command: " + number(value));
+        return;
+    }
     }
     changed();
 }
@@ -327,15 +393,17 @@ std::uint32_t Udc::fifo_read() {
     std::uint32_t value = from_host_[0];
     if (count == 2)
         value |= std::uint32_t{from_host_[1]} << 8;
-    from_host_.erase(from_host_.begin(), from_host_.begin() + count);
+    from_host_.erase(from_host_.begin(), from_host_.begin() + static_cast<std::ptrdiff_t>(count));
     if (from_host_.empty())
         changed();
     return value;
 }
 
 void Udc::fifo_write(unsigned bytes, std::uint32_t value) {
-    if (!from_host_.empty() || in_ready_ || to_host_.size() + bytes > endpoint_[0].packet_size)
-        return stop("a write to the FIFO, which has no room for it");
+    if (!from_host_.empty() || in_ready_ || to_host_.size() + bytes > endpoint_[0].packet_size) {
+        stop("a write to the FIFO, which has no room for it");
+        return;
+    }
     for (unsigned i = 0; i < bytes; i++)
         to_host_.push_back(static_cast<std::uint8_t>(value >> 8 * i));
     if (to_host_.size() == endpoint_[0].packet_size) {
@@ -346,13 +414,17 @@ void Udc::fifo_write(unsigned bytes, std::uint32_t value) {
 
 void Udc::dma_control(unsigned n, std::uint32_t value) {
     Dma& d = dma_[n];
-    if (value != 0 && value != kStart && value != kAbort)
-        return stop("unknown DMA control: " + number(value));
+    if (value != 0 && value != kStart && value != kAbort) {
+        stop("unknown DMA control: " + number(value));
+        return;
+    }
     d.control = value;
     if (value != kStart)
         return;
-    if (!d.packet_size || d.config != kDmaConfigured)
-        return stop("DMA of endpoint " + number(n) + " started without its packet size and configuration");
+    if (!d.packet_size || d.config != kDmaConfigured) {
+        stop("DMA of endpoint " + number(n) + " started without its packet size and configuration");
+        return;
+    }
     d.at = d.descriptor;
     d.offset = d.received = 0;
     changed();
@@ -368,8 +440,10 @@ void Udc::begin_bus_reset() {
     speed_ = 0;
     stage_ = Stage::Idle;
     endpoint_[0].state = kReady;
-    for (unsigned n = 1; n < kEndpoints; n++)
-        endpoint_[n].state = kInvalid, endpoint_[n].toggle = false;
+    for (unsigned n = 1; n < kEndpoints; n++) {
+        endpoint_[n].state = kInvalid;
+        endpoint_[n].toggle = false;
+    }
     clear_fifo();
     event(kBusReset);
 }
@@ -399,7 +473,11 @@ UsbLink::Answer Udc::setup(std::span<const std::uint8_t, 8> packet) {
         setup_[i] = static_cast<std::uint16_t>(packet[2 * i] | packet[2 * i + 1] << 8);
     const bool to_host = packet[0] & 0x80;
     data_left_ = setup_[3];
-    stage_ = !data_left_ ? Stage::StatusIn : to_host ? Stage::DataIn : Stage::DataOut;
+    if (!data_left_) {
+        stage_ = Stage::StatusIn;
+    } else {
+        stage_ = to_host ? Stage::DataIn : Stage::DataOut;
+    }
     setup_done_ = false;
     endpoint_[0].state = kReady;  // a SETUP ends a stall
     clear_fifo();
@@ -493,22 +571,27 @@ UsbLink::Answer Udc::move(unsigned n, bool to_host, Bytes* in, ByteSpan out) {
     if (e.state != kReady || e.disabled || d.control != kStart || ((e.config & kDirectionIn) != 0) != to_host)
         return Answer::Nak;
 
-    std::array<std::uint8_t, 16> raw;
+    std::array<std::uint8_t, 16> raw{};
     if (!bus_.read_block(d.at, raw)) {
         stop("a DMA descriptor outside memory, at " + number(d.at));
         return Answer::Nak;
     }
-    const std::uint32_t control = rd32(raw, 0), buffer = rd32(raw, 4), size = rd32(raw, 8), next = rd32(raw, 12);
+    const std::uint32_t control = rd32(raw, 0);
+    const std::uint32_t buffer = rd32(raw, 4);
+    const std::uint32_t size = rd32(raw, 8);
+    const std::uint32_t next = rd32(raw, 12);
     const bool known = to_host ? (control == kInLast && next == kLast) ||
                                      (control == kInMore && next != kLast && size % d.packet_size == 0 && size)
                                : (control == kOutBulk || control == kOutOther) && next == kLast;
     if (!known) {
-        stop("unknown DMA descriptor of endpoint " + number(n) + ": control " + number(control) + ", size " + number(size));
+        stop("unknown DMA descriptor of endpoint " + number(n) + ": control " + number(control) + ", size " +
+             number(size));
         return Answer::Nak;
     }
 
     const std::uint32_t left = size - d.offset;
-    std::uint32_t length = 0, done = 0;
+    std::uint32_t length = 0;
+    std::uint32_t done = 0;
     if (to_host) {
         length = std::min(left, d.packet_size);
         in->resize(length);
@@ -517,10 +600,12 @@ UsbLink::Answer Udc::move(unsigned n, bool to_host, Bytes* in, ByteSpan out) {
             return Answer::Nak;
         }
         if (length == left) {
-            if (control == kInMore)
-                d.at = next, d.offset = 0;
-            else
+            if (control == kInMore) {
+                d.at = next;
+                d.offset = 0;
+            } else {
                 done = kDone;
+            }
         } else {
             d.offset += length;
         }
@@ -535,17 +620,18 @@ UsbLink::Answer Udc::move(unsigned n, bool to_host, Bytes* in, ByteSpan out) {
             return Answer::Nak;
         }
         d.offset += length;
-        if (length < d.packet_size)
+        if (length < d.packet_size) {
             done = kDone | kShort;
-        else if (d.offset == size)
+        } else if (d.offset == size) {
             done = kDone;
+        }
         // A guess, from what the driver does with the bit: an empty packet ended a transfer
         // that had data, and the driver reports that packet to the next request.
         if (done && !length && d.offset) {
             const std::uint32_t marked = control | kEndedByEmpty;
-            const std::array<std::uint8_t, 4> word = {static_cast<std::uint8_t>(marked), static_cast<std::uint8_t>(marked >> 8),
-                                                      static_cast<std::uint8_t>(marked >> 16),
-                                                      static_cast<std::uint8_t>(marked >> 24)};
+            const std::array<std::uint8_t, 4> word = {
+                static_cast<std::uint8_t>(marked), static_cast<std::uint8_t>(marked >> 8),
+                static_cast<std::uint8_t>(marked >> 16), static_cast<std::uint8_t>(marked >> 24)};
             bus_.write_block(d.at, word);
         }
     }

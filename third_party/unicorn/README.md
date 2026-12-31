@@ -365,25 +365,167 @@ to (patch 0016) is the count at that place (`vita_fell_at`). What is due when th
   `qemu/accel/tcg/cpu-exec.c`, `translate-all.c`, `translator.c`; `qemu/hw/core/cpu.c`; `qemu/softmmu/cpus.c`;
   `qemu/target/arm/unicorn_arm.c`.
 
-Measured on the first 7 seconds of a start, side by side on a loaded PC, CPU seconds of the emulator's thread, means of
-three rounds: 46.8 before, 45.3 with 0025, 43.6 with 0026 as well, 41.9 with all three. Each step is small beside the noise
-of one run, but every round had them in this order; memory and picture were the same in all. A second place for displaced
-entries and a table twice as large were tried as well: fewer misses, no less time.
+### 0028-cores-share-code.patch
 
-### 0028-declared-before-use.patch
+Each of the four cores had an instance of its own, so what two of them run was translated twice: of the 40 MB of
+translated code a film goes through in a second only 21 MB was different, more than the host's caches hold. Translated
+code addresses a core only from the pointer to its state, so one copy serves them all, as in QEMU itself.
 
-`unicorn_arm.c` calls `vita_space_free` (patch 0012) and `vita_cp_given_up` (patch 0019) and did not include the headers
-that declare them. Clang takes that for an error, not a warning.
+An instance can now hold up to four cores (`uc_vita_add_core`), and one of them is the current one, which the other
+functions are about (`uc_vita_select`; the caller changes it between runs, there is no second thread). Shared are the
+translated blocks, the pages they are on and the tables that find them, of which the one by virtual address has four
+times the entries. Each core keeps its registers, TLB and address spaces (0012), its breakpoints, its world, its event
+register, the sections it has walked and its counts: those moved from `uc_struct` to `CPUState::vita`. A page with
+code is watched in the TLB of every core, and code is translated with a look at the breakpoints of all.
+`uc_vita_reset_core` is a cold reset of one core, for which the instance used to be made again. Tested by
+`arm_shared_code`, `arm_shared_cold_start` and `arm_shared_breakpoint`.
+
+- `include/uc_priv.h`, `include/unicorn/unicorn.h`, `uc.c`; `qemu/include/hw/core/cpu.h`,
+  `qemu/include/exec/exec-all.h`; `qemu/arm.h`; `qemu/exec.c`; `qemu/softmmu/cpus.c`; `qemu/accel/tcg/cputlb.c`,
+  `translate-all.c`, `translator.c`; `qemu/target/arm/helper.c`, `op_helper.c`, `tlb_helper.c`, `translate.c`,
+  `unicorn_arm.c`.
+
+Measured on a quiet PC, three rounds side by side, seconds of the emulator's thread for the first 61 seconds of a
+console that starts and then plays a film: 62.1 before, 55.7 with one copy, 55.2 with the larger table as well. The
+start took 5 % less, the film 10 %. Memory was the same in all.
+
+### 0029-end-of-the-code-memory.patch
+
+On Windows the memory for translated code (1 GiB) is only reserved, and a handler makes the next 4 MiB of it real when
+something is written there. For the last piece it asked for more than was left, which the host refuses, so the program
+ended there: every console that had been on for long enough did. Now it asks for what is left, and when that is used up
+QEMU drops all translated code and begins again, as it does elsewhere. The small routine that calls the handler also left
+the stack unaligned and without the room that the callee may write to. Tested by `arm_code_memory_is_full`, with a small
+memory (`uc_ctl_set_tcg_buffer_size`).
+
+- `qemu/accel/tcg/translate-all.c`.
+
+### 0030-instructions-take-their-time.patch
+
+A run was so many instructions, and each took the same time. Now a run is so much *cost* (`uc_vita_run`), and the host says what an instruction costs
+(`uc_vita_set_cost`): it is asked when the instruction is translated, with its code, its address, its privilege and the 4 KiB
+of code around it. Without that, each costs 1 and a run is so many instructions as before.
+
+The count that a block takes its share of at its start (0011, 0027) is now two numbers in one word of 64 bits: what the
+run may still cost in the upper half, and how many instructions have begun in the lower one. So one addition does both. A block that costs more than what is left is run in a shorter form, as before; how many of its instructions that is
+is read from the table that every block has for finding the guest's pc, which now also has what the ones before cost. The run ends
+after the instruction with which the cost is used up. That one may cost more than was left, and `uc_vita_run` says how much. `uc_vita_progress` says, for a
+device access, how far the run is, what the access costs and where it is. Tested by `arm_costs`, `arm_clocks`,
+`arm_counts_at_any_length` and the machine's tests. With a cost of two clocks for all, the first 30 seconds of a console left the same memory
+as before the patch, in the same time but for 2 %.
+
+- `include/uc_priv.h`, `include/unicorn/unicorn.h`, `uc.c`; `qemu/arm.h`, `qemu/unicorn_common.h`;
+  `qemu/include/exec/cpu-all.h`, `cpu-defs.h`, `exec-all.h`, `gen-icount.h`, `translator.h`; `qemu/include/hw/core/cpu.h`;
+  `qemu/accel/tcg/cpu-exec.c`, `translate-all.c`, `translator.c`; `qemu/softmmu/cpus.c`; `qemu/target/arm/translate.c`,
+  `translate-vfp.inc.c`.
+
+### 0031-what-reaches-the-memory.patch
+
+For caches that the host keeps (`uc_vita_set_memory`, one of them for each core): the translated code tells of loads, stores, fetches, preloads,
+barriers and the operations on the data cache, with the physical address, the attributes that the page tables give and where in the run's time it
+is; and of every branch, with where it went. What the host answers is taken off the run's cost at once (0030). Nothing of this is in the code if
+no core has such a memory.
+
+To tell of every access would be far too slow. So the host has a small table for each core and kind of access, of lines that are certain to cost
+nothing: the code looks there first, and only tells if the line is not in it. It is cleared whenever address translations go. An access over the end of a
+line is told in two parts, and a fetch at the start of a block and at each new line. The answer to `uc_vita_set_cost` got two more fields: what kind of branch an instruction is, and ten bits
+that are handed on with its accesses. A run that ends in a wait longer than what was left says so as 0030 does for an instruction that costs
+more. The old barriers in coprocessor 15 and the invalidation of one core's own translations are not told. Tested by `arm_caches_on_a_core`.
+
+- `include/uc_priv.h`, `include/unicorn/unicorn.h`, `uc.c`; `qemu/include/exec/cpu-defs.h`, `exec-all.h`, `gen-icount.h`, `translator.h`;
+  `qemu/include/hw/core/cpu.h`; `qemu/accel/tcg/cpu-exec.c`, `cputlb.c`, `translator.c`; `qemu/target/arm/helper.c`, `helper.h`, `internals.h`,
+  `op_helper.c`, `translate.c`, `translate.h`.
+
+### 0032-branches-and-float-flags.patch
+
+What a trace unit would be told, for the Vita's record of the last branches (`uc_vita_set_ways`): each core remembers its last 32 in
+its own part of `CPUState`. The host is asked when an instruction is translated whether it is a branch or a barrier, and which address it has; the
+code before it then writes down where it is, and the next block, whichever it is, where it went. So nothing is worked out twice, and a branch
+whose instruction is left in its middle, for an abort, is taken back with the count. An exception is written down too, and stops the record until the host has it
+begin again (`uc_vita_watch_ways`).
+
+Behind every VFP and NEON instruction the code looks at the flags that softfloat has gathered, and calls the host if one is among those it waits for
+(`uc_vita_watch_float`); so does a write of the FPSCR. Nothing of this is in the code if the host has not asked for it; with it a start takes
+8 % longer. Tested by `arm_ways_*` and `arm_float_flags_told`.
+
+- `include/uc_priv.h`, `include/unicorn/unicorn.h`, `uc.c`; `qemu/arm.h`, `aarch64.h`; `qemu/include/hw/core/cpu.h`;
+  `qemu/accel/tcg/translate-all.c`; `qemu/target/arm/helper.c`, `helper.h`, `op_helper.c`, `translate.c`, `unicorn_arm.c`, `vfp_helper.c`.
+
+### 0033-preload-engine.patch
+
+The preload engine (`p15, 0, c11`) is the host's now, like the performance monitor: its registers and operations, and the 64-bit write that
+programs a channel, call out (`uc_vita_set_preload`). They end the block, since the engine goes by the clock. While any core
+has a channel, whatever makes address translations void tells the host too, and `uc_vita_physical` gives it the
+physical address of a page as the page tables are at that moment. JIDR reads what the A9's manual has. Tested by `arm_preload_*` and `arm_jazelle_identity`.
+
+- `include/uc_priv.h`, `include/unicorn/unicorn.h`, `uc.c`; `qemu/target/arm/helper.c`, `internals.h`, `unicorn_arm.c`.
+
+### 0034-declared-before-use.patch
+
+`unicorn_arm.c` calls functions that 0012 and 0019 add, without the headers that declare them. Visual Studio only
+warns about that; clang on macOS refuses it.
 
 - `qemu/target/arm/unicorn_arm.c`.
 
-### 0029-one-doubleword.patch
+### 0035-one-lane-on-arm-hosts.patch
 
-On a 64-bit ARM host the translator made vector instructions for one element of 64 bits (`neg v2.1d, v1.1d`), which do
-not exist: the program ended with an illegal instruction where 3.60's kernel starts. The host has other instructions for
-a single number, and gets those now. Tested by `arm_neon_doublewords`.
+On a 64-bit ARM host, sums, negations, shifts and comparisons of one number of 64 bits in a vector register were
+written as the form for several, which that size does not have: the host stopped at an instruction it does not know, or
+did another. They have an encoding of their own.
 
 - `qemu/tcg/aarch64/tcg-target.inc.c`.
+
+### 0036-jit-area-stays-executable.patch
+
+A Mac with Apple silicon lets a thread either write to the memory of translated code or run it. Unicorn made it
+writable after each run of a block and executable before the next, and asked the processor which it was at each call:
+a quarter of the time the firmware's start took. In system mode it now stays executable; what writes there (a new
+block, a link between two, a block that goes) already unlocks it itself. Two blocks that are linked are not linked again.
+The thread's state is asked for once, as each call leaves it as it was.
+
+- `qemu/accel/tcg/cpu-exec.c`, `cpu-exec-common.c`, `tcg-runtime.c`, `translate-all.c`, `uc.c`, `include/uc_priv.h`.
+
+### 0037-host-floats-on-arm64.patch
+
+Singles were added and multiplied by a call of a function in C each, four for one instruction of NEON, a seventh of the time
+that Welcome Park takes. On an ARM64 host the translated code now calls routines that do it with the host's own
+instruction and see whether that is what `softfloat.c` gives: operands and result are 0 or normal, the rounding is to
+the nearest, and "inexact" is among the flags already. If not, `softfloat.c` does it as before, flags and all. So are
+NEON's estimates and steps of reciprocals and roots. The look at the flags behind each such instruction, for
+`watch_float()`, no longer ends a block of QEMU's intermediate code, which made it write all registers back.
+Other hosts have what they had. `arm_singles_alike` compares the two ways.
+
+- `qemu/tcg/aarch64/vita-float.inc.c` (new), `tcg-target.inc.c`, `tcg-target.h`, `qemu/tcg/tcg.c`, `qemu/include/tcg/tcg.h`,
+  `tcg-opc.h`, `qemu/target/arm/translate.c`, `translate-vfp.inc.c`.
+
+### 0038-compact-code.patch
+
+On an M1, whose counters say so, the emulator's thread spent two fifths of a heavy scene waiting for instructions to come
+from memory: nothing in translated code is hot, thousands of blocks take their turn. So what a block takes there matters more
+than how many instructions it runs.
+
+- What is known about a block (its `TranslationBlock`, what `encode_search()` made, the source of 0012) lies at the other end of
+  the buffer, and the code of the blocks one after the other. It was half of the 800 bytes that a block took. Before the
+  code of each is a pointer to its `TranslationBlock`.
+- On ARM64 a block begins with 5 instructions instead of 9 (`vita_start`), and one that ends with a jump to an address from a
+  register does so with 2 instead of 4 and a constant (`vita_next`).
+- An instruction that may let interrupts in, such as `cpsie`, ended the chain of blocks for the main loop to look. Now a helper
+  looks whether one waits (`helper_vita_next`), and if not the chain goes on: a third of the ways into translated code were this.
+  Whatever else stops a chain does so where the next block begins.
+- The way out of translated code was a `BL`, after which an ARM64 processor expects this return and those that follow
+  at the wrong places. QEMU had that until version 6.
+
+- `qemu/tcg/tcg.c`, `tcg-op.c`, `qemu/tcg/aarch64/tcg-target.inc.c`, `tcg-target.h`, `qemu/include/tcg/tcg.h`, `tcg-op.h`, `tcg-opc.h`,
+  `qemu/include/exec/exec-all.h`, `gen-icount.h`, `tb-lookup.h`, `qemu/accel/tcg/translate-all.c`, `tcg-runtime.c`, `tcg-runtime.h`,
+  `qemu/target/arm/translate.c`, and the names in `qemu/*.h`.
+
+### What 0025 to 0027 brought
+
+Measured on the first 7 seconds of a start, side by side on a loaded PC, CPU seconds of the emulator's thread, means of
+three rounds: 46.8 before, 45.3 with 0025, 43.6 with 0026 as well, 41.9 with all three. Each step is small beside the noise
+of one run, but every round had them in this order; memory and picture were the same in all. A second place for displaced
+entries, a table twice as large, and later four places for each address in one line of the host's
+caches were tried as well: fewer misses, no less time.
 
 ## Changing a patch
 
@@ -392,3 +534,26 @@ Work in a clone of Unicorn at the pinned commit, apply the patches, edit, and wr
 any of them changed or one was added (`CMakeLists.txt` puts a hash of them in the patch
 command). The patch files must keep LF line ends
 (`.gitattributes` here says so), so that `git apply` sees them as they were written.
+
+### 0039-slow-paths-apart.patch
+
+More of the same, for ARM64: a block took 390 bytes of code memory, and a third of that hardly ever ran.
+
+- What a load or a store does when the page is not in the table (`tcg_out_ldst_finalize()`) no longer follows each block. The
+  code comes in stretches of 512 KB, each with 192 KB behind it for that, near enough for a conditional branch (1 MB).
+  A block that does not fit begins the next stretch. `tb->tc.size` counts the first part only: the slow paths hand the address
+  in the block itself to whoever looks a block up by it.
+- The data of the blocks, which come from the other end of the buffer, never enter the stretch in use. Checked with a buffer of
+  24 MB, which is emptied about once a second: the same memory and picture. With one of 3 MB, emptied hundreds of times a
+  second, the picture is the same but the memory is not. That is no news: without 0038 and this one it is another one as well.
+  Why is not known. The machine's buffer has 1 GB and was never seen full.
+- A C function too far for `BL` was called with its address from a constant after each block (16 bytes). There are now 256
+  shared places near the prologue that jump there (`vita_via()`).
+
+### 0040-count-without-leaving.patch
+
+At the end of a turn there is mostly less of the count left than the next block needs, and it gets the rest of the spare
+count (0016). For that the generated code was left and entered again, 1.2 million times a second in a scene with four busy
+cores. On ARM64 a block that has not begun now goes to code near the prologue that calls `vita_more()`, which does the same
+and gives the address of the block again. Whatever is not that simple is still for `vita_exec_tb()`, and until
+`vita_more()` has decided that it changes nothing.

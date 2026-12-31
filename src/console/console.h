@@ -18,14 +18,15 @@ namespace vitaemu {
 
 inline constexpr std::size_t kNvsSize = 0xB60;
 inline constexpr std::size_t kScratchpadSize = 0x100;
-// Files and programs come from the PC through the communication processor, not over USB.
+// Files, programs and a controller's buttons come from the PC through the communication processor,
+// not over USB.
 inline constexpr unsigned kKitPortSwitch = 195;
 inline constexpr std::size_t kDipSwitchOffset = 0xE0;  // 32 bytes: eight words of switches
 // Where second_loader reads the console's identity (docs/boot/idstorage.md).
 inline constexpr std::uint16_t kPsCodeLeaf = 0x44, kOpenPsIdLeaf = 0x46;
 inline constexpr std::size_t kPsCodeOffset = 0xA0, kOpenPsIdOffset = 0x128;
 
-class Console {
+class Console {  // NOLINT(bugprone-exception-escape): MSVC's std::map allocates when moved
 public:
     // The keyring slots a console owns, in the order keyring.bin stores them.
     static const std::vector<std::uint32_t>& owned_slots();
@@ -35,6 +36,13 @@ public:
     // flags rest on, all as it was read. The keys are made here as for any other: a backup has none.
     static Console create_from(Random& random, const ConsoleBackup& backup);
     bool imported() const { return imported_; }
+    // Makes a new console one from a shop, a European PCH-1004: product code 0x0105, its product type, and no word of a
+    // communication processor, which it has not got. Its board is 0x00406000, with the same sub code as a kit's.
+    void make_handheld();
+    // The same for a European VTE-1016, a PS TV, whose board is 0x00703030.
+    void make_television();
+    bool from_shop() const;   // not a development kit, by its product code
+    bool television() const;  // a PS TV from a shop, by its product type
     // Sector 21 of the syscon's sealed storage, not encrypted; empty for a console without a QA
     // token. seal_console_data writes it.
     const Bytes& qa_record() const { return qa_record_; }
@@ -66,6 +74,11 @@ public:
     Bytes& motion_flash() { return motion_flash_; }
     const Bytes& motion_flash() const { return motion_flash_; }
     void save_motion(const std::filesystem::path& dir) const;
+    // The version of the program that an update gave the development kit's communication
+    // processor. None: the one the emulator's says it has.
+    std::optional<std::uint32_t>& cp_firmware() { return cp_firmware_; }
+    const std::optional<std::uint32_t>& cp_firmware() const { return cp_firmware_; }
+    void save_cp(const std::filesystem::path& dir) const;
     // The syscon's scratchpad, a store of its own beside NVS.
     Bytes& scratchpad() { return scratchpad_; }
     const Bytes& scratchpad() const { return scratchpad_; }
@@ -73,7 +86,7 @@ public:
     // has kept no run yet: its battery is new.
     struct Clock {
         std::uint32_t half_seconds = 0;
-        std::uint64_t stopped = 0;  // on the PC's clock, in seconds since 1970
+        std::uint64_t stopped = 0;                  // on the PC's clock, in seconds since 1970
         std::uint32_t at(std::uint64_t now) const;  // it went on in between
     };
     std::optional<Clock>& clock() { return clock_; }
@@ -85,14 +98,19 @@ public:
     // replaces with a random number on every boot, so nothing set there would be seen.
     void set_dip_switch(unsigned n, bool on);
     static void set_switch(Bytes& scratchpad, unsigned n, bool on);  // the same, of a copy
-    static void check_dip_switch_can_be_set(unsigned n);  // throws what set_dip_switch would
+    static void check_dip_switch_can_be_set(unsigned n);             // throws what set_dip_switch would
     bool dip_switch(unsigned n) const;
     // What the communication processor puts there before the kit starts: the time with and
     // without the difference its user has set, and its version and board. A console that
     // has never heard of one also gets the switches a CP is shipped with: development mode
     // and the memory size.
     static void give_cp_words(Bytes& scratchpad, std::uint32_t time, std::uint32_t seconds);
-    void set_release_mode();  // as if its CP had been told so
+    // Development mode or release mode, as if its CP had been told so.
+    void set_development_mode(bool on);
+    bool development_mode() const;  // as it starts the next time
+    // The kit does as a PS TV does, in development mode only (switch 152): it hears wireless controllers
+    // and not its own buttons.
+    bool plays_ps_tv() const;
     // The memory card that is a partition of the eMMC (bit 0 of the syscon's setting 0x486,
     // clear when it is used). Without it ux0 is a card in the slot, and there is none.
     void set_memory_card(bool on);
@@ -120,6 +138,7 @@ private:
     std::optional<Clock> clock_;
     Bytes syscon_update_;
     Bytes motion_flash_;
+    std::optional<std::uint32_t> cp_firmware_;
     RsaPrivateKey smi_key_;
     std::uint32_t installed_version_ = 0;
     bool imported_ = false;

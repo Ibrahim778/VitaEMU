@@ -11,7 +11,7 @@ constexpr int kRow = 32;
 
 void set_block(std::uint8_t* d, int w, int h, int value) {
     for (int y = 0; y < h; y++)
-        std::memset(d + y * kRow, value, static_cast<std::size_t>(w));
+        std::fill_n(d + y * kRow, w, static_cast<std::uint8_t>(value));
 }
 void copy_above(std::uint8_t* d, int size) {
     for (int y = 0; y < size; y++)
@@ -19,7 +19,7 @@ void copy_above(std::uint8_t* d, int size) {
 }
 void copy_left(std::uint8_t* d, int size) {
     for (int y = 0; y < size; y++)
-        std::memset(d + y * kRow, d[y * kRow - 1], static_cast<std::size_t>(size));
+        std::fill_n(d + y * kRow, size, d[y * kRow - 1]);
 }
 int sum_above(const std::uint8_t* d, int from, int count) {
     int sum = 0;
@@ -44,40 +44,48 @@ void predict_block(std::uint8_t* d, int size, int mode, const std::uint8_t* e, b
     int dc = 128;
     if (mode == 2 && (left || top)) {
         const int shift = size == 4 ? 2 : 3;
-        int a = 0, l = 0;
+        int a = 0;
+        int l = 0;
         for (int i = 0; i < size; i++) {
             a += above(i);
             l += beside(i);
         }
         dc = left && top ? (a + l + size) >> (shift + 1) : ((left ? l : a) + size / 2) >> shift;
     }
-    for (int y = 0; y < size; y++)
+    for (int y = 0; y < size; y++) {
         for (int x = 0; x < size; x++) {
             int v = dc;
             switch (mode) {
-            case 0:
-                v = above(x);
-                break;
-            case 1:
-                v = beside(y);
-                break;
+            case 0: v = above(x); break;
+            case 1: v = beside(y); break;
             case 3:
-                v = x == size - 1 && y == size - 1 ? three(above(2 * size - 2), above(2 * size - 1), above(2 * size - 1))
-                                                   : three(above(x + y), above(x + y + 1), above(x + y + 2));
+                v = x == size - 1 && y == size - 1
+                        ? three(above(2 * size - 2), above(2 * size - 1), above(2 * size - 1))
+                        : three(above(x + y), above(x + y + 1), above(x + y + 2));
                 break;
-            case 4:
-                v = three(e[x - y - 1], e[x - y], e[x - y + 1]);
-                break;
+            case 4: v = three(e[x - y - 1], e[x - y], e[x - y + 1]); break;
             case 5: {
-                const int z = 2 * x - y, i = x - (y >> 1);
-                v = z >= 0 ? (z & 1 ? three(e[i - 1], e[i], e[i + 1]) : two(e[i], e[i + 1]))
-                  : z == -1 ? three(e[-1], e[0], e[1]) : three(e[z], e[z + 1], e[z + 2]);
+                const int z = 2 * x - y;
+                const int i = x - (y >> 1);
+                if (z >= 0) {
+                    v = z & 1 ? three(e[i - 1], e[i], e[i + 1]) : two(e[i], e[i + 1]);
+                } else if (z == -1) {
+                    v = three(e[-1], e[0], e[1]);
+                } else {
+                    v = three(e[z], e[z + 1], e[z + 2]);
+                }
                 break;
             }
             case 6: {
-                const int z = 2 * y - x, i = y - (x >> 1);
-                v = z >= 0 ? (z & 1 ? three(e[-i + 1], e[-i], e[-i - 1]) : two(e[-i], e[-i - 1]))
-                  : z == -1 ? three(e[-1], e[0], e[1]) : three(e[-z], e[-z - 1], e[-z - 2]);
+                const int z = 2 * y - x;
+                const int i = y - (x >> 1);
+                if (z >= 0) {
+                    v = z & 1 ? three(e[-i + 1], e[-i], e[-i - 1]) : two(e[-i], e[-i - 1]);
+                } else if (z == -1) {
+                    v = three(e[-1], e[0], e[1]);
+                } else {
+                    v = three(e[-z], e[-z - 1], e[-z - 2]);
+                }
                 break;
             }
             case 7: {
@@ -86,17 +94,22 @@ void predict_block(std::uint8_t* d, int size, int mode, const std::uint8_t* e, b
                 break;
             }
             case 8: {
-                const int z = x + 2 * y, i = y + (x >> 1);
-                v = z > 2 * size - 3 ? beside(size - 1)
-                  : z == 2 * size - 3 ? three(beside(size - 2), beside(size - 1), beside(size - 1))
-                  : z & 1 ? three(beside(i), beside(i + 1), beside(i + 2)) : two(beside(i), beside(i + 1));
+                const int z = x + 2 * y;
+                const int i = y + (x >> 1);
+                if (z > 2 * size - 3) {
+                    v = beside(size - 1);
+                } else if (z == 2 * size - 3) {
+                    v = three(beside(size - 2), beside(size - 1), beside(size - 1));
+                } else {
+                    v = z & 1 ? three(beside(i), beside(i + 1), beside(i + 2)) : two(beside(i), beside(i + 1));
+                }
                 break;
             }
-            default:
-                break;
+            default: break;
             }
             d[y * kRow + x] = static_cast<std::uint8_t>(v);
         }
+    }
 }
 
 struct Around {
@@ -109,8 +122,11 @@ void gather(const std::uint8_t* d, int size, const Around& have, std::uint8_t* e
     for (int y = 0; y < size; y++)
         e[-y - 1] = have.left ? d[y * kRow - 1] : 128;
     e[0] = have.corner ? d[-kRow - 1] : 128;
-    for (int x = 0; x < 2 * size; x++)
-        e[x + 1] = !have.top ? 128 : x < size || have.top_right ? d[x - kRow] : d[size - 1 - kRow];
+    for (int x = 0; x < 2 * size; x++) {
+        // Without the samples above and to the right, the last one above stands for them.
+        const int from = x < size || have.top_right ? x : size - 1;
+        e[x + 1] = have.top ? d[from - kRow] : 128;
+    }
 }
 
 // 8.3.2.2.1: the samples around an 8x8 block are smoothed first.
@@ -127,24 +143,35 @@ void smooth(std::uint8_t* e, const Around& have) {
     for (int i = 2; i < 8; i++)
         out[-i] = three(p[-i + 1], p[-i], p[-i - 1]);
     out[-8] = three(p[-7], p[-8], p[-8]);
-    out[0] = have.top && have.left ? three(p[1], p[0], p[-1]) : have.top ? three(p[0], p[0], p[1])
-           : have.left ? three(p[0], p[0], p[-1]) : p[0];
+    // The corner: with what of its two sides is there.
+    if (have.top && have.left) {
+        out[0] = three(p[1], p[0], p[-1]);
+    } else if (have.top) {
+        out[0] = three(p[0], p[0], p[1]);
+    } else if (have.left) {
+        out[0] = three(p[0], p[0], p[-1]);
+    } else {
+        out[0] = p[0];
+    }
     std::memcpy(e - 8, r, 25);
 }
 
 void plane(std::uint8_t* d, int size) {
     const int middle = size / 2;
-    int h = 0, v = 0;
+    int h = 0;
+    int v = 0;
     for (int i = 0; i < middle; i++) {
         h += (i + 1) * (d[middle + i - kRow] - d[middle - 2 - i - kRow]);
         v += (i + 1) * (d[(middle + i) * kRow - 1] - d[(middle - 2 - i) * kRow - 1]);
     }
     const int a = 16 * (d[(size - 1) * kRow - 1] + d[size - 1 - kRow]);
     const int scale = size == 16 ? 5 : 34;
-    const int b = (scale * h + 32) >> 6, c = (scale * v + 32) >> 6;
-    for (int y = 0; y < size; y++)
+    const int b = (scale * h + 32) >> 6;
+    const int c = (scale * v + 32) >> 6;
+    for (int y = 0; y < size; y++) {
         for (int x = 0; x < size; x++)
             d[y * kRow + x] = clip1((a + b * (x - middle + 1) + c * (y - middle + 1) + 16) >> 5);
+    }
 }
 
 void predict16(std::uint8_t* d, int mode, bool left, bool top) {
@@ -155,8 +182,14 @@ void predict16(std::uint8_t* d, int mode, bool left, bool top) {
     } else if (mode == 3) {
         plane(d, 16);
     } else {
-        const int value = left && top ? (sum_above(d, 0, 16) + sum_left(d, 0, 16) + 16) >> 5
-                        : left ? (sum_left(d, 0, 16) + 8) >> 4 : top ? (sum_above(d, 0, 16) + 8) >> 4 : 128;
+        int value = 128;
+        if (left && top) {
+            value = (sum_above(d, 0, 16) + sum_left(d, 0, 16) + 16) >> 5;
+        } else if (left) {
+            value = (sum_left(d, 0, 16) + 8) >> 4;
+        } else if (top) {
+            value = (sum_above(d, 0, 16) + 8) >> 4;
+        }
         set_block(d, 16, 16, value);
     }
 }
@@ -170,19 +203,20 @@ void predict_chroma(std::uint8_t* d, int mode, const bool (&half)[2], bool top) 
         plane(d, 8);
     } else {
         for (int q = 0; q < 4; q++) {
-            const int x = q % 2 * 4, y = q / 2 * 4;
+            const int x = q % 2 * 4;
+            const int y = q / 2 * 4;
             const bool left = half[q / 2];
-            const int a = top ? sum_above(d, x, 4) : 0, l = left ? sum_left(d, y, 4) : 0;
-            const bool first = q == 1 ? top : q == 2 ? !left : false;  // one side alone, by preference
+            const int a = top ? sum_above(d, x, 4) : 0;
+            const int l = left ? sum_left(d, y, 4) : 0;
+            const bool first = (q == 1 && top) || (q == 2 && !left);  // one side alone, by preference
             int value = 128;
-            if ((q == 0 || q == 3) && left && top)
+            if ((q == 0 || q == 3) && left && top) {
                 value = (a + l + 4) >> 3;
-            else if (first && top)
+            } else if (top && (first || !left)) {
                 value = (a + 2) >> 2;
-            else if (left)
+            } else if (left) {
                 value = (l + 2) >> 2;
-            else if (top)
-                value = (a + 2) >> 2;
+            }
             set_block(d + y * kRow + x, 4, 4, value);
         }
     }
@@ -197,9 +231,10 @@ void surround(std::uint8_t* d, const std::uint8_t* from, int stride, int size, c
         std::memcpy(d - kRow + 16, from - stride + 16, 8);
     if (s.use_top_left)
         d[-kRow - 1] = from[-stride - 1];
-    for (int y = 0; y < size; y++)
+    for (int y = 0; y < size; y++) {
         if (s.use_left[y >= size / 2])
             d[y * kRow - 1] = from[static_cast<std::ptrdiff_t>(y) * stride - 1];
+    }
 }
 void put(std::uint8_t* to, int stride, const std::uint8_t* d, int size) {
     for (int y = 0; y < size; y++)
@@ -215,28 +250,42 @@ void luma(State& s, std::uint8_t* d) {
         if (mb.dc_coded >> 24 & 1)
             luma_dc(dc, mb.luma_dc, scale[s.qp % 6], s.qp);
         for (int i = 0; i < 16; i++) {
-            const int raster = kBlockAt[i], x = raster & 3, y = raster >> 2;
+            const int raster = kBlockAt[i];
+            const int x = raster & 3;
+            const int y = raster >> 2;
             const bool ac = s.cache.nz[0][at(x, y)] != 0;
-            if (ac || dc[raster])
+            if (ac || dc[raster]) {
                 add_residual4(d + y * 4 * kRow + x * 4, kRow, ac ? mb.luma + i * 16 : nullptr, scale[s.qp % 6], s.qp,
                               &dc[raster]);
+            }
         }
         return;
     }
     const bool big = mb.kind == Macroblock::kI8x8;
-    const int size = big ? 8 : 4, step = big ? 4 : 1;
+    const int size = big ? 8 : 4;
+    const int step = big ? 4 : 1;
     for (int i = 0; i < 16; i += step) {
-        const int raster = kBlockAt[i], x = raster & 3, y = raster >> 2;
-        Around have;
+        const int raster = kBlockAt[i];
+        const int x = raster & 3;
+        const int y = raster >> 2;
+        Around have{};
         have.left = x || s.use_left[y / 2];
         have.top = y || s.use_top;
-        have.corner = x && y ? true : x ? s.use_top : y ? s.use_left[(y - 1) / 2] : s.use_top_left;
-        if (big)
-            have.top_right = i == 0 ? s.use_top : i == 4 ? s.use_top_right : i == 8;
-        else
+        have.corner = has_corner(s, x, y);
+        if (big) {
+            if (i == 0) {
+                have.top_right = s.use_top;
+            } else if (i == 4) {
+                have.top_right = s.use_top_right;
+            } else {
+                have.top_right = i == 8;
+            }
+        } else if (y == 0) {
+            have.top_right = x < 3 ? s.use_top : s.use_top_right;
+        } else {
             // In the macroblock, a block above and to the right counts if it came first.
-            have.top_right = y == 0 ? (x < 3 ? s.use_top : s.use_top_right)
-                                    : x < 3 && kBlockAt[(y - 1) * 4 + x + 1] < i;  // kBlockAt is its own inverse
+            have.top_right = x < 3 && kBlockAt[(y - 1) * 4 + x + 1] < i;  // kBlockAt is its own inverse
+        }
         std::uint8_t* b = d + y * 4 * kRow + x * 4;
         std::uint8_t edge[25 + 8];
         std::uint8_t* e = edge + 8;

@@ -6,7 +6,7 @@
 #include "hw/usb/rtl8152.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 
@@ -54,7 +54,8 @@ struct Rig {
     }
     Bytes read(unsigned type, unsigned request, unsigned value, unsigned index, unsigned length) {
         CHECK(setup(type, request, value, index, length) == Answer::Ack);
-        Bytes all, packet;
+        Bytes all;
+        Bytes packet;
         do {
             CHECK(chip.in(0, packet) == Answer::Ack);
             all.insert(all.end(), packet.begin(), packet.end());
@@ -106,7 +107,8 @@ struct Rig {
     }
     // One whole bulk IN transfer into a buffer of 16 KB; `packets` counts them.
     Bytes transfer(int* packets = nullptr) {
-        Bytes all, packet;
+        Bytes all;
+        Bytes packet;
         int count = 0;
         do {
             CHECK(chip.in(1, packet) == Answer::Ack);
@@ -122,15 +124,18 @@ struct Rig {
         Bytes packet;
         return chip.in(1, packet) == Answer::Nak;
     }
-    bool stopped_for(const std::string& part) { return diag.stopped() && diag.report().detail.find(part) != std::string::npos; }
+    bool stopped_for(const std::string& part) const {
+        return diag.stopped() && diag.report().detail.find(part) != std::string::npos;
+    }
 };
 
 Bytes frame(std::size_t size, const Mac& to = kMac, unsigned seed = 1) {
     Bytes f(size);
     for (std::size_t i = 0; i < size; i++)
         f[i] = static_cast<std::uint8_t>(i * 7 + seed);
-    std::copy(to.begin(), to.end(), f.begin());
-    f[12] = 8, f[13] = 0;
+    std::ranges::copy(to, f.begin());
+    f[12] = 8;
+    f[13] = 0;
     return f;
 }
 Bytes padded(Bytes f) {
@@ -140,11 +145,12 @@ Bytes padded(Bytes f) {
 // Ethernet's CRC-32 as it is defined, high bit first.
 std::uint32_t wire_crc(ByteSpan data) {
     std::uint32_t crc = ~0u;
-    for (const std::uint8_t byte : data)
+    for (const std::uint8_t byte : data) {
         for (int bit = 0; bit < 8; bit++) {
             const std::uint32_t top = (crc >> 31) ^ (byte >> bit & 1);
             crc = crc << 1 ^ (top ? 0x04C11DB7 : 0);
         }
+    }
     return crc;
 }
 std::uint32_t check_sequence(const Bytes& data) {
@@ -194,7 +200,7 @@ Bytes to_send(const std::vector<Bytes>& frames) {
     return out;
 }
 
-void descriptors() {
+TEST(rtl8152_descriptors) {
     Rig rig(false);
     CHECK((!rig.chip.pulled_up() && !rig.chip.wants_frames()));
     rig.chip.set_powered(true);
@@ -253,7 +259,7 @@ void descriptors() {
 }
 
 // Two spaces, byte enables, and accesses of many words.
-void registers() {
+TEST(rtl8152_registers) {
     Rig rig;
     rig.set(0xCD00, 0x44332211);
     rig.set(0xCD00, 0xAABBCCDD, kPla | 0x5);
@@ -265,7 +271,9 @@ void registers() {
 
     // The first word has the low enables, the last the high ones, and those between are whole.
     Bytes data(12, 0xEE);
-    rig.set(0xF800, 0), rig.set(0xF804, 0), rig.set(0xF808, 0);
+    rig.set(0xF800, 0);
+    rig.set(0xF804, 0);
+    rig.set(0xF808, 0);
     rig.write(0xF800, kPla | 0x18, data);
     CHECK((rig.get(0xF800) == 0xEE000000 && rig.get(0xF804) == 0xEEEEEEEE && rig.get(0xF808) == 0xEE));
     CHECK(rig.get(0xF800, 0) == 0);  // the other side's memory is another
@@ -293,7 +301,7 @@ void registers() {
 }
 
 // The console driver's order of accesses, as numbers: what it writes, and what it must read back.
-void start() {
+TEST(rtl8152_start) {
     Rig rig;
     struct Step {
         char what;  // w: write `value` with index `index`; r: read `index` bytes, of which the first word is `value`
@@ -301,32 +309,86 @@ void start() {
         std::uint32_t value;
     };
     const Step steps[] = {
-        {'w', 0xFC28, 0x1FF, 0}, {'w', 0xFC2C, 0x1FF, 0}, {'w', 0xFC30, 0x1FF, 0}, {'w', 0xFC34, 0x1FF, 0},
-        {'w', 0xFC28, 0x0FF, 0}, {'w', 0xFC2C, 0x0FF, 0}, {'w', 0xFC30, 0x0FF, 0}, {'w', 0xFC34, 0x0FF, 0},
-        {'w', 0xFC24, 0x1CC, 0}, {'w', 0xFC24, 0x0CC, 0}, {'r', 0xE610, 8, 0x4C100000},
+        {'w', 0xFC28, 0x1FF, 0},
+        {'w', 0xFC2C, 0x1FF, 0},
+        {'w', 0xFC30, 0x1FF, 0},
+        {'w', 0xFC34, 0x1FF, 0},
+        {'w', 0xFC28, 0x0FF, 0},
+        {'w', 0xFC2C, 0x0FF, 0},
+        {'w', 0xFC30, 0x0FF, 0},
+        {'w', 0xFC34, 0x0FF, 0},
+        {'w', 0xFC24, 0x1CC, 0},
+        {'w', 0xFC24, 0x0CC, 0},
+        {'r', 0xE610, 8, 0x4C100000},
         // The patch of the USB side, two bytes at a time, then its entries.
-        {'w', 0xF800, 0x033, 0x1234}, {'w', 0xF800, 0x00C, 0x56780000}, {'r', 0xF800, 0, 0x56781234},
-        {'w', 0xFC24, 0x00C, 0xA0000000}, {'w', 0xFC28, 0x0FF, 0x3019}, {'w', 0xFC2C, 0x0FF, 0x024F085F},
+        {'w', 0xF800, 0x033, 0x1234},
+        {'w', 0xF800, 0x00C, 0x56780000},
+        {'r', 0xF800, 0, 0x56781234},
+        {'w', 0xFC24, 0x00C, 0xA0000000},
+        {'w', 0xFC28, 0x0FF, 0x3019},
+        {'w', 0xFC2C, 0x0FF, 0x024F085F},
         // Reset, thresholds.
-        {'w', 0xE810, 0x188, 0x10000000}, {'r', 0xE810, 4, 0},
-        {'w', 0xC014, 0x1CC, 0x05F20000}, {'w', 0xC0A0, 0x10F, 0x00080002}, {'w', 0xC0A4, 0x103, 0x38}, {'w', 0xC0A8, 0x103, 0x48},
-        {'w', 0xE618, 0x10F, 0x00400008}, {'w', 0xE610, 0x10F, 0x4F000880}, {'w', 0xD408, 0x004, 0x00030000},
-        {'w', 0xD40C, 0x00F, 0xFDE80600}, {'w', 0xD404, 0x00F, 0x80001E11},
-        {'w', 0xDE00, 0x10F, 0x1D0000}, {'r', 0xDE00, 4, 0x801D0000}, {'w', 0xDE00, 0x10F, 0x801E0050}, {'r', 0xDE00, 4, 0x001E0050},
+        {'w', 0xE810, 0x188, 0x10000000},
+        {'r', 0xE810, 4, 0},
+        {'w', 0xC014, 0x1CC, 0x05F20000},
+        {'w', 0xC0A0, 0x10F, 0x00080002},
+        {'w', 0xC0A4, 0x103, 0x38},
+        {'w', 0xC0A8, 0x103, 0x48},
+        {'w', 0xE618, 0x10F, 0x00400008},
+        {'w', 0xE610, 0x10F, 0x4F000880},
+        {'w', 0xD408, 0x004, 0x00030000},
+        {'w', 0xD40C, 0x00F, 0xFDE80600},
+        {'w', 0xD404, 0x00F, 0x80001E11},
+        {'w', 0xDE00, 0x10F, 0x1D0000},
+        {'r', 0xDE00, 4, 0x801D0000},
+        {'w', 0xDE00, 0x10F, 0x801E0050},
+        {'r', 0xDE00, 4, 0x001E0050},
         // The address, no wake-up, the link.
-        {'r', 0xC000, 4, 0x33221102}, {'r', 0xC004, 4, 0x5544}, {'r', 0xC0B4, 8, 0}, {'w', 0xC0B4, 0x1CC, 0}, {'r', 0xE820, 4, 0},
-        {'w', 0xE820, 0x144, 0}, {'r', 0xE84C, 4, 0}, {'w', 0xE84C, 0x188, 0},
-        {'w', 0xDE00, 0x10F, 0x10000}, {'r', 0xDE00, 4, 0x8001782D}, {'w', 0xDE00, 0x10F, 0}, {'r', 0xDE00, 4, 0x80003100},
-        {'w', 0xDE00, 0x10F, 0x50000}, {'r', 0xDE00, 4, 0x800541E1}, {'w', 0xDE00, 0x10F, 0x40000}, {'r', 0xDE00, 4, 0x800401E1},
+        {'r', 0xC000, 4, 0x33221102},
+        {'r', 0xC004, 4, 0x5544},
+        {'r', 0xC0B4, 8, 0},
+        {'w', 0xC0B4, 0x1CC, 0},
+        {'r', 0xE820, 4, 0},
+        {'w', 0xE820, 0x144, 0},
+        {'r', 0xE84C, 4, 0},
+        {'w', 0xE84C, 0x188, 0},
+        {'w', 0xDE00, 0x10F, 0x10000},
+        {'r', 0xDE00, 4, 0x8001782D},
+        {'w', 0xDE00, 0x10F, 0},
+        {'r', 0xDE00, 4, 0x80003100},
+        {'w', 0xDE00, 0x10F, 0x50000},
+        {'r', 0xDE00, 4, 0x800541E1},
+        {'w', 0xDE00, 0x10F, 0x40000},
+        {'r', 0xDE00, 4, 0x800401E1},
         // Open, a multicast list, close.
-        {'w', 0xE810, 0x188, 0x04000000}, {'w', 0xE810, 0x188, 0x0C000000}, {'r', 0xE858, 4, 0}, {'w', 0xE858, 0x10F, 0},
-        {'r', 0xC010, 8, 0}, {'w', 0xC010, 0x1FF, 0xA}, {'w', 0xC010, 0x10F, 0xE}, {'w', 0xCD00, 0x10F, 1}, {'w', 0xCD04, 0x10F, 0x80},
-        {'r', 0xE810, 4, 0x0C000000}, {'w', 0xE810, 0x10F, 0x08000000}, {'w', 0xE810, 0x10F, 0}, {'w', 0xE858, 0x10F, 0x80000},
-        {'r', 0xC010, 4, 0xE}, {'w', 0xC010, 0x10F, 0x4},
+        {'w', 0xE810, 0x188, 0x04000000},
+        {'w', 0xE810, 0x188, 0x0C000000},
+        {'r', 0xE858, 4, 0},
+        {'w', 0xE858, 0x10F, 0},
+        {'r', 0xC010, 8, 0},
+        {'w', 0xC010, 0x1FF, 0xA},
+        {'w', 0xC010, 0x10F, 0xE},
+        {'w', 0xCD00, 0x10F, 1},
+        {'w', 0xCD04, 0x10F, 0x80},
+        {'r', 0xE810, 4, 0x0C000000},
+        {'w', 0xE810, 0x10F, 0x08000000},
+        {'w', 0xE810, 0x10F, 0},
+        {'w', 0xE858, 0x10F, 0x80000},
+        {'r', 0xC010, 4, 0xE},
+        {'w', 0xC010, 0x10F, 0x4},
         // Ready to be woken up, and little power.
-        {'w', 0xC0B4, 0x1CC, 0x10000}, {'w', 0xE81C, 0x111, 0xC0}, {'w', 0xE820, 0x144, 0x20000}, {'w', 0xE81C, 0x111, 0},
-        {'w', 0xE84C, 0x188, 0x80000000}, {'w', 0xE434, 0x00C, 0x0FA00000}, {'w', 0xE434, 0x011, 0x19}, {'r', 0xE434, 0, 0x0FA00019},
-        {'r', 0xD428, 0, 0}, {'w', 0xD428, 0x022, 0x8000}, {'r', 0xC2F8, 0, 0}, {'w', 0xC2F8, 0x011, 1},
+        {'w', 0xC0B4, 0x1CC, 0x10000},
+        {'w', 0xE81C, 0x111, 0xC0},
+        {'w', 0xE820, 0x144, 0x20000},
+        {'w', 0xE81C, 0x111, 0},
+        {'w', 0xE84C, 0x188, 0x80000000},
+        {'w', 0xE434, 0x00C, 0x0FA00000},
+        {'w', 0xE434, 0x011, 0x19},
+        {'r', 0xE434, 0, 0x0FA00019},
+        {'r', 0xD428, 0, 0},
+        {'w', 0xD428, 0x022, 0x8000},
+        {'r', 0xC2F8, 0, 0},
+        {'w', 0xC2F8, 0x011, 1},
     };
     for (const Step& s : steps) {
         const std::string which = "step " + std::to_string(&s - steps);
@@ -342,7 +404,7 @@ void start() {
     }
 }
 
-void phy() {
+TEST(rtl8152_phy) {
     Rig rig;
     CHECK((rig.phy(0) == 0x3100 && rig.phy(1) == 0x782D && rig.phy(4) == 0x1E1 && rig.phy(5) == 0x41E1));
     // The status bit remembers a loss until it is read, even if the cable is back.
@@ -366,11 +428,33 @@ void phy() {
     CHECK(rig.phy(1) == 0x7809);
     rig.phy(0, 0xB300);  // reset
     CHECK((rig.phy(0) == 0x3100 && rig.phy(4) == 0x1E1 && rig.phy(30) == 0));
+
+    // If the link takes time: 1.284 s, and 84 ms after a cable that comes.
+    constexpr Picoseconds kMs = 1'000'000'000;
+    Scheduler clock;
+    Rig slow(false);
+    slow.chip.take_time(clock, [&] { return clock.now(); }, [] {});
+    slow.chip.set_powered(true);
+    slow.chip.set_cable(true);
+    slow.enumerate();
+    clock.advance(83 * kMs);
+    CHECK(slow.phy(1) == 0x7809);
+    clock.advance(2 * kMs);
+    CHECK(slow.phy(1) == 0x782D);
+    for (const std::uint16_t again : {std::uint16_t{0x1200}, std::uint16_t{0x8000}}) {
+        slow.phy(0, again);
+        clock.advance(1283 * kMs);
+        CHECK(slow.phy(1) == 0x7809);
+        clock.advance(2 * kMs);
+        CHECK(slow.phy(1) == 0x782D);
+    }
+    slow.chip.set_powered(false);
+    CHECK(clock.until_next_event() == UINT64_MAX);
     CHECK(rig.phy(1) == 0x782D);
     CHECK(!rig.diag.stopped());
 }
 
-void send() {
+TEST(rtl8152_send) {
     Rig rig;
     rig.open();
     const std::vector<Bytes> frames = {frame(14, kAll), frame(61, kMac, 2), frame(1514, kMac, 3), frame(60, kMac, 4)};
@@ -382,7 +466,9 @@ void send() {
     rig.sent.clear();
     const Bytes even = to_send({frame(504)});
     CHECK(even.size() == 512);
-    rig.send(even), rig.send(even), rig.send(to_send({frame(100)}));
+    rig.send(even);
+    rig.send(even);
+    rig.send(to_send({frame(100)}));
     CHECK((rig.sent.size() == 3 && rig.sent[1] == frame(504) && rig.sent[2] == frame(100)));
     CHECK(rig.chip.out(2, {}) == Answer::Ack);
     // Filled up into the next packet.
@@ -395,11 +481,12 @@ void send() {
     CHECK((rig.sent.size() == 7 && !rig.diag.stopped()));
 }
 
-void receive() {
+TEST(rtl8152_receive) {
     Rig rig;
     rig.chip.receive(frame(100));  // receiving is off
     rig.open(0xE);
-    rig.set(0xCD00, ~0u), rig.set(0xCD04, ~0u);
+    rig.set(0xCD00, ~0u);
+    rig.set(0xCD04, ~0u);
     CHECK(rig.nothing_there());
     rig.changes = 0;
     rig.chip.receive(frame(20));
@@ -410,7 +497,8 @@ void receive() {
 
     // Several in one transfer.
     const Mac group = {1, 0, 0x5E, 0, 0, 1};
-    const std::vector<Bytes> frames = {frame(61, kMac, 2), frame(200, kAll, 3), frame(75, group, 4), frame(1514, kMac, 5)};
+    const std::vector<Bytes> frames = {frame(61, kMac, 2), frame(200, kAll, 3), frame(75, group, 4),
+                                       frame(1514, kMac, 5)};
     for (const Bytes& f : frames)
         rig.chip.receive(f);
     CHECK(rig.changes == 2);  // once is enough
@@ -435,7 +523,7 @@ void receive() {
     CHECK((rig.chip.dropped() == 0 && !rig.diag.stopped()));
 }
 
-void filter() {
+TEST(rtl8152_filter) {
     Rig rig;
     const Mac other = {0x02, 0x11, 0x22, 0x33, 0x44, 0x56};
     const auto let_in = [&rig](const Mac& to) {
@@ -447,8 +535,11 @@ void filter() {
         return true;
     };
     std::vector<Mac> groups;
-    for (unsigned i = 0; i < 40; i++)
-        groups.push_back({0x01, 0x00, 0x5E, 0x00, static_cast<std::uint8_t>(i * 5), static_cast<std::uint8_t>(i * 11 + 1)});
+    groups.reserve(40);
+    for (unsigned i = 0; i < 40; i++) {
+        groups.push_back(
+            {0x01, 0x00, 0x5E, 0x00, static_cast<std::uint8_t>(i * 5), static_cast<std::uint8_t>(i * 11 + 1)});
+    }
 
     rig.open(0);
     CHECK((!let_in(kMac) && !let_in(kAll) && !let_in(other) && !let_in(groups[0])));
@@ -460,8 +551,10 @@ void filter() {
     CHECK((let_in(kMac) && let_in(kAll) && let_in(other) && let_in(groups[0])));
     rig.set(0xC010, 0xE);
     CHECK(!let_in(groups[0]));  // nothing in the table yet
-    // The table as the driver makes it: the CRC's top six bits, its two halves exchanged, each with its bytes turned round.
-    bool low = false, high = false;
+    // The table as the driver makes it: the CRC's top six bits, its two halves exchanged, each with its bytes turned
+    // round.
+    bool low = false;
+    bool high = false;
     for (const Mac& group : groups) {
         std::uint32_t half[2] = {};
         const std::uint32_t crc = wire_crc(group);
@@ -476,7 +569,7 @@ void filter() {
     CHECK((low && high && !rig.diag.stopped()));
 }
 
-void queue() {
+TEST(rtl8152_queue) {
     Rig rig;
     rig.open();
     // 1514 bytes take 1544 of the queue: ten fit into 16 KB.
@@ -511,7 +604,7 @@ void queue() {
     CHECK(!rig.diag.stopped());
 }
 
-void gate() {
+TEST(rtl8152_gate) {
     Rig rig;
     rig.open();
     CHECK(rig.nothing_there());
@@ -530,7 +623,7 @@ void gate() {
 }
 
 // Behind a hub of USB 1.1, or at the companion controller: packets of 64 bytes.
-void full_speed() {
+TEST(rtl8152_full_speed) {
     Rig rig(false);
     rig.chip.set_powered(true);
     rig.chip.set_cable(true);
@@ -567,7 +660,7 @@ void full_speed() {
     CHECK(rd16(rig.read(0x80, 6, 0x200, 0, 39), 22) == 512);
 }
 
-void unknown() {
+TEST(rtl8152_unknown) {
     const auto stops = [](const char* why, const std::function<void(Rig&)>& what) {
         Rig rig;
         rig.open();
@@ -587,7 +680,8 @@ void unknown() {
     stops("read of PHY register 2", [](Rig& r) { r.phy(2); });
     stops("write of PHY register 3", [](Rig& r) { r.phy(3, 0); });
     stops("PHY basic control 0x4000", [](Rig& r) { r.phy(0, 0x4000); });
-    const auto refused = [&stops](const char* why, unsigned type, unsigned request, unsigned value, unsigned index, unsigned length) {
+    const auto refused = [&stops](const char* why, unsigned type, unsigned request, unsigned value, unsigned index,
+                                  unsigned length) {
         stops(why, [=](Rig& r) { CHECK(r.setup(type, request, value, index, length) == Answer::Stall); });
     };
     refused("0xC002", 0xC0, 5, 0xC002, kPla, 4);
@@ -611,7 +705,8 @@ void unknown() {
     const auto header = [&stops](const char* why, std::uint32_t first, std::uint32_t second) {
         stops(why, [=](Rig& r) {
             Bytes data(8 + 100);
-            wr32(data, 0, first), wr32(data, 4, second);
+            wr32(data, 0, first);
+            wr32(data, 4, second);
             r.send(data);
             CHECK(r.sent.empty());
         });
@@ -637,7 +732,7 @@ void unknown() {
     });
 }
 
-void power() {
+TEST(rtl8152_power) {
     Rig rig;
     rig.open();
     rig.phy(0, 0x2100);
@@ -666,24 +761,12 @@ void power() {
     rig.chip.set_powered(true);
     CHECK(rig.setup(0x80, 6, 0x100, 0, 18) == Answer::Stall);
     rig.enumerate();
-    CHECK((rig.nothing_there() && rig.get(0xE810) == 0 && rig.get(0xC010) == 0 && rig.get(0xF800) == 0 && rig.phy(0) == 0x3100));
+    CHECK((rig.nothing_there() && rig.get(0xE810) == 0 && rig.get(0xC010) == 0 && rig.get(0xF800) == 0 &&
+           rig.phy(0) == 0x3100));
     CHECK((rig.get(0xC000) == 0x33221102 && rig.get(0xD40C, 0) == 0));
     CHECK(!rig.diag.stopped());
 }
 
 }  // namespace
 
-void register_rtl8152_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["rtl8152_descriptors"] = descriptors;
-    tests["rtl8152_registers"] = registers;
-    tests["rtl8152_start"] = start;
-    tests["rtl8152_phy"] = phy;
-    tests["rtl8152_send"] = send;
-    tests["rtl8152_receive"] = receive;
-    tests["rtl8152_filter"] = filter;
-    tests["rtl8152_queue"] = queue;
-    tests["rtl8152_gate"] = gate;
-    tests["rtl8152_full_speed"] = full_speed;
-    tests["rtl8152_unknown"] = unknown;
-    tests["rtl8152_power"] = power;
-}
+}  // namespace vitaemu

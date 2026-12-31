@@ -8,8 +8,8 @@ namespace {
 
 // PlayStation Network and Sony's console services. A name is refused if it is one of these or ends in one.
 constexpr std::string_view kRefused[] = {
-    "playstation.net",  "playstation.com", "playstation.org", "sonyentertainmentnetwork.com",
-    "scea.com",         "scee.net",  // Sony Computer Entertainment's own, of America and of Europe
+    "playstation.net", "playstation.com", "playstation.org", "sonyentertainmentnetwork.com",
+    "scea.com",        "scee.net",  // Sony Computer Entertainment's own, of America and of Europe
 };
 
 char lower(char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c; }

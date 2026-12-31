@@ -26,9 +26,9 @@ struct SpkgInfo {
     std::uint32_t type;
     std::uint64_t update_version, part_index, total_parts;
     std::uint32_t target;  // of a motion sensor chip's package: the board type it is for
-    // Which consoles a vs0 package is for, from bit 32: none set, every console; bit 32,
-    // handhelds; bit 33, the PS TV. Our reading of the values the updates have.
-    std::uint64_t consoles;
+    // Which consoles it is for. The updater takes the low half of an archive for vs0 as the
+    // model: 0 every one, 1 the handheld, 2 the PS TV. The top digit is the kind of console.
+    std::uint32_t platform;
 };
 
 // No key in the store decrypted the container's metadata.

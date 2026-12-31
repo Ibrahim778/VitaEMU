@@ -85,9 +85,10 @@ bool VipBits::pull() {
 }
 
 bool VipBits::have(std::size_t byte) {
-    while (bytes_.size() <= byte)
+    while (bytes_.size() <= byte) {
         if (!pull())
             return false;
+    }
     return true;
 }
 
@@ -95,19 +96,21 @@ std::uint32_t VipBits::bits(unsigned count) {
     std::uint32_t value = 0;
     for (unsigned i = 0; i < count; i++, at_++) {
         value <<= 1;
-        if (have(at_ / 8))
+        if (have(at_ / 8)) {
             value |= bytes_[at_ / 8] >> (7 - at_ % 8) & 1;
-        else
+        } else {
             overrun_ = true;
+        }
     }
     return value;
 }
 
 std::uint32_t VipBits::golomb(unsigned& length) {
     unsigned zeros = 0;
-    while (!flag())
+    while (!flag()) {
         if (++zeros > 31)
             throw BrokenStream{};
+    }
     length = 2 * zeros + 1;
     return (std::uint32_t{1} << zeros) - 1 + bits(zeros);
 }
@@ -123,7 +126,7 @@ std::uint32_t VipBits::ue(std::uint32_t most) {
 namespace {
 
 std::int32_t signed_code(std::uint32_t code) {
-    const std::int32_t half = static_cast<std::int32_t>(code / 2);
+    const auto half = static_cast<std::int32_t>(code / 2);
     return code & 1 ? half + 1 : -half;
 }
 
@@ -156,7 +159,8 @@ bool VipBits::more_data() {
 void VipBits::scaling_list(std::vector<std::uint32_t>& words, unsigned size) {
     const std::size_t at = words.size();
     words.resize(at + size / 4);
-    unsigned last = 8, next = 8;
+    unsigned last = 8;
+    unsigned next = 8;
     for (unsigned i = 0; i < size && next; i++) {
         const unsigned delta = static_cast<unsigned>(se(-128, 127)) & 0xff;
         words[at + i / 4] |= delta << (24 - 8 * (i % 4));
@@ -167,16 +171,18 @@ void VipBits::scaling_list(std::vector<std::uint32_t>& words, unsigned size) {
 
 std::vector<std::uint32_t> VipBits::parse_sps() {
     std::vector<std::uint32_t> w(kSpsWords);
-    const std::uint32_t profile = bits(8), constraints = bits(8), level = bits(8);
+    const std::uint32_t profile = bits(8);
+    const std::uint32_t constraints = bits(8);
+    const std::uint32_t level = bits(8);
     const std::uint32_t id = ue(31);
     w[0] = profile << 22 | (constraints >> 4) << 18 | level << 10 | id << 2;
     bool scaling = false;
     std::uint32_t chroma = 1;
     if (profile == 100) {
-        chroma = ue(1);              // 4:2:0 or none: the units have no 4:2:2
-        ue(0);                       // bit_depth_luma_minus8
-        ue(0);                       // bit_depth_chroma_minus8
-        if (flag())                  // qpprime_y_zero_transform_bypass_flag
+        chroma = ue(1);  // 4:2:0 or none: the units have no 4:2:2
+        ue(0);           // bit_depth_luma_minus8
+        ue(0);           // bit_depth_chroma_minus8
+        if (flag())      // qpprime_y_zero_transform_bypass_flag
             throw BrokenStream{};
         scaling = flag();
     } else if (profile != 66 && profile != 77 && profile != 88) {
@@ -300,7 +306,7 @@ void VipBits::weights(std::vector<std::uint32_t>& w, std::size_t at, unsigned ty
     const std::uint32_t chroma_denom = chroma ? ue(7) : 0;
     w[6] |= luma_denom << 15 | chroma_denom << 12;
     const VipWeights flat{{1 << luma_denom, 1 << chroma_denom, 1 << chroma_denom}, {}};
-    for (unsigned list = 0; list < 2; list++)
+    for (unsigned list = 0; list < 2; list++) {
         for (unsigned i = 0; i < 32; i++) {
             VipWeights entry = flat;
             if (i < (list ? count1 : count0) && (list == 0 || type == 1)) {
@@ -308,16 +314,18 @@ void VipBits::weights(std::vector<std::uint32_t>& w, std::size_t at, unsigned ty
                     entry.weight[0] = se(-128, 127);
                     entry.offset[0] = se(-128, 127);
                 }
-                if (chroma && flag())
+                if (chroma && flag()) {
                     for (unsigned c = 1; c < 3; c++) {
                         entry.weight[c] = se(-128, 127);
                         entry.offset[c] = se(-128, 127);
                     }
+                }
             }
             const auto packed = vip_pack_weights(entry);
             w[at + vip_weight_index(list, i)] = packed[0];
             w[at + vip_weight_index(list, i) + 1] = packed[1];
         }
+    }
 }
 
 // dec_ref_pic_marking()'s operations; operation 2's long_term_pic_num goes where the others
@@ -341,14 +349,19 @@ void VipBits::marking(std::vector<std::uint32_t>& w, std::size_t at) {
 
 std::vector<std::uint32_t> VipBits::parse_slice_header() {
     const std::uint32_t setup = picture_setup_;
-    const unsigned nal_type = nal_header_ & 0x1f, ref_idc = nal_header_ >> 5 & 3;
+    const unsigned nal_type = nal_header_ & 0x1f;
+    const unsigned ref_idc = nal_header_ >> 5 & 3;
     if (nal_type != 1 && nal_type != 5)
         throw BrokenStream{};
-    const bool idr = nal_type == 5, cabac = (setup >> 28 & 1) != 0, frames = (setup >> 22 & 1) != 0;
+    const bool idr = nal_type == 5;
+    const bool cabac = (setup >> 28 & 1) != 0;
+    const bool frames = (setup >> 22 & 1) != 0;
     const unsigned poc_type = setup >> 16 & 3;
 
     std::vector<std::uint32_t> w(kHeaderWords);
-    const std::uint32_t first_mb = ue(0x1fff), type_code = ue(9), type = type_code % 5;
+    const std::uint32_t first_mb = ue(0x1fff);
+    const std::uint32_t type_code = ue(9);
+    const std::uint32_t type = type_code % 5;
     if (type > 2)  // SP and SI
         throw BrokenStream{};
     w[0] = first_mb << 16 | type_code << 12;
@@ -375,7 +388,8 @@ std::vector<std::uint32_t> VipBits::parse_slice_header() {
     }
     if (type == 1)
         w[6] |= bits(1) << 31;  // direct_spatial_mv_pred_flag
-    unsigned count0 = (setup >> 9 & 0x1f) + 1, count1 = (setup >> 4 & 0x1f) + 1;
+    unsigned count0 = (setup >> 9 & 0x1f) + 1;
+    unsigned count1 = (setup >> 4 & 0x1f) + 1;
     if (type != 2 && flag()) {
         count0 = ue(31) + 1;
         if (type == 1)
@@ -458,11 +472,13 @@ void VipBits::start_data(bool cabac) {
     write_half_ = 0;
     if (!cabac) {
         data_from_ = at_ % 8 ? at_ % 8 : 8;
-        return put(1, static_cast<unsigned>(data_from_));
+        put(1, static_cast<unsigned>(data_from_));
+        return;
     }
-    while (at_ % 8)
+    while (at_ % 8) {
         if (!bits(1))  // cabac_alignment_one_bit
             data_error_ = true;
+    }
     for (std::uint8_t b : vip_cabac_header(cabac_setup_ >> 6 & 3, cabac_setup_ & 0x3f, cabac_setup_ >> 8 & 3))
         put(b, 8);
 }
@@ -536,14 +552,20 @@ void VipBits::advance() {
         try {
             overrun_ = false;
             const std::uint32_t command = pending_;
-            const std::vector<std::uint32_t> words = command == kSps   ? parse_sps()
-                                                     : command == kPps ? parse_pps()
-                                                                       : parse_slice_header();
+            const auto parse = [&] {
+                if (command == kSps)
+                    return parse_sps();
+                if (command == kPps)
+                    return parse_pps();
+                return parse_slice_header();
+            };
+            const std::vector<std::uint32_t> words = parse();
             if (overrun_)
                 throw BrokenStream{};
-            for (std::size_t i = 0; i < words.size(); i++)
+            for (std::size_t i = 0; i < words.size(); i++) {
                 for (unsigned b = 0; b < 4; b++)
                     byte_at(kParsed + 4 * i + b) = static_cast<std::uint8_t>(words[i] >> (24 - 8 * b));
+            }
             status_ = 0;
             header_ok_ = command == kSliceHeader;
         } catch (const NeedData&) {
@@ -583,9 +605,7 @@ void VipBits::command(std::uint32_t code) {
         throw UnmappedOffset("VipBits: command while off or busy", code);
     streaming_ = false;
     switch (code) {
-    case kLoad:
-        load();
-        return;
+    case kLoad: load(); return;
     case kRead: {
         const std::uint32_t count = length_ ? length_ : 32;
         std::uint32_t left = count;
@@ -612,8 +632,7 @@ void VipBits::command(std::uint32_t code) {
         return;
     case kSps:
     case kPps:
-    case kSliceHeader:
-        break;
+    case kSliceHeader: break;
     case kDecode:
     case kSliceData:
         if (!header_ok_) {
@@ -627,8 +646,7 @@ void VipBits::command(std::uint32_t code) {
         }
         start_data(code == kSliceData);
         break;
-    default:
-        throw UnmappedOffset("VipBits: command", code);
+    default: throw UnmappedOffset("VipBits: command", code);
     }
     pending_ = code;
     advance();
@@ -646,9 +664,7 @@ std::uint32_t VipBits::read(unsigned reg) {
     case 0x7017: return nal_bits_ - 8 * std::min(next_raw_, nal_bits_ / 8);
     case 0x7019: return value_;
     case 0x701a: return golomb_bits_;
-    case 0x701b:
-        streaming_ = false;
-        return more_data();
+    case 0x701b: streaming_ = false; return more_data();
     case 0x7020: {
         const std::size_t byte = at_ / 8;
         const std::uint32_t place = byte < raw_.size() ? raw_[byte] : next_raw_;

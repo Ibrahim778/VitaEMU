@@ -11,7 +11,7 @@ constexpr std::size_t kDhcpFixed = 240, kBootpMin = 300;
 
 Mac mac_at(ByteSpan data, std::size_t at) {
     Mac mac;
-    std::copy_n(data.begin() + at, mac.size(), mac.begin());
+    std::ranges::copy(data.subspan(at, mac.size()), mac.begin());
     return mac;
 }
 
@@ -27,7 +27,9 @@ std::uint32_t pseudo_header(std::uint32_t from, std::uint32_t to, std::uint8_t p
 // A name at `at`, which is moved past it. Each pointer must go further back than the last: so it ends.
 bool read_name(ByteSpan m, std::size_t& at, std::string& out) {
     out.clear();
-    std::size_t pos = at, lowest = at, wire = 1;
+    std::size_t pos = at;
+    std::size_t lowest = at;
+    std::size_t wire = 1;
     bool jumped = false;
     while (pos < m.size()) {
         const std::size_t length = m[pos];
@@ -68,12 +70,14 @@ bool read_name(ByteSpan m, std::size_t& at, std::string& out) {
 void add_name(Bytes& out, const std::string& name) {
     std::size_t wire = 1;
     for (std::size_t at = 0; at < name.size();) {
-        const std::size_t dot = std::min(name.find('.', at), name.size()), length = dot - at;
+        const std::size_t dot = std::min(name.find('.', at), name.size());
+        const std::size_t length = dot - at;
         wire += length + 1;
         if (length == 0 || length > 63 || wire > 255)
             break;
         out.push_back(static_cast<std::uint8_t>(length));
-        out.insert(out.end(), name.begin() + at, name.begin() + dot);
+        out.insert(out.end(), name.begin() + static_cast<std::ptrdiff_t>(at),
+                   name.begin() + static_cast<std::ptrdiff_t>(dot));
         at = dot + 1;
     }
     out.push_back(0);
@@ -82,7 +86,9 @@ void add_name(Bytes& out, const std::string& name) {
 }  // namespace
 
 std::uint16_t be16(ByteSpan data, std::size_t at) { return static_cast<std::uint16_t>(data[at] << 8 | data[at + 1]); }
-std::uint32_t be32(ByteSpan data, std::size_t at) { return static_cast<std::uint32_t>(be16(data, at)) << 16 | be16(data, at + 2); }
+std::uint32_t be32(ByteSpan data, std::size_t at) {
+    return static_cast<std::uint32_t>(be16(data, at)) << 16 | be16(data, at + 2);
+}
 
 void add16(Bytes& out, std::uint16_t v) {
     out.push_back(static_cast<std::uint8_t>(v >> 8));
@@ -148,7 +154,8 @@ Bytes make_arp(const Arp& arp) {
 bool read_ipv4(ByteSpan data, Ipv4& out) {
     if (data.size() < 20 || data[0] >> 4 != 4)
         return false;
-    const std::size_t header = (data[0] & 0xF) * 4u, total = be16(data, 2);
+    const std::size_t header = (data[0] & 0xF) * 4u;
+    const std::size_t total = be16(data, 2);
     if (header < 20 || total < header || total > data.size() || checksum(data.first(header)) != 0)
         return false;
     const std::uint16_t fragment = be16(data, 6);
@@ -185,7 +192,7 @@ Reassembly::Result Reassembly::add(const Ipv4& f, Picoseconds now, Bytes& header
     // All but the last carry whole blocks of 8, so the next one has a place to begin.
     if (f.payload.empty() || end > kMaxPayload || (f.more && f.payload.size() % 8))
         return Result::Refused;
-    auto it = std::find_if(parts_.begin(), parts_.end(), [&f](const Part& p) {
+    auto it = std::ranges::find_if(parts_, [&f](const Part& p) {
         return p.id == f.id && p.from == f.from && p.to == f.to && p.protocol == f.protocol;
     });
     if (it == parts_.end()) {
@@ -206,13 +213,13 @@ Reassembly::Result Reassembly::add(const Ipv4& f, Picoseconds now, Bytes& header
         part.data.resize(end);
         part.have.resize((end + 7) / 8);
     }
-    std::copy(f.payload.begin(), f.payload.end(), part.data.begin() + f.offset);
+    std::ranges::copy(f.payload, part.data.begin() + static_cast<std::ptrdiff_t>(f.offset));
     for (std::size_t block = f.offset / 8; block < (end + 7) / 8; block++)
         part.have[block] = true;
     if (f.offset == 0)
         part.header.assign(f.header.begin(), f.header.end());
     // The first block is there only with the first fragment, so its header is too.
-    if (!part.total || std::find(part.have.begin(), part.have.end(), false) != part.have.end())
+    if (!part.total || std::ranges::find(part.have, false) != part.have.end())
         return Result::Waiting;
     header = std::move(part.header);
     payload = std::move(part.data);
@@ -266,8 +273,14 @@ bool read_tcp(ByteSpan data, std::uint32_t from, std::uint32_t to, Tcp& out) {
     const std::size_t header = (data[12] >> 4) * 4u;
     if (header < 20 || header > data.size() || checksum(data, pseudo_header(from, to, kTcp, data.size())) != 0)
         return false;
-    out = {be16(data, 0), be16(data, 2), be32(data, 4), be32(data, 8), static_cast<std::uint8_t>(data[13] & 0x3F),
-           be16(data, 14), 0, data.subspan(header)};
+    out = {be16(data, 0),
+           be16(data, 2),
+           be32(data, 4),
+           be32(data, 8),
+           static_cast<std::uint8_t>(data[13] & 0x3F),
+           be16(data, 14),
+           0,
+           data.subspan(header)};
     for (std::size_t at = 20; at < header && data[at] != 0;) {
         if (data[at] == 1) {  // filler
             at++;
@@ -304,16 +317,20 @@ Bytes make_tcp(const Tcp& tcp, std::uint32_t from, std::uint32_t to) {
 }
 
 const Bytes* Dhcp::option(std::uint8_t code) const {
-    for (const auto& o : options)
+    for (const auto& o : options) {
         if (o.code == code)
             return &o.value;
+    }
     return nullptr;
 }
 
 bool read_dhcp(ByteSpan data, Dhcp& out) {
-    if (data.size() < kDhcpFixed || (data[0] != 1 && data[0] != 2) || data[1] != 1 || data[2] != 6 || be32(data, 236) != kDhcpCookie)
+    if (data.size() < kDhcpFixed || (data[0] != 1 && data[0] != 2) || data[1] != 1 || data[2] != 6 ||
+        be32(data, 236) != kDhcpCookie)
         return false;
-    out = {data[0], be32(data, 4), be16(data, 10), be32(data, 12), be32(data, 16), be32(data, 20), be32(data, 24), mac_at(data, 28), {}};
+    out = {data[0],        be32(data, 4),    be16(data, 10),
+           be32(data, 12), be32(data, 16),   be32(data, 20),
+           be32(data, 24), mac_at(data, 28), {}};
     // The options must end with their end mark, each inside the packet.
     for (std::size_t at = kDhcpFixed; at < data.size();) {
         const std::uint8_t code = data[at++];
@@ -374,7 +391,8 @@ bool read_dns(ByteSpan data, Dns& out) {
         at += 10;
         if (length > data.size() - at)
             return false;
-        record.data.assign(data.begin() + at, data.begin() + at + length);
+        const ByteSpan bytes = data.subspan(at, length);
+        record.data.assign(bytes.begin(), bytes.end());
         at += length;
         out.answers.push_back(std::move(record));
     }
@@ -392,10 +410,11 @@ Bytes make_dns(const Dns& dns) {
     add16(out, dns.type);
     add16(out, dns.klass);
     for (const DnsRecord& record : dns.answers) {
-        if (record.name == dns.name)
+        if (record.name == dns.name) {
             add16(out, 0xC00C);  // the question's name, right behind the header
-        else
+        } else {
             add_name(out, record.name);
+        }
         add16(out, record.type);
         add16(out, record.klass);
         add32(out, record.ttl);

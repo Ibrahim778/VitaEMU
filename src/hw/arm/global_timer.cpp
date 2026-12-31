@@ -2,14 +2,15 @@
 
 #include <algorithm>
 
+#include "hw/arm/periph_clock.h"
+
 namespace vitaemu {
 
 namespace {
 constexpr Addr kLow = 0x00, kHigh = 0x04, kControl = 0x08, kStatus = 0x0C, kAtLow = 0x10, kAtHigh = 0x14, kStep = 0x18;
 // Of the control register. The first and the prescaler are there once, the others for each core.
-constexpr std::uint32_t kEnable = 1, kCompare = 2, kAsk = 4, kAgain = 8, kPrescaler = 0xFF00, kShared = kEnable | kPrescaler, kOwn = kCompare | kAsk | kAgain;
-// 333 ticks every 2000 ns: what DTrace reckons with.
-constexpr std::uint64_t kTicks = 333, kPicoseconds = 2'000'000;
+constexpr std::uint32_t kEnable = 1, kCompare = 2, kAsk = 4, kAgain = 8, kPrescaler = 0xFF00,
+                        kShared = kEnable | kPrescaler, kOwn = kCompare | kAsk | kAgain;
 
 std::uint64_t with_word(std::uint64_t whole, bool high, std::uint32_t word) {
     return high ? (whole & 0xFFFFFFFF) | std::uint64_t{word} << 32 : (whole & ~std::uint64_t{0xFFFFFFFF}) | word;
@@ -21,8 +22,7 @@ std::uint64_t GlobalTimer::count() const {
     const Picoseconds now = control_ & kEnable ? now_() : 0;
     if (now <= since_)
         return counted_;
-    const std::uint64_t ps = now - since_;
-    return counted_ + (ps / kPicoseconds * kTicks + ps % kPicoseconds * kTicks / kPicoseconds) / ((control_ >> 8) + 1);
+    return counted_ + periph_clock::ticks(now - since_) / ((control_ >> 8) + 1);
 }
 
 // Reached or passed: a comparator that is set too late matches at once (docs/STANDINS.md, 317).
@@ -49,15 +49,14 @@ void GlobalTimer::arrange() {
     if (!(control_ & kEnable))
         return;
     std::uint64_t next = UINT64_MAX;
-    for (const Comparator& c : comparators_)
+    for (const Comparator& c : comparators_) {
         if ((c.control & kCompare) && c.at > counted_ && (!c.reached || (c.control & kAgain)))
             next = std::min(next, c.at - counted_);
+    }
     const std::uint64_t divider = (control_ >> 8) + 1;
-    if (next > UINT64_MAX / 2 / kPicoseconds / divider)
+    if (next > UINT64_MAX / 2 / periph_clock::kPicoseconds / divider)
         return;  // months away, or nothing
-    next *= divider;
-    // The first moment at which so many ticks have passed.
-    const Picoseconds at = since_ + next / kTicks * kPicoseconds + (next % kTicks * kPicoseconds + kTicks - 1) / kTicks;
+    const Picoseconds at = since_ + periph_clock::time(next * divider);
     event_ = scheduler_.schedule(at > scheduler_.now() ? at - scheduler_.now() : 0, [this] {
         event_ = 0;
         look();
@@ -83,8 +82,8 @@ std::uint32_t GlobalTimer::read(Addr offset, unsigned size) {
 
 void GlobalTimer::write(Addr offset, unsigned size, std::uint32_t value) {
     // The architecture has the counter written only while it is off.
-    if (size != 4 || offset % 4 || offset > kStep || ((offset == kLow || offset == kHigh) && (control_ & kEnable)) || (offset == kControl && (value & ~(kShared | kOwn))) ||
-        (offset == kStatus && value > 1))
+    if (size != 4 || offset % 4 || offset > kStep || ((offset == kLow || offset == kHigh) && (control_ & kEnable)) ||
+        (offset == kControl && (value & ~(kShared | kOwn))) || (offset == kStatus && value > 1))
         throw UnmappedOffset(name(), offset);
     look();
     Comparator& c = comparators_[core ? core() : 0];

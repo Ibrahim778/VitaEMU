@@ -1,8 +1,6 @@
 // The console's pose, the sensors and their calibration.
 #include <array>
 #include <bit>
-#include <functional>
-#include <map>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -14,7 +12,7 @@
 #include "hw/motion/motion_sensors.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 
@@ -32,7 +30,8 @@ bool near(const Vec3& v, double x, double y, double z, double by = 1e-9) {
 // A pose that has arrived there.
 MotionPose lying(int pitch, int roll, int yaw = 0) {
     MotionPose pose;
-    pose.set({static_cast<std::int16_t>(pitch), static_cast<std::int16_t>(roll), static_cast<std::int16_t>(yaw), false});
+    pose.set(
+        {static_cast<std::int16_t>(pitch), static_cast<std::int16_t>(roll), static_cast<std::int16_t>(yaw), false});
     pose.advance(2000 * kMs);
     return pose;
 }
@@ -48,7 +47,7 @@ Scan scan(MotionSensors& sensors, const MotionPose& pose) {
 // Gyroscope at rest, and the accelerometer's three.
 Scan resting(int a0, int a1, int a2) { return {1975, 1975, 1975, 1975, 1975, 1975, a0, a1, a2, 2092}; }
 
-void motion_counts_at_rest() {
+TEST(motion_counts_at_rest) {
     MotionSensors sensors;
     struct Case {
         int pitch, roll;
@@ -56,34 +55,37 @@ void motion_counts_at_rest() {
     };
     for (const Case& c : {Case{0, 0, resting(2048, 2048, 1448)}, Case{900, 0, resting(1448, 2048, 2048)},
                           Case{-900, 0, resting(2648, 2048, 2048)}, Case{0, 900, resting(2048, 2648, 2048)},
-                          Case{0, -900, resting(2048, 1448, 2048)}, Case{0, 1800, resting(2048, 2048, 2648)}})
+                          Case{0, -900, resting(2048, 1448, 2048)}, Case{0, 1800, resting(2048, 2048, 2648)}}) {
         for (int again = 0; again < 3; again++)
             CHECK(scan(sensors, lying(c.pitch, c.roll)) == c.expected);
+    }
     // Half way: 600 sin 30 = 300, 600 cos 30 = 519.6
     const MotionPose tilted = lying(300, 0);
     CHECK(near(tilted.gravity(), 0, -0.5, -0.86602540378443865, 1e-14));
     CHECK(near(lying(0, -1500).gravity(), -0.5, 0, 0.86602540378443865, 1e-14));
-    CHECK(throws<std::out_of_range>([&] { sensors.convert(1); }) && throws<std::out_of_range>([&] { sensors.convert(11); }));
+    CHECK(throws<std::out_of_range>([&] { sensors.convert(1); }) &&
+          throws<std::out_of_range>([&] { sensors.convert(11); }));
     CHECK(throws<std::invalid_argument>([] { MotionSensors other({}, 5); }));
 }
 
 // At full speed, 360 degrees a second: 540 counts from the zero.
-void motion_counts_turning() {
+TEST(motion_counts_turning) {
     struct Case {
         Controls::Motion target;
-        unsigned input;
-        int type7, type6;
+        unsigned input = 0U;
+        int type7 = 0, type6 = 0;
         Vec3 rate;
     };
-    for (const Case& c : {Case{{1800, 0, 0, false}, 7, 1435, 2515, {360, 0, 0}},
-                          Case{{0, 1800, 0, false}, 15, 1435, 1435, {0, 360, 0}},
-                          Case{{0, 0, 900, false}, 9, 1435, 1435, {0, 0, 360}},
-                          Case{{0, 0, -900, false}, 9, 2515, 2515, {0, 0, -360}}}) {
+    for (const Case& c :
+         {Case{{1800, 0, 0, false}, 7, 1435, 2515, {360, 0, 0}}, Case{{0, 1800, 0, false}, 15, 1435, 1435, {0, 360, 0}},
+          Case{{0, 0, 900, false}, 9, 1435, 1435, {0, 0, 360}},
+          Case{{0, 0, -900, false}, 9, 2515, 2515, {0, 0, -360}}}) {
         MotionPose pose;
         pose.set(c.target);
         pose.advance(150 * kMs);
         CHECK(near(pose.rate(), c.rate.x, c.rate.y, c.rate.z));
-        MotionSensors seven({}, 7), six({}, 6);
+        MotionSensors seven({}, 7);
+        MotionSensors six({}, 6);
         seven.begin_scan(pose);
         six.begin_scan(pose);
         CHECK(seven.convert(c.input) == c.type7 && six.convert(c.input) == c.type6);
@@ -97,11 +99,13 @@ void motion_counts_turning() {
 
 // 3600 degrees a second a second, 360 at most, and the same down again: 90 degrees take
 // 0.35 s, and after the first 0.1 s it is 18.01125 degrees there.
-void motion_turns_there() {
+TEST(motion_turns_there) {
     MotionPose pose;
     pose.set({900, 0, 0, false});
     MotionSensors sensors;
-    double angle = 0, fed = 0, before = 0;
+    double angle = 0;
+    double fed = 0;
+    double before = 0;
     for (int step = 1; step <= 6400; step++) {
         pose.advance(kScan);
         const double rate = pose.rate().x;
@@ -124,7 +128,8 @@ void motion_turns_there() {
     // A short way ends before the full speed, and a target taken back is not run past.
     MotionPose little;
     little.set({1, 0, 0, false});
-    double most = 0, sum = 0;
+    double most = 0;
+    double sum = 0;
     for (int step = 0; step < 1000; step++) {
         little.advance(kScan);
         sum += little.rate().x / 16000;
@@ -133,7 +138,7 @@ void motion_turns_there() {
     CHECK(near(sum, 0.1) && most < 25 && little.rate().x == 0);
 }
 
-void motion_yaw_short_way() {
+TEST(motion_yaw_short_way) {
     MotionPose pose = lying(0, 0, 1700);
     CHECK(near(pose.field(), 25 * 0.17364817766693, 25 * -0.98480775301221, -40, 1e-9));
     pose.set({0, 0, -1700, false});
@@ -151,18 +156,20 @@ void motion_yaw_short_way() {
 
 std::vector<std::uint64_t> bits(const MotionPose& pose) {
     std::vector<std::uint64_t> out;
-    for (const Vec3& v : {pose.gravity(), pose.rate(), pose.field()})
+    for (const Vec3& v : {pose.gravity(), pose.rate(), pose.field()}) {
         for (const double d : {v.x, v.y, v.z})
             out.push_back(std::bit_cast<std::uint64_t>(d));
+    }
     return out;
 }
 
-void motion_same_in_any_slices() {
+TEST(motion_same_in_any_slices) {
     const auto run = [](Picoseconds slice) {
         MotionPose pose;
         std::vector<std::vector<std::uint64_t>> seen;
-        for (const Controls::Motion& target : {Controls::Motion{600, -300, 1200, true}, Controls::Motion{-200, 450, -900, true},
-                                               Controls::Motion{-200, 450, -900, false}, Controls::Motion{-200, 450, -900, true}}) {
+        for (const Controls::Motion& target :
+             {Controls::Motion{600, -300, 1200, true}, Controls::Motion{-200, 450, -900, true},
+              Controls::Motion{-200, 450, -900, false}, Controls::Motion{-200, 450, -900, true}}) {
             pose.set(target);
             for (Picoseconds done = 0; done < 130 * kMs; done += slice)
                 pose.advance(slice);
@@ -181,7 +188,7 @@ void motion_same_in_any_slices() {
 
 // The axes in the room are where gravity and the field say they are: down and north, in the
 // console's own.
-void motion_axes_in_the_room() {
+TEST(motion_axes_in_the_room) {
     const auto is = [](const Vec3& v, double x, double y, double z) { return near(v, x, y, z, 1e-12); };
     const ConsoleAxes flat = lying(0, 0).axes();
     CHECK(is(flat.right, 1, 0, 0) && is(flat.top, 0, 1, 0) && is(flat.out, 0, 0, 1));
@@ -194,12 +201,13 @@ void motion_axes_in_the_room() {
         CHECK(near(pose.gravity(), -a.right.z, -a.top.z, -a.out.z, 1e-12));
         const auto felt = [](const Vec3& axis) { return 25 * axis.y - 40 * axis.z; };
         CHECK(near(pose.field(), felt(a.right), felt(a.top), felt(a.out), 1e-12));
-        const Vec3 &r = a.right, &t = a.top;
+        const Vec3& r = a.right;
+        const Vec3& t = a.top;
         CHECK(is(a.out, r.y * t.z - r.z * t.y, r.z * t.x - r.x * t.z, r.x * t.y - r.y * t.x));
     }
 }
 
-void motion_shakes() {
+TEST(motion_shakes) {
     MotionPose pose;
     pose.set({0, 0, 0, true});
     MotionSensors sensors;
@@ -215,7 +223,7 @@ void motion_shakes() {
     CHECK(near(pose.gravity(), 0, 0, -1));
 }
 
-void motion_rounding_and_ends() {
+TEST(motion_rounding_and_ends) {
     SensorScale scale;
     scale.accel_zero = 2048.25;
     MotionSensors carried(scale);
@@ -248,7 +256,9 @@ struct Compass {
     std::string unknown;
     Ak8975 part{scheduler, [this] { return raw; }, [this](bool level) { line.push_back(level); }};
     Compass() {
-        part.on_unknown = [this](std::uint8_t reg, bool write) { unknown += (write ? "W" : "R") + std::to_string(reg); };
+        part.on_unknown = [this](std::uint8_t reg, bool write) {
+            unknown += (write ? "W" : "R") + std::to_string(reg);
+        };
         part.set_power(true);
     }
     void write(std::uint8_t reg, std::uint8_t value) {
@@ -273,7 +283,7 @@ struct Compass {
     bool ready() const { return !line.empty() && line.back(); }
 };
 
-void motion_compass_sequence() {
+TEST(motion_compass_sequence) {
     CHECK(near(compass_axes({1, 2, 3}, 7), -2, -1, -3) && near(compass_axes({1, 2, 3}, 6), -2, -1, -3));
     CHECK(throws<std::invalid_argument>([] { compass_axes({}, 5); }));
     Compass c;
@@ -296,7 +306,8 @@ void motion_compass_sequence() {
     // North ahead and 40 down: -25, 0, 40 microtesla in the part's axes, at 0.3 a count.
     c.write(0x0A, 0x01);
     c.scheduler.advance(8 * kMs);
-    CHECK(c.ready() && (c.field() == std::array<int, 3>{-83, 0, 133}) && (c.line == std::vector<bool>{true, false, true, false}));
+    CHECK(c.ready() && (c.field() == std::array<int, 3>{-83, 0, 133}) &&
+          (c.line == std::vector<bool>{true, false, true, false}));
     CHECK(c.read(0x0A, 1)[0] == 0);
     c.scheduler.advance(100 * kMs);
     CHECK(!c.ready());  // once only
@@ -307,7 +318,7 @@ void motion_compass_sequence() {
     CHECK(c.unknown.empty());
 }
 
-void motion_compass_without_power() {
+TEST(motion_compass_without_power) {
     Compass c;
     c.write(0x0A, 0x01);
     c.part.set_power(false);
@@ -325,7 +336,7 @@ void motion_compass_without_power() {
     CHECK(!fresh.start(0x18));
 }
 
-void motion_compass_unknown_register() {
+TEST(motion_compass_unknown_register) {
     Compass c;
     CHECK(c.read(0x0B, 1)[0] == 0xFF);
     c.read(0x13, 1);
@@ -359,12 +370,13 @@ std::vector<Record> records(const Bytes& block) {
 std::array<Record, 6> points(const std::vector<Record>& all, int sensor) {
     std::array<Record, 6> out{};
     int found = 0;
-    for (const Record& r : all)
+    for (const Record& r : all) {
         if (r.sensor == sensor && r.what < 3) {
             const unsigned at = r.what + (r.reference < 0 ? 3 : 0);
             found |= 1 << at;
             out[at] = r;
         }
+    }
     CHECK(found == 63);
     return out;
 }
@@ -381,10 +393,12 @@ Three scaled(const std::array<Record, 6>& p, const Three& zero, const Three& cou
 Vec3 acceleration(const Bytes& block, const Three& counts) {
     const auto p = points(records(block), 0);
     Three zero{};
-    for (int axis = 0; axis < 3; axis++)
-        for (int i = 0; i < 6; i++)
+    for (int axis = 0; axis < 3; axis++) {
+        for (int i = 0; i < 6; i++) {
             if (i % 3 != axis)
                 zero[axis] += p[i].value[axis] / 4;
+        }
+    }
     const Three a = scaled(p, zero, counts);
     return {a[1], a[0], a[2]};
 }
@@ -393,26 +407,29 @@ Vec3 turn_rate(const Bytes& block, const Three& chip, unsigned type) {
     const auto all = records(block);
     Three zero{};
     int zeros = 0;
-    for (const Record& r : all)
+    for (const Record& r : all) {
         if (r.sensor == 1 && r.what == 4) {
             zero = r.value;
             zeros++;
         }
+    }
     CHECK(zeros == 1);
     const Three w = scaled(points(all, 1), zero, chip);
     return type == 6 ? Vec3{w[1], -w[0], -w[2]} : Vec3{-w[1], -w[0], -w[2]};
 }
 
-void motion_calibration_blocks() {
+TEST(motion_calibration_blocks) {
     const SensorScale scale;
-    const Bytes inertial = neutral_inertial_block(scale), compass = neutral_compass_block(scale);
+    const Bytes inertial = neutral_inertial_block(scale);
+    const Bytes compass = neutral_compass_block(scale);
     CHECK(inertial.size() == 272 && compass.size() == 92);
     CHECK(records(inertial).size() == 13 && neutral_inertial_block(scale, 6) == inertial);
     CHECK(throws<std::invalid_argument>([&] { neutral_inertial_block(scale, 5); }));
 
     // What the chip would give for 100 degrees a second on a raw axis, by hand: 150 counts
     // from 1975, times 32768 / 1975.
-    const double more = (1975 + 150) * 32768.0 / 1975, less = (1975 - 150) * 32768.0 / 1975;
+    const double more = (1975 + 150) * 32768.0 / 1975;
+    const double less = (1975 - 150) * 32768.0 / 1975;
     CHECK(near(turn_rate(inertial, {32768, less, 32768}, 7), 100, 0, 0, 1e-3));
     CHECK(near(turn_rate(inertial, {less, 32768, 32768}, 7), 0, 100, 0, 1e-3));
     CHECK(near(turn_rate(inertial, {32768, 32768, less}, 7), 0, 0, 100, 1e-3));
@@ -420,20 +437,24 @@ void motion_calibration_blocks() {
     CHECK(near(turn_rate(inertial, {32768, more, 32768}, 6), 100, 0, 0, 1e-3));
 
     // And through the sensors: what the chip makes of their counts comes out as the pose.
-    for (const unsigned type : {6u, 7u})
-        for (const Controls::Motion& target : {Controls::Motion{}, Controls::Motion{1800, 0, 0, false},
-                                               Controls::Motion{0, -1800, 0, false}, Controls::Motion{0, 0, 900, false}}) {
+    for (const unsigned type : {6u, 7u}) {
+        for (const Controls::Motion& target :
+             {Controls::Motion{}, Controls::Motion{1800, 0, 0, false}, Controls::Motion{0, -1800, 0, false},
+              Controls::Motion{0, 0, 900, false}}) {
             MotionPose pose;
             pose.set(target);
             pose.advance(150 * kMs);
             MotionSensors sensors(scale, type);
             const Scan s = scan(sensors, pose);
             const Three chip = {s[0] * 32768.0 / s[1], s[2] * 32768.0 / s[3], s[4] * 32768.0 / s[5]};
-            const Vec3 w = turn_rate(inertial, chip, type), a = acceleration(inertial, {s[6] * 16.0, s[7] * 16.0, s[8] * 16.0});
-            const Vec3 g = pose.gravity(), r = pose.rate();
+            const Vec3 w = turn_rate(inertial, chip, type);
+            const Vec3 a = acceleration(inertial, {s[6] * 16.0, s[7] * 16.0, s[8] * 16.0});
+            const Vec3 g = pose.gravity();
+            const Vec3 r = pose.rate();
             CHECK(near(w, r.x, r.y, r.z, 0.5));
             CHECK(near(a, g.x, g.y, g.z, 0.5 / 600));
         }
+    }
     // The chip's program gives sixteenths of a count (motion_samples).
     CHECK(near(acceleration(inertial, {2048 * 16, 2048 * 16, 1448 * 16}), 0, 0, -1, 1e-6));
     CHECK(near(turn_rate(inertial, {32768, 32768, 32768}, 7), 0, 0, 0, 1e-6));
@@ -451,19 +472,4 @@ void motion_calibration_blocks() {
 
 }  // namespace
 
-void register_motion_sensors_tests(std::map<std::string, std::function<void()>>& tests) {
-#define T(name) tests[#name] = name
-    T(motion_counts_at_rest);
-    T(motion_counts_turning);
-    T(motion_turns_there);
-    T(motion_yaw_short_way);
-    T(motion_axes_in_the_room);
-    T(motion_same_in_any_slices);
-    T(motion_shakes);
-    T(motion_rounding_and_ends);
-    T(motion_compass_sequence);
-    T(motion_compass_without_power);
-    T(motion_compass_unknown_register);
-    T(motion_calibration_blocks);
-#undef T
-}
+}  // namespace vitaemu

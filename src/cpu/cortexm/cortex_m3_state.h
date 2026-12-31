@@ -1,6 +1,7 @@
 // The processor's insides, shared by its execution and its system part.
 #pragma once
 
+#include <memory>
 #include <vector>
 
 #include "cpu/cortexm/cortex_m3.h"
@@ -8,16 +9,21 @@
 
 namespace vitaemu {
 
+class CortexM3Translator;
+
+namespace cm3 {
+// SDIV and UDIV, and how many cycles they take.
+std::uint32_t divide(std::uint32_t a, std::uint32_t b, bool with_sign, unsigned& cycles);
+}  // namespace cm3
+
 struct CortexM3::State {
     static constexpr unsigned kLines = 43;
     static constexpr unsigned kExceptions = 16 + kLines;
     static constexpr unsigned kSysTick = 15;
     static constexpr std::uint64_t kNever = UINT64_MAX;
 
-    State(Memory flash_memory, Memory ram_memory, Bus& peripherals, Diagnostics& diagnostics)
-        : flash(flash_memory), ram(ram_memory), bus(peripherals), diag(diagnostics) {
-        reset();
-    }
+    State(Memory flash_memory, Memory ram_memory, Bus& peripherals, Diagnostics& diagnostics);
+    ~State();
 
     Memory flash, ram;
     Bus& bus;
@@ -54,9 +60,12 @@ struct CortexM3::State {
     std::uint64_t instructions = 0, reported = 0;
 
     std::vector<cm3::Insn> cache;  // one for each halfword of the flash
+    bool translate = CortexM3::translated_by_default;
+    std::unique_ptr<CortexM3Translator> translator;
 
     void reset();
     void stop(const char* kind, const std::string& detail);
+    void tell();  // the diagnostics how far it has come
 
     // Data accesses. false: the run has stopped.
     bool read(std::uint32_t address, unsigned size, std::uint32_t& value);

@@ -7,7 +7,7 @@ namespace vitaemu {
 
 namespace {
 
-constexpr char kMagic[] = "Sony Computer Entertainment Inc.";  // 32 characters
+constexpr std::string_view kMagic = "Sony Computer Entertainment Inc.";  // 32 characters
 constexpr std::size_t kEntries = 16, kEntrySize = 0x11, kEntriesAt = 0x50;
 
 bool known_code(std::uint8_t c) { return c <= 0xE; }
@@ -18,7 +18,7 @@ std::uint64_t align_up(std::uint64_t v, std::uint64_t a) { return (v + a - 1) / 
 }  // namespace
 
 const char* part_name(PartCode code) {
-    static const char* const names[] = {"empty", "idstorage", "slb2", "os0", "vs0", "vd0", "tm0", "ur0",
+    static const char* const names[] = {"empty", "idstorage", "slb2", "os0", "vs0", "vd0",     "tm0", "ur0",
                                         "ux0",   "gro0",      "grw0", "ud0", "sa0", "mediaid", "pd0"};
     const auto i = static_cast<std::size_t>(code);
     return i < std::size(names) ? names[i] : "unknown";
@@ -28,14 +28,14 @@ Bytes MasterBlock::serialise() const {
     if (partitions.size() > kEntries)
         throw std::invalid_argument("a master block holds at most 16 partitions");
     Bytes out(0x200, 0);
-    std::memcpy(out.data(), kMagic, 32);
+    std::ranges::copy(kMagic, out.begin());
     wr32(out, 0x20, version);
     wr32(out, 0x24, size);
     wr32(out, 0x30, loader_start);
     wr32(out, 0x34, loader_count);
     wr32(out, 0x38, current_bl_lba);
-    wr32(out, 0x3C, other_bl_lba);
-    wr32(out, 0x40, first_bl_lba);
+    wr32(out, 0x3C, bank0_lba);
+    wr32(out, 0x40, bank1_lba);
     wr32(out, 0x44, current_os_lba);
     for (std::size_t i = 0; i < partitions.size(); i++) {
         const Partition& p = partitions[i];
@@ -55,7 +55,7 @@ Bytes MasterBlock::serialise() const {
 MasterBlock MasterBlock::parse(ByteSpan sector0) {
     if (sector0.size() < 0x200)
         throw FormatError("master block is shorter than one sector");
-    if (std::memcmp(sector0.data(), kMagic, 32) != 0)
+    if (!text_in(sector0).starts_with(kMagic))
         throw FormatError("not an SCE master block: wrong magic");
     MasterBlock mb;
     mb.version = rd32(sector0, 0x20);
@@ -67,12 +67,13 @@ MasterBlock MasterBlock::parse(ByteSpan sector0) {
     mb.loader_start = rd32(sector0, 0x30);
     mb.loader_count = rd32(sector0, 0x34);
     mb.current_bl_lba = rd32(sector0, 0x38);
-    mb.other_bl_lba = rd32(sector0, 0x3C);
-    mb.first_bl_lba = rd32(sector0, 0x40);
+    mb.bank0_lba = rd32(sector0, 0x3C);
+    mb.bank1_lba = rd32(sector0, 0x40);
     mb.current_os_lba = rd32(sector0, 0x44);
     for (std::size_t i = 0; i < kEntries; i++) {
         const std::size_t at = kEntriesAt + i * kEntrySize;
-        const std::uint8_t code = rd8(sector0, at + 8), type = rd8(sector0, at + 9);
+        const std::uint8_t code = rd8(sector0, at + 8);
+        const std::uint8_t type = rd8(sector0, at + 9);
         if (!known_code(code) || !known_type(type))
             throw FormatError("master block partition " + std::to_string(i) + " has an unknown code or type");
         Partition p;
@@ -84,24 +85,28 @@ MasterBlock MasterBlock::parse(ByteSpan sector0) {
         p.flags = rd32(sector0, at + 11);
         if (p.offset == 0)
             continue;  // unused entry
-        if (p.offset > mb.size || p.size > mb.size - p.offset)
+        if (p.offset > mb.size || p.size > mb.size - p.offset) {
             throw FormatError(std::string("master block partition ") + part_name(p.code) +
                               " passes the end of the device");
+        }
         mb.partitions.push_back(p);
     }
     std::vector<Partition> sorted = mb.partitions;
-    std::sort(sorted.begin(), sorted.end(), [](const Partition& a, const Partition& b) { return a.offset < b.offset; });
-    for (std::size_t i = 1; i < sorted.size(); i++)
-        if (sorted[i].offset < sorted[i - 1].offset + sorted[i - 1].size)
+    std::ranges::sort(sorted, [](const Partition& a, const Partition& b) { return a.offset < b.offset; });
+    for (std::size_t i = 1; i < sorted.size(); i++) {
+        if (sorted[i].offset < sorted[i - 1].offset + sorted[i - 1].size) {
             throw FormatError(std::string("master block partitions ") + part_name(sorted[i - 1].code) + " and " +
                               part_name(sorted[i].code) + " overlap");
+        }
+    }
     return mb;
 }
 
 const Partition* MasterBlock::find(PartCode code, bool active) const {
-    for (const Partition& p : partitions)
+    for (const Partition& p : partitions) {
         if (p.code == code && p.active == active)
             return &p;
+    }
     return nullptr;
 }
 
@@ -118,9 +123,10 @@ std::uint64_t layout_sectors(const std::vector<LayoutRequest>& requests) {
 MasterBlock make_layout(const std::vector<LayoutRequest>& requests, std::uint32_t total_sectors) {
     if (requests.size() > kEntries)
         throw std::invalid_argument("a master block holds at most 16 partitions");
-    if (layout_sectors(requests) > total_sectors)
+    if (layout_sectors(requests) > total_sectors) {
         throw std::invalid_argument("the partitions need " + std::to_string(layout_sectors(requests)) +
                                     " sectors; the device has " + std::to_string(total_sectors));
+    }
     MasterBlock mb;
     mb.size = total_sectors;
     std::uint64_t at = kFirstPartitionSector;

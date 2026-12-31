@@ -2,9 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
-#include <functional>
 #include <initializer_list>
-#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -16,7 +14,7 @@
 #include "storage/block_device.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 
@@ -67,7 +65,7 @@ std::uint32_t bits(const std::array<std::uint8_t, 16>& reg, unsigned offset, uns
 
 constexpr std::uint32_t kStatusErrors = 0xFDFFE008;  // what second_loader treats as an error
 
-void emmc_card_identification() {
+TEST(emmc_card_identification) {
     CardRig rig;
     EmmcCard::Reply r = rig.ok(0, 0);
     CHECK(r.kind == EmmcCard::Kind::None && rig.card.state() == EmmcCard::State::Idle);
@@ -84,9 +82,9 @@ void emmc_card_identification() {
     r = rig.ok(9, 0x10000);
     CHECK(r.kind == EmmcCard::Kind::R2);
     CHECK(bits(r.wide, 126, 2) == 3 && bits(r.wide, 122, 4) == 4);  // CSD structure in EXT_CSD; version 4
-    CHECK(bits(r.wide, 80, 4) == 9);                                 // 512-byte read blocks
-    CHECK(bits(r.wide, 62, 12) == 0xFFF);                            // capacity is in EXT_CSD
-    CHECK(bits(r.wide, 96, 3) <= 3 && bits(r.wide, 99, 4) != 0);     // a transfer speed the tables hold
+    CHECK(bits(r.wide, 80, 4) == 9);                                // 512-byte read blocks
+    CHECK(bits(r.wide, 62, 12) == 0xFFF);                           // capacity is in EXT_CSD
+    CHECK(bits(r.wide, 96, 3) <= 3 && bits(r.wide, 99, 4) != 0);    // a transfer speed the tables hold
     r = rig.ok(7, 0x10000);
     CHECK(r.kind == EmmcCard::Kind::R1 && ((r.word >> 9) & 0xF) == 3 && rig.card.state() == EmmcCard::State::Transfer);
     // Another card's address deselects it.
@@ -97,12 +95,13 @@ void emmc_card_identification() {
     CHECK(rig.card.state() == EmmcCard::State::Idle);
 }
 
-void emmc_card_ext_csd() {
+TEST(emmc_card_ext_csd) {
     CardRig rig;
     rig.select();
     const EmmcCard::Reply r = rig.ok(8, 0);
     CHECK(r.kind == EmmcCard::Kind::R1 && r.data.size() == 512);
-    const std::uint32_t sectors = r.data[212] | r.data[213] << 8 | r.data[214] << 16 | static_cast<std::uint32_t>(r.data[215]) << 24;
+    const std::uint32_t sectors =
+        r.data[212] | r.data[213] << 8 | r.data[214] << 16 | static_cast<std::uint32_t>(r.data[215]) << 24;
     CHECK(sectors == kSectors);
     CHECK((r.data[196] & 3) == 3);  // 26 and 52 MHz
     CHECK(r.data[192] >= 5);        // EXT_CSD revision: a 4.41 or later card
@@ -111,7 +110,7 @@ void emmc_card_ext_csd() {
 
 // The kernel boot loader first asks whether it has an SD or SDIO card. A card that is
 // neither says nothing, and is none the worse for it.
-void emmc_card_not_an_sd_card() {
+TEST(emmc_card_not_an_sd_card) {
     CardRig rig;
     const auto silent = [&](unsigned index, std::uint32_t arg) {
         EmmcCard::Reply r;
@@ -128,7 +127,7 @@ void emmc_card_not_an_sd_card() {
     CHECK(rig.ok(8, 0).data.size() == 512);  // the same number, now an MMC card's EXT_CSD
 }
 
-void emmc_card_switch_and_status() {
+TEST(emmc_card_switch_and_status) {
     CardRig rig;
     rig.select();
     EmmcCard::Reply r = rig.ok(16, 0x200);
@@ -147,7 +146,7 @@ void emmc_card_switch_and_status() {
     CHECK(rig.card.ext_csd(175) == 0 && rig.card.ext_csd(183) == 0 && rig.card.ext_csd(185) == 0);
 }
 
-void emmc_card_reads() {
+TEST(emmc_card_reads) {
     CardRig rig;
     rig.select();
     EmmcCard::Reply r = rig.ok(17, 5);
@@ -168,7 +167,7 @@ void emmc_card_reads() {
     CHECK((rig.ok(13, 0x10000).word & kStatusErrors) == 0);
 }
 
-void emmc_card_unknown_stops() {
+TEST(emmc_card_unknown_stops) {
     const auto stops = [](unsigned index, std::uint32_t arg, bool selected, const char* text) {
         CardRig rig;
         if (selected)
@@ -180,14 +179,14 @@ void emmc_card_unknown_stops() {
         CHECK(r.data.empty());
     };
     stops(24, static_cast<std::uint32_t>(kSectors), true, "past the end");
-    stops(25, 0, true, "CMD25");                                  // an open-ended write
-    stops(5, 0, true, "CMD5");                                    // sleep
+    stops(25, 0, true, "CMD25");  // an open-ended write
+    stops(5, 0, true, "CMD5");    // sleep
     stops(55, 0, true, "CMD55");
     stops(17, static_cast<std::uint32_t>(kSectors), true, "past the end");
-    stops(18, 0, true, "CMD18");                                  // an open-ended read
-    stops(16, 0x400, true, "CMD16");                              // a block length other than 512
-    stops(6, 0x03A20100, true, "CMD6");                           // a field the loaders never switch
-    stops(17, 0, false, "CMD17");                                 // before the card is selected
+    stops(18, 0, true, "CMD18");         // an open-ended read
+    stops(16, 0x400, true, "CMD16");     // a block length other than 512
+    stops(6, 0x03A20100, true, "CMD6");  // a field the loaders never switch
+    stops(17, 0, false, "CMD17");        // before the card is selected
     stops(55, 0, true, "CMD55");
     {
         // A multi-block read past the end.
@@ -241,14 +240,20 @@ struct HostRig {
         w(0x32, 2, r(0x32, 2));
     }
     void select() {
-        cmd(0, 0, 0x00); ack();
-        cmd(1, 0x40000080, 0x02); ack();
-        cmd(2, 0, 0x09); ack();
-        cmd(3, 0x10000, 0x1A); ack();
-        cmd(9, 0x10000, 0x09); ack();
-        cmd(7, 0x10000, 0x1A); ack();
+        cmd(0, 0, 0x00);
+        ack();
+        cmd(1, 0x40000080, 0x02);
+        ack();
+        cmd(2, 0, 0x09);
+        ack();
+        cmd(3, 0x10000, 0x1A);
+        ack();
+        cmd(9, 0x10000, 0x09);
+        ack();
+        cmd(7, 0x10000, 0x1A);
+        ack();
     }
-    Bytes mem(Addr addr, std::size_t n) {
+    Bytes mem(Addr addr, std::size_t n) const {
         Bytes b(n);
         CHECK(bus.read_block(addr, b));
         return b;
@@ -279,7 +284,7 @@ struct HostRig {
     }
 };
 
-void sdif_reset_and_clock() {
+TEST(sdif_reset_and_clock) {
     HostRig rig;
     // sdifSoftResetAndWaitCardDetect, as written.
     rig.w(0x2F, 1, 1);
@@ -316,7 +321,7 @@ void sdif_reset_and_clock() {
     CHECK((empty.r(0x24, 4) & 0x30000) == 0x20000);
 }
 
-void sdif_command_status_bits() {
+TEST(sdif_command_status_bits) {
     HostRig rig;
     // CMD0: no response; command complete only.
     CHECK(rig.cmd(0, 0, 0x00) == 0x0001);
@@ -334,16 +339,22 @@ void sdif_command_status_bits() {
         cid = other.ok(2, 0);
     }
     std::array<std::uint32_t, 4> rebuilt{};
-    const std::uint32_t r0 = rig.r(0x10, 4), r1 = rig.r(0x14, 4), r2 = rig.r(0x18, 4), r3 = rig.r(0x1C, 4);
+    const std::uint32_t r0 = rig.r(0x10, 4);
+    const std::uint32_t r1 = rig.r(0x14, 4);
+    const std::uint32_t r2 = rig.r(0x18, 4);
+    const std::uint32_t r3 = rig.r(0x1C, 4);
     rebuilt = {r0 << 8, (r0 >> 24) | (r1 << 8), (r1 >> 24) | (r2 << 8), (r2 >> 24) | (r3 << 8)};
-    for (unsigned i = 0; i < 4; i++)
+    for (unsigned i = 0; i < 4; i++) {
         CHECK(rebuilt[i] == (cid.wide[4 * i] | cid.wide[4 * i + 1] << 8 | cid.wide[4 * i + 2] << 16 |
                              static_cast<std::uint32_t>(cid.wide[4 * i + 3]) << 24));
+    }
     rig.ack();
     CHECK(rig.cmd(3, 0x10000, 0x1A) == 0x0001 && (rig.r(0x10, 4) & kStatusErrors) == 0);
     rig.ack();
-    rig.cmd(9, 0x10000, 0x09); rig.ack();
-    rig.cmd(7, 0x10000, 0x1A); rig.ack();
+    rig.cmd(9, 0x10000, 0x09);
+    rig.ack();
+    rig.cmd(7, 0x10000, 0x1A);
+    rig.ack();
     // A response with busy (CMD6) also reports the transfer complete.
     CHECK(rig.cmd(6, 0x03B90100, 0x1B) == 0x0003);
     // Status bits clear only where a one is written.
@@ -365,7 +376,7 @@ void sdif_command_status_bits() {
     CHECK(std::string(mmc.host->name()) == "sdif0" && std::string(Sdif(mmc.bus, mmc.diag, "sdif1").name()) == "sdif1");
 }
 
-void sdif_pio_read() {
+TEST(sdif_pio_read) {
     HostRig rig;
     rig.select();
     // CMD8 as the loader sends it: block size with the boundary bits, count 0, read.
@@ -376,7 +387,7 @@ void sdif_pio_read() {
     rig.w(0x08, 4, 0);
     rig.w(0x0C, 2, 0x10);
     rig.w(0x0E, 2, 8 << 8 | 0x3A);
-    CHECK(rig.r(0x30, 2) == 0x0021);        // command complete, a block to read
+    CHECK(rig.r(0x30, 2) == 0x0021);  // command complete, a block to read
     CHECK(rig.r(0x24, 4) & 0x800);
     rig.w(0x30, 2, 0x0001);
     rig.w(0x30, 2, 0x0032);
@@ -386,7 +397,7 @@ void sdif_pio_read() {
         for (int k = 0; k < 4; k++)
             got.push_back(static_cast<std::uint8_t>(v >> (8 * k)));
     }
-    CHECK(rig.r(0x30, 2) == 0);             // not done until the last byte is taken
+    CHECK(rig.r(0x30, 2) == 0);  // not done until the last byte is taken
     std::uint32_t v = rig.r(0x20, 2);
     got.push_back(static_cast<std::uint8_t>(v));
     got.push_back(static_cast<std::uint8_t>(v >> 8));
@@ -405,7 +416,7 @@ void sdif_pio_read() {
     CHECK(!rig.bus.read(kHost + 0x20, 4, none));
 }
 
-void sdif_adma_read() {
+TEST(sdif_adma_read) {
     HostRig rig;
     rig.select();
     const Addr table = kRam + 0x400;
@@ -433,13 +444,14 @@ void sdif_adma_read() {
 }
 
 // Data for the card, both ways it can go, and the interrupt that says so.
-void sdif_writes() {
+TEST(sdif_writes) {
     HostRig rig;
     rig.select();
     rig.w(0x38, 2, 0x0013);
     CHECK(rig.line.empty());
     // By ADMA2: two sectors, after their count
-    CHECK(rig.bus.write_block(kRam + 0x1000, sector_pattern(100)) && rig.bus.write_block(kRam + 0x1200, sector_pattern(101)));
+    CHECK(rig.bus.write_block(kRam + 0x1000, sector_pattern(100)) &&
+          rig.bus.write_block(kRam + 0x1200, sector_pattern(101)));
     rig.cmd(23, 2, 0x1A);
     CHECK(rig.line == std::vector<bool>{true});
     rig.ack();
@@ -453,7 +465,8 @@ void sdif_writes() {
     rig.w(0x0C, 2, 0x23);
     rig.w(0x0E, 2, 25 << 8 | 0x3A);
     CHECK(rig.r(0x30, 2) == 0x0003);
-    Bytes seen(1024), both = sector_pattern(100);
+    Bytes seen(1024);
+    Bytes both = sector_pattern(100);
     const Bytes second = sector_pattern(101);
     both.insert(both.end(), second.begin(), second.end());
     rig.dev.read(9, 2, seen);
@@ -488,7 +501,7 @@ void sdif_writes() {
 
 // With a clock, data take the time that the bus needs, and a read that does not go on where
 // the last one ended waits for the card first.
-void sdif_takes_time() {
+TEST(sdif_takes_time) {
     HostRig rig;
     Scheduler scheduler;
     unsigned alarms = 0;
@@ -502,7 +515,7 @@ void sdif_takes_time() {
     }
     rig.w(0x2C, 2, 0x0007);  // 48 MHz
     rig.select();
-    rig.w(0x28, 1, 0x34);    // 8 bits
+    rig.w(0x28, 1, 0x34);  // 8 bits
     rig.w(0x38, 2, 0x0003);
     const auto interrupt = [&] { return !rig.line.empty() && rig.line.back(); };
     const Addr table = kRam + 0x400;
@@ -511,7 +524,8 @@ void sdif_takes_time() {
         CHECK(rig.r(0x30, 2) == 0x0001 && interrupt());
         rig.ack();
         CHECK(!interrupt() && (rig.r(0x24, 4) & 0x307) == busy);
-        const Picoseconds from = scheduler.now(), left = scheduler.until_next_event();
+        const Picoseconds from = scheduler.now();
+        const Picoseconds left = scheduler.until_next_event();
         CHECK(left != UINT64_MAX);
         scheduler.advance(left - 1);
         CHECK(rig.r(0x30, 2) == 0 && !interrupt());
@@ -521,12 +535,14 @@ void sdif_takes_time() {
     };
     const auto near = [](std::uint64_t ns, std::uint64_t wanted) { return ns >= wanted - 1 && ns <= wanted + 1; };
     // A sector is 512 clocks and 18 for its ends and its checksum
-    constexpr std::uint64_t kSector = 11042, kAccess = 230'000, kRead = 25'600;  // of the card: 20 MB/s
+    constexpr std::uint64_t kSector = 11042;
+    constexpr std::uint64_t kAccess = 230'000;
+    constexpr std::uint64_t kRead = 25'600;  // of the card: 20 MB/s
     rig.descriptor(table, 0, kRam + 0x1000, 0x800, 0x23);
     rig.adma_read(table, 5, 1);
     CHECK(near(takes(0x206), kAccess + kRead) && rig.r(0x30, 2) == 0x0002 && interrupt() && alarms == 1);
     rig.ack();
-    rig.adma_read(table, 6, 3);  // where the last one ended
+    rig.adma_read(table, 6, 3);                      // where the last one ended
     CHECK(near(takes(0x206), kAccess + 3 * kRead));  // no sooner for that
     CHECK(rig.mem(kRam + 0x1000, 512) == sector_pattern(6));
     rig.ack();
@@ -562,6 +578,27 @@ void sdif_takes_time() {
     CHECK(near(scheduler.until_next_event() / 1000, kSector));
     scheduler.advance(scheduler.until_next_event());
     CHECK(rig.r(0x30, 2) == 0x0002);
+    rig.ack();
+    // A card that takes time to write, in both ways: 12 MB/s are slower than the bus.
+    rig.card.take_time();
+    constexpr std::uint64_t kWritten = 42'667;
+    rig.w(0x28, 1, 0x30);
+    rig.adma_read(table, 9, 1);
+    CHECK(near(takes(0x206), kAccess + kRead));
+    rig.ack();
+    rig.w(0x08, 4, 9);
+    rig.w(0x0C, 2, 0x03);
+    rig.w(0x0E, 2, 24 << 8 | 0x3A);
+    CHECK(near(takes(0x106), kWritten));
+    rig.ack();
+    rig.w(0x28, 1, 0x20);
+    rig.w(0x0C, 2, 0);
+    rig.w(0x0E, 2, 24 << 8 | 0x3A);
+    rig.ack();
+    for (unsigned n = 0; n < 128; n++)
+        rig.w(0x20, 4, n);
+    CHECK(near(scheduler.until_next_event() / 1000, kWritten));
+    scheduler.advance(scheduler.until_next_event());
     rig.ack();
     // By the data register from the card: nothing is there before its time.
     rig.w(0x08, 4, 10);
@@ -617,19 +654,96 @@ void sdif_takes_time() {
     CHECK(other.diag.stopped() && other.diag.report().detail.find("CMD17: sent while") == 0);
 }
 
-void scratch_block_device() {
+TEST(scratch_block_device) {
     const auto base = std::make_shared<MemoryBlockDevice>(8);
     base->write(2, 1, sector_pattern(2));
     ScratchBlockDevice scratch(base);
     scratch.write(3, 1, sector_pattern(30));
-    Bytes seen(1024), kept(512);
+    Bytes seen(1024);
+    Bytes kept(512);
     scratch.read(2, 2, seen);
-    CHECK(Bytes(seen.begin(), seen.begin() + 512) == sector_pattern(2) && Bytes(seen.begin() + 512, seen.end()) == sector_pattern(30));
+    CHECK(Bytes(seen.begin(), seen.begin() + 512) == sector_pattern(2) &&
+          Bytes(seen.begin() + 512, seen.end()) == sector_pattern(30));
     base->read(3, 1, kept);
     CHECK(kept == Bytes(512, 0) && scratch.changed_sectors() == 1 && scratch.sector_count() == 8);
 }
 
-void sdif_adma_bad_table() {
+// With time_commands a command and its answer take their bits: nothing is there before.
+TEST(sdif_commands_take_time) {
+    HostRig rig;
+    Scheduler scheduler;
+    unsigned alarms = 0;
+    rig.host->take_time(scheduler, [&] { return scheduler.now(); }, [&] { alarms++; });
+    rig.host->time_commands();
+    rig.w(0x2C, 2, 0x3C07);  // 48 MHz over 120: the 400 kHz at which cards start
+    rig.w(0x38, 2, 0xFFFF);
+    rig.w(0x3A, 2, 0xFFFF);
+    const auto takes = [&](std::uint32_t status) {
+        CHECK(rig.r(0x30, 2) == 0 && (rig.r(0x24, 4) & 1) == 1);
+        const Picoseconds from = scheduler.now();
+        const Picoseconds left = scheduler.until_next_event();
+        CHECK(left != UINT64_MAX);
+        scheduler.advance(left - 1);
+        CHECK(rig.r(0x30, 2) == 0);
+        scheduler.advance(1);
+        CHECK(rig.r(0x30, 2) == status && !(rig.r(0x24, 4) & 1));
+        rig.ack();
+        return (scheduler.now() - from) * 2 / 5'000'000;  // clocks
+    };
+    rig.cmd(0, 0, 0);
+    CHECK(takes(1) == 48);  // nobody answers
+    rig.cmd(1, 0x40FF8080, 2);
+    CHECK(rig.r(0x10, 4) == 0);
+    CHECK(takes(1) == 48 + 8 + 48 && rig.r(0x10, 4) == 0xC0FF8080);
+    rig.cmd(2, 0, 1);
+    CHECK(takes(1) == 48 + 8 + 136);
+    rig.cmd(3, 0x10000, 2);
+    CHECK(takes(1) == 48 + 8 + 48);
+    rig.cmd(7, 0x10000, 2);
+    CHECK(takes(1) == 48 + 8 + 48 && alarms == 5);
+    // Data begin behind the answer.
+    rig.w(0x2C, 2, 0x0007);
+    rig.w(0x28, 1, 0x34);
+    const Addr table = kRam + 0x400;
+    rig.descriptor(table, 0, kRam + 0x1000, 0x200, 0x23);
+    const Picoseconds from = scheduler.now();
+    rig.adma_read(table, 5, 1);
+    CHECK((rig.r(0x24, 4) & 0x307) == 0x207);
+    scheduler.advance(scheduler.until_next_event());
+    CHECK(rig.r(0x30, 2) == 1 && (rig.r(0x24, 4) & 0x307) == 0x206);
+    CHECK((scheduler.now() - from) / 1000 == 104 * 1000 / 48);
+    scheduler.advance(scheduler.until_next_event());
+    CHECK(rig.r(0x30, 2) == 3 && (scheduler.now() - from) / 1000 == 104 * 1000 / 48 + 230'000 + 25'600);
+    rig.ack();
+    // By hand to the card: it is asked for with the answer.
+    rig.w(0x08, 4, 9);
+    rig.w(0x0C, 2, 0);
+    rig.w(0x0E, 2, 24 << 8 | 0x3A);
+    CHECK(!(rig.r(0x24, 4) & 0x400));
+    scheduler.advance(scheduler.until_next_event());
+    CHECK(rig.r(0x30, 2) == 0x11 && (rig.r(0x24, 4) & 0x400));
+    // Given up, nothing comes any more. Nobody there: 64 clocks later. Two at once: nobody does that.
+    rig.w(0x2F, 1, 6);
+    rig.ack();
+    rig.cmd(13, 0x10000, 2);
+    rig.w(0x2F, 1, 2);
+    CHECK(scheduler.until_next_event() == UINT64_MAX && !(rig.r(0x24, 4) & 1));
+    CHECK(!rig.diag.stopped());
+    rig.cmd(13, 0x10000, 2);
+    rig.cmd(13, 0x10000, 2);
+    CHECK(rig.diag.stopped());
+    HostRig empty(false);
+    Scheduler alone;
+    empty.host->take_time(alone, [&] { return alone.now(); }, [] {});
+    empty.host->time_commands();
+    empty.w(0x2C, 2, 0x0007);
+    empty.cmd(1, 0, 2);
+    CHECK(empty.r(0x32, 2) == 0);
+    alone.advance(alone.until_next_event());
+    CHECK(empty.r(0x32, 2) == 1 && alone.now() / 1000 == 112 * 1000 / 48);
+}
+
+TEST(sdif_adma_bad_table) {
     const auto stops = [](const char* text, auto&& prepare, std::uint32_t count) {
         HostRig rig;
         rig.select();
@@ -643,10 +757,13 @@ void sdif_adma_bad_table() {
     };
     stops("not memory", [](HostRig& rig, Addr table) { rig.descriptor(table, 0, 0x50000000, 0x200, 0x23); }, 1);
     stops("not memory", [](HostRig& rig, Addr table) { rig.descriptor(table, 0, kRam + 0x1FF00, 0x200, 0x23); }, 1);
-    stops("not memory", [](HostRig& rig, Addr table) {
-        rig.descriptor(table, 0, kRam + 0x1000, 0x200, 0x21);
-        rig.descriptor(table, 1, 0xE0000000, 0x200, 0x23);
-    }, 2);
+    stops(
+        "not memory",
+        [](HostRig& rig, Addr table) {
+            rig.descriptor(table, 0, kRam + 0x1000, 0x200, 0x21);
+            rig.descriptor(table, 1, 0xE0000000, 0x200, 0x23);
+        },
+        2);
     // No valid bit: the table ends before the data does.
     stops("descriptor", [](HostRig& rig, Addr table) { rig.descriptor(table, 0, kRam + 0x1000, 0x200, 0x21); }, 2);
     // The table ends with its "end" bit before the data does.
@@ -678,19 +795,19 @@ void sdif_adma_bad_table() {
     }
 }
 
-void sdif_unknown_register_stops() {
+TEST(sdif_unknown_register_stops) {
     const auto faults = [](Addr offset, unsigned size, bool write) {
         HostRig rig;
         std::uint32_t v = 0;
         const bool ok = write ? rig.bus.write(kHost + offset, size, 0) : rig.bus.read(kHost + offset, size, v);
         CHECK(!ok);
     };
-    faults(0x00, 4, true);    // the SDMA address
-    faults(0x3C, 2, false);   // auto command error status
-    faults(0x40, 4, false);   // capabilities
-    faults(0xFE, 2, false);   // version
-    faults(0x24, 2, false);   // present state in halves
-    faults(0x30, 4, false);   // both status words at once
+    faults(0x00, 4, true);   // the SDMA address
+    faults(0x3C, 2, false);  // auto command error status
+    faults(0x40, 4, false);  // capabilities
+    faults(0xFE, 2, false);  // version
+    faults(0x24, 2, false);  // present state in halves
+    faults(0x30, 4, false);  // both status words at once
     faults(0x0E, 1, true);
     faults(0x2C, 1, true);
     {
@@ -719,20 +836,4 @@ void sdif_unknown_register_stops() {
 
 }  // namespace
 
-void register_storage_hw_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["emmc_card_identification"] = emmc_card_identification;
-    tests["emmc_card_ext_csd"] = emmc_card_ext_csd;
-    tests["emmc_card_not_an_sd_card"] = emmc_card_not_an_sd_card;
-    tests["emmc_card_switch_and_status"] = emmc_card_switch_and_status;
-    tests["emmc_card_reads"] = emmc_card_reads;
-    tests["emmc_card_unknown_stops"] = emmc_card_unknown_stops;
-    tests["sdif_reset_and_clock"] = sdif_reset_and_clock;
-    tests["sdif_command_status_bits"] = sdif_command_status_bits;
-    tests["sdif_pio_read"] = sdif_pio_read;
-    tests["sdif_adma_read"] = sdif_adma_read;
-    tests["sdif_writes"] = sdif_writes;
-    tests["sdif_takes_time"] = sdif_takes_time;
-    tests["scratch_block_device"] = scratch_block_device;
-    tests["sdif_adma_bad_table"] = sdif_adma_bad_table;
-    tests["sdif_unknown_register_stops"] = sdif_unknown_register_stops;
-}
+}  // namespace vitaemu

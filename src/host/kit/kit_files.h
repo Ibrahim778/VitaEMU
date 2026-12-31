@@ -14,7 +14,7 @@
 
 namespace vitaemu {
 
-class KitFiles {
+class KitFiles {  // NOLINT(bugprone-exception-escape): MSVC's std::map allocates when moved
 public:
     // std::filesystem::filesystem_error if there is no such folder.
     KitFiles(const std::filesystem::path& folder, bool may_write);
@@ -30,7 +30,7 @@ public:
     std::uint32_t find(const std::string& name, std::filesystem::path& path) const;
 
 private:
-    struct File {
+    struct File {  // NOLINT(bugprone-exception-escape): MSVC's streams and paths may throw when moved
         std::fstream stream;
         std::filesystem::path path;
         bool writes = false, appends = false;

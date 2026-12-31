@@ -19,21 +19,24 @@ struct Table {
 
     template <typename F>
     void build(unsigned values, F code) {
-        for (auto& row : entries)
+        for (auto& row : entries) {
             for (Entry& e : row)
                 e = {};
+        }
         for (unsigned value = 0; value < values; value++) {
             const avc::Bits c = code(value);
             if (!c.length)
                 continue;
             const Entry e{static_cast<std::uint8_t>(value), static_cast<std::uint8_t>(c.length)};
             if (!c.value) {  // all zeros
-                for (unsigned zeros = c.length; zeros < 17; zeros++)
+                for (unsigned zeros = c.length; zeros < 17; zeros++) {
                     for (Entry& slot : entries[zeros])
                         slot = e;
+                }
                 continue;
             }
-            const unsigned zeros = c.length - std::bit_width(c.value), rest = c.length - zeros - 1;
+            const unsigned zeros = c.length - std::bit_width(c.value);
+            const unsigned rest = c.length - zeros - 1;
             assert(rest <= 3);
             for (unsigned i = 0; i < 1u << (3 - rest); i++)
                 entries[zeros][((c.value & ((1u << rest) - 1)) << (3 - rest)) + i] = e;
@@ -78,15 +81,17 @@ unsigned read_block(StreamBits& bits, std::int16_t* out, const std::uint8_t* sca
                     int context, unsigned count) {
     const Tables& t = tables();
     unsigned token;
-    if (context < 0)
+    if (context < 0) {
         token = t.chroma_coefficients.read(bits);
-    else if (context < 8)
-        token = t.coefficients[context < 2 ? 0 : context < 4 ? 1 : 2].read(bits);
-    else if (const std::uint32_t fixed = bits.read(6); fixed == 3)
+    } else if (context < 8) {
+        token = t.coefficients[std::min(context / 2, 2)].read(bits);
+    } else if (const std::uint32_t fixed = bits.read(6); fixed == 3) {
         token = 0;
-    else
+    } else {
         token = fixed + 4;
-    const unsigned total = token >> 2, ones = token & 3;
+    }
+    const unsigned total = token >> 2;
+    const unsigned ones = token & 3;
     if (total > count || ones > total)
         throw BrokenStream{};
     if (total == 0)
@@ -101,12 +106,17 @@ unsigned read_block(StreamBits& bits, std::int16_t* out, const std::uint8_t* sca
         const std::uint32_t next = bits.peek(32);
         if (!next)
             throw BrokenStream{};
-        const unsigned prefix = static_cast<unsigned>(std::countl_zero(next));
+        const auto prefix = static_cast<unsigned>(std::countl_zero(next));
         if (prefix > 19)
             throw BrokenStream{};
         bits.skip(prefix + 1);
         std::int32_t code = static_cast<std::int32_t>(std::min(prefix, 15u) << suffix);
-        const unsigned size = prefix >= 15 ? prefix - 3 : prefix == 14 && suffix == 0 ? 4 : suffix;
+        unsigned size = suffix;  // of level_suffix
+        if (prefix >= 15) {
+            size = prefix - 3;
+        } else if (prefix == 14 && suffix == 0) {
+            size = 4;
+        }
         if (size)
             code += static_cast<std::int32_t>(bits.read(size));
         if (prefix >= 15 && suffix == 0)

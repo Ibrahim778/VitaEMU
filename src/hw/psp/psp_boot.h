@@ -40,8 +40,11 @@ public:
     };
 
     PspBoot(const Files& files, KeyStore keys, Bytes console_seed);
+    ~PspBoot() = default;
     PspBoot(const PspBoot&) = delete;
     PspBoot& operator=(const PspBoot&) = delete;
+    PspBoot(PspBoot&&) = delete;
+    PspBoot& operator=(PspBoot&&) = delete;
 
     // The 64 bits a call returns; none leaves it open.
     std::function<std::optional<std::uint64_t>(const Call&)> on_call;

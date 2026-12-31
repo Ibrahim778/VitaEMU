@@ -3,6 +3,10 @@
 #   cmake -DVITAEMU=<path> -P vitaemu_options.cmake
 foreach(case
         "--arm-frseh"
+        "--retail-handheld;--kit-port;1234"
+        "--retail-handheld;--hdmi"
+        "--retail-handheld;--cp-time;1"
+        "--retail-handheld;--retail-memory"
         "--untill;0x83"
         "--max-instructions;-1"
         "--max-instructions;12x"
@@ -15,6 +19,14 @@ foreach(case
         "--memory-stick;stick.img;--syscon;model"
         "--sd-card;card.img;--syscon;model"
         "--sd-card;card.img;--memory-stick;stick.img"
+        "--sd-adapter;card.img;--syscon;model"
+        "--sd-adapter;card.img;--sd-card;card.img"
+        "--sd-wiring;CMD=DATA1"
+        "--sd-driver"
+        "--resume;sleeps;--syscon;model"
+        "--resume;sleeps;--syscon;firmware"
+        "--sd-driver;--sd-card;card.img"
+        "--sd-wiring;CMD=CLK;--sd-adapter;card.img"
         "--usb-hub;--network;test;--network-adapter;realtek"
         "--arm-script")
     list(GET case 0 option)

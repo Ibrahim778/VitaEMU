@@ -49,6 +49,8 @@ public:
             throw BrokenStream{};
         at_ += count;
     }
+    // To the data of a slice or a packet; there may be less than that.
+    void pass(std::size_t count) { at_ = std::min(at_ + count, end_); }
     std::uint32_t read(unsigned count) {
         const std::uint32_t value = peek(count);
         skip(count);
@@ -57,9 +59,10 @@ public:
     void align() { skip((8 - at_ % 8) % 8); }
     unsigned zeros(unsigned most) {  // zeros up to a one, and that one
         unsigned n = 0;
-        while (!read(1))
+        while (!read(1)) {
             if (++n > most)
                 throw BrokenStream{};
+        }
         return n;
     }
     std::uint32_t ue() {
@@ -68,7 +71,7 @@ public:
     }
     std::int32_t se() {
         const std::uint32_t code = ue();
-        const std::int32_t half = static_cast<std::int32_t>(code / 2);
+        const auto half = static_cast<std::int32_t>(code / 2);
         return code & 1 ? half + 1 : -half;
     }
 

@@ -11,8 +11,21 @@
 namespace vitaemu {
 
 enum class PartCode : std::uint8_t {
-    Empty = 0, IdStorage = 1, Slb2 = 2, Os0 = 3, Vs0 = 4, Vd0 = 5, Tm0 = 6, Ur0 = 7, Ux0 = 8,
-    Gro0 = 9, Grw0 = 0xA, Ud0 = 0xB, Sa0 = 0xC, MediaId = 0xD, Pd0 = 0xE,
+    Empty = 0,
+    IdStorage = 1,
+    Slb2 = 2,
+    Os0 = 3,
+    Vs0 = 4,
+    Vd0 = 5,
+    Tm0 = 6,
+    Ur0 = 7,
+    Ux0 = 8,
+    Gro0 = 9,
+    Grw0 = 0xA,
+    Ud0 = 0xB,
+    Sa0 = 0xC,
+    MediaId = 0xD,
+    Pd0 = 0xE,
 };
 enum class PartType : std::uint8_t { None = 0, Fat16 = 6, ExFat = 7, Unknown = 0xB, Raw = 0xDA };
 
@@ -33,9 +46,10 @@ struct MasterBlock {
     // first_loader reads loader_count sectors (1 to 0xDE) from loader_start and expects
     // the second_loader image there.
     std::uint32_t loader_start = 0, loader_count = 0;
-    // second_loader takes the active SLB2 from current_bl_lba and calls it the first
-    // bank when it equals first_bl_lba (the word at 0x40). The word at 0x3C is the other bank.
-    std::uint32_t current_bl_lba = 0, other_bl_lba = 0, first_bl_lba = 0, current_os_lba = 0;
+    // The boot partition in use, and both of them: bank 0 at 0x3C, bank 1 at 0x40.
+    // second_loader and the updater number the bank in use by comparing current_bl_lba with
+    // one of the two; the number picks its word among the versions (docs/boot/snvs.md).
+    std::uint32_t current_bl_lba = 0, bank0_lba = 0, bank1_lba = 0, current_os_lba = 0;
     std::vector<Partition> partitions;  // at most 16
 
     Bytes serialise() const;

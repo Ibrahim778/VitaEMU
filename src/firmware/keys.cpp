@@ -1,11 +1,13 @@
 #include "firmware/keys.h"
 
 #include <algorithm>
+#include <charconv>
 #include <map>
 #include <optional>
 #include <regex>
 
 #include "common/io.h"
+#include "common/numbers.h"
 
 namespace vitaemu {
 
@@ -19,59 +21,30 @@ std::string trim(std::string_view s) {
     return std::string(s.substr(first, last - first + 1));
 }
 
-std::optional<Bytes> parse_hex(std::string_view s) {
-    if (s.size() % 2 != 0)
-        return std::nullopt;
-    Bytes out;
-    out.reserve(s.size() / 2);
-    auto nibble = [](char c) -> int {
-        if (c >= '0' && c <= '9') return c - '0';
-        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-        return -1;
-    };
-    for (std::size_t i = 0; i < s.size(); i += 2) {
-        const int hi = nibble(s[i]), lo = nibble(s[i + 1]);
-        if (hi < 0 || lo < 0)
-            return std::nullopt;
-        out.push_back(static_cast<std::uint8_t>((hi << 4) | lo));
-    }
-    return out;
-}
-
 // 'abcd' or "abcd" -> bytes
 std::optional<Bytes> parse_quoted_hex(const std::string& s) {
     if (s.size() < 2 || (s.front() != '\'' && s.front() != '"') || s.back() != s.front())
         return std::nullopt;
-    return parse_hex(std::string_view(s).substr(1, s.size() - 2));
+    return read_hex_bytes(std::string_view(s).substr(1, s.size() - 2));
 }
 
-std::optional<std::uint64_t> parse_int(const std::string& s) {
-    if (s.empty())
+// A number, decimal or with 0x in front. Python integers are unbounded and the key files use limits
+// wider than 64 bits to mean "no upper limit". Versions fit in 64 bits, so saturating is exact.
+std::optional<std::uint64_t> parse_int(std::string_view text) {
+    const bool hex = marked_as_hex(text);
+    text.remove_prefix(hex ? 2 : 0);
+    const char* const begin = text.data();
+    const char* const end = begin + text.size();
+    std::uint64_t value = 0;
+    const auto [rest, error] = std::from_chars(begin, end, value, hex ? 16 : 10);
+    if (error == std::errc::invalid_argument || rest != end)
         return std::nullopt;
-    try {
-        std::size_t used = 0;
-        const std::uint64_t v = std::stoull(s, &used, 0);
-        if (used != s.size())
-            return std::nullopt;
-        return v;
-    } catch (const std::out_of_range&) {
-        // Python integers are unbounded and the key files use limits wider than 64 bits
-        // to mean "no upper limit". Versions fit in 64 bits, so saturating is exact.
-        const bool is_hex = s.size() > 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X');
-        const std::string_view digits = std::string_view(s).substr(is_hex ? 2 : 0);
-        const char* allowed = is_hex ? "0123456789abcdefABCDEF" : "0123456789";
-        if (digits.find_first_not_of(allowed) != std::string_view::npos)
-            return std::nullopt;
-        return ~0ull;
-    } catch (const std::exception&) {
-        return std::nullopt;
-    }
+    return error == std::errc::result_out_of_range ? ~0ull : value;
 }
 
 template <typename E>
 std::optional<E> parse_enum(const std::string& s, std::string_view prefix, const std::map<std::string, E>& names) {
-    if (s.rfind(prefix, 0) != 0)
+    if (!s.starts_with(prefix))
         return std::nullopt;
     const auto it = names.find(s.substr(prefix.size()));
     if (it == names.end())
@@ -80,7 +53,8 @@ std::optional<E> parse_enum(const std::string& s, std::string_view prefix, const
 }
 
 const std::map<std::string, KeyType> kKeyTypes = {{"METADATA", KeyType::Metadata}, {"NPDRM", KeyType::Npdrm}};
-const std::map<std::string, SceType> kSceTypes = {{"SELF", SceType::Self}, {"SRVK", SceType::Srvk}, {"SPKG", SceType::Spkg}};
+const std::map<std::string, SceType> kSceTypes = {
+    {"SELF", SceType::Self}, {"SRVK", SceType::Srvk}, {"SPKG", SceType::Spkg}};
 const std::map<std::string, SelfType> kSelfTypes = {{"NONE", SelfType::None},     {"KERNEL", SelfType::Kernel},
                                                     {"APP", SelfType::App},       {"BOOT", SelfType::Boot},
                                                     {"SECURE", SelfType::Secure}, {"USER", SelfType::User}};
@@ -101,10 +75,10 @@ void KeyStore::load_sceutils_text(std::string_view text, std::vector<std::string
         const std::string owned(text);
         for (std::sregex_iterator it(owned.begin(), owned.end(), assign), end; it != end; ++it) {
             const std::string name = (*it)[1];
-            auto bytes = parse_hex((*it)[3].str());
+            auto bytes = read_hex_bytes((*it)[3].str());
             if (!bytes)
                 continue;
-            if (!pairs.count(name))
+            if (!pairs.contains(name))
                 order.push_back(name);
             ((*it)[2] == "KEY" ? pairs[name].key : pairs[name].iv) = std::move(*bytes);
         }
@@ -114,7 +88,7 @@ void KeyStore::load_sceutils_text(std::string_view text, std::vector<std::string
             // has one) is some other key, not a malformed loader key, so no warning.
             if (pair.key.size() != 16 || pair.iv.size() != 16)
                 continue;
-            if (std::find(loader_keys_.begin(), loader_keys_.end(), pair) == loader_keys_.end())
+            if (std::ranges::find(loader_keys_, pair) == loader_keys_.end())
                 loader_keys_.push_back(pair);
         }
     }
@@ -123,18 +97,19 @@ void KeyStore::load_sceutils_text(std::string_view text, std::vector<std::string
     {
         static const std::regex assign(R"(\b(KIRK\w+)\s*=\s*binascii\.a2b_hex\(\s*['"]([0-9A-Fa-f]*)['"]\s*\))");
         const std::string owned(text);
-        for (std::sregex_iterator it(owned.begin(), owned.end(), assign), end; it != end; ++it)
-            if (auto bytes = parse_hex((*it)[2].str()))
+        for (std::sregex_iterator it(owned.begin(), owned.end(), assign), end; it != end; ++it) {
+            if (auto bytes = read_hex_bytes((*it)[2].str()))
                 named_.emplace((*it)[1], std::move(*bytes));  // the first file that has a name wins
+        }
     }
 
     // SCE_KEYS.register(KeyType.X, SceType.Y, keyrev, 'key', 'iv'[, minver[, maxver[, SelfType.Z]]])
-    static constexpr std::string_view call = "SCE_KEYS.register(";
+    static constexpr std::string_view kCall = "SCE_KEYS.register(";
     std::size_t pos = 0;
     int index = 0;
-    while ((pos = text.find(call, pos)) != std::string_view::npos) {
+    while ((pos = text.find(kCall, pos)) != std::string_view::npos) {
         index++;
-        const std::size_t begin = pos + call.size();
+        const std::size_t begin = pos + kCall.size();
         const std::size_t close = text.find(')', begin);
         if (close == std::string_view::npos) {
             warn(warnings, "key entry " + std::to_string(index) + " skipped: no closing parenthesis");
@@ -165,8 +140,8 @@ void KeyStore::load_sceutils_text(std::string_view text, std::vector<std::string
         auto iv = parse_quoted_hex(args[4]);
         const auto minver = args.size() > 5 ? parse_int(args[5]) : std::optional<std::uint64_t>(0);
         const auto maxver = args.size() > 6 ? parse_int(args[6]) : std::optional<std::uint64_t>(~0ull);
-        const auto self_type = args.size() > 7 ? parse_enum(args[7], "SelfType.", kSelfTypes)
-                                               : std::optional<SelfType>(SelfType::None);
+        const auto self_type =
+            args.size() > 7 ? parse_enum(args[7], "SelfType.", kSelfTypes) : std::optional<SelfType>(SelfType::None);
         if (!key_type || !sce_type || !keyrev || !key || !iv || !minver || !maxver || !self_type) {
             warn(warnings, label + " skipped: an argument is not in the expected form");
             continue;
@@ -192,14 +167,16 @@ KeyStore KeyStore::load_sceutils_dir(const std::filesystem::path& dir, std::vect
             continue;
         const Bytes raw = read_file(path);
         std::vector<std::string> local;
-        store.load_sceutils_text(std::string_view(reinterpret_cast<const char*>(raw.data()), raw.size()), &local);
+        store.load_sceutils_text(text_in(raw), &local);
         for (auto& w : local)
             warn(warnings, std::string(name) + ": " + w);
         found++;
     }
-    if (found == 0)
-        throw std::runtime_error("no sceutils key files (keys.py, keys_internal.py, keys_external.py, keys_proto.py, keys_psp.py) in " +
-                                 dir.string());
+    if (found == 0) {
+        throw std::runtime_error(
+            "no sceutils key files (keys.py, keys_internal.py, keys_external.py, keys_proto.py, keys_psp.py) in " +
+            dir.string());
+    }
     if (store.entries_.empty() && store.loader_keys_.empty() && store.named_.empty())
         throw std::runtime_error("the key files in " + dir.string() + " hold no keys this tool can read");
     return store;

@@ -1,5 +1,6 @@
 #include "hw/motion/stm32_adc.h"
 
+#include <algorithm>
 #include <stdexcept>
 #include <string>
 
@@ -7,7 +8,9 @@ namespace vitaemu {
 namespace {
 
 constexpr std::uint32_t kEoc = 2, kScan = 0x100, kEocInterrupt = 0x20;
-constexpr std::uint32_t kOn = 1, kCalibrate = 4, kResetCalibration = 8, kDma = 0x100, kExternal = 1u << 20, kTemperature = 1u << 23;
+constexpr std::uint32_t kOn = 1, kCalibrate = 4, kResetCalibration = 8, kDma = 0x100, kExternal = 1u << 20,
+                        kTemperature = 1u << 23;
+constexpr std::uint64_t kCalibration = 83;  // clocks of the converter
 constexpr std::uint32_t kTim1Cc3 = 2u << 17;
 constexpr Addr kDataRegister = 0x4001244C;
 constexpr unsigned kTemperatureChannel = 16;
@@ -20,12 +23,14 @@ constexpr std::uint32_t kChannel3Out = 0x100, kMainOutput = 0x8000;
 }  // namespace
 
 void Stm32Adc::reset() {
+    calibrated_.cancel();
     sr_ = cr1_ = cr2_ = smpr_[0] = smpr_[1] = sqr_[0] = sqr_[1] = sqr_[2] = dr_ = 0;
     line();
 }
 
 unsigned Stm32Adc::channel(unsigned rank) const {
-    return sqr_[rank < 6 ? 2 : rank < 12 ? 1 : 0] >> 5 * (rank % 6) & 0x1F;
+    const unsigned word = 2 - std::min(rank / 6, 2u);  // SQR3 has the first six, then SQR2, then SQR1
+    return sqr_[word] >> 5 * (rank % 6) & 0x1F;
 }
 
 Picoseconds Stm32Adc::scan_time() const {
@@ -42,21 +47,28 @@ void Stm32Adc::line() { wires_.irq(18, (sr_ & kEoc) && (cr1_ & kEocInterrupt)); 
 void Stm32Adc::triggered() {
     if (!(cr2_ & kOn) || !(cr2_ & kExternal) || (clocked && !clocked()))
         return;
-    if ((cr2_ & 7u << 17) != kTim1Cc3)
-        return stop("a trigger other than TIM1's channel 3");
+    if ((cr2_ & 7u << 17) != kTim1Cc3) {
+        stop("a trigger other than TIM1's channel 3");
+        return;
+    }
     const unsigned n = channels();
-    if (n > 1 && !(cr1_ & kScan))
-        return stop("a sequence without scan mode");
+    if (n > 1 && !(cr1_ & kScan)) {
+        stop("a sequence without scan mode");
+        return;
+    }
     if (begin_scan)
         begin_scan();
     for (unsigned rank = 0; rank < n; ++rank) {
         const unsigned c = channel(rank);
-        if (c == kTemperatureChannel && !(cr2_ & kTemperature))
-            return stop("the temperature sensor is read while it is off");
+        if (c == kTemperatureChannel && !(cr2_ & kTemperature)) {
+            stop("the temperature sensor is read while it is off");
+            return;
+        }
         try {
             dr_ = convert(c);
         } catch (const std::out_of_range&) {
-            return stop("nothing is wired to channel " + std::to_string(c));
+            stop("nothing is wired to channel " + std::to_string(c));
+            return;
         }
         if (cr2_ & kDma && dma_.ready(1, kDataRegister, true))
             dma_.put(1, dr_);
@@ -98,9 +110,14 @@ void Stm32Adc::store(Addr offset, std::uint32_t value) {
         if (!only(offset, value, kOn | kCalibrate | kResetCalibration | kDma | 7u << 17 | kExternal | kTemperature))
             return;
         // ADON written again with nothing else changed is a start by software.
-        if (value == cr2_ && value & kOn)
-            return stop("a conversion is started by software");
-        cr2_ = value & ~(kCalibrate | kResetCalibration);  // calibrated at once
+        if (value == cr2_ && value & kOn) {
+            stop("a conversion is started by software");
+            return;
+        }
+        const std::uint32_t calibrates = timed_ ? (value | cr2_) & kCalibrate : 0;
+        if (calibrates & ~cr2_)
+            calibrated_.arm(stm32_cycles(kCalibration, wires_.clocks.adcclk));
+        cr2_ = (value & ~(kCalibrate | kResetCalibration)) | calibrates;
         break;
     }
     case 0x0C:
@@ -164,7 +181,8 @@ void Stm32Tim1::scan() {
     if (ccer_ & kChannel3Out && bdtr_ & kMainOutput && ccmr2_ & 0x70)
         adc_.triggered();
     next_ += (arr_ + 1ull) * tick();
-    const Picoseconds at = next_ + adc_.scan_time(), now = wires_.scheduler.now();
+    const Picoseconds at = next_ + adc_.scan_time();
+    const Picoseconds now = wires_.scheduler.now();
     event_.arm(at > now ? at - now : 0);
 }
 

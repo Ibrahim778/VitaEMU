@@ -21,26 +21,31 @@ constexpr char kPage[] =
     "</html>\n";
 
 std::string response(const std::string& status, const std::string& body, bool head, const std::string& more = {}) {
-    return "HTTP/1.1 " + status + "\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: " + std::to_string(body.size())
-           + "\r\n" + more + "Connection: close\r\n\r\n" + (head ? std::string() : body);
+    return "HTTP/1.1 " + status +
+           "\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: " + std::to_string(body.size()) + "\r\n" +
+           more + "Connection: close\r\n\r\n" + (head ? std::string() : body);
 }
 
 std::string error(const std::string& status, bool head, const std::string& more = {}) {
-    return response(status, "<!DOCTYPE html>\n<html><head><title>" + status + "</title></head><body><h1>" + status + "</h1></body></html>\n",
+    return response(status,
+                    "<!DOCTYPE html>\n<html><head><title>" + status + "</title></head><body><h1>" + status +
+                        "</h1></body></html>\n",
                     head, more);
 }
 
 // The answer to a request, of which only the first line matters.
 std::string answer(const std::string& request) {
     const std::string line = request.substr(0, request.find_first_of("\r\n"));
-    const std::size_t first = line.find(' '), second = first == std::string::npos ? first : line.find(' ', first + 1);
+    const std::size_t first = line.find(' ');
+    const std::size_t second = first == std::string::npos ? first : line.find(' ', first + 1);
     if (first == 0 || second == std::string::npos)
         return error("400 Bad Request", false);
-    const std::string method = line.substr(0, first), version = line.substr(second + 1);
+    const std::string method = line.substr(0, first);
+    const std::string version = line.substr(second + 1);
     std::string target = line.substr(first + 1, second - first - 1);
     const bool head = method == "HEAD";
     // A whole address, as sent to a proxy, names the same page.
-    if (target.rfind("http://", 0) == 0)
+    if (target.starts_with("http://"))
         target.erase(0, std::min(target.find('/', 7), target.size()));
     if ((version != "HTTP/1.0" && version != "HTTP/1.1") || target.empty() || target[0] != '/')
         return error("400 Bad Request", head);
@@ -58,19 +63,21 @@ public:
     std::size_t send(ByteSpan data) override {
         if (!done_) {
             const std::size_t room = kLongestRequest - request_.size();
-            request_.append(data.begin(), data.begin() + std::min(room, data.size()));
+            request_.append(data.begin(), data.begin() + static_cast<std::ptrdiff_t>(std::min(room, data.size())));
             // The headers end with an empty line.
-            if (request_.find("\r\n\r\n") != std::string::npos || request_.find("\n\n") != std::string::npos)
+            if (request_.find("\r\n\r\n") != std::string::npos || request_.find("\n\n") != std::string::npos) {
                 reply(answer(request_));
-            else if (request_.size() == kLongestRequest)
+            } else if (request_.size() == kLongestRequest) {
                 reply(error("400 Bad Request", false));
+            }
         }
         return data.size();  // what follows a request is not read
     }
 
     std::size_t receive(Bytes& in, std::size_t max) override {
         const std::size_t size = std::min(max, response_.size() - given_);
-        in.insert(in.end(), response_.begin() + given_, response_.begin() + given_ + size);
+        const auto from = response_.begin() + static_cast<std::ptrdiff_t>(given_);
+        in.insert(in.end(), from, from + static_cast<std::ptrdiff_t>(size));
         given_ += size;
         return size;
     }

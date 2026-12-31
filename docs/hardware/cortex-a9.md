@@ -13,7 +13,7 @@ still a guess. The console has four of these cores, each an `ArmCore` of its own
 - `tests/tests_arm.cpp`: every statement here that says "tested" is a test there, run
   on hand-assembled code.
 
-No Vita has been asked for any of the values on this page. Where the model and a real
+Only for "How long things take" was a Vita asked, a dev kit. Where the model and a real
 console may differ, the difference is a row in `docs/STANDINS.md`.
 
 ## The model
@@ -34,8 +34,9 @@ State after a cold reset (`ArmCore::reset`, and after construction), tested by
 | VBAR, MVBAR, TTBR0/1, TTBCR, DACR | 0 |
 | CPACR, FPEXC | 0: VFP and NEON instructions are undefined until the guest enables them |
 
-`reset` makes the Unicorn instance again, because Unicorn has no CPU reset of its own.
-RAM mappings, the interrupt lines' levels and the instruction count survive it.
+The four cores are in one Unicorn instance and share the code that is translated (patch 0028); everything else is
+each core's own. `reset` is a cold reset of one core. RAM mappings, the interrupt lines' levels and the instruction
+count survive it. A core that starts runs only code that is translated from what the memory holds then.
 
 ## What is proven to work
 
@@ -91,11 +92,11 @@ the value read back and nothing else happens. Tested by `arm_impdef_registers`.
 | ACTLR, auxiliary control | `p15, 0, c1, c0, 1` | Storage, all 32 bits (patch 0004; QEMU has a constant 0). SMP, FW and the prefetch bits have no effect | no |
 | Diagnostic | `p15, 0, c15, c0, 1` | Storage (QEMU). The errata workarounds it selects do not exist here | no |
 | Power control | `p15, 0, c15, c0, 0` | Storage (QEMU) | no |
-| Preload engine: PLEIDR, PLEASR, PLEFSR, PLEUAR, PLEPCR | `p15, 0, c11, c0, 0` / `2` / `4`, `c1, 0` / `1` | One engine, not running, 16 free places; the last two are storage (PLEPCR 30 bits). Patches 0004, 0005, 0019 | no |
-| Preload engine: FIFO flush, pause, resume, kill | `p15, 0, c11, c2, 1`, `c3, 0` to `2` | Accepted, nothing to do. Write-only. Giving it a transfer (a 64-bit write to `c11`) stops the run (stand-in 65) | no |
+| Preload engine: PLEIDR, PLEASR, PLEFSR, PLEUAR, PLEPCR | `p15, 0, c11, c0, 0` / `2` / `4`, `c1, 0` / `1` | One engine with 16 places, whether it works, how many places are free; who may use it, its limits and its pace. "The preload engine", below. Patches 0004, 0005, 0019, 0033 | no |
+| Preload engine: FIFO flush, pause, resume, kill, a new channel | `p15, 0, c11, c2, 1`, `c3, 0` to `2`; 64 bits to `p15, 0, c11` | The same. Write-only | no |
 | TEECR | `p14, 6, c0, c0, 0` | Bit 0 kept (QEMU) | no |
 | TEEHBR | `p14, 6, c1, c0, 0` | Storage (QEMU) | no |
-| JOSCR, Jazelle OS control | `p14, 7, c1, c0, 0` | Storage (patch 0004; QEMU has a constant 0). JMCR and the parameters register (`c2`, `c3`) are storage too, JIDR stays 0: Jazelle is not implemented, and `bxj` is `bx` (stand-in 316) | no |
+| JOSCR, Jazelle OS control | `p14, 7, c1, c0, 0` | Storage (patch 0004; QEMU has a constant 0). JMCR and the parameters register (`c2`, `c3`) are storage too, JIDR (`c0, c0`) reads the manual's `0xF4100168`, in user mode while JOSCR.CD is clear. No byte code is run: `bxj` is `bx` (stand-in 316) | no |
 | Performance monitor | `p15, 0, c9, c12` to `c14` | A model of its own, below | no |
 | NSACR | `p15, 0, c1, c1, 2` | Storage (QEMU); its cp10/cp11 bits gate the non-secure CPACR | no |
 | CSSELR | `p15, 2, c0, c0, 0` | Low 4 bits kept (QEMU); selects what CCSIDR reads | yes |
@@ -145,7 +146,7 @@ mode: the wildcard's own access rights are not consulted. `ArmCore::sysreg` refu
 the same coordinates.
 
 The whole of `p15, 0, c11` is defined, so that what is not in the table above is a stop and not an
-undefined instruction; so is a 64-bit write there, which would give the preload engine work.
+undefined instruction.
 Non-secure code reaches the engine only with NSACR.PLE, user mode only with PLEUAR; the
 activity status is for all (`arm_preload_engine_idle`).
 
@@ -159,6 +160,120 @@ guest, as on hardware, and the trace says so (`exception: undefined instruction 
 <pc>`). Every register that the code of the 3.65 kernel modules names is there; the list,
 made by reading all of `os0`'s modules, is the table of `arm_kernel_registers_are_there`.
 
+## How long things take
+
+Once the guest has chosen its clock, an instruction takes what `arm_cost` says (`src/cpu/arm/arm_cost.cpp`), and a read of a
+device **0.2 us** besides, in which the core stands still (`kDeviceRead` in `src/machine/vita_machine.cpp`). The processor's
+private devices (`0x1A000000` on) answer at once, and nobody waits for a write.
+
+**An instruction's cost** is asked once, when the code is translated, so it takes no time as the code runs. The core
+takes in two instructions a clock and begins each as soon as its registers are there and the unit that does it is free, two of
+them for plain arithmetic and one each for products, memory, floating point and branches. `arm_step` says what an instruction of ARM, Thumb, VFP or
+NEON reads and writes and which kind it is; for each of 63 kinds a table has how long the unit is busy and when the result can be used. The cost is what this
+instruction and the six after it take together, along the way that the code is likely to go (back at a conditional branch that
+goes back, on at one that goes forward), less what the six take without it. It is counted in eighths of a clock
+(`ArmCore::kParts`). Tested by `arm_steps`, `arm_costs`, `arm_costs_as_measured`, `arm_clocks` and `vita_machine_arm_clock`.
+
+**There are no caches to miss**, unless `--arm-caches` asks for them ([below](#the-caches)). For what they would, each instruction has a
+share: an eighth of a clock in user code, and 1.25 clocks in the kernel. The second one is set so that a start takes two clocks an
+instruction in the mean, as the table below says.
+
+The table of kinds is from a dev kit too. A program of our own ran 206 loops there, of one kind of instruction each, and 97 ordinary
+routines (sorting, searching, checksums, copying, matrices, sound, text), in ARM and in Thumb, and read the performance
+monitor. The loops gave the table; the routines are what it was checked with, and a few of its values were set by them:
+
+| Clocks an instruction, routines | Typically off by |
+|---|---|
+| Two for all, as it was before | a factor of 1.97 |
+| This table | a factor of 1.15, and none in the mean |
+
+That comparison had the misses that the kit counted added to it. What is still far off are loops of nothing but one odd thing: branches that do nothing but jump to the
+next few (up to 9 clocks there, 1 here), calls of an empty function (3.9 and 1.2), a load of what was stored just before (2.9 and 1.0), and
+`nop` and what is skipped by its condition (1 to 1.9 and 0.5).
+
+Whole pieces of work, from two more programs. One core went at 444 MHz; each row is the thread's own clocks, without what it slept:
+
+| Work | Clocks an instruction |
+|---|---|
+| Empty loop; additions that wait for each other | 0.5; 0.8 |
+| `snprintf`, packing and unpacking, `qsort`, `malloc` | 0.85 to 1.3 |
+| Copying 256 bytes at a time; 4 MiB; filling 4 MiB | 1.2; 8.7; 4.4 |
+| Following pointers through 16 KiB, 1 MiB, 4 MiB | 1.0, 7.1, 27 |
+| All sorts of user code by turns | 1.2 |
+| Semaphore, mutex, event flag, memory block, thread | 1.9, 1.9, 1.9, 1.5, 2.3 |
+| A system call that finds nothing to do | 3.1 (627 clocks) |
+| Loading eleven modules, unloading them | 2.9, 1.8 |
+| Asking for a file's state; reading a folder | 6.1 to 6.8; 16 to 21, mostly standing still; why was not looked at |
+
+So user code takes about 1.2 and the kernel 1.5 to 3. During a start and while an application opens, nearly three quarters of the
+instructions here are the kernel's, and at rest on the home screen a little more than a third. With 1.2 and 2.3 for the two a start
+has two in the mean; here it is 1.98, and 1.7 at rest on the home screen, 1.9 to 2 in a film. What misses the caches a lot is too fast here.
+`--measure` prints the clocks an instruction took, and how busy each core was.
+
+A system call that reads a timer three times takes 887 clocks where one that reads nothing takes 627: 87 clocks a read,
+0.2 us. The user's own time functions, which read the same registers once or three times, differ by 80 clocks a read.
+
+## The caches
+
+With `--arm-caches` nobody has a share. A core waits when the console's would (`ArmCaches`, `src/cpu/arm/arm_caches.cpp`): for a line that
+its first cache does not have, for the tables of a page that it has not used lately, for room for a store, for a barrier, and after a
+branch that it guessed wrongly. Only time is decided there. What is read is what is in the one memory that all see, so a program that
+forgets to clean a cache still works here (`docs/STANDINS.md`, 51).
+
+All numbers are from a dev kit, whose cores ran at 333 MHz: about 200 loops of our own that read, write, copy and jump in memory of
+different sizes and kinds, read with the performance monitor. What the caches take goes with the cores' clock, what the memory takes does not.
+
+| Part | As measured, and as it is here |
+|---|---|
+| Level 1, data and code | 32 KiB each, 4 ways of 256 lines of 32 bytes; which of the four goes is random. A hit costs nothing more than `arm_work` says |
+| Level 2 | 2 MiB, 16 ways, random too. A line is there after 21 clocks more, and the next can come 7.75 clocks after it |
+| Memory | 315 ns more, lines 90 ns apart, 40 ns more far from the last one; the video memory 393 and 98 |
+| Memory that is not kept in a cache | 291 ns, 77 apart; the video memory 375 and 98. One instruction's come together |
+| At a time | four lines on their way to a core. A load does not stop the core until something needs what it loads, but a second one from a line that is still on its way does |
+| Stores | four lines wait beside the cache. One of which all 32 bytes were written is not read first |
+| Addresses | 32 pages at once, for data and for code; 128 behind them, 7 clocks; the tables, 8 more |
+| Branches | a table of 512 for where they go, two for each 16 bytes of code; the last 16 conditional branches choose one of 2048 counters for whether they go; the last 8 calls are remembered for the returns. A wrong guess costs 11 clocks, one whose place was not known 8 |
+| Code | is asked for ahead: three lines along a stretch without a jump, else one |
+| Four cores | a line that another core has comes from there, as fast as from level 2. Who writes to it takes it from the others |
+
+How a branch finds its counter was looked for by trying: the kit counted the wrong guesses of 123 routines, and of 12,000 ways to
+mix the branches before into a number one kind stood out (the last 16, folded by 7 bits, with the branch's address).
+Its counts are the kit's to a few in a hundred for most.
+
+How far off a program's time still is, in the same way as above:
+
+| Clocks, against the kit | Typically off by |
+|---|---|
+| The 314 loops and routines from above, whose code and data the caches hold | a factor of 1.09 |
+| 60 loops over 16 KiB to 16 MiB | 1.16 |
+| 107 with other strides, memory that is not kept, the video memory, many pages | 1.08 |
+| 36 with patterns of branches, long code and jumps | 1.19 |
+
+The largest differences left are not the caches': a load of what was stored just before, copying with 32 bytes an instruction within the
+first cache, and loops of a few instructions with a branch, which `arm_work` has too fast. Between 1.5 and 3 MiB the kit is slower, where
+other programs use the level 2 cache as well.
+
+The translated code tells of an access (patch 0031) unless the line is in a small table of those that the core finds at once,
+which is why most cost a look at one word. A console's home screen still takes the PC more than twice as long as without. A run
+repeats as any other does, and does not depend on how long the turns are. The performance monitor's counters for misses, wrong guesses and
+waits, and those of the level 2 cache's controller, then count. Tested by `arm_caches_*`.
+
+## The preload engine
+
+Each core has one (`ArmPreload`, `src/cpu/arm/arm_preload.h`; the manual is ARM DDI 0388, chapters 4 and 9). A 64-bit write to
+`p15, 0, c11` programs a channel: an address, and blocks of words (up to 256 blocks of up to 16384 words, within what PLEPCR allows) with a
+stride. The engine takes one channel after the other and asks for its lines at the pace PLEPCR sets, one clock and the wait states apart.
+The lines go to the level 2 cache, which only `--arm-caches` has: there a later access finds them, or waits for the rest of the way. Without
+it the engine still works its channels off in the same time, so that its status, the free places and the events are the same.
+
+A page that does not translate, or that is not memory, is skipped. Up to 16 channels wait; one more is lost without a word (event
+`0xA4`). Channels belong to the address space (ASID) they were programmed in: what makes the translations of an address space void takes its
+channels along, and so do DACR, SCTLR, PRRR and NMRR for all of them.
+
+The kernel of the firmware flushes the FIFO at each switch of threads, and nothing in it programs a channel. What the manual leaves open and
+we chose is in `docs/STANDINS.md`, 65. Tested by `arm_preload_engine_works`, `arm_preload_lines`, `arm_preload_channels`,
+`arm_caches_preloaded` and `arm_jazelle_identity`.
+
 ## Performance monitor
 
 `ArmMonitor` (`src/cpu/arm/arm_monitor.cpp`): the cycle counter and six event counters, by the
@@ -166,8 +281,8 @@ architecture manual's chapter on them and the Cortex-A9 manual's list of events.
 counters with its threads, `libperf` reads them from user mode, and `ScePamgr` and the debugger's
 modules set them for a PC's profiler.
 
-**One instruction is one cycle**, as everywhere here (`docs/STANDINS.md`, 60); a core asleep counts none. So the cycle
-counter says how much code ran, and not how long a Vita takes for it.
+**A cycle is a clock as the core counts them** (above; `docs/STANDINS.md`, 60); a core asleep counts none. So the cycle
+counter fits the timers, but does not say how long a Vita takes for one piece of code or another.
 
 | Events | |
 |---|---|
@@ -177,7 +292,8 @@ counter says how much code ran, and not how long a Vita takes for it.
 | `0x11`, `0x68` | cycles, instructions |
 | `0x90`, `0x91`, `0x92` | `isb`, `dsb`, `dmb` |
 | `0x00` | software, through PMSWINC |
-| misses, stalls, wrong predictions, Java, the preload engine | stay at 0: there is none of it (`docs/STANDINS.md`, 314) |
+| `0xA0` to `0xA5` | the preload engine: lines asked for, lines skipped, flushes, channels done, channels lost to a full FIFO, channels programmed |
+| misses, stalls, wrong predictions, Java | stay at 0: there is none of it (`docs/STANDINS.md`, 314); the first three count with `--arm-caches` |
 
 A counter that is to run on any other event (`strex` that failed or not, a class of instruction, an
 external line) stops the run, and so does asking for the overflow interrupt: no module does by itself.
@@ -281,12 +397,33 @@ receiver comes out of `run`.
 ## VFP interrupt registers (`0xE3320000`, a page for each core)
 
 A block beside the cores, not part of them: the number of the page is the number of the
-core. The kernel's exception manager writes 1 to `+0x100` of each page, which has the core's
-last 32 branches kept from `+0x200` on, four words each; bits 8 to 12 of `+0x100` name the last one.
-When a program crashes it reads both for its report. Nothing is kept here: they read as empty. `0x87` in `+0x000` comes after the core modules, on the way to threads; by
-psp2 it says which floating-point exceptions raise an interrupt. The wiki has only the
-block's name. Both take any value and do nothing: no floating-point exception is trapped here. A read of `+0x000` stops the
-run (`docs/STANDINS.md`, 80). Tested by `vita_machine_set_up_blocks`.
+core. The wiki has only its name; the rest is from what psp2's kernel does with it. It works with `--arm-watch`
+(`CoreWatch`, `src/hw/arm/core_watch.cpp`), at the cost of a twelfth more of the PC's time. Without that it is storage: no
+exception interrupts, and there was no branch.
+
+| Offset | Meaning |
+|---|---|
+| `+0x000` | which flags of the FPSCR (`0x0800009F`) interrupt. The kernel has `0x87` for its own threads, and for a program's what it asked for. A read stops the run: nobody has seen what it gives |
+| `+0x004` | the flags that did; 1 written clears it. As long as it is not 0, interrupt 36 + the core's number is asked for |
+| `+0x100` | bit 0: branches are recorded; 1 written forgets them all and begins. Bits 8 to 12: the last one |
+| `+0x200` | the last 32 branches, four words each: CONTEXTIDR, the address of the instruction, where it leads, what it was |
+
+The fourth word: bits 0 to 2 the kind (0 to an address in the instruction, 1 to another one, 2 an exception, 3 `dmb`, `dsb` or `isb`), 4 to 7
+the exception (2 `smc`, 9 undefined instruction, A `svc`, B prefetch abort, C data abort, E IRQ, F FIQ), 8 a link, 9 a Thumb instruction in two
+halves, 10 taken, 12 to Thumb code, 31 there is one. These are the signals that ARM's Cortex-A9 has for a trace unit, by the names in the public
+manual of that unit (DDI 0401). As there, a branch is recorded whether it is taken or not, and the address of an exception is that at which the program
+was to go on.
+
+An exception is the last thing recorded: the kernel's entry copies all 32 first, and by then its own branches would be among them. The kernel begins anew
+when it goes back to the program. That any exception does this, `svc` and `smc` as well, and that beginning forgets what was
+there, are guesses (`docs/STANDINS.md`, 80).
+
+The interrupt goes by the flags as they are after an instruction, whichever instruction set them, for the kernel clears the FPSCR before it
+writes the mask of the next thread. A core takes it at the next branch and not at once, as the way through the interrupt controller takes a while on the chip too.
+
+Tried on the firmware: a kernel thread sent to an address where nothing is, six seconds after the start, left a record that ends with the return that went there
+and a prefetch abort. The first 31 seconds leave the same memory with and without the switch. Tested by `arm_ways_*`,
+`arm_float_flags_told`, `core_watch_registers`, `vita_machine_watches_arm` and `vita_machine_set_up_blocks`.
 
 ## The kernel's crash screen
 
@@ -304,11 +441,11 @@ leaves in its loader for a moment (`motion.md`).
 
 ## Not modelled
 
-- **A bus fault as an abort.** An access that nothing answers stops the run. On the chip it is an imprecise abort, or
-  interrupt 32 with the address in the bus error registers, and the kernel then crashes. Here such an access is nearly always a device that the emulator
-  lacks, and telling the kernel would hide that (`docs/STANDINS.md`, 321). SCR.EA has no effect for the same reason.
+- **A bus fault as an abort.** An access that nothing answers stops the run: here it is nearly always a device that the
+  emulator lacks, and telling the kernel would hide that. With `--bus-errors` the kernel is told, by interrupt 32 or 33 and
+  the bus error registers ([interconnect.md](interconnect.md#bus-errors)), but by no abort (`docs/STANDINS.md`, 321). SCR.EA has no effect for the same reason.
 - **ACTLR's bits, the diagnostic register's bits**: stored, no effect.
-- **The private timers and the watchdog** of the private memory region: a stop. No run has touched them.
+- **A reset by a watchdog** ([arm-mpcore.md](arm-mpcore.md)): a stop.
 - **A fetch that reaches a device or unmapped memory through the MMU**: it stops the
   run as any fetch outside RAM does, but whether the report names the virtual or the
   physical address has not been looked at.

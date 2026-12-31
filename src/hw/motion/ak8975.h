@@ -19,6 +19,8 @@ public:
     ~Ak8975();
     Ak8975(const Ak8975&) = delete;
     Ak8975& operator=(const Ak8975&) = delete;
+    Ak8975(Ak8975&&) = delete;
+    Ak8975& operator=(Ak8975&&) = delete;
 
     void set_power(bool on);
     bool start(std::uint8_t address_and_direction);  // true: it is there and answers

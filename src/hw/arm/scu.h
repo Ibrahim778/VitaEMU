@@ -11,6 +11,7 @@ namespace vitaemu {
 
 class Scu : public Device {  // 0x1A000000, size 0x100
 public:
+    Scu() { reset(); }
     const char* name() const override { return "scu"; }
     std::uint32_t read(Addr offset, unsigned size) override;
     void write(Addr offset, unsigned size, std::uint32_t value) override;

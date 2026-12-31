@@ -24,6 +24,12 @@ No interrupt goes to the ARM; its driver asks every 8 ms while a program listens
 
 `VitaMachine` keeps the chip on the syscon's clock and catches it up, with the syscon first, before anybody sees something of it: at both ends of a frame, before GPIO 0 is read, before the user moves the console, and otherwise when it is a millisecond behind. A chip that is off or asleep costs nothing.
 
+With `--device-times` the chip also takes its time where a program waits for it, by the data sheet of the STM32F100xC to xE (table numbers of its
+revision 7): the crystal is ready 2 ms after it is switched on (22, for one of 8 MHz; ours has 24), the internal oscillator after 2 us (24), the slow
+one after 85 us (25) and the PLL after 200 us (27); a calibration of the converter takes 83 of its clocks; the program starts 2.5 ms after the supply is there
+and not before (the reset's temporization), and goes on 3.6 us after what wakes it from STOP, or 5.4 us with the regulator in its low-power mode (26). Until
+then it is asleep: a frame reads as `0xFF`. Without the option all of these are over at once.
+
 ## Flash
 
 | At | What |

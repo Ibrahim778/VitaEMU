@@ -43,12 +43,18 @@ byte is moved, either way. SDMA and links are not modelled and stop.
 
 ## Time
 
-A command without data completes at once. With data, "transfer complete" (or "buffer read ready" for PIO) comes
+A command without data completes at once. With `--device-times` it takes the clocks of its 48 bits and of its answer's 48 or 136,
+and 8 between the two (assumed: 2 to 64 are allowed); one that nobody answers is given up after 64. At the 400 kHz at which a card
+starts that is a quarter of a millisecond. The answer and its status are there then, and data begin behind it. With data, "transfer complete" (or "buffer read ready" for PIO) comes
 when the data are over: for a read, the card's access time and then the longer of the card's reading and the
 bus. The kernel runs the bus at 48 MHz with 8 lines, so for the eMMC it is the card. The base clock is 48 MHz
 and the card's is that over twice the divider, as measured on a console (`Research/wiki/sdif-registers.wiki`). A
 block is its bits over 1, 4 or 8 lines and 18 clocks more. The card's own figures come from reads timed on a
-development kit (`docs/STANDINS.md`, 358; writes are another matter, 359).
+development kit (`docs/STANDINS.md`, 358).
+
+A write takes the time of the bus and no more, which is far too little: nobody has timed one here. With `--device-times`
+the card takes 12 MB a second for what is written, if that is longer than the bus, as the data sheet of a later card of the same maker and size
+says (`docs/STANDINS.md`, 359).
 
 It matters: with storage that took no time the shell started before the boot logo had faded in, and every
 application was black ([display.md](display.md)). The Cmep's machine by itself has no clock, and there all is done at once.

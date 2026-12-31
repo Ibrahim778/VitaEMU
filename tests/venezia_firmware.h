@@ -4,6 +4,7 @@
 
 #include <cstring>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <initializer_list>
 #include <iterator>
@@ -15,9 +16,7 @@
 #include "hw/venezia/venezia.h"
 #include "test_util.h"
 
-namespace testvnz {
-
-using namespace vitaemu;
+namespace vitaemu::testvnz {
 
 class Console {
 public:
@@ -34,12 +33,17 @@ public:
             throw TestSkip("no fs_dec/os0/kd/vnzimg.elf");
         const std::vector<char> elf{std::istreambuf_iterator<char>(in), {}};
         // The second segment is the image.
-        std::uint32_t offset = 0, size = 0;
+        std::uint32_t offset = 0;
+        std::uint32_t size = 0;
         std::memcpy(&offset, elf.data() + 52 + 32 + 4, 4);
         std::memcpy(&size, elf.data() + 52 + 32 + 16, 4);
         CHECK(std::size_t{offset} + size <= elf.size() && size <= image_->bytes().size());
         std::memcpy(image_->bytes().data(), elf.data() + offset, size);
-        venezia.windows = [] { return VeneziaWindows{kImage, {0x1800'0000, 0x2000'0000, 0x4000'0000, 0x4800'0000}, {0x1E00'0000, 0x2000'0000, 0x2200'0000, 0x4000'0000}}; };
+        venezia.windows = [] {
+            return VeneziaWindows{kImage,
+                                  {0x1800'0000, 0x2000'0000, 0x4000'0000, 0x4800'0000},
+                                  {0x1E00'0000, 0x2000'0000, 0x2200'0000, 0x4000'0000}};
+        };
         for (unsigned n = 0; n < Venezia::kCores; n++)
             diag.name_processor(6 + n, "venezia " + std::to_string(n));
         put(kShared, 1);
@@ -64,9 +68,10 @@ public:
         return at;
     }
     std::uint8_t* bytes(Addr at, std::size_t size) {
-        for (const Venezia::Memory& m : memory_)
+        for (const Venezia::Memory& m : memory_) {
             if (at >= m.base && at - m.base + size <= m.ram->bytes().size())
                 return m.ram->bytes().data() + (at - m.base);
+        }
         throw TestFailure("no memory at " + std::to_string(at));
     }
     std::uint32_t get(Addr at) {
@@ -96,9 +101,19 @@ public:
         return static_cast<std::int32_t>(get(kShared + 0x418 + 0x100 * slot));
     }
     std::int32_t call(unsigned number, std::initializer_list<std::uint32_t> arguments, unsigned slot = 0) {
+        rest();
         begin(slot, number, arguments);
         until([&] { return done(slot); });
         return result(slot);
+    }
+    // Between two calls the cores go on until all of them sleep. It shows: the encoder answers when a picture is ready,
+    // and what it does after that decides how the next one is searched. The decoder of H.264 may put its next picture
+    // where the one lies that it has just handed out, so that has to be read at the answer.
+    void rest() {
+        const std::uint64_t since = venezia.instructions();
+        while (!diag.stopped() && venezia.instructions() - since < 100'000'000 &&
+               venezia.run(4096).reason != StopReason::Sleep) {
+        }
     }
 
     // Memory for a decoder's state, by the cores' own address for it.
@@ -115,15 +130,13 @@ public:
     }
 
     template <typename F>
-    void until(F&& finished) {
+    void until(const F& finished) {
         const std::uint64_t since = venezia.instructions();
         while (!finished()) {
             const RunResult r = venezia.run(4096);
-            if (diag.stopped())
-                {
-                char pc[16];
-                std::snprintf(pc, sizeof pc, "%x", diag.report().pc);
-                throw TestFailure("stopped at " + std::string(pc) + ": " + diag.report().kind + ": " + diag.report().detail);
+            if (diag.stopped()) {
+                throw TestFailure("stopped at " + std::format("{:x}", diag.report().pc) + ": " + diag.report().kind +
+                                  ": " + diag.report().detail);
             }
             if (r.reason == StopReason::Sleep && !finished())
                 throw TestFailure("the firmware sleeps, and has not answered");
@@ -146,4 +159,4 @@ public:
     std::uint32_t resource = 0;  // for the threads of a codec
 };
 
-}  // namespace testvnz
+}  // namespace vitaemu::testvnz

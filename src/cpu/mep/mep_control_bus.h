@@ -38,16 +38,16 @@ private:
     unsigned level_of(unsigned channel) const;
 
     std::uint32_t lines_ = 0;
-    std::uint32_t enable_ = 0;        // register 2
-    std::uint32_t levels_[4] = {};    // registers 4 to 7: four bits a channel
-    std::uint32_t vector_ = 0;        // register 0: 15:12 level, 11:8 mask level, 7:3 channel
+    std::uint32_t enable_ = 0;      // register 2
+    std::uint32_t levels_[4] = {};  // registers 4 to 7: four bits a channel
+    std::uint32_t vector_ = 0;      // register 0: 15:12 level, 11:8 mask level, 7:3 channel
     int request_ = -1;
 
-    std::uint32_t timer_count_ = 1;   // 0x400
-    std::uint32_t timer_compare_ = 0; // 0x401
-    std::uint32_t timer_enable_ = 0;  // 0x402
-    std::uint32_t timer_status_ = 0;  // 0x404
-    std::uint32_t timer_divider_ = 0; // 0x405
+    std::uint32_t timer_count_ = 1;    // 0x400
+    std::uint32_t timer_compare_ = 0;  // 0x401
+    std::uint32_t timer_enable_ = 0;   // 0x402
+    std::uint32_t timer_status_ = 0;   // 0x404
+    std::uint32_t timer_divider_ = 0;  // 0x405
     std::uint32_t timer_prescale_ = 0;
 };
 

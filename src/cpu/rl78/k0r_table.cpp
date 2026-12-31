@@ -5,6 +5,7 @@
 #include <deque>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include "cpu/rl78/k0r.h"
@@ -30,29 +31,14 @@ constexpr std::uint8_t kXbcReg[] = {0, 3, 2};  // of kXBC
 constexpr std::uint8_t kCy = 0x01, kAc = 0x10, kZ = 0x40, kIe = 0x80;
 
 struct Family {
-    K0rMap map;
-    unsigned first, step, count;
-    const char* text;
-    Names names;
+    K0rMap map{};
+    unsigned first = 0, step = 0, count = 0;
+    const char* text = nullptr;
+    Names names{};
     K0rInsn insn;
 };
 
 }  // namespace
-
-#define A r(c, 1)
-#define X r(c, 0)
-#define B r(c, 3)
-#define C r(c, 2)
-#define AX rp(c, 0)
-// Which register, pair or bit the opcode names, by where its number is.
-#define LOW (c.op_ & 7u)
-#define PAIR (c.op_ >> 1 & 3u)
-#define ROW (c.op_ >> 4 & 3u)
-#define BIT (c.op_ >> 4 & 7u)
-#define COUNT (c.op_ >> 4)
-#define MASK (static_cast<u8>(1u << BIT))
-#define CY (c.psw_ & kCy)
-#define ZERO (c.psw_ & kZ)
 
 // What the bodies in k0r_insn.inc use. `c` is the processor.
 struct K0rOps {
@@ -66,6 +52,17 @@ struct K0rOps {
         r(c, 2 * n) = static_cast<u8>(value);
         r(c, 2 * n + 1) = static_cast<u8>(value >> 8);
     }
+    static u8& reg_a(K0rCpu& c) { return r(c, 1); }
+    static u8& reg_x(K0rCpu& c) { return r(c, 0); }
+    // Which register, pair or bit the opcode names, by where its number is.
+    static unsigned low(const K0rCpu& c) { return c.op_ & 7u; }
+    static unsigned pair(const K0rCpu& c) { return c.op_ >> 1 & 3u; }
+    static unsigned row(const K0rCpu& c) { return c.op_ >> 4 & 3u; }
+    static unsigned bit(const K0rCpu& c) { return c.op_ >> 4 & 7u; }
+    static unsigned count(const K0rCpu& c) { return c.op_ >> 4; }
+    static u8 mask(const K0rCpu& c) { return static_cast<u8>(1u << bit(c)); }
+    static bool carry(const K0rCpu& c) { return (c.psw_ & kCy) != 0; }
+    static bool zero(const K0rCpu& c) { return (c.psw_ & kZ) != 0; }
     static u8 imm8(K0rCpu& c) { return c.fetch(); }
     static u16 imm16(K0rCpu& c) {
         const u8 low = c.fetch();
@@ -94,8 +91,8 @@ struct K0rOps {
     static void store_imm8(K0rCpu& c, u32 addr) { c.write8(addr, imm8(c)); }
     static void store_imm16(K0rCpu& c, u32 addr) { c.write16(addr, imm16(c)); }
     static void exchange(K0rCpu& c, u32 addr) {
-        const u8 a = A;
-        A = c.read8(addr);
+        const u8 a = reg_a(c);
+        reg_a(c) = c.read8(addr);
         c.write8(addr, a);  // last: into PSW, it changes the bank
     }
 
@@ -117,14 +114,14 @@ struct K0rOps {
     // for CMP, what is there.
     static u8 alu(K0rCpu& c, u8 a, u8 b) {
         switch (c.op_ >> 4 & 7) {
-            case 0: return add(c, a, b, 0);
-            case 1: return add(c, a, b, c.psw_ & kCy);
-            case 2: return subtract(c, a, b, 0);
-            case 3: return subtract(c, a, b, c.psw_ & kCy);
-            case 4: subtract(c, a, b, 0); return a;
-            case 5: a &= b; break;
-            case 6: a |= b; break;
-            default: a ^= b; break;
+        case 0: return add(c, a, b, 0);
+        case 1: return add(c, a, b, c.psw_ & kCy);
+        case 2: return subtract(c, a, b, 0);
+        case 3: return subtract(c, a, b, c.psw_ & kCy);
+        case 4: subtract(c, a, b, 0); return a;
+        case 5: a &= b; break;
+        case 6: a |= b; break;
+        default: a ^= b; break;
         }
         flag(c, kZ, a == 0);
         return a;
@@ -140,7 +137,9 @@ struct K0rOps {
     // ADDW, SUBW and CMPW on AX, by bits 5 and 6 of the opcode. The manual leaves AC
     // undefined.
     static void aluw(K0rCpu& c, unsigned b) {
-        const unsigned op = c.op_ >> 5 & 3, a = rp(c, 0), result = op ? a - b : a + b;
+        const unsigned op = c.op_ >> 5 & 3;
+        const unsigned a = rp(c, 0);
+        const unsigned result = op ? a - b : a + b;
         flag(c, kZ, (result & 0xFFFF) == 0);
         flag(c, kAc, false);
         flag(c, kCy, result > 0xFFFF);
@@ -186,7 +185,9 @@ struct K0rOps {
         const auto by = static_cast<std::int16_t>(imm16(c));
         return (c.next_ + static_cast<u32>(static_cast<std::int32_t>(by))) & 0xFFFFF;
     }
-    static void jump_by(K0rCpu& c, std::int8_t by) { c.next_ = (c.next_ + static_cast<u32>(static_cast<std::int32_t>(by))) & 0xFFFFF; }
+    static void jump_by(K0rCpu& c, std::int8_t by) {
+        c.next_ = (c.next_ + static_cast<u32>(static_cast<std::int32_t>(by))) & 0xFFFFF;
+    }
     // Relative by a byte from the code. Taken, it costs two clocks more, or one if the
     // bit it looked at came from flash.
     static void branch(K0rCpu& c, bool taken) {
@@ -218,8 +219,14 @@ struct K0rOps {
 
     static const auto& families() {
 #define K0R(map, first, step, count, text, names, length, clocks, flash_clocks, es, ...) \
-    {K0rMap::map, first, step, count, text, names,                                       \
-     {nullptr, length, clocks, flash_clocks, es, sizeof(#__VA_ARGS__) > 1 ? +[]([[maybe_unused]] K0rCpu& c) { __VA_ARGS__ } : nullptr}},
+    {K0rMap::map,                                                                        \
+     first,                                                                              \
+     step,                                                                               \
+     count,                                                                              \
+     text,                                                                               \
+     names,                                                                              \
+     {nullptr, length, clocks, flash_clocks, es,                                         \
+      sizeof(#__VA_ARGS__) > 1 ? +[]([[maybe_unused]] K0rCpu& c) { __VA_ARGS__ } : nullptr}},
         static const Family table[] = {
 #include "cpu/rl78/k0r_insn.inc"
         };
@@ -228,28 +235,77 @@ struct K0rOps {
     }
 };
 
-#undef A
-#undef X
-#undef B
-#undef C
-#undef AX
-#undef LOW
-#undef PAIR
-#undef ROW
-#undef BIT
-#undef COUNT
-#undef MASK
-#undef CY
-#undef ZERO
-
 namespace {
+
+constexpr std::uint16_t kSp = 0x100, kCs = 0x200, kAllRegisters = 0xFF;
+
+std::uint16_t registers(std::string_view name) {
+    for (unsigned n = 0; n < 8; ++n) {
+        if (name == kR[n])
+            return static_cast<std::uint16_t>(1u << n);
+    }
+    for (unsigned n = 0; n < 4; ++n) {
+        if (name == kRp[n])
+            return static_cast<std::uint16_t>(3u << 2 * n);
+    }
+    return name == "SP" ? kSp : 0;
+}
+
+// By the text, which has every operand in it but the values.
+std::uint16_t written(std::string_view text) {
+    const std::size_t space = text.find(' ');
+    const std::string_view name = text.substr(0, space);
+    if (space == std::string_view::npos || name.starts_with("CMP") || name.starts_with("B") || name == "PUSH" ||
+        name == "CALL")
+        return 0;
+    if (name == "SEL")
+        return kAllRegisters;
+    if (name == "MULU")
+        return registers("AX");
+    std::string_view first = text.substr(space + 1);
+    std::string_view second;
+    if (const std::size_t comma = first.find(", "); comma != std::string_view::npos) {
+        second = first.substr(comma + 2);
+        first = first.substr(0, comma);
+    }
+    if (first.starts_with("A."))  // a bit of it
+        first = "A";
+    return static_cast<std::uint16_t>(registers(first) | (name.starts_with("XCH") ? registers(second) : 0));
+}
+
+std::uint16_t addressed_with(std::string_view text) {
+    std::uint16_t with = 0;
+    const auto if_in = [&](std::string_view part, std::uint16_t what) {
+        if (text.find(part) != std::string_view::npos)
+            with |= what;
+    };
+    if_in("[DE", registers("DE"));
+    if_in("[HL", registers("HL"));
+    if_in("[SP", kSp);
+    if_in("[B]", registers("B"));
+    if_in("+ B]", registers("B"));
+    if_in("[C]", registers("C"));
+    if_in("+ C]", registers("C"));
+    if_in("[BC]", registers("BC"));
+    for (const std::string_view name : {"CALL", "BRK", "RET", "PUSH", "POP"}) {
+        if (text.starts_with(name))
+            with |= kSp;
+    }
+    if (text == "BR AX")
+        with |= kCs | registers("AX");
+    if (text.starts_with("CALL ")) {
+        if (const std::uint16_t to = registers(text.substr(5)))
+            with |= kCs | to;
+    }
+    return with;
+}
 
 struct Table {
     std::array<std::array<K0rInsn, 256>, 4> maps{};
     std::deque<std::string> texts;
 
     Table() {
-        for (const Family& family : K0rOps::families())
+        for (const Family& family : K0rOps::families()) {
             for (unsigned i = 0; i < family.count; ++i) {
                 K0rInsn& insn = maps[static_cast<unsigned>(family.map)].at(family.first + i * family.step);
                 std::string text = family.text;
@@ -258,8 +314,11 @@ struct Table {
                 if (insn.text)
                     throw std::logic_error("two 78K0R instructions with one opcode: " + text + ", " + insn.text);
                 insn = family.insn;
+                insn.writes = written(text);
+                insn.addresses = addressed_with(text);
                 insn.text = texts.emplace_back(std::move(text)).c_str();
             }
+        }
     }
 };
 
@@ -270,6 +329,36 @@ const Table kTable;
 const K0rInsn* k0r_decode(K0rMap map, std::uint8_t opcode) {
     const K0rInsn& insn = kTable.maps[static_cast<unsigned>(map)][opcode];
     return insn.text ? &insn : nullptr;
+}
+
+bool k0r_waits(ByteSpan flash, std::uint32_t pc) {
+    std::uint8_t opcode = 0;
+    std::uint8_t operand = 0;
+    const auto next = [&]() -> const K0rInsn* {  // the one at pc, and pc is behind it
+        if (pc + 6 > flash.size())
+            return nullptr;
+        pc += flash[pc] == 0x11;
+        opcode = flash[pc];
+        const K0rMap map = k0r_map_after(opcode);
+        const K0rInsn* const insn = k0r_decode(map, map == K0rMap::First ? opcode : flash[pc + 1]);
+        operand = flash[pc + 1];
+        if (insn)
+            pc += insn->length;
+        return insn;
+    };
+    const K0rInsn* const first = next();
+    if (!first)
+        return false;
+    std::uint16_t writes = first->writes;
+    if ((opcode == 0xCB || opcode == 0xBE) && operand == 0xF8) {  // MOVW sfrp, which is SP
+        writes = kSp;
+    } else if ((opcode == 0xCE || opcode == 0x9E) && operand == 0xFC) {  // MOV sfr, which is CS
+        writes = kCs;
+    }
+    if (!writes)
+        return false;
+    const K0rInsn* const second = next();
+    return second && second->addresses & writes;
 }
 
 }  // namespace vitaemu

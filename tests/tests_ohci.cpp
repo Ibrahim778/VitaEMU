@@ -10,18 +10,19 @@
 #include "hw/usb/usb_hub.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 
 using Speed = UsbLink::Speed;
 constexpr Picoseconds kMs = 1'000'000'000;
-constexpr Addr kMemory = 0x40000000, kArea = 0x40001000, kStatic = 0x40002000, kEds = 0x40002100, kTds = 0x40003000, kData = 0x40010000;
+constexpr Addr kMemory = 0x40000000, kArea = 0x40001000, kStatic = 0x40002000, kEds = 0x40002100, kTds = 0x40003000,
+               kData = 0x40010000;
 constexpr Addr kControlHead = kStatic, kBulkHead = kStatic + 0x10;
 // ED and TD.
 constexpr std::uint32_t kEdOut = 1 << 11, kEdIn = 2 << 11, kEdLow = 1 << 13, kEdSkip = 1 << 14, kEdIso = 1 << 15;
-constexpr std::uint32_t kRound = 1 << 18, kPidSetup = 0, kPidOut = 1 << 19, kPidIn = 2 << 19, kQuiet = 7 << 21, kData0 = 2 << 24,
-                        kData1 = 3 << 24, kFresh = 0xEu << 28;
+constexpr std::uint32_t kRound = 1 << 18, kPidSetup = 0, kPidOut = 1 << 19, kPidIn = 2 << 19, kQuiet = 7 << 21,
+                        kData0 = 2 << 24, kData1 = 3 << 24, kFresh = 0xEu << 28;
 constexpr std::uint32_t kDone = 2, kHubChange = 0x40, kMaster = 0x80000000;
 constexpr std::uint32_t kAllLists = 0xBF;  // operational, every list, 4 control to 1 bulk
 
@@ -46,17 +47,19 @@ struct Toy : UsbLink {
     bool wants_frames() const override { return frames; }
     void start_of_frame(unsigned number) override { numbers.push_back(number); }
     Answer setup(std::span<const std::uint8_t, 8> p) override {
-        log.push_back("setup");
+        log.emplace_back("setup");
         to_host[0].clear();
         const unsigned length = p[6] | p[7] << 8;
         if (p[0] & 0x80) {
             Bytes reply(std::min(length, 18u));
             for (std::size_t i = 0; i < reply.size(); i++)
                 reply[i] = static_cast<std::uint8_t>(0xA0 + i);
-            for (std::size_t at = 0; at < reply.size(); at += largest)
-                to_host[0].emplace_back(reply.begin() + at, reply.begin() + std::min<std::size_t>(at + largest, reply.size()));
+            for (std::size_t at = 0; at < reply.size(); at += largest) {
+                to_host[0].emplace_back(reply.data() + at,
+                                        reply.data() + std::min<std::size_t>(at + largest, reply.size()));
+            }
         } else {
-            to_host[0].push_back({});
+            to_host[0].emplace_back();
         }
         return Answer::Ack;
     }
@@ -79,7 +82,9 @@ struct Toy : UsbLink {
         from_host.emplace_back(packet.begin(), packet.end());
         return Answer::Ack;
     }
-    std::size_t count(const char* what) const { return static_cast<std::size_t>(std::count(log.begin(), log.end(), what)); }
+    std::size_t count(const char* what) const {
+        return static_cast<std::size_t>(std::count(log.begin(), log.end(), what));
+    }
 };
 
 Bytes pattern(std::size_t n, unsigned seed = 0) {
@@ -110,14 +115,16 @@ struct Rig {
     }
     void set(Addr at, std::uint32_t value) { CHECK(bus.write(at, 4, value)); }
     void run(Picoseconds time) { scheduler.advance(time); }
-    Bytes read(Addr at, std::size_t n) {
+    Bytes read(Addr at, std::size_t n) const {
         Bytes out(n);
         CHECK(bus.read_block(at, out));
         return out;
     }
     void write(Addr at, const Bytes& data) { CHECK(bus.write_block(at, data)); }
     bool idle() const { return scheduler.until_next_event() == UINT64_MAX; }
-    bool stopped_for(const char* part) { return diag.stopped() && diag.report().detail.find(part) != std::string::npos; }
+    bool stopped_for(const char* part) const {
+        return diag.stopped() && diag.report().detail.find(part) != std::string::npos;
+    }
 
     // The driver's order: EHCI first, then OHCI, each with its power.
     void start() {
@@ -164,7 +171,8 @@ struct Rig {
         set(at + 12, next);
     }
     // An ED behind the head of one of the two lists.
-    void pipe(Addr list, unsigned address, unsigned endpoint, std::uint32_t more, Addr head, Addr tail, unsigned largest = 64, Addr at = kEds) {
+    void pipe(Addr list, unsigned address, unsigned endpoint, std::uint32_t more, Addr head, Addr tail,
+              unsigned largest = 64, Addr at = kEds) {
         ed(at, address | endpoint << 7 | more | largest << 16, head, tail, get(list + 12));
         set(list + 12, at);
     }
@@ -182,15 +190,21 @@ struct Rig {
     std::uint32_t head(Addr ed = kEds) { return get(ed + 8); }
     std::uint32_t area_done() { return get(kArea + 0x84); }
     void setup_packet(Addr at, unsigned type, unsigned request, unsigned value, unsigned index, unsigned length) {
-        write(at, {static_cast<std::uint8_t>(type), static_cast<std::uint8_t>(request), static_cast<std::uint8_t>(value),
-                   static_cast<std::uint8_t>(value >> 8), static_cast<std::uint8_t>(index), static_cast<std::uint8_t>(index >> 8),
+        write(at, {static_cast<std::uint8_t>(type), static_cast<std::uint8_t>(request),
+                   static_cast<std::uint8_t>(value), static_cast<std::uint8_t>(value >> 8),
+                   static_cast<std::uint8_t>(index), static_cast<std::uint8_t>(index >> 8),
                    static_cast<std::uint8_t>(length), static_cast<std::uint8_t>(length >> 8)});
     }
     // A whole control transfer of the device at `address`, as the driver queues it. The condition code of the first
     // TD that failed, or 0.
-    unsigned control(unsigned address, unsigned type, unsigned request, unsigned value, unsigned index, unsigned length, Bytes* data = nullptr,
-                     std::uint32_t more = 0, unsigned largest = 64) {
-        const Addr a = kTds + 0x800, b = a + 0x10, c = a + 0x20, end = a + 0x30, packet = kData + 0x8000, buffer = packet + 0x100;
+    unsigned control(unsigned address, unsigned type, unsigned request, unsigned value, unsigned index, unsigned length,
+                     Bytes* data = nullptr, std::uint32_t more = 0, unsigned largest = 64) {
+        const Addr a = kTds + 0x800;
+        const Addr b = a + 0x10;
+        const Addr c = a + 0x20;
+        const Addr end = a + 0x30;
+        const Addr packet = kData + 0x8000;
+        const Addr buffer = packet + 0x100;
         setup_packet(packet, type, request, value, index, length);
         const bool in = type & 0x80;
         td(a, kPidSetup | kData0 | kQuiet, packet, 8, length ? b : c);
@@ -205,9 +219,10 @@ struct Rig {
         CHECK(r(0x20C) & kDone);
         w(0x20C, kDone);
         set(kControlHead + 12, 0);
-        for (const Addr at : {a, b, c})
+        for (const Addr at : {a, b, c}) {
             if ((length || at != b) && code(get(at)) && code(get(at)) != 0xE)
                 return code(get(at));
+        }
         if (data)
             *data = read(buffer, (get(b + 4) ? get(b + 4) : buffer + length) - buffer);
         return 0;
@@ -215,7 +230,7 @@ struct Rig {
 };
 
 // The companion's port: power, connection, reset, enable, and what is told of them.
-void port() {
+TEST(ohci_port) {
     Rig g;
     g.p.plug(&g.toy);
     CHECK(g.r(0x54) == 0x2000 && g.r(0x254) == 0);
@@ -232,7 +247,8 @@ void port() {
     g.run(10 * kMs - 1);
     CHECK(g.r(0x254) == 0x111);
     g.run(1);  // it ends by itself, and the port is on
-    CHECK(g.r(0x254) == 0x100103 && g.toy.resets_ended == 1 && !g.toy.fell && g.r(0x20C) == kHubChange && g.line.back());
+    CHECK(g.r(0x254) == 0x100103 && g.toy.resets_ended == 1 && !g.toy.fell && g.r(0x20C) == kHubChange &&
+          g.line.back());
     g.w(0x254, 0x100001);
     CHECK(g.r(0x254) == 0x101);
     g.w(0x254, 2);
@@ -276,12 +292,13 @@ void port() {
 }
 
 // EHCI has the port first; who is not a high speed device goes to the companion and comes back when it leaves.
-void handover() {
+TEST(ohci_handover) {
     for (const Speed speed : {Speed::Low, Speed::Full}) {
         Rig g(speed);
         g.p.plug(&g.toy);
         g.start();
-        CHECK((g.r(0x54) & 0x3FFF) == (speed == Speed::Low ? 0x1403u : 0x1803u) && (g.r(0x254) & 0x101) == 0x100);  // K or J
+        CHECK((g.r(0x54) & 0x3FFF) == (speed == Speed::Low ? 0x1403u : 0x1803u) &&
+              (g.r(0x254) & 0x101) == 0x100);  // K or J
         g.w(0x54, g.r(0x54) | 0x2A);
         g.w(0x54, g.r(0x54) | 0x100);
         g.run(50 * kMs);
@@ -289,7 +306,8 @@ void handover() {
         CHECK((g.r(0x54) & 7) == 1 && g.toy.resets_ended == 1);  // there, and not enabled
         g.w(0x14, 4);  // EHCI has told of the connection; it does not tell of what comes now
         g.w(0x54, g.r(0x54) | 0x2000);
-        CHECK(g.r(0x54) == 0x3000 && (g.r(0x254) & 0x10101) == 0x10101 && bool(g.r(0x254) & 0x200) == (speed == Speed::Low));
+        CHECK(g.r(0x54) == 0x3000 && (g.r(0x254) & 0x10101) == 0x10101 &&
+              bool(g.r(0x254) & 0x200) == (speed == Speed::Low));
         CHECK(g.r(0x20C) & kHubChange && !(g.r(0x14) & 4));
         g.reset_port();
         CHECK((g.r(0x254) & 3) == 3);
@@ -321,7 +339,7 @@ void handover() {
     CHECK(h.stopped_for("only high speed"));
 }
 
-void control() {
+TEST(ohci_control) {
     for (const Speed speed : {Speed::Full, Speed::Low}) {
         Rig g(speed);
         g.attach();
@@ -350,27 +368,31 @@ void control() {
     }
 }
 
-void bulk() {
+TEST(ohci_bulk) {
     // Page crossings at every kind of offset, the second page anywhere.
-    for (const unsigned offset : {0u, 1u, 63u, 64u, 0x800u, 0xFC0u, 0xFFFu})
+    for (const unsigned offset : {0u, 1u, 63u, 64u, 0x800u, 0xFC0u, 0xFFFu}) {
         for (const bool to_host : {true, false}) {
             Rig g;
             g.attach();
-            const Addr first = kData + 0x5000 + offset, second = kData + 0x2000;
-            const unsigned front = 0x1000 - offset, size = front + 0x800;
+            const Addr first = kData + 0x5000 + offset;
+            const Addr second = kData + 0x2000;
+            const unsigned front = 0x1000 - offset;
+            const unsigned size = front + 0x800;
             const Bytes data = pattern(size, offset);
             g.td(kTds, (to_host ? kPidIn : kPidOut) | kRound, first, size, kTds + 0x10);
             g.set(kTds + 12, second + 0x7FF);
             if (to_host) {
-                for (std::size_t at = 0; at < size; at += 64)
-                    g.toy.to_host[1].emplace_back(data.begin() + at, data.begin() + std::min<std::size_t>(at + 64, size));
+                for (std::size_t at = 0; at < size; at += 64) {
+                    g.toy.to_host[1].emplace_back(data.data() + at, data.data() + std::min<std::size_t>(at + 64, size));
+                }
             } else {
                 g.write(first, Bytes(data.begin(), data.begin() + front));
                 g.write(second, Bytes(data.begin() + front, data.end()));
             }
             g.bulk(kTds, kTds + 0x10, to_host ? kEdIn : kEdOut);
             g.run(10 * kMs);
-            CHECK(code(g.get(kTds)) == 0 && g.get(kTds + 4) == 0 && (g.head() & ~2u) == kTds + 0x10 && !g.diag.stopped());
+            CHECK(code(g.get(kTds)) == 0 && g.get(kTds + 4) == 0 && (g.head() & ~2u) == kTds + 0x10 &&
+                  !g.diag.stopped());
             Bytes got;
             if (to_host) {
                 got = g.read(first, front);
@@ -385,6 +407,7 @@ void bulk() {
             CHECK(got == data);
             CHECK(bool(g.head() & 2) == bool((size + 63) / 64 % 2));  // the toggle goes on in the ED
         }
+    }
     // At most 19 packets of 64 bytes fit in a frame.
     Rig g;
     g.attach();
@@ -404,8 +427,10 @@ void bulk() {
         s.td(kTds + 0x10, kPidIn, kData, 200, kTds + 0x20);
         s.bulk(kTds, kTds + 0x20, kEdIn);
         s.run(2 * kMs);
-        CHECK(code(s.get(kTds)) == (allowed ? 0u : 9u) && s.get(kTds + 4) == kData + 74 && (s.head() & 1) == (allowed ? 0u : 1u));
-        CHECK(code(s.get(kTds + 0x10)) == 0xE && (s.head() & ~0xFu) == kTds + 0x10 && s.read(kData + 64, 10) == pattern(10));
+        CHECK(code(s.get(kTds)) == (allowed ? 0u : 9u) && s.get(kTds + 4) == kData + 74 &&
+              (s.head() & 1) == (allowed ? 0u : 1u));
+        CHECK(code(s.get(kTds + 0x10)) == 0xE && (s.head() & ~0xFu) == kTds + 0x10 &&
+              s.read(kData + 64, 10) == pattern(10));
     }
     // An empty transfer sends an empty packet; an empty answer ends one.
     Rig e;
@@ -421,7 +446,7 @@ void bulk() {
     CHECK(code(e.get(kTds)) == 0 && e.get(kTds + 4) == kData && !e.diag.stopped());
 }
 
-void failures() {
+TEST(ohci_errors) {
     {  // A stall stands still at once, with what was queued behind it.
         Rig g;
         g.attach();
@@ -479,7 +504,8 @@ void failures() {
         g.td(kTds, kPidIn | kRound, kData, 16, kTds + 0x10);
         g.bulk(kTds, kTds + 0x10, kEdIn);
         g.run(kMs);
-        CHECK(code(g.get(kTds)) == 8 && g.head() & 1 && g.read(kData, 16) == pattern(16) && g.read(kData + 16, 1)[0] == pattern(32, 99)[16]);
+        CHECK(code(g.get(kTds)) == 8 && g.head() & 1 && g.read(kData, 16) == pattern(16) &&
+              g.read(kData + 16, 1)[0] == pattern(32, 99)[16]);
     }
     {  // Not now, then yes: nothing changes in memory before.
         Rig g;
@@ -497,7 +523,7 @@ void failures() {
 }
 
 // The done queue: when it is handed over, and in which order.
-void done_queue() {
+TEST(ohci_done_queue) {
     Rig g;
     g.attach();
     const auto delay = [](unsigned frames) { return frames << 21; };
@@ -541,13 +567,14 @@ void done_queue() {
 }
 
 // Frame numbers, "filled", the switches of the lists, and whose turn it is.
-void frames() {
+TEST(ohci_frames) {
     Rig g;
     g.attach();
     g.toy.frames = true;
     const std::uint32_t first = g.r(0x23C);
     g.run(3 * kMs);
-    CHECK(g.get(kArea + 0x80) == first + 3 && g.toy.numbers == (std::vector<unsigned>{first + 1, first + 2, first + 3}));
+    CHECK(g.get(kArea + 0x80) == first + 3 &&
+          g.toy.numbers == (std::vector<unsigned>{first + 1, first + 2, first + 3}));
     // Without "filled" a list is not looked at; with nothing in it "filled" goes.
     g.td(kTds, kPidOut, kData, 8, kTds + 0x10);
     g.pipe(kBulkHead, 0, 1, kEdOut, kTds, kTds + 0x10);
@@ -582,9 +609,11 @@ void frames() {
         std::vector<std::string> order;
         for (unsigned control = 0, bulk = 0; control < 8 || bulk < 2;) {
             for (unsigned i = 0; i < ratio && control < 8; i++, control++)
-                order.push_back("out1");
-            if (bulk < 2)
-                bulk++, order.push_back("out2");
+                order.emplace_back("out1");
+            if (bulk < 2) {
+                bulk++;
+                order.emplace_back("out2");
+            }
         }
         CHECK(t.toy.log == order && !t.diag.stopped());
     }
@@ -600,7 +629,7 @@ void frames() {
 }
 
 // Interrupt transfers: once in each frame whose chain has the ED.
-void periodic() {
+TEST(ohci_periodic) {
     for (const Speed speed : {Speed::Full, Speed::Low}) {
         Rig g(speed);
         g.attach();
@@ -651,7 +680,8 @@ void periodic() {
     Rig g(Speed::Low);
     g.attach();
     for (unsigned i = 0; i < 9; i++) {
-        g.ed(kEds + 0x10 * i, 1 << 7 | kEdOut | kEdLow | 8 << 16, kTds + 0x20 * i, kTds + 0x20 * i + 0x10, i < 8 ? kEds + 0x10 * (i + 1) : 0);
+        g.ed(kEds + 0x10 * i, 1 << 7 | kEdOut | kEdLow | 8 << 16, kTds + 0x20 * i, kTds + 0x20 * i + 0x10,
+             i < 8 ? kEds + 0x10 * (i + 1) : 0);
         g.td(kTds + 0x20 * i, kPidOut, kData, 8, kTds + 0x20 * i + 0x10);
     }
     g.set(kArea + 4 * ((g.r(0x23C) + 1) % 32), kEds);
@@ -659,13 +689,28 @@ void periodic() {
     CHECK(g.toy.from_host.size() == 8 && g.r(0x20C) & 1 && !g.diag.stopped());
 }
 
-void unknown() {
+// Its lists end at address 0, so memory that is wiped while it runs only empties them.
+TEST(ohci_lists_wiped) {
+    Rig g;
+    g.attach();
+    g.td(kTds, 0, kData, 8, kTds + 0x10);
+    g.bulk(kTds, kTds + 0x10, kEdIn);
+    g.run(3 * kMs);
+    for (Addr at = kMemory; at < kMemory + 0x8000; at += 4)
+        g.set(at, 0);
+    const std::size_t asked = g.toy.count("in1");
+    CHECK(asked > 0);
+    g.run(5 * kMs);
+    CHECK(!g.diag.stopped() && g.toy.count("in1") == asked);
+}
+
+TEST(ohci_unknown) {
     const auto stops = [](const char* word, const std::function<void(Rig&)>& what) {
         Rig g;
         g.attach();
         what(g);
         g.run(3 * kMs);
-        return g.stopped_for(word) && g.diag.report().detail.find("usb host 2") == 0;
+        return g.stopped_for(word) && g.diag.report().detail.starts_with("usb host 2");
     };
     const auto pipe = [](std::uint32_t more, std::uint32_t td, unsigned largest = 64, unsigned size = 8) {
         return [=](Rig& g) {
@@ -680,10 +725,25 @@ void unknown() {
     CHECK(stops("packet size", pipe(kEdIn | kEdLow, 0, 9)));
     CHECK(stops("bad PID", pipe(0, 3 << 19)));
     CHECK(stops("SETUP", pipe(0, kPidSetup, 64, 7)));
-    CHECK(stops("outside memory", [&](Rig& g) { pipe(kEdOut, 0)(g), g.set(kTds + 4, 0x10000000), g.set(kTds + 12, 0x10000007); }));
-    CHECK(stops("before it begins", [&](Rig& g) { pipe(kEdOut, 0)(g), g.set(kTds + 12, kData - 2 + 0); g.set(kTds + 4, kData + 8), g.set(kTds + 12, kData); }));
-    CHECK(stops("outside memory", [&](Rig& g) { pipe(kEdOut, 0)(g), g.set(kEds + 8, 0x10000000); }));
-    CHECK(stops("does not end", [&](Rig& g) { pipe(kEdOut | kEdSkip, 0)(g), g.set(kEds + 12, kEds); }));
+    CHECK(stops("outside memory", [&](Rig& g) {
+        pipe(kEdOut, 0)(g);
+        g.set(kTds + 4, 0x10000000);
+        g.set(kTds + 12, 0x10000007);
+    }));
+    CHECK(stops("before it begins", [&](Rig& g) {
+        pipe(kEdOut, 0)(g);
+        g.set(kTds + 12, kData - 2 + 0);
+        g.set(kTds + 4, kData + 8);
+        g.set(kTds + 12, kData);
+    }));
+    CHECK(stops("outside memory", [&](Rig& g) {
+        pipe(kEdOut, 0)(g);
+        g.set(kEds + 8, 0x10000000);
+    }));
+    CHECK(stops("does not end", [&](Rig& g) {
+        pipe(kEdOut | kEdSkip, 0)(g);
+        g.set(kEds + 12, kEds);
+    }));
     CHECK(stops("does not end", [&](Rig& g) {
         g.ed(kEds, kEdSkip, 0, 0, kEds);
         for (unsigned i = 0; i < 32; i++)
@@ -708,6 +768,10 @@ struct HubRig : Rig {
         attach(&hub);
         CHECK(control(0, 0, 5, 1, 0, 0) == 0 && control(1, 0, 9, 1, 0, 0) == 0);
     }
+    HubRig(const HubRig&) = delete;
+    HubRig& operator=(const HubRig&) = delete;
+    HubRig(HubRig&&) = delete;
+    HubRig& operator=(HubRig&&) = delete;
     ~HubRig() { p.plug(nullptr); }
     std::uint32_t status(unsigned port) {
         Bytes data;
@@ -722,11 +786,12 @@ struct HubRig : Rig {
     }
 };
 
-void hub_ports() {
+TEST(usb_hub_ports) {
     HubRig g;
     Bytes data;
     CHECK(g.control(1, 0x80, 6, 0x100, 0, 18, &data) == 0 && data.size() == 18 && data[4] == 9 && data[17] == 1);
-    CHECK(g.control(1, 0x80, 6, 0x200, 0, 255, &data) == 0 && data.size() == 25 && data[2] == 25 && data[14] == 9 && data[21] == 3);
+    CHECK(g.control(1, 0x80, 6, 0x200, 0, 255, &data) == 0 && data.size() == 25 && data[2] == 25 && data[14] == 9 &&
+          data[21] == 3);
     CHECK(g.control(1, 0xA0, 6, 0x2900, 0, 32, &data) == 0 && data.size() == 9 && data[2] == 4);
     CHECK(g.control(1, 0xA0, 0, 0, 0, 4, &data) == 0 && data == Bytes(4));
     CHECK(g.control(1, 0x80, 0, 0, 0, 2, &data) == 0 && data == (Bytes{1, 0}));
@@ -781,12 +846,15 @@ void hub_ports() {
     CHECK(g.status(2) == 0 && g.changes() == 0);
     g.feature(true, 8, 2);
     g.reset_port();
-    CHECK(g.control(0, 0, 5, 1, 0, 0) == 0 && g.control(1, 0, 9, 1, 0, 0) == 0 && g.status(2) == 0 && !g.diag.stopped());
+    CHECK(g.control(0, 0, 5, 1, 0, 0) == 0 && g.control(1, 0, 9, 1, 0, 0) == 0 && g.status(2) == 0 &&
+          !g.diag.stopped());
 }
 
-void hub_speeds() {
+TEST(usb_hub_speeds) {
     HubRig g;
-    Toy low(Speed::Low), full, high(Speed::High);
+    Toy low(Speed::Low);
+    Toy full;
+    Toy high(Speed::High);
     unsigned port = 1;
     for (Toy* toy : {&low, &full, &high})
         g.hub.plug(port++, toy);
@@ -810,16 +878,16 @@ void hub_speeds() {
     CHECK(g.stopped_for("only high speed"));
 }
 
-void hub_unknown() {
+TEST(usb_hub_unknown) {
     const auto stops = [](unsigned type, unsigned request, unsigned value, unsigned index) {
         HubRig g;
         CHECK(g.control(1, type, request, value, index, type & 0x80 ? 4 : 0) == 4);
         return g.stopped_for("hub: request");
     };
     CHECK(stops(0x80, 6, 0x300, 0));
-    CHECK(stops(0x23, 3, 2, 1));   // suspend
+    CHECK(stops(0x23, 3, 2, 1));  // suspend
     CHECK(stops(0x23, 1, 21, 1));
-    CHECK(stops(0x23, 3, 8, 5));   // four ports
+    CHECK(stops(0x23, 3, 8, 5));  // four ports
     CHECK(stops(0x23, 3, 8, 0));
     CHECK(stops(0xA3, 0, 0, 5));
     CHECK(stops(0x00, 9, 2, 0));
@@ -832,17 +900,4 @@ void hub_unknown() {
 
 }  // namespace
 
-void register_ohci_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["ohci_port"] = port;
-    tests["ohci_handover"] = handover;
-    tests["ohci_control"] = control;
-    tests["ohci_bulk"] = bulk;
-    tests["ohci_errors"] = failures;
-    tests["ohci_done_queue"] = done_queue;
-    tests["ohci_frames"] = frames;
-    tests["ohci_periodic"] = periodic;
-    tests["ohci_unknown"] = unknown;
-    tests["usb_hub_ports"] = hub_ports;
-    tests["usb_hub_speeds"] = hub_speeds;
-    tests["usb_hub_unknown"] = hub_unknown;
-}
+}  // namespace vitaemu

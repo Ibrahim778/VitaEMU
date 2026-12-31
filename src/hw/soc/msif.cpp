@@ -1,23 +1,35 @@
 #include "hw/soc/msif.h"
 
 #include <algorithm>
-#include <cstdio>
+#include <optional>
 #include <utility>
+
+#include "common/numbers.h"
 
 namespace vitaemu {
 namespace {
 
 // Status: what happened, and that eight bytes can go through the FIFO.
-constexpr std::uint16_t kTimeout = 0x0100, kChecksum = 0x0200, kReady = 0x1000, kStickCalls = 0x2000, kFifoReady = 0x4000,
-                        kEvents = kTimeout | kChecksum | kReady | kStickCalls;
+constexpr std::uint16_t kTimeout = 0x0100, kChecksum = 0x0200, kReady = 0x1000, kStickCalls = 0x2000,
+                        kFifoReady = 0x4000, kEvents = kTimeout | kChecksum | kReady | kStickCalls;
 // Its control register.
 constexpr std::uint16_t kEight = 0x0040, kSerial = 0x0080, kCallsOn = 0x2000, kReadClears = 0x4000, kReset = 0x8000,
                         kControlAtReset = 0x20A5;
+// How long it waits for "ready": four times these bits, and 2 clocks (docs/STANDINS.md, 378).
+constexpr std::uint16_t kPatienceBits = 7;
+// The slot's lines between packets: the bus state is low and nobody drives the data.
+constexpr Pins kAtRest{1 << SlotAdapter::kBusState, 0};
 // The programs' control register: start, done, and taking note of it.
 constexpr std::uint16_t kStart = 1, kDone = 4, kSeen = 8, kMode = 0xF0;
 // How a program ended. The upper byte is what a console showed after a program of each mode.
 constexpr std::uint16_t kEnded = 0x4000, kHalted = 0x0040, kPacketFailed = 0x0020;
-constexpr std::uint16_t ended(std::uint16_t mode) { return mode == 0xE0 ? 0x5000 : mode == 0x60 ? 0x4200 : kEnded; }
+constexpr std::uint16_t ended(std::uint16_t mode) {
+    switch (mode) {
+    case 0xE0: return 0x5000;
+    case 0x60: return 0x4200;
+    default: return kEnded;
+    }
+}
 
 constexpr std::uint32_t kValid = 0x8000'0000, kMore = 0x4000'0000;  // of a DMA piece
 constexpr Picoseconds kSecond = 1'000'000'000'000;
@@ -28,27 +40,24 @@ constexpr unsigned kPatience = 10'000;          // instructions without a wait
 // The FIFO moves two words at a time, however few bytes there are left.
 constexpr std::size_t rounded(std::size_t size) { return (size + 7) / 8 * 8; }
 
-std::string hex4(std::uint32_t v) {
-    char buf[12];
-    std::snprintf(buf, sizeof buf, "%04x", v);
-    return buf;
-}
-
 }  // namespace
 
-Msif::Msif(Bus& bus, Diagnostics& diag, Scheduler& scheduler, std::function<Picoseconds()> now, std::function<void()> alarm_set)
+Msif::Msif(Bus& bus, Diagnostics& diag, Scheduler& scheduler, std::function<Picoseconds()> now,
+           std::function<void()> alarm_set)
     : bus_(bus), diag_(diag), scheduler_(scheduler), now_(std::move(now)), alarm_set_(std::move(alarm_set)) {
     reset();
 }
 
 unsigned Msif::clock_of(std::uint32_t select) {
-    constexpr unsigned kClocks[2][4] = {{12'000'000, 24'000'000, 48'000'000, 12'000'000}, {18'500'000, 37'000'000, 55'500'000, 12'000'000}};
+    constexpr unsigned kClocks[2][4] = {{12'000'000, 24'000'000, 48'000'000, 12'000'000},
+                                        {18'500'000, 37'000'000, 55'500'000, 12'000'000}};
     return kClocks[select >> 16 & 1][select & 3];
 }
 
 void Msif::after(std::uint64_t& event, Picoseconds time, std::function<void()> then) {
     drop(event);
-    const Picoseconds clock = scheduler_.now(), ends = now_() + time;
+    const Picoseconds clock = scheduler_.now();
+    const Picoseconds ends = now_() + time;
     event = scheduler_.schedule(std::max(ends, clock) - clock, [&event, then = std::move(then)] {
         event = 0;
         then();
@@ -78,8 +87,22 @@ void Msif::plug(MemoryStick* stick) {
     }
 }
 
+void Msif::plug_adapter(SlotAdapter* adapter) {
+    if (adapter_ == adapter)
+        return;
+    if (adapter_)
+        adapter_->set_power(false);
+    adapter_ = adapter;
+    if (adapter_)
+        adapter_->set_power(power_);
+}
+
 void Msif::set_power(bool on) {
-    if (std::exchange(power_, on) == on || !stick_)
+    if (std::exchange(power_, on) == on)
+        return;
+    if (adapter_)
+        adapter_->set_power(on);
+    if (!stick_)
         return;
     drop(stick_event_);
     stick_->set_power(on);
@@ -107,12 +130,27 @@ void Msif::stick_works() {
 
 // The host part.
 
-unsigned Msif::width() const { return control_ & kEight ? 8 : control_ & kSerial ? 1 : 4; }
+unsigned Msif::width() const {
+    if (control_ & kEight)
+        return 8;
+    return control_ & kSerial ? 1 : 4;
+}
 
 // The packet's kind, its bytes and their checksum, and the pauses in which the bus turns round.
 Picoseconds Msif::on_the_bus(std::size_t size) const {
-    const unsigned hz = card_clock();
-    return (8 * (1 + size + 2) / width() + 8) * (kSecond / 1000) / (hz / 1000);
+    return (8 * (1 + size + 2) / width() + 8) * (kSecond / 1000) / (card_clock() / 1000);
+}
+
+Picoseconds Msif::period() const { return (kSecond / 1000) / (card_clock() / 1000); }
+
+std::uint8_t Msif::calls() const {
+    if (width() == 1)
+        return 0;
+    if (adapter_) {  // DATA0 to DATA3 are bits 7, 6, 5 and 0
+        const unsigned lines = power_ ? adapter_->levels(kAtRest) : 0;
+        return static_cast<std::uint8_t>((lines & 1) << 7 | (lines & 2) << 5 | (lines & 4) << 3 | (lines >> 3 & 1));
+    }
+    return stick_ ? stick_->interrupt() : 0;
 }
 
 bool Msif::fifo_ready() const {
@@ -122,36 +160,62 @@ bool Msif::fifo_ready() const {
 }
 
 void Msif::start_packet(std::uint32_t word, bool by_program) {
-    const unsigned kind = word >> 12, size = word & 0x7FF;
-    if (packet_.active)
-        return bad("packet " + hex4(word) + " while another is on its way");
+    const unsigned kind = word >> 12;
+    const unsigned size = word & 0x7FF;
+    if (packet_.active) {
+        bad("packet " + hex_digits(word, 4) + " while another is on its way");
+        return;
+    }
     const bool to_stick = kind == tpc::set_registers || kind == tpc::long_command || kind == tpc::write_register ||
                           kind == tpc::write_short_data || kind == tpc::write_long_data || kind == tpc::command;
-    if (!to_stick && kind != tpc::read_long_data && kind != tpc::read_short_data && kind != tpc::read_register && kind != tpc::get_interrupt)
-        return bad("packet " + hex4(word) + " is of no known kind");
-    if (!size)
-        return bad("packet " + hex4(word) + " without data");
-    if (!card_clock())
-        return bad("packet " + hex4(word) + ": the card has no clock");
+    if (!to_stick && kind != tpc::read_long_data && kind != tpc::read_short_data && kind != tpc::read_register &&
+        kind != tpc::get_interrupt) {
+        bad("packet " + hex_digits(word, 4) + " is of no known kind");
+        return;
+    }
+    if (!size) {
+        bad("packet " + hex_digits(word, 4) + " without data");
+        return;
+    }
+    if (!card_clock()) {
+        bad("packet " + hex_digits(word, 4) + ": the card has no clock");
+        return;
+    }
     packet_.kind = kind;
     packet_.size = size;
     packet_.active = true;
     packet_.to_stick = to_stick;
     packet_.arrived = false;
+    packet_.sound = true;
     packet_.moved = 0;
     if (!to_stick && !by_program)
         send();
 }
 
 void Msif::send() {
+    if (adapter_) {
+        const PacketResult passed = pass_lines();
+        if (diag_.stopped())
+            return;
+        after(packet_event_, passed.clocks * period(), [this, passed] {
+            packet_.sound = passed.sound;
+            if (passed.ready && !packet_.to_stick) {
+                packet_.arrived = true;
+            } else {
+                packet_over(passed.ready);
+            }
+        });
+        return;
+    }
     after(packet_event_, on_the_bus(packet_.size), [this] {
         const bool answered = exchange();
         if (diag_.stopped())
             return;
-        if (answered && !packet_.to_stick)
+        if (answered && !packet_.to_stick) {
             packet_.arrived = true;  // it is over when the last of it has been read
-        else
+        } else {
             packet_over(answered);
+        }
     });
 }
 
@@ -164,9 +228,38 @@ bool Msif::exchange() {
     return answered;
 }
 
+PacketResult Msif::pass_lines() {
+    const unsigned patience = control_ & kPatienceBits;
+    if (width() == 8 || !power_) {  // nobody there
+        PacketResult nobody;
+        nobody.clocks = on_the_bus(packet_.size) / period();
+        return nobody;
+    }
+    if (!patience) {
+        bad("a packet that waits for the card without end");
+        return {};
+    }
+    const PacketResult passed =
+        pass(*adapter_,
+             {packet_.kind, packet_.to_stick, width(), 4 * patience + 2, std::span(packet_.data).first(packet_.size)},
+             now_(), period());
+    if (diag_.wants(vitaemu::Channel::Emmc)) {
+        diag_.event(vitaemu::Channel::Emmc, "sd adapter: packet " + hex_digits(packet_.kind << 12 | packet_.size, 4) +
+                                                (width() == 1 ? " on one line, " : " on four lines, ") +
+                                                std::to_string(passed.clocks) +
+                                                " clocks: " + (passed.ready ? "ready" : "nobody is ready"));
+    }
+    return passed;
+}
+
 void Msif::packet_over(bool answered) {
     packet_.active = false;
     events_ |= answered ? kReady : kTimeout;
+    if (answered && !packet_.sound)
+        events_ |= kChecksum;
+    // Between packets a stick calls by pulling DATA0 up, which an adapter's resistor does all the time.
+    if (adapter_ && (control_ & kCallsOn) && adapter_->levels(kAtRest) & 1)
+        events_ |= kStickCalls;
     line();
 }
 
@@ -174,25 +267,26 @@ std::uint32_t Msif::fifo_read() {
     if (packet_.to_stick || !fifo_ready())
         throw UnmappedOffset(name(), 0x34);  // nothing to read: a guest error
     std::uint32_t value = 0;
-    for (unsigned i = 0; i < 4; i++, packet_.moved++)
+    for (unsigned i = 0; i < 4; i++, packet_.moved++) {
         if (packet_.moved < packet_.size)
             value |= std::uint32_t{packet_.data[packet_.moved]} << 8 * i;
+    }
     return value;
 }
 
 void Msif::fifo_write(std::uint32_t value) {
     if (!packet_.active || !packet_.to_stick || packet_.moved >= rounded(packet_.size))
         throw UnmappedOffset(name(), 0x34);  // nobody wants it: a guest error
-    for (unsigned i = 0; i < 4; i++, packet_.moved++)
+    for (unsigned i = 0; i < 4; i++, packet_.moved++) {
         if (packet_.moved < packet_.size)
             packet_.data[packet_.moved] = static_cast<std::uint8_t>(value >> 8 * i);
+    }
     if (packet_.moved == rounded(packet_.size))
         send();
 }
 
 std::uint32_t Msif::status() {
-    const std::uint32_t lines = stick_ && width() != 1 ? stick_->interrupt() : 0;
-    const std::uint32_t value = lines | events_ | (fifo_ready() ? kFifoReady : 0);
+    const std::uint32_t value = calls() | events_ | (fifo_ready() ? kFifoReady : 0);
     if (control_ & kReadClears)
         events_ = 0;
     return value;
@@ -299,9 +393,12 @@ void Msif::end_program(std::uint16_t result) {
 }
 
 void Msif::run_program() {
-    for (unsigned n = 0; instruction(); n++)
-        if (n == kPatience)
-            return bad("a program that never waits and never ends");
+    for (unsigned n = 0; instruction(); n++) {
+        if (n == kPatience) {
+            bad("a program that never waits and never ends");
+            return;
+        }
+    }
 }
 
 // A packet of the program's own, `words` long with its instruction; `then` takes what came.
@@ -309,22 +406,29 @@ void Msif::run_packet(unsigned words, std::function<void()> then) {
     const std::uint16_t word = program_[address_ + 1 & 0xFF];
     address_ = static_cast<std::uint16_t>(address_ + words);
     // It learns from the status that a packet is over by reading it away.
-    if (!(control_ & kReadClears))
-        return end_program(kEnded | kPacketFailed);
+    if (!(control_ & kReadClears)) {
+        end_program(kEnded | kPacketFailed);
+        return;
+    }
     start_packet(word, true);
     if (diag_.stopped())
         return;
     stick_called_ = false;
-    Picoseconds time = on_the_bus(packet_.size);
+    const std::optional<PacketResult> passed = adapter_ ? std::optional(pass_lines()) : std::nullopt;
+    if (diag_.stopped())
+        return;
+    Picoseconds time = passed ? passed->clocks * period() : on_the_bus(packet_.size);
     if (packet_.kind == tpc::read_long_data || packet_.kind == tpc::write_long_data)
         time = std::max(time, kSectorDma);
-    after(packet_event_, time, [this, then = std::move(then)] {
-        const bool answered = exchange();
+    after(packet_event_, time, [this, passed, then = std::move(then)] {
+        const bool answered = passed ? passed->ready && passed->sound : exchange();
         packet_.active = false;
         if (diag_.stopped())
             return;
-        if (!answered)
-            return end_program(kEnded | kPacketFailed);
+        if (!answered) {
+            end_program(kEnded | kPacketFailed);
+            return;
+        }
         then();
         if (!diag_.stopped())
             run_program();
@@ -335,7 +439,8 @@ bool Msif::instruction() {
     const auto word = [this](unsigned n) { return program_[address_ + n & 0xFF]; };
     const std::uint16_t code = word(0);
     const auto stop = [&] {
-        bad("a program's instruction " + hex4(code) + " at " + std::to_string(address_ & 0xFF) + " is not known");
+        bad("a program's instruction " + hex_digits(code, 4) + " at " + std::to_string(address_ & 0xFF) +
+            " is not known");
         return false;
     };
     const auto is = [&](unsigned wanted) {  // the packet that follows
@@ -369,7 +474,7 @@ bool Msif::instruction() {
             return false;
         }
         stick_called_ = false;
-        lines_ = stick_ && width() != 1 ? stick_->interrupt() : 0;
+        lines_ = calls();
         address_++;
         return true;
     case 0x24:
@@ -383,7 +488,7 @@ bool Msif::instruction() {
                 bad("a program sends a command that was not written");
                 return false;
             }
-            std::copy(long_command_.begin(), long_command_.end(), packet_.data.begin());
+            std::ranges::copy(long_command_, packet_.data.begin());
             long_command_size_ = 0;
             run_packet(2, [] {});
             return false;
@@ -469,9 +574,23 @@ std::uint16_t Msif::half(Addr offset) const {
     case 0x30: return command_;
     case 0x3C: return control_;
     // The driver writes these words down after an error. What the rest of them says is not known.
-    case 0x06: case 0x0A: case 0x12: case 0x14: case 0x18: case 0x1A: case 0x1C: case 0x1E: case 0x2A: case 0x2C: case 0x2E:
-    case 0x32: case 0x3E: case 0x40: case 0x42: case 0x44: case 0x46:
-        return 0;
+    case 0x06:
+    case 0x0A:
+    case 0x12:
+    case 0x14:
+    case 0x18:
+    case 0x1A:
+    case 0x1C:
+    case 0x1E:
+    case 0x2A:
+    case 0x2C:
+    case 0x2E:
+    case 0x32:
+    case 0x3E:
+    case 0x40:
+    case 0x42:
+    case 0x44:
+    case 0x46: return 0;
     default: throw UnmappedOffset("msif", offset);
     }
 }
@@ -497,7 +616,7 @@ std::uint32_t Msif::read(Addr offset, unsigned size) {
     if (size == 4 && offset == 0xA0)
         return interface_;
     constexpr Addr kHalves[] = {0x00, 0x02, 0x04, 0x08, 0x10, 0x16, 0x30, 0x3C};
-    if (size != 2 || std::find(std::begin(kHalves), std::end(kHalves), offset) == std::end(kHalves))
+    if (size != 2 || std::ranges::find(kHalves, offset) == std::end(kHalves))
         throw UnmappedOffset(name(), offset);
     return half(offset);
 }
@@ -509,7 +628,7 @@ void Msif::write(Addr offset, unsigned size, std::uint32_t value) {
     };
     const auto known = [&](std::uint32_t bits) {
         if (value & ~bits)
-            bad("register " + hex4(offset) + " written with " + hex4(value) + ": unknown bits");
+            bad("register " + hex_digits(offset, 4) + " written with " + hex_digits(value, 4) + ": unknown bits");
         return !(value & ~bits);
     };
     switch (offset) {
@@ -531,8 +650,10 @@ void Msif::write(Addr offset, unsigned size, std::uint32_t value) {
         break;
     case 0x02:
         need(2);
-        if (running_)
-            return bad("a new address while a program runs");
+        if (running_) {
+            bad("a new address while a program runs");
+            return;
+        }
         if (known(0xFF))
             address_ = static_cast<std::uint16_t>(value);
         break;
@@ -544,38 +665,64 @@ void Msif::write(Addr offset, unsigned size, std::uint32_t value) {
             reset_program();
         reset_ = value & 4;
         break;
-    case 0x0C: need(4); configuration_ = value; break;
-    case 0x10: need(2); count_ = static_cast<std::uint16_t>(value); break;
+    case 0x0C:
+        need(4);
+        configuration_ = value;
+        break;
+    case 0x10:
+        need(2);
+        count_ = static_cast<std::uint16_t>(value);
+        break;
     case 0x20:
         need(2);
-        if (running_)
-            return bad("a program is written while one runs");
+        if (running_) {
+            bad("a program is written while one runs");
+            return;
+        }
         program_[address_ & 0xFF] = static_cast<std::uint16_t>(value);
         address_ = address_ + 1 & 0xFF;
         break;
     case 0x24:
         need(1);
-        if (long_command_size_ == long_command_.size())
-            return bad("a command of more than 7 bytes for a program");
+        if (long_command_size_ == long_command_.size()) {
+            bad("a command of more than 7 bytes for a program");
+            return;
+        }
         long_command_[long_command_size_++] = static_cast<std::uint8_t>(value);
         break;
     case 0x30:
         need(2);
-        if (running_)
-            return bad("a packet while a program runs");
+        if (running_) {
+            bad("a packet while a program runs");
+            return;
+        }
         command_ = static_cast<std::uint16_t>(value);
         start_packet(value, false);
         break;
-    case 0x34: need(4); fifo_write(value); break;
-    case 0x38: need(2); events_ &= static_cast<std::uint16_t>(~value); break;
+    case 0x34:
+        need(4);
+        fifo_write(value);
+        break;
+    case 0x38:
+        need(2);
+        events_ &= static_cast<std::uint16_t>(~value);
+        break;
     case 0x3C:
         need(2);
-        if (value & kReset)
+        if (value & kReset) {
             reset_host();
-        else
+        } else {
             control_ = static_cast<std::uint16_t>(value);
+        }
         break;
-    case 0x80: case 0x84: case 0x88: case 0x8C: case 0x90: case 0x94: case 0x98: case 0x9C: {
+    case 0x80:
+    case 0x84:
+    case 0x88:
+    case 0x8C:
+    case 0x90:
+    case 0x94:
+    case 0x98:
+    case 0x9C: {
         need(4);
         Channel& c = dma_[offset >> 4 & 1];
         switch (offset & 0xC) {
@@ -586,7 +733,10 @@ void Msif::write(Addr offset, unsigned size, std::uint32_t value) {
         }
         break;
     }
-    case 0xA0: need(4); interface_ = value; break;
+    case 0xA0:
+        need(4);
+        interface_ = value;
+        break;
     default: throw UnmappedOffset(name(), offset);
     }
     line();

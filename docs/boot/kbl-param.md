@@ -97,11 +97,11 @@ Switches that matter early:
 |---|---|
 | 128 | memory size: 1 console size, 0 development tool size |
 | 129 | release check mode console |
-| 152 | PS TV emulation |
+| 152 | PS TV emulation, in development mode only: the console hears wireless controllers and not its own buttons ([../hardware/debug-sdio.md](../hardware/debug-sdio.md), "A controller on the PC") |
 | 159 | 1 development mode, 0 release mode |
 | 196 | kernel and NSKBL logging on UART0 |
 | 197 | kernel and NSKBL logging on UART1 |
-| 203 | stop SKBL from reconfiguring switches |
+| 203 | stop SKBL from reconfiguring switches. Development mode then needs 210 set by hand, or the 3.65 kernel stops and starts again and again; `console new` says so |
 | 204, 205 | default debug level 1, 2 |
 | 206, 212 | among those SKBL sets and clears with development mode (below) |
 | 210 | devkit 512 MiB DRAM budget |
@@ -128,7 +128,9 @@ the console as generated uses it: 128 and 159 are the switches a CP is shipped w
 all that the first would have, but for 206 and 212, which it adds in both cases. A console made with `--release` has 159
 off and does not use the channel. On the generated console the 3.65 SKBL prints its banner on UART 1 whether or not
 switch 197 was set with `--dip`; in release mode it prints nothing (second_loader still sends its one warning line,
-before it reads the switches). Consoles made with `--dip 32`, before there was `--release`, are in release mode too.
+before it reads the switches). So who gives 203 in development mode must give 210 as well: without that memory budget the
+3.65 kernel panics after `SceKernelModulemgr`, and the console starts again and again. Consoles made with `--dip 32`, before there was `--release`, are in release mode too.
+`vitaemu-fw console mode <dir> development` turns 128 and 159 on and 203 off, and `release` turns 159 off.
 
 ## QA flags
 

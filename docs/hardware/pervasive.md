@@ -11,11 +11,11 @@ be mistaken for one that reads zero.
 
 | Offset | Name | Use by the boot code |
 |---|---|---|
-| `0x0000` | revision | Read-only. Must be at least `0x42` in its low 24 bits; bit 31 selects how bits 29:28 give the DDR channel count; `0x30` and `0x32` skip a write to the eMMC engine. The emulator returns `0x00000042` |
+| `0x0000` | revision | Read-only. Must be at least `0x42` in its low 24 bits; bit 31 selects how bits 29:28 give the DDR channel count; `0x30` and `0x32` skip a write to the eMMC engine. The emulator returns `0x00000042`, or `0x80000042` with `--retail-memory` |
 | `0x0004` | cache status | Read-only. Bit 1 says the level 2 cache is defective; the ARM boot loader reads the word beside the revision and only prints a line if the bit is set. The emulator returns 0 unless the device is built with another value (`docs/STANDINS.md`, 54) |
 | `0x0030`, `0x0050`, `0x0180` | unnamed | written during ARM start and early boot |
 | `0x0044` | DDR isolation | DDR bring-up |
-| `0x0110`, `0x0114` | SDIF settings | NSKBL writes `0x200` to both after `0xA9`; what they set is not known |
+| `0x0110`, `0x0114`, `0x0118` | SDIF settings | NSKBL writes `0x200` to the first two after `0xA9`, and on a PS TV something to the third; what they set is not known |
 | `0x0124` | SDIF voltage | bit 0 set before the eMMC is used |
 | `0x0194` | game card | cleared after an SNVS command |
 | `0x1000` | reset: ARM | `0x0001000F` holds the cores in reset. A write is shown as the event `arm reset` |
@@ -60,6 +60,32 @@ is what a working console shows.
 | `0x1004`, `0x2004` | DSP reset and gate: storage |
 | `0x4000`-`0x4014`, `0x40A4`-`0x40AC` | voltage calibration words, read-only. They read 0 here ("not calibrated") |
 
+## The reset lines
+
+Bit 0 of a word from `0x1000` on holds one block in reset. When it goes from 0 to 1 the block forgets its settings, and what it was
+doing ends. The blocks are those of the wiki's table that are certain there and exist here:
+
+| Word | Block |
+|---|---|
+| `0x1010` | the GPU ([gpu.md](gpu.md)) |
+| `0x1020`, `0x1024` | the PSP's processor and its register bus ([psp.md](psp.md)) |
+| `0x1030`, `0x1034` | Venezia, the VIP |
+| `0x1050`-`0x1068` | DMA controllers 0 to 6 |
+| `0x1070`, `0x1074` | the receivers of the two cameras |
+| `0x1080`, `0x1084`, `0x1088` | DSI 0 and 1; both display heads with the converter |
+| `0x1090`-`0x1098` | the USB ports: bit 0 the host, bit 1 the device controller |
+| `0x10A0`-`0x10A8`, `0x10B0` | the storage controllers, the memory card slot's |
+| `0x10C0`-`0x10CC`, `0x10DC` | I2S 0 to 3 and 7 |
+| `0x10E0`-`0x10E8`, `0x10F0` | the audio mixers, S/PDIF |
+| `0x1100`, `0x1104`-`0x110C`, `0x1110`, `0x1114` | GPIO 0, SPI 0 to 2, I2C 0 and 1 |
+| `0x1120`-`0x1138` | UART 0 to 6 |
+| `0x1160`, `0x1164` | the DDR controllers. The memory keeps what it holds |
+
+Not wired: `0x1190`, which one source calls Bigmac's and another gives to either Bigmac or the eMMC's cipher, the timers' and the debug bus's words, and the two I2S
+blocks whose order is not known. A start of the firmware pulls the lines of the DMA, storage and memory card controllers, UART 1 and
+I2S 3 and 7; what it then finds and does is the same as without, to the last bit of memory. What a block answers *while* it is held, or
+without its clock, is not modelled. Tested by `pervasive_pulls_resets` and `vita_machine_resets_blocks`.
+
 ## What SKBL uses between 0x83 and 0x88
 
 Every offset, its order and what is written come from a trace of the 3.65 loader; what
@@ -69,7 +95,8 @@ the registers are for is psp2's account or not known. Tested by
 | Offset | Behaviour |
 |---|---|
 | `0x003C`, `0x0040`, `0x0048`, `0x00B0`, `0x00B4`, `0x02F8` | storage |
-| `0x3010`, `0x3094`, `0x30C0`, `0x30C4`, `0x10FC0` | storage; the `0x3000` ones are clock settings |
+| `0x3010` | the GPU's clock: upper half its cores, lower half what they share. 0, 1, 2, 3, 5 and 7 are 41, 55, 83, 111, 166 and 222 MHz. Other values, and halves that differ, stop the run. The kernel writes `0x30003` when there is work and 0 at rest |
+| `0x3094`, `0x30C0`, `0x30C4`, `0x10FC0` | storage; the `0x3000` ones are clock settings |
 | `0x1000` + `0x24 0x28 0x40 0x48 0x154 0x158 0x164 0x170 0x174` | resets: storage |
 | `0x2000` + the same | gates: storage. SKBL sets each and reads it back |
 | `0x1050`-`0x1068`, `0x2050`-`0x2068` | resets and gates of the seven DMA controllers, after `0x88`: storage |
@@ -92,7 +119,8 @@ neither side is refused a register only the other is known to use.
 | `0x6000`-`0x6FFF` | Venezia's doorbells; six words of them are the VIP's |
 | `0x10300`-`0x103BC`, `0x10400`, `0x10E08`, `0x10E44` | Venezia's windows on the memory: storage |
 | `0x0140`, `0x0148` | storage: a switch for each DSI head |
-| `0x3020`, `0x3030`, `0x3044`, `0x3060`-`0x3070`, `0x30A4`, `0x30B0`, `0x31D0`-`0x3214` | clocks of the GPU, Venezia, the USB ports, the memory stick controller and sound: storage |
+| `0x3020` | Venezia's clock: 1 to 7 are 41, 55, 83, 111, 166, 222 and 333 MHz, 0 is taken as none; more stops the run ([venezia.md](venezia.md)) |
+| `0x3044`, `0x3060`-`0x3070`, `0x30A4`, `0x30B0`, `0x31D0`-`0x3214` | clocks of the USB ports, the memory stick controller and sound: storage |
 | `0x0188` | the motion sensors' SPI, off or on: storage. The kernel reads it as its motion driver starts; with a battery to report that is before the logo |
 | `0x3100`-`0x31C8` | the pixel clocks: storage |
 | `0x10F30` | a bit for each USB port that is ready: once its gate (`0x2090 + 4n`) is open |

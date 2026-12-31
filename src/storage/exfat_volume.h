@@ -2,8 +2,8 @@
 // outside.
 #pragma once
 
-#include <cstdint>
 #include <cstddef>
+#include <cstdint>
 #include <string_view>
 #include <vector>
 
@@ -30,7 +30,9 @@ private:
         std::uint32_t cluster, clusters;  // clusters: how many when they lie in a row, or 0
     };
 
-    std::uint64_t sector_of(std::uint32_t cluster) const { return first_ + heap_ + std::uint64_t{cluster - 2} * per_cluster_; }
+    std::uint64_t sector_of(std::uint32_t cluster) const {
+        return first_ + heap_ + std::uint64_t{cluster - 2} * per_cluster_;
+    }
     std::uint32_t next(std::uint32_t cluster) const;
     Bytes read_chain(std::uint32_t cluster, std::uint32_t in_a_row, std::vector<std::uint32_t>* which = nullptr) const;
     // Where the entries of this name are in the directory's bytes, or -1.

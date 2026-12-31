@@ -2,6 +2,9 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <format>
+
+#include "common/numbers.h"
 
 namespace vitaemu {
 
@@ -12,12 +15,6 @@ std::uint8_t checksum(ByteSpan bytes) {
     for (std::uint8_t b : bytes)
         sum = static_cast<std::uint8_t>(sum + b);
     return static_cast<std::uint8_t>(~sum);
-}
-
-std::string hex4(std::uint16_t v) {
-    char text[8];
-    std::snprintf(text, sizeof text, "%04x", static_cast<unsigned>(v));
-    return text;
 }
 
 Bytes le32(std::uint32_t v) {
@@ -52,13 +49,15 @@ bool SysconModel::parse_reply(ByteSpan rx, Reply& out) {
         return false;
     out.status = rx[0];
     out.result = rx[3];
-    out.data.assign(rx.begin() + 4, rx.begin() + end);
+    const ByteSpan data = rx.subspan(4, end - 4);
+    out.data.assign(data.begin(), data.end());
     return true;
 }
 
-Bytes SysconModel::reply(std::uint8_t result, ByteSpan data) const {
+Bytes SysconModel::reply(std::uint8_t result, ByteSpan data, bool report_pending) const {
     // Status bit 5: an accepted command's answer is ready to collect.
-    Bytes r{static_cast<std::uint8_t>(pending_ ? 0x20 : 0x00), 0x00, static_cast<std::uint8_t>(data.size() + 2), result};
+    Bytes r{static_cast<std::uint8_t>(pending_ && report_pending ? 0x20 : 0x00), 0x00,
+            static_cast<std::uint8_t>(data.size() + 2), result};
     r.insert(r.end(), data.begin(), data.end());
     r.push_back(checksum(r));
     if (r.size() & 1)
@@ -72,22 +71,27 @@ Bytes SysconModel::exchange(ByteSpan tx) {
         diag_.stop("syscon", "a transfer of " + std::to_string(tx.size()) + " bytes that is not a syscon packet");
         return {};
     }
-    const std::uint16_t command = static_cast<std::uint16_t>(tx[0] | (tx[1] << 8));
+    const auto command = static_cast<std::uint16_t>(tx[0] | (tx[1] << 8));
     const std::size_t end = std::size_t{tx[2]} + 2;
     const ByteSpan payload = tx.subspan(3, end - 3);
     const auto finish = [&](std::uint8_t result, ByteSpan data) {
-        const Bytes out = reply(result, data);
-        char text[96];
-        std::snprintf(text, sizeof text, "command %04x: %zu bytes in, result %02x, %zu bytes out",
-                      static_cast<unsigned>(command), payload.size(), static_cast<unsigned>(result), data.size());
-        diag_.event(Channel::Syscon, text);
+        // Command 4 is the driver's internal completion-info query.  Its
+        // response must not advertise another completion query, or the real
+        // driver would prepend command 4 recursively.
+        const Bytes out = reply(result, data, command != 0x0004);
+        diag_.event(Channel::Syscon, std::format("command {:04x}: {} bytes in, result {:02x}, {} bytes out", command,
+                                                 payload.size(), result, data.size()));
         return out;
     };
     if (tx[end] != checksum(tx.first(end)))
         return finish(sysconresult::bad_checksum, {});
 
-    const Bytes request(tx.begin(), tx.begin() + end + 1);
-    if (pending_ && pending_->request == request) {  // the second phase: collect the answer
+    const ByteSpan asked = tx.first(end + 1);
+    const Bytes request(asked.begin(), asked.end());
+    const bool collects_pending =
+        pending_ && (pending_->request == request ||
+                     (payload.empty() && pending_->request.size() >= 2 && rd16(pending_->request, 0) == command));
+    if (collects_pending) {  // the second phase: collect the answer
         const Answer answer = std::move(pending_->answer);
         pending_.reset();
         return finish(answer.result, answer.data);
@@ -96,7 +100,7 @@ Bytes SysconModel::exchange(ByteSpan tx) {
     if (!two_phase(command) || answer.result == sysconresult::unknown_command)
         return finish(answer.result, answer.data);
     if (pending_ && events_)
-        events_("syscon", "command " + hex4(command) + " replaced an answer that was never collected");
+        events_("syscon", "command " + hex_digits(command, 4) + " replaced an answer that was never collected");
     const Bytes out = finish(sysconresult::accepted, {});  // built before the answer counts as ready
     pending_ = Pending{request, std::move(answer)};
     return out;
@@ -111,10 +115,22 @@ SysconModel::Answer SysconModel::run(std::uint16_t command, ByteSpan payload) {
     const auto read_store = [&](const Bytes& store) {
         if (!wants(3))
             return error(sysconresult::bad_argument);
-        const std::size_t offset = payload[0] | (payload[1] << 8), size = payload[2];
+        const std::size_t offset = payload[0] | (payload[1] << 8);
+        const std::size_t size = payload[2];
         if (size == 0 || size > 0x20 || offset + size > store.size())
             return error(sysconresult::bad_argument);
-        return data(Bytes(store.begin() + offset, store.begin() + offset + size));
+        const ByteSpan part = ByteSpan(store).subspan(offset, size);
+        return data(Bytes(part.begin(), part.end()));
+    };
+    const auto write_store = [&](Bytes& store) {
+        if (payload.size() < 4)
+            return error(sysconresult::bad_argument);
+        const std::size_t offset = payload[0] | (payload[1] << 8);
+        const std::size_t size = payload[2];
+        if (size == 0 || size > 0x20 || payload.size() != size + 3 || offset + size > store.size())
+            return error(sysconresult::bad_argument);
+        std::copy(payload.begin() + 3, payload.end(), store.begin() + static_cast<std::ptrdiff_t>(offset));
+        return data({});
     };
 
     switch (command) {
@@ -122,10 +138,30 @@ SysconModel::Answer SysconModel::run(std::uint16_t command, ByteSpan payload) {
     case 0x0001: return data(le32(p.version));
     case 0x0002: return data(Bytes(p.build.begin(), p.build.end()));
     case 0x0003: return data(p.sleep_factor);
+    // The kernel uses this internal query to collect command-completion
+    // information.  A four-byte reply means "no completion list"; an empty
+    // reply leaves the kernel's completion parser waiting forever.
+    case 0x0004: {
+        if (!wants(0))
+            return error(sysconresult::bad_argument);
+        if (!pending_)
+            return data(Bytes(4, 0));
+        // The first four bytes are the Syscon's completion metadata.  The
+        // driver consumes command IDs from offset four; report the one whose
+        // answer is waiting so it sends the short completion transfer next.
+        const std::uint16_t waiting =
+            static_cast<std::uint16_t>(pending_->request[0]) | (static_cast<std::uint16_t>(pending_->request[1]) << 8);
+        return data(Bytes{0, 0, 0, 0, static_cast<std::uint8_t>(waiting), static_cast<std::uint8_t>(waiting >> 8)});
+    }
     case 0x0005: return data(le32(p.hardware_info));
     case 0x0006: return p.hardware_info2.empty() ? error(sysconresult::refused) : data(p.hardware_info2);
     case 0x0010: return data(p.wakeup_factor);
+    case 0x0011:  // clock, unset on a freshly built console
+    case 0x0012:  // manufacturing/status word
+        return data(le32(0));
     case 0x0100: return data(p.controls_info);
+    case 0x0103: return data(le32(p.multi_connector_info));
+    case 0x0104: return data(Bytes(8, 0));  // power notification snapshot
     case 0x0800: return data(p.usb_state);
     case 0x1100: {  // most significant byte first (sl/syscon.c, sceSysconGetSnvsVersionInfo)
         Bytes v = le32(p.snvs_version);
@@ -134,9 +170,41 @@ SysconModel::Answer SysconModel::run(std::uint16_t command, ByteSpan payload) {
     case 0x0080:  // alert level
     case 0x0190:  // device power
         return wants(2) ? data({}) : error(sysconresult::bad_argument);
+    case 0x0081:  // set clock
+        return wants(4) ? data({}) : error(sysconresult::bad_argument);
+    case 0x0082:  // device/log information write used by 3.74 startup
+        return wants(5) ? data({}) : error(sysconresult::bad_argument);
+    case 0x0091:  // scratchpad write
+        return write_store(in_.scratchpad);
+    case 0x0093:  // startup scratch/log record
+        return wants(27) ? data({}) : error(sysconresult::bad_argument);
+    case 0x0380:  // touch-panel device information (front/rear IDs)
+        return wants(0) ? data(Bytes(8, 0)) : error(sysconresult::bad_argument);
+    case 0x0381:  // touch-panel mode
+        return wants(4) ? data({}) : error(sysconresult::bad_argument);
+    case 0x0387:  // touch-panel force setting
+        return wants(8) ? data({}) : error(sysconresult::bad_argument);
+    case 0x0301:  // touch-panel front sample (no touches at boot)
+        return wants(0) ? data({}) : error(sysconresult::bad_argument);
+    case 0x0886:  // HDMI CEC power control (one data byte; packet length is two)
     case 0x00B2:  // lifecycle mode
     case 0x0888:  // SD power
         return wants(1) ? data({}) : error(sysconresult::bad_argument);
+    case 0x0887:  // motion-sensor power
+    case 0x0889:  // accessory power
+    case 0x088F:  // device reset
+    case 0x0891:  // LED control
+    case 0x0899:  // auxiliary LED/power control
+    case 0x089E:  // charge LED control
+        return wants(1) || (command == 0x088F && wants(2)) ? data({}) : error(sysconresult::bad_argument);
+    case 0x088A:  // wireless power
+        return wants(1) ? data({}) : error(sysconresult::bad_argument);
+    case 0x0893:  // VBUS charge control
+        return wants(2) ? data({}) : error(sysconresult::bad_argument);
+    case 0x089B:  // RMR rail power
+        return wants(1) ? data({}) : error(sysconresult::bad_argument);
+    case 0x0900:  // T4 unlock/status probe; retail firmware sends an empty probe
+        return (wants(0) || wants(32)) ? data({}) : error(sysconresult::bad_argument);
     case 0x088E:  // rail voltage: rail, code
         if (!wants(2))
             return error(sysconresult::bad_argument);
@@ -147,16 +215,31 @@ SysconModel::Answer SysconModel::run(std::uint16_t command, ByteSpan payload) {
         if (!wants(4))
             return error(sysconresult::bad_argument);
         powered_off_ = true;
-        diag_.stop("power off", "the program asked the syscon to change the power state (mode " + std::to_string(payload[0]) + ")");
+        diag_.stop("power off",
+                   "the program asked the syscon to change the power state (mode " + std::to_string(payload[0]) + ")");
         return data({});
     case 0x1082: return read_store(in_.nvs);
+    case 0x1080:  // NVS run mode
+        return wants(1) ? data({}) : error(sysconresult::bad_argument);
+    case 0x1083:  // NVS write
+        return write_store(in_.nvs);
+    case 0x00D3:  // sealed-NVS write (the retail boot path sends an encrypted sector)
+        return wants(48) ? data({}) : error(sysconresult::bad_argument);
+    case 0x0980:  // legacy battery version
+        return wants(0) ? data(Bytes(6, 0)) : error(sysconresult::bad_argument);
+    case 0x03A7:  // battery/status word
+    case 0x03B7: return wants(0) ? data(Bytes(2, 0)) : error(sysconresult::bad_argument);
+    case 0x0180:  // connector/power option used by retail startup
+        return wants(1) ? data({}) : error(sysconresult::bad_argument);
     case 0x00A0:
     case 0x00D0: return handshake(command, payload);
     case 0x00D2: return snvs(payload);
     case 0x0090: return read_store(in_.scratchpad);
     default:
-        if (events_)
-            events_("syscon", "unknown command " + hex4(command) + " with " + std::to_string(payload.size()) + " payload bytes");
+        if (events_) {
+            events_("syscon", "unknown command " + hex_digits(command, 4) + " with " + std::to_string(payload.size()) +
+                                  " payload bytes");
+        }
         return error(sysconresult::unknown_command);
     }
 }
@@ -170,9 +253,10 @@ SysconModel::Answer SysconModel::handshake(std::uint16_t command, ByteSpan packe
     const SysconKeyset& keys = slot == 0x0B ? in_.keyset_b : in_.keyset_f;
     // Keyset 0xB derives no session key, so it needs no master key.
     const bool wants_session = slot == 0x0F;
-    if (keys.key_a.size() != 16 || keys.key_b.size() != 16 || keys.data.size() != 16 || (wants_session && keys.master.size() != 16)) {
-        diag_.stop("syscon", std::string("the program started a handshake, and keyset ") + (slot == 0x0B ? "0xB" : "0xF") +
-                                 " is not in the key file");
+    if (keys.key_a.size() != 16 || keys.key_b.size() != 16 || keys.data.size() != 16 ||
+        (wants_session && keys.master.size() != 16)) {
+        diag_.stop("syscon", std::string("the program started a handshake, and keyset ") +
+                                 (slot == 0x0B ? "0xB" : "0xF") + " is not in the key file");
         return Answer{sysconresult::refused, {}};
     }
     Handshake& h = handshakes_[slot == 0x0B ? 0 : 1];
@@ -184,7 +268,7 @@ SysconModel::Answer SysconModel::handshake(std::uint16_t command, ByteSpan packe
         out[1] = step;
         out[2] = status;
         out[3] = slot;
-        std::copy(reply_body.begin(), reply_body.end(), out.begin() + 8);
+        std::ranges::copy(reply_body, out.begin() + 8);
         return Answer{sysconresult::ok, std::move(out)};
     };
     // Authentication failed: status 0x10, an empty body, and the handshake is over.
@@ -234,8 +318,7 @@ SysconModel::Answer SysconModel::handshake(std::uint16_t command, ByteSpan packe
         h.stage = 0;
         return answer(5, 0, aes_cbc_encrypt(snvs_session_, zero_iv, plain));
     }
-    default:
-        return Answer{sysconresult::bad_argument, {}};
+    default: return Answer{sysconresult::bad_argument, {}};
     }
 }
 
@@ -252,14 +335,15 @@ SysconModel::Answer SysconModel::snvs(ByteSpan request) {
     for (std::size_t i = 0; i < 14; i++)
         sum = static_cast<std::uint16_t>(sum + plain[i]);
     const std::size_t offset = plain[0] | (plain[1] << 8);
-    const bool shape = plain[2] == 0x20 && plain[3] == 0 && std::all_of(plain.begin() + 8, plain.begin() + 14, [](std::uint8_t b) { return b == 0; });
+    const bool shape = plain[2] == 0x20 && plain[3] == 0 &&
+                       std::all_of(plain.begin() + 8, plain.begin() + 14, [](std::uint8_t b) { return b == 0; });
     // The sealed area is the first 0x400 bytes of NVS: 32 sectors of 32 bytes.
-    if (static_cast<std::uint16_t>(~sum) != (plain[14] | (plain[15] << 8)) || !shape || (offset & 0x1F) || offset + 0x20 > 0x400 ||
-        offset + 0x20 > in_.nvs.size())
+    if (static_cast<std::uint16_t>(~sum) != (plain[14] | (plain[15] << 8)) || !shape || (offset & 0x1F) ||
+        offset + 0x20 > 0x400 || offset + 0x20 > in_.nvs.size())
         return Answer{sysconresult::refused, {}};
     Bytes out(48, 0);
     std::copy(plain.begin(), plain.begin() + 8, out.begin());  // offset, length, sequence number
-    std::copy(in_.nvs.begin() + offset, in_.nvs.begin() + offset + 0x20, out.begin() + 14);
+    std::ranges::copy(ByteSpan(in_.nvs).subspan(offset, 0x20), out.begin() + 14);
     sum = 0;
     for (std::size_t i = 0; i < 46; i++)
         sum = static_cast<std::uint16_t>(sum + out[i]);

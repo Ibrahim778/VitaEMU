@@ -15,7 +15,7 @@ namespace vitaemu {
 
 class Scene {
 public:
-    using Colour = std::array<double, 3>;  // red, green, blue, 0 to 255
+    using Colour = std::array<double, 3>;                        // red, green, blue, 0 to 255
     using Paint = std::function<Colour(const Vec3& direction)>;  // of any length; x east, y north, z up
 
     Scene(unsigned size, const Paint& paint);  // `size`: points along an edge of the cube

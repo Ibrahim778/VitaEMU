@@ -1,13 +1,12 @@
-// Venezia's own firmware with films of ours: H.264 and MPEG-4 streams written here, which it must decode to the sample, and
-// its encoder, whose streams its decoder reads back.
+// Venezia's own firmware with films of ours: H.264 and MPEG-4 streams written here, which it must decode to the sample,
+// and its encoder, whose streams its decoder reads back.
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <functional>
-#include <map>
+#include <numbers>
 #include <random>
 #include <string>
 #include <vector>
@@ -15,7 +14,8 @@
 #include "test_util.h"
 #include "venezia_firmware.h"
 
-using namespace vitaemu;
+namespace vitaemu {
+
 using testvnz::Console;
 
 namespace {
@@ -56,19 +56,26 @@ struct Picture {
     }
     unsigned side(unsigned n) const { return n ? width / 2 : width; }
     int at(unsigned n, int x, int y) const {
-        const int w = static_cast<int>(side(n)), h = static_cast<int>(n ? height / 2 : height);
-        return planes[n][static_cast<std::size_t>(std::clamp(y, 0, h - 1) * w + std::clamp(x, 0, w - 1))];
+        const int w = static_cast<int>(side(n));
+        const int h = static_cast<int>(n ? height / 2 : height);
+        const int offset = std::clamp(y, 0, h - 1) * w + std::clamp(x, 0, w - 1);
+        return planes[n][static_cast<std::size_t>(offset)];
     }
     std::uint8_t& set(unsigned n, unsigned x, unsigned y) { return planes[n][y * side(n) + x]; }
 
     // Where each sample lies in the firmware's pictures, macroblock by macroblock: 16 x 16 of luma, and apart from them
     // 8 x 8 of the one colour before those of the other.
     template <typename F>
-    void each(F&& f, unsigned pitch) {
-        for (unsigned n = 0; n < 3; n++)
-            for (unsigned y = 0; y < (n ? height / 2 : height); y++)
-                for (unsigned x = 0; x < side(n); x++)
-                    f(set(n, x, y), n != 0, n ? y / 8 * 8 * pitch + x / 8 * 128 + (n - 1) * 64 + y % 8 * 8 + x % 8 : y / 16 * 16 * pitch + x / 16 * 256 + y % 16 * 16 + x % 16);
+    void each(const F& f, unsigned pitch) {
+        for (unsigned n = 0; n < 3; n++) {
+            for (unsigned y = 0; y < (n ? height / 2 : height); y++) {
+                for (unsigned x = 0; x < side(n); x++) {
+                    f(set(n, x, y), n != 0,
+                      n ? y / 8 * 8 * pitch + x / 8 * 128 + (n - 1) * 64 + y % 8 * 8 + x % 8
+                        : y / 16 * 16 * pitch + x / 16 * 256 + y % 16 * 16 + x % 16);
+                }
+            }
+        }
     }
 };
 
@@ -79,7 +86,8 @@ using Vector = std::array<int, 2>;
 struct Library {
     Console& c;
     Addr command, context;
-    Library(Console& c, unsigned width, unsigned decoders, unsigned encoders) : c(c), command(c.allocate(256)), context(c.allocate(256)) {
+    Library(Console& c, unsigned width, unsigned decoders, unsigned encoders)
+        : c(c), command(c.allocate(256)), context(c.allocate(256)) {
         c.put(command, {context, 0, 0, 0, 0, 0, 0, 0, decoders, encoders, 128, width});
         c.ask(96, {command});
         const std::uint32_t size = c.get(command + 60);
@@ -104,14 +112,25 @@ struct Decoder {
 
     // Made for the film that begins with `stream`.
     Decoder(Library& l, unsigned width, unsigned height, bool mpeg4, const Bytes& stream)
-        : library(l), c(l.c), mpeg4(mpeg4), first(mpeg4 ? 32 : 0), shift(mpeg4 ? 8 : 0), record(mpeg4 ? 64 : 128), command(c.allocate(256)),
-          streams(c.allocate(2 * kStream)), records(c.allocate(kRecords * record)), width(width), height(height) {
-        const std::uint32_t size = height << 16 | width, handle = c.get(library.command + 4);
+        : library(l),
+          c(l.c),
+          mpeg4(mpeg4),
+          first(mpeg4 ? 32 : 0),
+          shift(mpeg4 ? 8 : 0),
+          record(mpeg4 ? 64 : 128),
+          command(c.allocate(256)),
+          streams(c.allocate(2 * kStream)),
+          records(c.allocate(kRecords * record)),
+          width(width),
+          height(height) {
+        const std::uint32_t size = height << 16 | width;
+        const std::uint32_t handle = c.get(library.command + 4);
         c.put(command, {c.allocate(256), 0, handle});
-        if (mpeg4)
+        if (mpeg4) {
             c.put(command + 12, {size, 0, 0});
-        else
+        } else {
             c.put(command + 12, {2, 4, size, 1, 0x0101'0100});  // what the console's driver has there
+        }
         for (unsigned i = 0; i < 2; i++)
             c.put(command + 56 - shift + 48 * i, {streams + i * kStream, kStream, streams + i * kStream, 0});
         c.put(at(152), {records, kRecords});
@@ -141,7 +160,8 @@ struct Decoder {
             const unsigned pitch = c.get(r + 20) & 0xFFFF;
             CHECK(c.get(r + 16) == (height << 16 | width) && pitch >= width && c.get(r + 20) >> 16 == pitch);
             Picture p(width, height);
-            const std::uint8_t *luma = c.bytes(c.get(r), pitch * height), *chroma = c.bytes(c.get(r + 8), pitch * height / 2);
+            const std::uint8_t* luma = c.bytes(c.get(r), pitch * height);
+            const std::uint8_t* chroma = c.bytes(c.get(r + 8), pitch * height / 2);
             p.each([&](std::uint8_t& v, bool colour, std::size_t at) { v = (colour ? chroma : luma)[at]; }, pitch);
             pictures.push_back(std::move(p));
         }
@@ -175,11 +195,15 @@ struct Decoder {
 };
 
 void same(const Picture& got, const Picture& wanted, unsigned number, int most = 0) {
-    for (unsigned n = 0; n < 3; n++)
-        for (std::size_t i = 0; i < wanted.planes[n].size(); i++)
-            if (std::abs(got.planes[n][i] - wanted.planes[n][i]) > most)
-                throw TestFailure("picture " + std::to_string(number) + ", plane " + std::to_string(n) + ", sample " + std::to_string(i % wanted.side(n)) + "," +
-                                  std::to_string(i / wanted.side(n)) + ": " + std::to_string(got.planes[n][i]) + ", not " + std::to_string(wanted.planes[n][i]));
+    for (unsigned n = 0; n < 3; n++) {
+        for (std::size_t i = 0; i < wanted.planes[n].size(); i++) {
+            if (std::abs(got.planes[n][i] - wanted.planes[n][i]) > most) {
+                throw TestFailure("picture " + std::to_string(number) + ", plane " + std::to_string(n) + ", sample " +
+                                  std::to_string(i % wanted.side(n)) + "," + std::to_string(i / wanted.side(n)) + ": " +
+                                  std::to_string(got.planes[n][i]) + ", not " + std::to_string(wanted.planes[n][i]));
+            }
+        }
+    }
 }
 
 // ---- H.264: samples as they are, then pictures moved by quarters of a sample
@@ -208,10 +232,15 @@ int luma_at(const Picture& p, int x, int y, int fx, int fy) {
     const auto down = [&](int dx) { return tap({g(dx, -2), g(dx, -1), g(dx, 0), g(dx, 1), g(dx, 2), g(dx, 3)}); };
     const auto b = [&](int dy) { return clip((across(dy) + 16) >> 5); };
     const auto h = [&](int dx) { return clip((down(dx) + 16) >> 5); };
-    const auto j = [&] { return clip((tap({across(-2), across(-1), across(0), across(1), across(2), across(3)}) + 512) >> 10); };
+    const auto j = [&] {
+        return clip((tap({across(-2), across(-1), across(0), across(1), across(2), across(3)}) + 512) >> 10);
+    };
     const auto mean = [](int a, int c) { return (a + c + 1) >> 1; };
-    if (fy == 0)
-        return fx == 0 ? g(0, 0) : fx == 2 ? b(0) : mean(b(0), g(fx == 3, 0));
+    if (fy == 0) {
+        if (fx == 0)
+            return g(0, 0);
+        return fx == 2 ? b(0) : mean(b(0), g(fx == 3, 0));
+    }
     if (fx == 0)
         return fy == 2 ? h(0) : mean(h(0), g(0, fy == 3));
     if (fx == 2)
@@ -225,7 +254,7 @@ int median(int a, int b, int c) { return std::max(std::min(a, b), std::min(std::
 
 constexpr unsigned kColumns = 6, kRows = 5;
 
-void h264() {
+TEST(venezia_h264) {
     std::mt19937 random(31);
     const auto header = [](unsigned type, unsigned number) {
         Bits b;
@@ -238,39 +267,41 @@ void h264() {
     std::vector<Bytes> units;
     std::vector<Picture> wanted;
     Bytes stream;
-    Bits sps, pps;
-    sps.u(24, 77 << 16 | 30);  // Main, level 3
+    Bits sps;
+    Bits pps;
+    sps.u(24, 77 << 16 | 30);        // Main, level 3
     for (unsigned v : {0, 0, 2, 1})  // the order of output is that of decoding; one reference
         sps.ue(v);
     sps.u(1, 0);
     sps.ue(kColumns - 1);
     sps.ue(kRows - 1);
-    sps.u(4, 0b1100);          // frames only, no cropping, no VUI
+    sps.u(4, 0b1100);  // frames only, no cropping, no VUI
     unit(stream, 0x67, sps);
-    pps.u(4, 0b1100);          // variable length codes
+    pps.u(4, 0b1100);  // variable length codes
     for (unsigned v : {0, 0, 0})
         pps.ue(v);
     pps.u(3, 0);
     for (unsigned v : {0, 0, 0})
         pps.ue(v);
-    pps.u(3, 0b100);           // slices say how they are smoothed
+    pps.u(3, 0b100);  // slices say how they are smoothed
     unit(stream, 0x68, pps);
     Picture picture(kColumns * 16, kRows * 16);
     Bits key = header(7, 0);
     key.ue(0);
     key.u(2, 0);
     key.se(0);
-    key.ue(1);                 // not at all
+    key.ue(1);  // not at all
     for (unsigned mb = 0; mb < kColumns * kRows; mb++) {
         key.ue(25);
         while (key.used % 8)
             key.u(1, 0);
-        for (unsigned n = 0; n < 3; n++)
+        for (unsigned n = 0; n < 3; n++) {
             for (unsigned side = n ? 8 : 16, i = 0; i < side * side; i++) {
                 const auto v = static_cast<std::uint8_t>(random() % 254 + 1);
                 picture.set(n, mb % kColumns * side + i % side, mb / kColumns * side + i / side) = v;
                 key.u(8, v);
             }
+        }
     }
     unit(stream, 0x65, key);
     units.push_back(stream);
@@ -285,10 +316,15 @@ void h264() {
         for (int mb = 0; mb < static_cast<int>(kColumns * kRows); mb++) {
             constexpr int w = kColumns;
             const int column = mb % w;
-            const bool a = column, b = mb >= w, corner = b && (column != w - 1 || column);
-            Vector predicted{}, &v = vectors[mb];
-            const Vector left = a ? vectors[mb - 1] : Vector{}, above = b ? vectors[mb - w] : Vector{};
-            const Vector third = !corner ? Vector{} : column != w - 1 ? vectors[mb - w + 1] : vectors[mb - w - 1];
+            const bool a = column;
+            const bool b = mb >= w;
+            Vector predicted{};
+            Vector& v = vectors[mb];
+            const Vector left = a ? vectors[mb - 1] : Vector{};
+            const Vector above = b ? vectors[mb - w] : Vector{};
+            Vector third{};  // above to the right, at the row's end above to the left
+            if (b)
+                third = vectors[column != w - 1 ? mb - w + 1 : mb - w - 1];
             for (unsigned i = 0; i < 2; i++) {
                 predicted[i] = b ? median(left[i], above[i], third[i]) : left[i];
                 v[i] = static_cast<int>(random() % 97) - 48;
@@ -298,19 +334,31 @@ void h264() {
             slice.se(v[0] - predicted[0]);
             slice.se(v[1] - predicted[1]);
             slice.ue(0);  // no differences
-            for (int y = 0; y < 16; y++)
+            for (int y = 0; y < 16; y++) {
                 for (int x = 0; x < 16; x++) {
-                    const int px = column * 16 + x, py = mb / w * 16 + y;
-                    next.set(0, px, py) = static_cast<std::uint8_t>(luma_at(picture, px + (v[0] >> 2), py + (v[1] >> 2), v[0] & 3, v[1] & 3));
+                    const int px = column * 16 + x;
+                    const int py = mb / w * 16 + y;
+                    next.set(0, px, py) = static_cast<std::uint8_t>(
+                        luma_at(picture, px + (v[0] >> 2), py + (v[1] >> 2), v[0] & 3, v[1] & 3));
                 }
-            for (unsigned n = 1; n < 3; n++)
-                for (int y = 0; y < 8; y++)
+            }
+            for (unsigned n = 1; n < 3; n++) {
+                for (int y = 0; y < 8; y++) {
                     for (int x = 0; x < 8; x++) {
-                        const int px = column * 8 + x, py = mb / w * 8 + y, qx = px + (v[0] >> 3), qy = py + (v[1] >> 3), fx = v[0] & 7, fy = v[1] & 7;
+                        const int px = column * 8 + x;
+                        const int py = mb / w * 8 + y;
+                        const int qx = px + (v[0] >> 3);
+                        const int qy = py + (v[1] >> 3);
+                        const int fx = v[0] & 7;
+                        const int fy = v[1] & 7;
                         next.set(n, px, py) = static_cast<std::uint8_t>(
-                            ((8 - fx) * (8 - fy) * picture.at(n, qx, qy) + fx * (8 - fy) * picture.at(n, qx + 1, qy) + (8 - fx) * fy * picture.at(n, qx, qy + 1) +
-                             fx * fy * picture.at(n, qx + 1, qy + 1) + 32) >> 6);
+                            ((8 - fx) * (8 - fy) * picture.at(n, qx, qy) + fx * (8 - fy) * picture.at(n, qx + 1, qy) +
+                             (8 - fx) * fy * picture.at(n, qx, qy + 1) + fx * fy * picture.at(n, qx + 1, qy + 1) +
+                             32) >>
+                            6);
                     }
+                }
+            }
         }
         Bytes out;
         unit(out, 0x61, slice);
@@ -357,23 +405,23 @@ struct Mpeg4 {
         Bits b;
         b.u(24, 1);
         b.u(8, 0xB0);
-        b.u(8, 3);       // Simple, level 3
+        b.u(8, 3);  // Simple, level 3
         b.u(24, 1);
         b.u(8, 0xB5);
         b.u(1, 0);
-        b.u(4, 1);       // video
+        b.u(4, 1);  // video
         b.u(1, 0);
         start(b, 0x00);
         b.u(24, 1);
         b.u(8, 0x20);
         b.u(1, 0);
-        b.u(8, 1);       // Simple
+        b.u(8, 1);  // Simple
         b.u(1, 0);
-        b.u(4, 1);       // square samples
+        b.u(4, 1);  // square samples
         b.u(1, 0);
-        b.u(2, 0);       // a rectangle
+        b.u(2, 0);  // a rectangle
         b.u(1, 1);
-        b.u(16, 30);     // times of a second
+        b.u(16, 30);  // times of a second
         b.u(1, 1);
         b.u(1, 0);
         b.u(1, 1);
@@ -381,15 +429,15 @@ struct Mpeg4 {
         b.u(1, 1);
         b.u(13, h * 16);
         b.u(1, 1);
-        b.u(1, 0);       // not interlaced
-        b.u(1, 1);       // no overlapped motion
-        b.u(1, 0);       // no sprites
-        b.u(1, 0);       // samples of eight bits
-        b.u(1, 0);       // H.263's way of quantising
-        b.u(1, 1);       // no estimation
-        b.u(1, 1);       // no resynchronisation markers
-        b.u(1, 0);       // not partitioned
-        b.u(1, 0);       // not scalable
+        b.u(1, 0);  // not interlaced
+        b.u(1, 1);  // no overlapped motion
+        b.u(1, 0);  // no sprites
+        b.u(1, 0);  // samples of eight bits
+        b.u(1, 0);  // H.263's way of quantising
+        b.u(1, 1);  // no estimation
+        b.u(1, 1);  // no resynchronisation markers
+        b.u(1, 0);  // not partitioned
+        b.u(1, 0);  // not scalable
         return b;
     }
     void vop(Bits& b, bool inter, unsigned rounding) {
@@ -401,10 +449,10 @@ struct Mpeg4 {
         b.u(1, 1);
         b.u(5, time++ % 30);
         b.u(1, 1);
-        b.u(1, 1);       // coded
+        b.u(1, 1);  // coded
         if (inter)
             b.u(1, rounding);
-        b.u(3, 0);       // the thresholds of the other codes for DC
+        b.u(3, 0);  // the thresholds of the other codes for DC
         b.u(5, kStep);
         if (inter)
             b.u(3, 1);
@@ -418,14 +466,20 @@ struct Mpeg4 {
         for (unsigned n = 0; n < 3; n++)
             means[n].assign((n ? w : 2 * w) * (n ? h : 2 * h), 0);
         for (unsigned mb = 0; mb < w * h; mb++) {
-            b.code(lines ? "011" : "1");   // with coefficients of both colours
-            b.u(1, 0);                     // not predicted
+            b.code(lines ? "011" : "1");  // with coefficients of both colours
+            b.u(1, 0);                    // not predicted
             b.code(lines ? "11" : "0011");
             for (unsigned block = 0; block < 6; block++) {
-                const unsigned n = block < 4 ? 0 : block - 3, across = n ? w : 2 * w;
-                const unsigned x = n ? mb % w : mb % w * 2 + block % 2, y = n ? mb / w : mb / w * 2 + block / 2;
-                const auto mean = [&](bool there, unsigned bx, unsigned by) { return there ? means[n][by * across + bx] : 1024; };
-                const int a = mean(x, x - 1, y), corner = mean(x && y, x - 1, y - 1), above = mean(y, x, y - 1);
+                const unsigned n = block < 4 ? 0 : block - 3;
+                const unsigned across = n ? w : 2 * w;
+                const unsigned x = n ? mb % w : mb % w * 2 + block % 2;
+                const unsigned y = n ? mb / w : mb / w * 2 + block / 2;
+                const auto mean = [&](bool there, unsigned bx, unsigned by) {
+                    return there ? means[n][by * across + bx] : 1024;
+                };
+                const int a = mean(x, x - 1, y);
+                const int corner = mean(x && y, x - 1, y - 1);
+                const int above = mean(y, x, y - 1);
                 const int from = std::abs(a - corner) < std::abs(corner - above) ? above : a;
                 const int level = static_cast<int>((random() % 160 + 48) * 8) / scale(n);
                 const int difference = level - (from + scale(n) / 2) / scale(n);
@@ -433,18 +487,22 @@ struct Mpeg4 {
                 unsigned size = 0;
                 while (std::abs(difference) >> size)
                     size++;
-                static constexpr const char* kLuma[] = {"011", "11", "10", "010", "001", "0001", "00001", "000001", "0000001"};
-                static constexpr const char* kChroma[] = {"11", "10", "01", "001", "0001", "00001", "000001", "0000001", "00000001"};
+                static constexpr const char* kLuma[] = {"011",  "11",    "10",     "010",    "001",
+                                                        "0001", "00001", "000001", "0000001"};
+                static constexpr const char* kChroma[] = {"11",    "10",     "01",      "001",     "0001",
+                                                          "00001", "000001", "0000001", "00000001"};
                 CHECK(size <= 8);
                 b.code(n ? kChroma[size] : kLuma[size]);
                 b.u(size, static_cast<std::uint32_t>(difference > 0 ? difference : difference + (1 << size) - 1));
                 std::array<double, 64> f{};
                 f[0] = level * scale(n);
                 if (lines) {
-                    static constexpr unsigned kScan[] = {0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20};
+                    static constexpr unsigned kScan[] = {0,  1, 8, 16, 9,  2,  3,  10, 17, 24, 32, 25, 18,
+                                                         11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20};
                     for (unsigned i = 0, place = 1; i < 3; i++) {
                         const unsigned run = random() % 7;
-                        const int amount = static_cast<int>(random() % 12) + 1, value = random() % 2 ? amount : -amount;
+                        const int amount = static_cast<int>(random() % 12) + 1;
+                        const int value = random() % 2 ? amount : -amount;
                         place += run;
                         b.code("000001111");  // written out
                         b.u(1, i == 2);
@@ -457,12 +515,18 @@ struct Mpeg4 {
                     }
                 }
                 for (unsigned i = 0; i < 64; i++) {
+                    const unsigned down = i / 8;
                     double sum = 0;
-                    for (unsigned k = 0; k < 64; k++)
-                        if (f[k] != 0)
-                            sum += f[k] * (k % 8 ? 1 : std::sqrt(0.5)) * (k / 8 ? 1 : std::sqrt(0.5)) * std::cos((2 * (i % 8) + 1) * (k % 8) * 3.14159265358979 / 16) *
-                                   std::cos((2 * (i / 8) + 1) * (k / 8) * 3.14159265358979 / 16);
-                    picture.set(n, x * 8 + i % 8, y * 8 + i / 8) = static_cast<std::uint8_t>(clip(static_cast<int>(std::floor(sum / 4 + 0.5))));
+                    for (unsigned k = 0; k < 64; k++) {
+                        const unsigned rows = k / 8;  // the frequency from top to bottom
+                        if (f[k] != 0) {
+                            sum += f[k] * (k % 8 ? 1 : std::sqrt(0.5)) * (rows ? 1 : std::sqrt(0.5)) *
+                                   std::cos((2 * (i % 8) + 1) * (k % 8) * std::numbers::pi / 16) *
+                                   std::cos((2 * down + 1) * rows * std::numbers::pi / 16);
+                        }
+                    }
+                    picture.set(n, x * 8 + i % 8, y * 8 + i / 8) =
+                        static_cast<std::uint8_t>(clip(static_cast<int>(std::floor(sum / 4 + 0.5))));
                 }
             }
         }
@@ -473,7 +537,8 @@ struct Mpeg4 {
         const Picture before = picture;
         std::array<Vector, w * h> vectors{};
         for (int mb = 0; mb < static_cast<int>(w * h); mb++) {
-            const int column = mb % static_cast<int>(w), across = static_cast<int>(w);
+            const int column = mb % static_cast<int>(w);
+            const int across = static_cast<int>(w);
             const bool above = mb >= across;
             Vector& v = vectors[mb];
             b.u(1, 0);
@@ -481,9 +546,12 @@ struct Mpeg4 {
             b.code("11");  // no other differences
             for (unsigned i = 0; i < 2; i++) {
                 const int l = column ? vectors[mb - 1][i] : 0;
-                const int predicted = above ? median(l, vectors[mb - across][i], column + 1 < across ? vectors[mb - across + 1][i] : 0) : l;
+                const int predicted =
+                    above ? median(l, vectors[mb - across][i], column + 1 < across ? vectors[mb - across + 1][i] : 0)
+                          : l;
                 const int step = static_cast<int>(random() % 15) - 7;
-                static constexpr const char* kSteps[] = {"1", "01", "001", "0001", "000011", "0000101", "0000100", "0000011"};
+                static constexpr const char* kSteps[] = {"1",      "01",      "001",     "0001",
+                                                         "000011", "0000101", "0000100", "0000011"};
                 b.code(kSteps[std::abs(step)]);
                 if (step)
                     b.u(1, step < 0);
@@ -491,12 +559,26 @@ struct Mpeg4 {
                 CHECK(std::abs(v[i]) < 32);
             }
             const auto move = [&](unsigned n, int side, Vector m) {
-                for (int y = 0; y < side; y++)
+                for (int y = 0; y < side; y++) {
                     for (int x = 0; x < side; x++) {
-                        const int px = column * side + x, py = mb / across * side + y, qx = px + (m[0] >> 1), qy = py + (m[1] >> 1), fx = m[0] & 1, fy = m[1] & 1;
-                        const int sum = before.at(n, qx, qy) + before.at(n, qx + fx, qy) + before.at(n, qx, qy + fy) + before.at(n, qx + fx, qy + fy);
-                        picture.set(n, px, py) = static_cast<std::uint8_t>(fx && fy ? (sum + 2 - rounding) >> 2 : fx || fy ? (sum / 2 + 1 - rounding) >> 1 : sum / 4);
+                        const int px = column * side + x;
+                        const int py = mb / across * side + y;
+                        const int qx = px + (m[0] >> 1);
+                        const int qy = py + (m[1] >> 1);
+                        const int fx = m[0] & 1;
+                        const int fy = m[1] & 1;
+                        const int sum = before.at(n, qx, qy) + before.at(n, qx + fx, qy) + before.at(n, qx, qy + fy) +
+                                        before.at(n, qx + fx, qy + fy);
+                        const auto mean = [&] {
+                            if (fx && fy)
+                                return (sum + 2 - rounding) >> 2;
+                            if (fx || fy)
+                                return (sum / 2 + 1 - rounding) >> 1;
+                            return sum / 4;
+                        };
+                        picture.set(n, px, py) = static_cast<std::uint8_t>(mean());
                     }
+                }
             };
             move(0, 16, v);
             Vector half;
@@ -509,16 +591,17 @@ struct Mpeg4 {
     }
 };
 
-void mpeg4() {
+TEST(venezia_mpeg4) {
     Mpeg4 film;
     std::vector<Picture> wanted;
     std::vector<Bytes> units;
     for (unsigned i = 0; i < 8; i++) {
         Bits b = i ? Bits{} : Mpeg4::headers();
-        if (i % 7 == 0)
+        if (i % 7 == 0) {
             film.intra(b, i == 7);
-        else
-            film.moved(b, i % 2);
+        } else {
+            film.moved(b, static_cast<int>(i % 2));
+        }
         units.push_back(b.bytes);
         wanted.push_back(film.picture);
     }
@@ -547,25 +630,44 @@ struct Encoder {
     std::vector<Bytes> units;
     std::vector<unsigned> types;
 
+    // As the ARM's driver fills in the call: first the codes, the time scale, most bits a second and in the buffer and
+    // the coding's own settings, then the bits a second, the buffer, how many pictures from one on its own to the next,
+    // and time.
+    struct Settings {
+        std::uint32_t codes, units, scale, most, most_buffer, coding, slices;
+        std::array<std::uint32_t, 6> rates;
+    };
     // A rate in bits a second, or kConstant and the quantiser.
-    Encoder(Library& l, unsigned width, unsigned height, bool cabac, unsigned level, std::uint32_t rate, unsigned quantiser)
+    static Settings settings(bool cabac, std::uint32_t rate, std::uint32_t quantiser) {
+        return {1u << 8 | (cabac ? 1u : 0u) << 16,
+                1,
+                60,
+                0,
+                0,
+                0,
+                0,
+                rate == kConstant ? std::array<std::uint32_t, 6>{0, quantiser, quantiser, 30, 1, 60}
+                                  : std::array<std::uint32_t, 6>{rate, rate, 0, 30, 1, 60}};
+    }
+    Encoder(Library& l, unsigned width, unsigned height, bool cabac, unsigned level, const Settings& s)
         : library(l), c(l.c), width(width), height(height), command(c.allocate(512)), output(c.allocate(256)) {
-        c.put(command, {c.allocate(512), 0, c.get(library.command + 4), (cabac ? 77u : 66u) | level << 8 | width << 16, height | 1 << 24, 1u << 8 | (cabac ? 1u : 0u) << 16, 1, 60, 0, 0, 0});
+        c.put(command,
+              {c.allocate(512), 0, c.get(library.command + 4), (cabac ? 77u : 66u) | level << 8 | width << 16,
+               height | 1 << 24, s.codes, s.units, s.scale, s.most, s.most_buffer, s.coding, 0, 0, 0, s.slices});
         c.ask(16, {command});
         for (const unsigned at : {76u, 84u}) {
             const std::uint32_t size = c.get(command + at + 4);
             CHECK(size > 64 && size < 0x100'0000);
             c.put(command + at, c.allocate(size));
         }
-        if (rate == kConstant)
-            c.put(command + 120, {0, quantiser, quantiser, 30, 1, 60});
-        else
-            c.put(command + 120, {rate, rate, 0, 30, 1, 60});
+        for (unsigned i = 0; i < s.rates.size(); i++)
+            c.put(command + 120 + 4 * i, s.rates[i]);
         c.put(command + 144, {output, 1});
         c.put(command + 296, {c.allocate(256), c.allocate(256)});
         for (unsigned i = 0; i < 2; i++) {
             const Addr samples = c.allocate(width * height * 3 / 2);
-            c.put(command + 308 + 32 * i, {samples, 0, samples + width * height, 0, height << 16 | width, width << 16 | width, 1, 0});
+            c.put(command + 308 + 32 * i,
+                  {samples, 0, samples + width * height, 0, height << 16 | width, width << 16 | width, 1, 0});
         }
         c.ask(17, {command, library.command});
         for (const unsigned at : {96u, 108u}) {
@@ -579,7 +681,8 @@ struct Encoder {
     void encode(Picture p) {
         const Addr frame = command + 308 + 32 * c.get(command + 304);
         std::uint8_t* to = c.bytes(c.get(frame), width * height * 3 / 2);
-        p.each([&](std::uint8_t& v, bool colour, std::size_t at) { to[(colour ? width * height : 0) + at] = v; }, width);
+        p.each([&](std::uint8_t& v, bool colour, std::size_t at) { to[(colour ? width * height : 0) + at] = v; },
+               width);
         ask(18);
     }
     bool drain() { return ask(19); }
@@ -604,36 +707,46 @@ private:
 // Something that moves, with edges and slopes.
 Picture scene(unsigned width, unsigned height, double time) {
     Picture p(width, height);
-    for (unsigned n = 0; n < 3; n++)
-        for (unsigned y = 0; y < (n ? height / 2 : height); y++)
+    for (unsigned n = 0; n < 3; n++) {
+        for (unsigned y = 0; y < (n ? height / 2 : height); y++) {
             for (unsigned x = 0; x < p.side(n); x++) {
-                const double px = (n ? 2 * x : x) + 1.75 * time, py = (n ? 2 * y : y) - 0.5 * time;
-                const double v = 125 + (n ? 40 : 55) * std::sin(px * 0.11 + n) * std::cos(py * 0.08) + (n ? 0 : 25 * std::sin(0.45 * px + 0.3 * py)) +
+                const double px = (n ? 2 * x : x) + 1.75 * time;
+                const double py = (n ? 2 * y : y) - 0.5 * time;
+                const double v = 125 + (n ? 40 : 55) * std::sin(px * 0.11 + n) * std::cos(py * 0.08) +
+                                 (n ? 0 : 25 * std::sin(0.45 * px + 0.3 * py)) +
                                  (static_cast<int>(px + 400) / 24 % 2 ? 20 : -20);
                 p.set(n, x, y) = static_cast<std::uint8_t>(clip(static_cast<int>(v)));
             }
+        }
+    }
     return p;
 }
 
 double decibels(const Picture& a, const Picture& b) {
-    double squares = 0, count = 0;
-    for (unsigned n = 0; n < 3; n++)
+    double squares = 0;
+    double count = 0;
+    for (unsigned n = 0; n < 3; n++) {
         for (std::size_t i = 0; i < a.planes[n].size(); i++, count++)
             squares += (a.planes[n][i] - b.planes[n][i]) * (a.planes[n][i] - b.planes[n][i]);
+    }
     return 10 * std::log10(255.0 * 255.0 * count / std::max(squares, 1.0));
 }
 
-// What the firmware encodes it also decodes, and it is the film that was given: both kinds of codes, a fixed quantiser and a rate.
-void encoder() {
-    constexpr unsigned kWidth = 128, kHeight = 96, kPictures = 8;
-    for (const bool cabac : {false, true})
+// What the firmware encodes it also decodes, and it is the film that was given: both kinds of codes, a fixed quantiser
+// and a rate.
+TEST(venezia_encoder) {
+    constexpr unsigned kWidth = 128;
+    constexpr unsigned kHeight = 96;
+    constexpr unsigned kPictures = 8;
+    for (const bool cabac : {false, true}) {
         for (const std::uint32_t rate : {Encoder::kConstant, 600'000u}) {
             Console c;
             Library library(c, kWidth, 1, 1);
-            Encoder encoder(library, kWidth, kHeight, cabac, 30, rate, 20);
+            Encoder encoder(library, kWidth, kHeight, cabac, 30, Encoder::settings(cabac, rate, 20));
             for (unsigned i = 0; i < kPictures; i++)
                 encoder.encode(scene(kWidth, kHeight, i));
-            while (encoder.drain()) {}
+            while (encoder.drain()) {
+            }
             encoder.close();
             CHECK(encoder.units.size() == kPictures);
             Decoder decoder(library, kWidth, kHeight, false, encoder.units[0]);
@@ -647,64 +760,192 @@ void encoder() {
             double worst = 1000;
             for (unsigned i = 0; i < kPictures; i++)
                 worst = std::min(worst, decibels(decoder.pictures[i], scene(kWidth, kHeight, i)));
-            if (std::getenv("VITAEMU_TEST_PRINT"))
-                std::printf("%s, rate %u: %zu bytes, the first %zu, worst picture %.1f dB\n", cabac ? "CABAC" : "CAVLC", rate, size, encoder.units[0].size(), worst);
+            if (std::getenv("VITAEMU_TEST_PRINT")) {
+                std::printf("%s, rate %u: %zu bytes, the first %zu, worst picture %.1f dB\n", cabac ? "CABAC" : "CAVLC",
+                            rate, size, encoder.units[0].size(), worst);
+            }
             CHECK(encoder.units[1].size() < encoder.units[0].size() / 2 && encoder.units[1].size() > 200);
             CHECK(worst > (rate ? 30 : 40));
             decoder.close();
             library.close();
         }
+    }
+}
+
+// Films in whole numbers only, which a program of ours gave the encoder of a dev kit too: things that move over a
+// slope, and a still picture with a cut after the fifth.
+int wave(int v, int period) {
+    v %= 2 * period;
+    if (v < 0)
+        v += 2 * period;
+    return v < period ? v : 2 * period - v;
+}
+Picture measured_scene(unsigned width, unsigned height, bool cut, int time) {
+    if (cut)
+        time = time < 5 ? 0 : 40;
+    Picture p(width, height);
+    for (unsigned n = 0; n < 3; n++) {
+        for (unsigned j = 0; j < (n ? height / 2 : height); j++) {
+            for (unsigned i = 0; i < p.side(n); i++) {
+                const int c = static_cast<int>(n);
+                const int x = static_cast<int>(i);
+                const int y = static_cast<int>(j);
+                const int across = (n ? 2 * x : x) * 4 + 7 * time;
+                const int down = (n ? 2 * y : y) * 4 - 5 * time;  // quarters of a sample
+                int v = n ? 100 + wave(across, 130 + 40 * c) * 40 / 130 + wave(down, 90) / 9
+                          : 60 + wave(across, 110) * 60 / 110 + wave(across + 2 * down, 64) * 50 / 64 +
+                                wave(down, 210) * 40 / 210;
+                if (((across + 4000) / 96 + (down + 4000) / 80) % 5 == 0)
+                    v += n ? 12 : 30;
+                if (!n && x / 16 % 5 == 2 && y / 16 % 3 == 1)
+                    v += (x * 7 + y * 13 + time * 5) % 23;
+                p.set(n, i, j) = static_cast<std::uint8_t>(std::clamp(v, 16, 235));
+            }
+        }
+    }
+    return p;
+}
+
+// The streams that the kit's encoder made of these films, byte for byte (docs/hardware/venezia-video.md).
+TEST(venezia_encoder_as_measured) {
+    struct Film {
+        const char* name;
+        bool cut;
+        unsigned width, height, pictures, level;
+        bool cabac;
+        Encoder::Settings settings;
+        std::size_t size;
+        std::uint64_t hash;
+    };
+    const auto codes = [](unsigned cabac, unsigned direct) { return 1u << 8 | cabac << 16 | direct << 24; };
+    const Film films[] = {
+        {"moving, CAVLC",
+         false,
+         128,
+         96,
+         12,
+         30,
+         false,
+         {codes(0, 2), 8008, 240'000, 10'000'000, 12'000'000, 0, 1, {600'000, 720'000, 921'600, 30, 8008, 240'000}},
+         23528,
+         0x606631FF72307338},
+        {"moving, CABAC",
+         false,
+         128,
+         96,
+         16,
+         30,
+         true,
+         {codes(1, 2), 4004, 240'000, 10'000'000, 12'000'000, 0x10, 1, {600'000, 720'000, 921'600, 5, 4004, 240'000}},
+         33160,
+         0x195D7A4385F7F885},
+        {"still, CAVLC",
+         true,
+         160,
+         112,
+         10,
+         20,
+         false,
+         {codes(0, 2), 8008, 240'000, 2'000'000, 2'000'000, 0x10, 1, {300'000, 300'000, 320'000, 30, 8008, 240'000}},
+         10782,
+         0xF423621E059541CD},
+        {"still, CABAC",
+         true,
+         160,
+         112,
+         10,
+         20,
+         true,
+         {codes(1, 2), 8008, 240'000, 2'000'000, 2'000'000, 0x10, 1, {300'000, 300'000, 320'000, 30, 8008, 240'000}},
+         9462,
+         0x5220273DA4E7BB07},
+        {"few bits, CABAC",
+         false,
+         176,
+         144,
+         12,
+         20,
+         true,
+         {codes(1, 2), 8008, 240'000, 2'000'000, 2'000'000, 0x10, 1, {64'000, 64'000, 320'000, 30, 8008, 240'000}},
+         7411,
+         0xD3040775A3EEB5BC},
+    };
+    Console c;
+    Library library(c, 640, 0, 1);
+    for (const Film& f : films) {
+        Encoder encoder(library, f.width, f.height, f.cabac, f.level, f.settings);
+        for (unsigned i = 0; i < f.pictures; i++)
+            encoder.encode(measured_scene(f.width, f.height, f.cut, static_cast<int>(i)));
+        while (encoder.drain()) {
+        }
+        encoder.close();
+        CHECK(encoder.units.size() == f.pictures);
+        std::uint64_t hash = 0xCBF2'9CE4'8422'2325;
+        std::size_t size = 0;
+        encoder.units[0].erase(encoder.units[0].begin(),
+                               encoder.units[0].begin() + static_cast<std::ptrdiff_t>(encoder.headers.size()));
+        for (const Bytes& u : encoder.units) {
+            size += u.size();
+            for (const std::uint8_t b : u)
+                hash = (hash ^ b) * 0x100'0000'01B3;
+        }
+        if (size != f.size || hash != f.hash) {
+            throw TestFailure(std::string(f.name) + ": " + std::to_string(size) + " bytes, on the kit " +
+                              std::to_string(f.size) + (size == f.size ? ", others" : ""));
+        }
+    }
+    library.close();
 }
 
 // A picture of noise that no level has room for. With variable length codes the macroblock unit says that its buffer is
-// full and the firmware makes a picture without differences of it. With CABAC the firmware's own coder goes on writing past
-// the engine's buffers, where nothing is known to be: that has to stop, by name.
-void encoder_overflows() {
-    constexpr unsigned kWidth = 320, kHeight = 240;
+// full, the firmware makes a picture without differences of it and takes a coarser quantiser for the next ones. With
+// CABAC the firmware's own coder goes on writing past the engine's buffers, where nothing is known to be: that has to
+// stop, by name.
+TEST(venezia_encoder_overflows) {
+    constexpr unsigned kWidth = 320;
+    constexpr unsigned kHeight = 240;
     std::mt19937 random(33);
     Picture noise(kWidth, kHeight);
-    for (auto& plane : noise.planes)
+    for (auto& plane : noise.planes) {
         for (auto& v : plane)
             v = static_cast<std::uint8_t>(random());
+    }
     for (const bool cabac : {false, true}) {
         Console c;
         Library library(c, kWidth, 1, 1);
-        Encoder encoder(library, kWidth, kHeight, cabac, 13, Encoder::kConstant, 1);
+        Encoder encoder(library, kWidth, kHeight, cabac, 13, Encoder::settings(cabac, Encoder::kConstant, 1));
         try {
             for (unsigned i = 0; i < 3; i++)
                 encoder.encode(noise);
-            while (encoder.drain()) {}
+            while (encoder.drain()) {
+            }
         } catch (const TestFailure&) {
             if (!cabac)
                 throw;
         }
         CHECK(c.diag.stopped() == cabac);
         if (cabac) {
-            CHECK(encoder.units.empty() && c.diag.report().detail.find("behind venezia's CABAC buffers") != std::string::npos);
+            CHECK(encoder.units.empty() &&
+                  c.diag.report().detail.find("behind venezia's CABAC buffers") != std::string::npos);
             continue;
         }
         encoder.close();
         CHECK(encoder.units.size() == 3);
-        for (unsigned i = 0; i < 3; i++) {
-            // The last unit is a predicted slice: picture i + 1, and 300 macroblocks skipped.
-            Bits slice;
-            for (unsigned field = 0; field < 3; field++)
-                slice.ue(0);
-            slice.u(8, i + 1);
-            const Bytes& u = encoder.units[i];
-            const std::size_t at = u.size() - 6;
-            CHECK(u.size() < 200 && u[at - 1] == 1 && u[at] == 0x41 && u[at + 1] == slice.bytes[0] && (u[at + 2] ^ slice.bytes[1]) < 0x20);
-            CHECK((u[at + 4] << 8 | u[at + 5]) == 0x25B0);
-        }
+        // The last unit is a predicted slice: picture 1, and 300 macroblocks skipped.
+        Bits slice;
+        for (unsigned field = 0; field < 3; field++)
+            slice.ue(0);
+        slice.u(8, 1);
+        const Bytes& u = encoder.units[0];
+        const std::size_t at = u.size() - 6;
+        CHECK(u.size() < 200 && u[at - 1] == 1 && u[at] == 0x41 && u[at + 1] == slice.bytes[0] &&
+              (u[at + 2] ^ slice.bytes[1]) < 0x20);
+        CHECK((u[at + 4] << 8 | u[at + 5]) == 0x25B0);
+        CHECK(encoder.units[1].size() > 200 && encoder.units[2].size() > 200);
         library.close();
     }
 }
 
 }  // namespace
 
-void register_venezia_video_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["venezia_h264"] = h264;
-    tests["venezia_mpeg4"] = mpeg4;
-    tests["venezia_encoder"] = encoder;
-    tests["venezia_encoder_overflows"] = encoder_overflows;
-}
+}  // namespace vitaemu

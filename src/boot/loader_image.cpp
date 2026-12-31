@@ -17,7 +17,7 @@ constexpr std::size_t kHeaderStruct = 0x40, kPolicySize = 0x90;
 const std::uint8_t kSignaturePrefix[18] = {0x30, 0x30, 0x30, 0x0C, 0x06, 0x08, 0x2A, 0x86, 0x48,
                                            0x86, 0xF7, 0x0D, 0x02, 0x09, 0x05, 0x00, 0x04, 0x20};
 
-Bytes span_bytes(ByteSpan s) { return Bytes(s.begin(), s.end()); }
+Bytes span_bytes(ByteSpan s) { return {s.begin(), s.end()}; }
 
 void check_size(const Bytes& b, std::size_t size, const char* what) {
     if (b.size() != size)
@@ -40,7 +40,7 @@ struct Shape {
 };
 
 Shape shape_of(ByteSpan image) {
-    Shape s;
+    Shape s{};
     try {
         s.header = parse_slsk(image);
         check_first_loader_limits(s.header);
@@ -58,8 +58,9 @@ Bytes layer(ByteSpan image, ByteSpan slot8, bool encrypt, const Bytes& iv) {
     const std::size_t size = s.header.decoded_size + kAuthSize;
     Bytes out = span_bytes(image);
     const ByteSpan region = sub(image, s.auth, size);
-    const Bytes done = encrypt ? aes_cbc_encrypt(slot8.first(16), iv, region) : aes_cbc_decrypt(slot8.first(16), iv, region);
-    std::copy(done.begin(), done.end(), out.begin() + s.auth);
+    const Bytes done =
+        encrypt ? aes_cbc_encrypt(slot8.first(16), iv, region) : aes_cbc_decrypt(slot8.first(16), iv, region);
+    std::ranges::copy(done, out.begin() + static_cast<std::ptrdiff_t>(s.auth));
     return out;
 }
 
@@ -75,7 +76,7 @@ Slot8 split_slot8(ByteSpan slot8) {
     return Slot8{slot8.first(32), span_bytes(slot8.subspan(32))};
 }
 
-Bytes reversed(ByteSpan b) { return Bytes(b.rbegin(), b.rend()); }
+Bytes reversed(ByteSpan b) { return {b.rbegin(), b.rend()}; }
 
 }  // namespace
 
@@ -104,9 +105,10 @@ LoaderKeys loader_keys_from(const KeysPage& page) {
     k.iv_layer_slot8 = page.iv_layer_slot8();
     k.seed_slot20 = page.seed_slot20();
     k.slot_344 = page.rom_slot(0x344);
-    for (int set = 0; set < 2; set++)
+    for (int set = 0; set < 2; set++) {
         for (unsigned rev = 0; rev < 6; rev++)
             k.slot_208[set][rev] = page.common_slot(set, 0x208 + rev);
+    }
     for (unsigned rev = 0; rev < 6; rev++)
         k.iv_loader_key[rev] = page.iv_loader_key(rev);
     for (unsigned i = 0; i < 5; i++)
@@ -164,9 +166,10 @@ LoadedLoader load_loader(ByteSpan enp_image, ByteSpan slot206, const LoaderKeys&
 
     // Step 4: HMAC of the header, checked against the RSA signature.
     const Bytes slot20 = aes_ecb_encrypt(keys.slot_344, keys.seed_slot20);
-    if (h.signing_key_index >= keys.rsa_moduli.size() || keys.rsa_moduli[h.signing_key_index].size() != 256)
-        throw Stage0Error(Stage0Step::Signature, "the key file has no RSA key for signature revision " +
-                                                     std::to_string(h.signing_key_index));
+    if (h.signing_key_index >= keys.rsa_moduli.size() || keys.rsa_moduli[h.signing_key_index].size() != 256) {
+        throw Stage0Error(Stage0Step::Signature,
+                          "the key file has no RSA key for signature revision " + std::to_string(h.signing_key_index));
+    }
     const ByteSpan signed_part = sub(image, 0, h.image_size - 0x100);
     const ByteSpan signature = auth.subspan(kSignatureAt, 0x100);
     const Bytes& modulus = keys.rsa_moduli[h.signing_key_index];
@@ -176,8 +179,8 @@ LoadedLoader load_loader(ByteSpan enp_image, ByteSpan slot206, const LoaderKeys&
         expected[0] = 0;
         expected[1] = 1;
         expected[0xCD] = 0;
-        std::copy(std::begin(kSignaturePrefix), std::end(kSignaturePrefix), expected.begin() + 0xCE);
-        std::copy(digest.begin(), digest.end(), expected.begin() + 0xE0);
+        std::ranges::copy(kSignaturePrefix, expected.begin() + 0xCE);
+        std::ranges::copy(digest, expected.begin() + 0xE0);
         // The Cmep's bignum unit takes numbers least significant byte first, and Sony's
         // images and the published keys are stored that way. The big-endian form is
         // accepted too, for key files that hold the modulus the other way round.
@@ -198,11 +201,13 @@ LoadedLoader load_loader(ByteSpan enp_image, ByteSpan slot206, const LoaderKeys&
         if (out.hmac_key_bytes != 0)
             break;
     }
-    if (out.hmac_key_bytes == 0)
-        throw Stage0Error(Stage0Step::Signature,
-                          "the header signature does not match (tried HMAC keys of 32 and 16 bytes and both "
-                          "byte orders of the RSA key and signature); the image is damaged, was personalised for another "
-                          "console, or the key file's slot 0x344, seed or RSA key is wrong");
+    if (out.hmac_key_bytes == 0) {
+        throw Stage0Error(
+            Stage0Step::Signature,
+            "the header signature does not match (tried HMAC keys of 32 and 16 bytes and both "
+            "byte orders of the RSA key and signature); the image is damaged, was personalised for another "
+            "console, or the key file's slot 0x344, seed or RSA key is wrong");
+    }
     out.keyring[0x20] = KeyringSlot{slot20, true};
     const ByteSpan hmac_key = ByteSpan(slot20).first(out.hmac_key_bytes);
 
@@ -223,28 +228,34 @@ LoadedLoader load_loader(ByteSpan enp_image, ByteSpan slot206, const LoaderKeys&
             slot_a = candidate;
         }
     }
-    if (!any_master)
-        throw Stage0Error(Stage0Step::LoaderKey, "the key file has no slot 0x208+revision or loader key IV for key "
-                                                 "revision " + std::to_string(h.key_index));
-    if (out.slot208_set < 0)
+    if (!any_master) {
+        throw Stage0Error(Stage0Step::LoaderKey,
+                          "the key file has no slot 0x208+revision or loader key IV for key "
+                          "revision " +
+                              std::to_string(h.key_index));
+    }
+    if (out.slot208_set < 0) {
         throw Stage0Error(Stage0Step::BodyHmac,
                           "the body does not match its stored HMAC under either published set of slots "
                           "0x208-0x20D; the body is damaged or those slots are wrong in the key file");
+    }
     out.keyring[0xA] = KeyringSlot{slot_a, true};
     for (unsigned i = 0; i < 5; i++) {
         if (keys.iv_aux_key[i].size() != 16)
             continue;  // left out rather than guessed
-        out.keyring[0xB + i] = KeyringSlot{
-            aes_cbc_decrypt(keys.slot_208[out.slot208_set][h.key_index], keys.iv_aux_key[i], auth.subspan(32 * (i + 1), 32)),
-            false};
+        out.keyring[0xB + i] = KeyringSlot{aes_cbc_decrypt(keys.slot_208[out.slot208_set][h.key_index],
+                                                           keys.iv_aux_key[i], auth.subspan(32 * (i + 1), 32)),
+                                           false};
     }
 
     // Step 7: decrypt. The digest check is ours; first_loader has none.
     out.body = aes_cbc_decrypt(ByteSpan(slot_a).first(16), keys.iv_body, body);
     const Bytes digest = sha256(out.body);
-    if (!std::equal(digest.begin(), digest.end(), image.begin() + 0x20))
-        throw Stage0Error(Stage0Step::Body, "the decrypted body does not match the digest in the header; the body "
-                                            "IV in the key file is wrong");
+    if (!std::equal(digest.begin(), digest.end(), image.begin() + 0x20)) {
+        throw Stage0Error(Stage0Step::Body,
+                          "the decrypted body does not match the digest in the header; the body "
+                          "IV in the key file is wrong");
+    }
 
     out.protect_commands = {0x1C1E0008, 0x1C1F0009, 0x1C1F0206, 0x1C1F0207, 0x1C1F0344};
     for (std::uint32_t i = 0; i < 128; i++)
@@ -264,13 +275,16 @@ std::vector<std::uint32_t> key_policy_commands(ByteSpan key_policy) {
     std::vector<std::uint32_t> out;
     const auto lock = [&](std::uint32_t bank, std::uint32_t i) { out.push_back(0x1C1F0000u | bank << 8 | i); };
     const auto bit = [&](std::size_t bitmap, std::uint32_t i) { return (key_policy[bitmap + i / 8] >> (i % 8)) & 1; };
-    const std::uint32_t bank2 = rd32(key_policy, 0), bank6 = rd32(key_policy, 4);
-    for (std::uint32_t i = 0; i < 24; i++)
+    const std::uint32_t bank2 = rd32(key_policy, 0);
+    const std::uint32_t bank6 = rd32(key_policy, 4);
+    for (std::uint32_t i = 0; i < 24; i++) {
         if ((bank2 >> i) & 1)
             lock(2, i);
-    for (std::uint32_t i = 0; i < 8; i++)
+    }
+    for (std::uint32_t i = 0; i < 8; i++) {
         if ((bank6 >> i) & 1)
             lock(6, i);
+    }
     // Bitmaps: bank 0 at 0x10, 1 at 0x20, 3 at 0x30, 4 at 0x50, 5 at 0x60, 7 at 0x70.
     for (std::uint32_t i = 0; i < 128; i++) {
         if (bit(0x10, i) && i != 10)
@@ -298,9 +312,10 @@ std::vector<std::uint32_t> key_policy_commands(ByteSpan key_policy) {
         if (slot == 10)
             continue;
         std::uint32_t permissions = 0;
-        for (unsigned i = 0; i < 8; i++)
+        for (unsigned i = 0; i < 8; i++) {
             if ((records[offset + 2] >> i) & 1)
                 permissions |= 1u << kept[i];
+        }
         out.push_back((~permissions & 0x1C1F0000u) | slot);
     }
     return out;

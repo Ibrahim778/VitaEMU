@@ -1,23 +1,23 @@
 // The interrupt controller on its own. docs/hardware/arm-mpcore.md.
 #include <algorithm>
 #include <functional>
-#include <map>
 #include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "core/diagnostics.h"
+#include "hw/arm/core_watch.h"
 #include "hw/arm/gic.h"
 #include "test_util.h"
 
-using namespace vitaemu;
+namespace vitaemu {
 
 namespace {
 
 // Offsets, by the names of the GIC architecture's first version.
-constexpr Addr ICCICR = 0x00, ICCPMR = 0x04, ICCBPR = 0x08, ICCIAR = 0x0C, ICCEOIR = 0x10, ICCRPR = 0x14, ICCHPIR = 0x18,
-               ICCABPR = 0x1C;
+constexpr Addr ICCICR = 0x00, ICCPMR = 0x04, ICCBPR = 0x08, ICCIAR = 0x0C, ICCEOIR = 0x10, ICCRPR = 0x14,
+               ICCHPIR = 0x18, ICCABPR = 0x1C;
 constexpr Addr ICDDCR = 0x000, ICDICTR = 0x004, ICDISR = 0x080, ICDISER = 0x100, ICDICER = 0x180, ICDISPR = 0x200,
                ICDIPR = 0x400, ICDIPTR = 0x800, ICDSGIR = 0xF00;
 
@@ -41,14 +41,14 @@ struct Rig {
         as = {core, secure};
         return *this;
     }
-    std::uint32_t c(Addr o) { return cpu->read(o, 4); }
-    void c(Addr o, std::uint32_t v) { cpu->write(o, 4, v); }
-    std::uint32_t d(Addr o) { return dist->read(o, 4); }
-    void d(Addr o, std::uint32_t v) { dist->write(o, 4, v); }
-    std::uint32_t b(Addr o) { return dist->read(o, 1); }  // one byte
-    void b(Addr o, std::uint32_t v) { dist->write(o, 1, v); }
+    std::uint32_t c(Addr o) const { return cpu->read(o, 4); }
+    void c(Addr o, std::uint32_t v) const { cpu->write(o, 4, v); }
+    std::uint32_t d(Addr o) const { return dist->read(o, 4); }
+    void d(Addr o, std::uint32_t v) const { dist->write(o, 4, v); }
+    std::uint32_t b(Addr o) const { return dist->read(o, 1); }  // one byte
+    void b(Addr o, std::uint32_t v) const { dist->write(o, 1, v); }
 
-    bool said(const std::string& what) const { return std::find(trace.begin(), trace.end(), what) != trace.end(); }
+    bool said(const std::string& what) const { return std::ranges::find(trace, what) != trace.end(); }
 
     // As SKBL sets the controller up: interrupts 128 to 159 secure, everything else not,
     // secure ones are FIQs.
@@ -74,13 +74,14 @@ struct Rig {
     }
 };
 
-void gic_registers() {
+TEST(gic_registers) {
     Rig g;
     // After reset nothing is enabled but the software-generated interrupts, which
     // always are, and everything is secure.
     CHECK(g.c(ICCICR) == 0 && g.c(ICCPMR) == 0 && g.c(ICCBPR) == 2 && g.c(ICCABPR) == 3);
     CHECK(g.c(ICCRPR) == 0xFF && g.c(ICCHPIR) == 1023 && g.c(ICCIAR) == 1023);
-    CHECK(g.d(ICDDCR) == 0 && g.d(ICDICTR) == 0xFC67 && g.d(ICDISR) == 0 && g.d(ICDISER) == 0xFFFF && g.d(ICDISER + 4) == 0);
+    CHECK(g.d(ICDDCR) == 0 && g.d(ICDICTR) == 0xFC67 && g.d(ICDISR) == 0 && g.d(ICDISER) == 0xFFFF &&
+          g.d(ICDISER + 4) == 0);
     // Set and clear.
     g.d(ICDISER + 8, 0x80000001);
     g.d(ICDISER + 8, 0x00000010);
@@ -138,7 +139,7 @@ void gic_registers() {
 
 // What the non-secure world sees and can change.
 // An access that is not aligned is none of the controller's: refused, and nothing changed.
-void gic_unaligned() {
+TEST(gic_unaligned) {
     Rig g;
     const auto refused = [&](Addr offset) {
         return throws<UnmappedOffset>([&] { g.d(offset); }) && throws<UnmappedOffset>([&] { g.d(offset, 0xFFFFFFFF); });
@@ -151,7 +152,7 @@ void gic_unaligned() {
     CHECK(g.b(ICDIPR + 0xFF) == 0xF8);
 }
 
-void gic_views() {
+TEST(gic_views) {
     Rig g;
     g.start();
     g.give(135, 0x40, 1);  // secure
@@ -166,10 +167,12 @@ void gic_views() {
     g.b(ICDIPR + 135, 0xF8);
     g.d(ICDIPTR + 132, 0x0F0F0F0F);
     g.on(0, true);
-    CHECK(g.d(ICDISR + 16) == 0 && g.d(ICDISER + 16) == 0x80 && g.b(ICDIPR + 135) == 0x40 && g.d(ICDIPTR + 132) == 0x01000000);
+    CHECK(g.d(ICDISR + 16) == 0 && g.d(ICDISER + 16) == 0x80 && g.b(ICDIPR + 135) == 0x40 &&
+          g.d(ICDIPTR + 132) == 0x01000000);
     // Its own: a priority is the lower half of the range, shifted.
     g.on(0, false);
-    CHECK(g.d(ICDISER + 4) == 0x300 && g.b(ICDIPR + 40) == 0x80 && g.b(ICDIPR + 41) == 0x40 && g.d(ICDIPTR + 40) == 0x0103);
+    CHECK(g.d(ICDISER + 4) == 0x300 && g.b(ICDIPR + 40) == 0x80 && g.b(ICDIPR + 41) == 0x40 &&
+          g.d(ICDIPTR + 40) == 0x0103);
     g.b(ICDIPR + 40, 0x55);
     CHECK(g.b(ICDIPR + 40) == 0x50);
     g.d(ICDICER + 4, 0x200);
@@ -209,7 +212,7 @@ void gic_views() {
     CHECK(!g.diag.stopped());
 }
 
-void gic_delivery() {
+TEST(gic_delivery) {
     Rig g;
     // Each thing that keeps an interrupt from a core, one at a time.
     g.gic.set_line(135, true);
@@ -271,8 +274,9 @@ void gic_delivery() {
 
 // The clear-pending registers drop what was remembered of an edge. A line that is high
 // is not theirs to clear, nor is what a core sent, nor what is of the other world.
-void gic_clear_pending() {
-    constexpr Addr kSet = 0x200, kClear = 0x280;
+TEST(gic_clear_pending) {
+    constexpr Addr kSet = 0x200;
+    constexpr Addr kClear = 0x280;
     Rig g;
     g.start();
     g.on(0, true).d(0xC00 + 4 * (40 / 16), 0xAAAAAAAA);  // 32 to 47 by their edge
@@ -301,7 +305,7 @@ void gic_clear_pending() {
 }
 
 // An interrupt that counts by its edge is remembered when the line has gone low again.
-void gic_edges() {
+TEST(gic_edges) {
     Rig g;
     g.start();
     g.give(200, 0x80, 1);
@@ -323,7 +327,7 @@ void gic_edges() {
 }
 
 // A core's own edge: its copy of the interrupt's settings, and pending until it takes it.
-void gic_private_edge() {
+TEST(gic_private_edge) {
     Rig g;
     g.start();
     CHECK(g.d(0xC04) == 0x7DC00000);
@@ -353,7 +357,7 @@ void gic_private_edge() {
     CHECK(throws<std::logic_error>([&] { g.gic.raise_private(4, 27); }));
 }
 
-void gic_preemption() {
+TEST(gic_preemption) {
     Rig g;
     g.start();
     g.give(130, 0x60, 1);
@@ -412,7 +416,7 @@ void gic_preemption() {
 }
 
 // The set-pending registers say what waits, whether or not it is enabled or has a target.
-void gic_pending() {
+TEST(gic_pending) {
     Rig g;
     g.on(0, true);
     for (unsigned w = 0; w < 8; w++)
@@ -430,7 +434,7 @@ void gic_pending() {
     CHECK(g.on(0, false).d(ICDISPR + 20) == 1u << 24);
 }
 
-void gic_sgi() {
+TEST(gic_sgi) {
     Rig g;
     g.start();
     // Interrupt 3 is non-secure on every core but 2.
@@ -472,7 +476,7 @@ void gic_sgi() {
 }
 
 // What each world is told of an interrupt that is the other's.
-void gic_special_ids() {
+TEST(gic_special_ids) {
     Rig g;
     g.start();
     g.give(135, 0x40, 1);
@@ -481,7 +485,7 @@ void gic_special_ids() {
     g.on(0, true).d(ICDICER + 16, 0x80);
     g.give(40, 0xA0, 1);
     g.gic.set_line(40, true);
-    CHECK(g.irq[0] && g.c(ICCHPIR) == 1022 && g.c(ICCIAR) == 1022 && g.irq[0]);   // not taken either
+    CHECK(g.irq[0] && g.c(ICCHPIR) == 1022 && g.c(ICCIAR) == 1022 && g.irq[0]);  // not taken either
     g.c(ICCICR, 0xF);  // the secure world may take non-secure ones
     CHECK(g.c(ICCHPIR) == 40 && g.c(ICCIAR) == 40 && !g.irq[0]);
     g.gic.set_line(40, false);
@@ -499,7 +503,7 @@ void gic_special_ids() {
 
 // A core that sleeps in an interrupt's handler ends the interrupt when it wakes, and the
 // controller has been reset since. With nothing running the write changes nothing.
-void gic_end_after_reset() {
+TEST(gic_end_after_reset) {
     Rig g;
     g.start();
     g.give(130, 0x60, 1);
@@ -513,7 +517,7 @@ void gic_end_after_reset() {
 }
 
 // An end that does not fit what is running is a mistake of the guest's, or of this model: a stop.
-void gic_bad_end() {
+TEST(gic_bad_end) {
     const auto stop_of = [](const std::function<void(Rig&)>& f) {
         Rig g;
         g.start();
@@ -540,20 +544,76 @@ void gic_bad_end() {
           }).find("interrupt 0") != std::string::npos);
 }
 
+// The page of a core's floating-point exceptions and branches, with a core of the test's own.
+TEST(core_watch_registers) {
+    using K = ArmWay::Kind;
+    CoreWatch watch;
+    bool line = false;
+    watch.on_interrupt = [&](bool level) { line = level; };
+    // Without a core it is storage, and there was no branch.
+    watch.write(0, 4, 0x87);
+    watch.write(0x100, 4, 1);
+    CHECK(watch.read(0x100, 4) == 1 && watch.read(0x004, 4) == 0 && watch.read(0x20C, 4) == 0 &&
+          watch.read(0x3FC, 4) == 0 && !line);
+    for (Addr at : {0x000u, 0x008u, 0x104u, 0x1FCu, 0x400u})
+        CHECK(throws<UnmappedOffset>([&] { watch.read(at, 4); }));
+    CHECK(throws<UnmappedOffset>([&] { watch.read(0x200, 2); }));
+    CHECK(throws<UnmappedOffset>([&] { watch.write(0x200, 4, 0); }));
+
+    std::uint32_t asked = ~0u;
+    std::uint32_t set = 0;
+    ArmWays w;
+    watch.watch_float = [&](std::uint32_t flags) {
+        asked = flags;
+        return set & flags;
+    };
+    watch.watch_ways = [&](bool on) { w.on = on; };
+    watch.ways = [&] { return w; };
+    // The first exceptions stay in the status until it is cleared; and are back if the core still has them.
+    watch.write(0, 4, 0x87);
+    CHECK(asked == 0x87 && !line);
+    set = 0x12;
+    watch.float_flags(0x02);
+    CHECK(asked == 0 && line && watch.read(0x004, 4) == 0x02);
+    watch.write(0, 4, 0x10);  // not looked at while there is a status
+    CHECK(asked == 0 && line && watch.read(0x004, 4) == 0x02);
+    watch.write(0x004, 4, 0);
+    CHECK(line);
+    watch.write(0x004, 4, 1);
+    CHECK(line && watch.read(0x004, 4) == 0x10 && asked == 0);
+    set = 0;
+    watch.write(0x004, 4, 1);
+    CHECK(!line && watch.read(0x004, 4) == 0 && asked == 0x10);
+
+    // Four words for a branch.
+    CHECK(watch.read(0x100, 4) == 0);
+    w.last = 5;
+    watch.write(0x100, 4, 1);
+    CHECK(w.on && watch.read(0x100, 4) == 0x501);
+    const auto four = [&](unsigned n) {
+        return std::vector<std::uint32_t>{watch.read(0x200 + 16 * n, 4), watch.read(0x204 + 16 * n, 4),
+                                          watch.read(0x208 + 16 * n, 4), watch.read(0x20C + 16 * n, 4)};
+    };
+    using Four = std::vector<std::uint32_t>;
+    w.all[0] = {K::Branch, true, true, true, 0, 0x1001, 0x2001, 7};
+    w.all[1] = {K::Branch, false, false, false, 0, 0x1000, 0x2000, 7};
+    w.all[2] = {K::Indirect, true, false, true, 0, 0x1000, 0x2001, 7};
+    w.all[3] = {K::Barrier, false, false, true, 0, 0x1000, 0x1004, 7};
+    w.all[31] = {K::Exception, false, false, true, 4, 0x1000, 0x10, 7};
+    CHECK(four(0) == (Four{7, 0x1000, 0x2000, 0x8000'1700}) && four(1) == (Four{7, 0x1000, 0x2000, 0x8000'0000}));
+    CHECK(four(2) == (Four{7, 0x1000, 0x2000, 0x8000'1501}) && four(3) == (Four{7, 0x1000, 0x1004, 0x8000'0403}));
+    CHECK(four(4) == (Four{0, 0, 0, 0}) && four(31) == (Four{7, 0x1000, 0x10, 0x8000'04C2}));
+    for (const auto& [number, shown] :
+         {std::pair{1u, 9u}, {2u, 0xAu}, {3u, 0xBu}, {5u, 0xEu}, {6u, 0xFu}, {7u, 0xBu}, {13u, 2u}}) {
+        w.all[31].exception = static_cast<std::uint8_t>(number);
+        CHECK((four(31)[3] >> 4 & 0xF) == shown);
+    }
+    watch.float_flags(0x80);
+    CHECK(line);
+    watch.reset();
+    CHECK(!line && watch.read(0x004, 4) == 0 && asked == 0);
+}
+
 }  // namespace
 
-void register_gic_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["gic_registers"] = gic_registers;
-    tests["gic_unaligned"] = gic_unaligned;
-    tests["gic_views"] = gic_views;
-    tests["gic_delivery"] = gic_delivery;
-    tests["gic_edges"] = gic_edges;
-    tests["gic_private_edge"] = gic_private_edge;
-    tests["gic_clear_pending"] = gic_clear_pending;
-    tests["gic_preemption"] = gic_preemption;
-    tests["gic_sgi"] = gic_sgi;
-    tests["gic_pending"] = gic_pending;
-    tests["gic_special_ids"] = gic_special_ids;
-    tests["gic_bad_end"] = gic_bad_end;
-    tests["gic_end_after_reset"] = gic_end_after_reset;
-}
+}  // namespace vitaemu

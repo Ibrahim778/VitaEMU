@@ -28,4 +28,17 @@ Bytes start_order(std::uint32_t which) {
     return p;
 }
 
+std::optional<Bytes> Starter::packet(ByteSpan p) {
+    if (protocol(p) == kDcmp && p.size() >= 22 && p[16] == 2 && p[17] == 4 && p[20] == 0xF && p[21] == 1)
+        seen_ = started_ = false;  // the kit starts
+    const std::optional<Notice> n = notice(p);
+    if (!n || n->protocol != protocol_)
+        return std::nullopt;
+    started_ = n->there && (n->started || seen_);
+    seen_ = n->there;
+    if (!n->there || n->started)
+        return std::nullopt;
+    return start_order(protocol_);
+}
+
 }  // namespace vitaemu::deci4p

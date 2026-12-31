@@ -1,6 +1,7 @@
 // What the parts of the decoder share.
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <vector>
@@ -21,23 +22,23 @@ enum : std::uint16_t {
     kDirect16 = 16,  // B_Skip or B_Direct_16x16
     kT8x8 = 32,
     kFieldMb = 64,
-    kNxN = 128,      // I_NxN
+    kNxN = 128,  // I_NxN
 };
 
 // What later macroblocks and the deblocking filter read of one that was decoded.
 struct MbInfo {
     std::uint32_t slice = 0;  // the number of the slice that decoded it; 0: none
     std::uint16_t flags = 0;
-    std::uint8_t qp = 0;      // QPy, 0 for I_PCM
-    std::uint8_t cbp = 0;     // luma bits 0-3, chroma 4-5
+    std::uint8_t qp = 0;   // QPy, 0 for I_PCM
+    std::uint8_t cbp = 0;  // luma bits 0-3, chroma 4-5
     std::uint8_t chroma_mode = 0;
-    std::uint8_t direct = 0;  // 8x8 blocks predicted direct
-    std::uint32_t coded = 0;  // bits 24-26: the DC blocks of Y, Cb, Cr had coefficients
-    std::uint8_t nz[24] = {};     // coefficients of each 4x4 block: Y in raster order, Cb, Cr
-    std::int8_t modes[16] = {};   // intra NxN, raster order
+    std::uint8_t direct = 0;     // 8x8 blocks predicted direct
+    std::uint32_t coded = 0;     // bits 24-26: the DC blocks of Y, Cb, Cr had coefficients
+    std::uint8_t nz[24] = {};    // coefficients of each 4x4 block: Y in raster order, Cb, Cr
+    std::int8_t modes[16] = {};  // intra NxN, raster order
     std::int16_t mv[2][16][2] = {};
-    std::int8_t ref[2][4] = {};   // index in the list; -1: not used
-    std::uint32_t refid[2][4] = {};  // what it points at; 0: not used
+    std::int8_t ref[2][4] = {};       // index in the list; -1: not used
+    std::uint32_t refid[2][4] = {};   // what it points at; 0: not used
     std::uint8_t mvd[2][16][2] = {};  // |mvd|, held to 127
 };
 
@@ -52,16 +53,16 @@ struct Macroblock {
     enum Kind : std::uint8_t { kI4x4, kI8x8, kI16x16, kPcm, kP, kB };
     Kind kind;
     bool skip, t8x8;
-    std::uint8_t type;       // mb_type within its kind of slice; intra: within the I table
-    std::uint8_t pred16;     // Intra16x16PredMode
+    std::uint8_t type;    // mb_type within its kind of slice; intra: within the I table
+    std::uint8_t pred16;  // Intra16x16PredMode
     std::uint8_t chroma_mode;
     std::uint8_t cbp;
-    std::uint8_t sub[4];     // sub_mb_type
-    std::int8_t modes[16];   // of each 4x4 (8x8: of each quarter): rem_intra_mode, -1: as predicted
-    std::int8_t ref[2][4];   // by partition
+    std::uint8_t sub[4];         // sub_mb_type
+    std::int8_t modes[16];       // of each 4x4 (8x8: of each quarter): rem_intra_mode, -1: as predicted
+    std::int8_t ref[2][4];       // by partition
     std::int16_t mvd[2][16][2];  // by partition * 4 + sub-partition
-    std::uint32_t dc_coded;  // as MbInfo::coded
-    std::int16_t luma[256];  // 16 blocks of 16 by luma4x4BlkIdx, or 4 blocks of 64
+    std::uint32_t dc_coded;      // as MbInfo::coded
+    std::int16_t luma[256];      // 16 blocks of 16 by luma4x4BlkIdx, or 4 blocks of 64
     std::int16_t luma_dc[16];
     std::int16_t chroma_dc[2][4];
     std::int16_t chroma[2][64];
@@ -102,6 +103,27 @@ struct Ref {
     std::int32_t order = 0;  // of the field, or the smaller of the two
 };
 
+// Of one field of a frame, or of a frame: the smaller of its two.
+inline std::int32_t order_of(const Picture& p, unsigned structure) {
+    if (structure == kTop)
+        return p.top_order;
+    if (structure == kBottom)
+        return p.bottom_order;
+    return std::min(p.top_order, p.bottom_order);
+}
+
+// The order count that the weights and scales of table `t` (State::table) are made for: of the
+// top field (1), of the bottom field (2), or of the picture as it is coded (0).
+inline std::int32_t current_order(const SliceSetup& set, unsigned t) {
+    unsigned structure = kFrame;
+    if (t == 1 || (set.field && !set.bottom)) {
+        structure = kTop;
+    } else if (t == 2 || set.field) {
+        structure = kBottom;
+    }
+    return order_of(*set.current, structure);
+}
+
 // The field `parity` (1: bottom) of a frame in a list.
 inline Ref field_of(Ref r, unsigned parity) {
     if (!r.picture)
@@ -137,36 +159,43 @@ struct State {
     unsigned width = 0, rows = 0;  // of the picture (of a field picture: the field), in macroblocks
     unsigned height = 0;           // of the frame
     unsigned address = 0, good = 0, first_address = 0;  // CurrMbAddr
-    unsigned copied = 0;      // macroblocks of this slice that deblock_into has had
+    unsigned copied = 0;                                // macroblocks of this slice that deblock_into has had
     bool done = true, broken = false;
-    int skips = -1;           // CAVLC: left to skip before a coded one; -1: to be read
+    int skips = -1;  // CAVLC: left to skip before a coded one; -1: to be read
     // For intra samples: the left neighbours of lines 0 to 7 and of 8 to 15, and the others.
     bool use_left[2] = {}, use_top = false, use_top_left = false, use_top_right = false;
     // Lines from the current macroblock's first one up to the samples above it, in its own
     // lines: 1, but half of one where a field macroblock has a frame pair above.
+    Decoder::Fetched fetched;  // for this macroblock
     int qp = 0;
     bool qp_changed = false;  // the last macroblock had a mb_qp_delta other than 0
 
     // The current macroblock. A field macroblock's planes are its field's, and mby counts in
     // them.
     unsigned mbx = 0, mby = 0;
-    unsigned index = 0;    // of mbs: the frame's grid, a pair's macroblocks above one another
-    unsigned bottom = 0;   // MBAFF: the second of its pair
+    unsigned index = 0;   // of mbs: the frame's grid, a pair's macroblocks above one another
+    unsigned bottom = 0;  // MBAFF: the second of its pair
     bool field_mb = false;
-    unsigned parity = 0;   // of a field macroblock
+    unsigned parity = 0;                                                   // of a field macroblock
     bool pair_field = false, inferred_field = false, top_skipped = false;  // MBAFF
-    Pair a, b, c, d;       // left, above, above right, above left
+    Pair a, b, c, d;                                                       // left, above, above right, above left
     MbInfo* mb_info = nullptr;
     const MbInfo *left = nullptr, *top = nullptr;  // mbAddrA and mbAddrB
-    Macroblock mb;
-    Cache cache;
+    Macroblock mb{};
+    Cache cache{};
     Plane y, cb, cr;  // of the current picture or field
+    // Plane 0 (luma), 1 (Cb) or 2 (Cr) of them.
+    const Plane& plane(int i) const {
+        if (i == 0)
+            return y;
+        return i == 1 ? cb : cr;
+    }
 
-    Scales scales;
+    Scales scales{};
     Ref refs[2][32];
     // Of the list as given (0) and of each parity's field macroblocks in MBAFF (1, 2).
-    std::int16_t implicit[3][32][32];  // w1 of each pair
-    int direct_scale[3][32];           // DistScaleFactor of list 0's entries
+    std::int16_t implicit[3][32][32]{};  // w1 of each pair
+    int direct_scale[3][32]{};           // DistScaleFactor of list 0's entries
 
     unsigned table() const { return set.mbaff && field_mb ? 1 + parity : 0; }
     // An entry of the current macroblock's list: in a field macroblock of an MBAFF picture
@@ -217,8 +246,17 @@ bool cabac_skip_flag(State& s);
 bool cabac_field_flag(State& s);  // mb_field_decoding_flag
 // What an intra NxN block's mode is predicted as.
 inline int predicted_mode(const Cache& c, int i) {
-    const int a = c.modes[i - 1], b = c.modes[i - 8];
-    return a < 0 || b < 0 ? 2 : a < b ? a : b;
+    const std::int8_t a = c.modes[i - 1];
+    const std::int8_t b = c.modes[i - 8];
+    return a < 0 || b < 0 ? 2 : std::min(a, b);
+}
+// Whether the sample above and to the left of the block at (x, y) of the macroblock is there.
+inline bool has_corner(const State& s, int x, int y) {
+    if (x && y)
+        return true;
+    if (x)
+        return s.use_top;
+    return y ? s.use_left[(y - 1) / 2] : s.use_top_left;
 }
 
 // motion.cpp: fills the cache's motion and gives the macroblock's, to mb_info.
@@ -244,6 +282,6 @@ void add_chroma_residual(State& s);  // both planes, over the prediction
 
 // deblock.cpp
 // planes: the Y, Cb and Cr to filter.
-void deblock_macroblock(State& s, const Plane (&planes)[3], unsigned x, unsigned y, const SliceInfo& slice);
+void deblock_macroblock(State& s, const std::array<Plane, 3>& planes, unsigned x, unsigned y, const SliceInfo& slice);
 
 }  // namespace vitaemu::h264

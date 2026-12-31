@@ -18,11 +18,11 @@
 namespace vitaemu {
 
 struct SlskHeader {
-    std::uint32_t magic;       // 0x64B2C8E5
-    std::uint32_t image_size;  // size of the header area; the body follows it
-    std::uint32_t first_part_size;   // size of the version string at 0x40
-    std::uint32_t second_part_size;  // size of the dynamic key revoke block
-    std::uint32_t decoded_size;      // size of the body; the first loader allows 0x1C000
+    std::uint32_t magic;              // 0x64B2C8E5
+    std::uint32_t image_size;         // size of the header area; the body follows it
+    std::uint32_t first_part_size;    // size of the version string at 0x40
+    std::uint32_t second_part_size;   // size of the dynamic key revoke block
+    std::uint32_t decoded_size;       // size of the body; the first loader allows 0x1C000
     std::uint16_t key_index;          // encryption key revision, 0 to 5
     std::uint16_t signing_key_index;  // signature public key revision, 0 to 15
 };

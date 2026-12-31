@@ -2,7 +2,7 @@
 
 A development kit gets a wired network through its multi connector: a USB Ethernet adapter there makes USB port 2 a host.
 The 3.65 update for kits has drivers for two adapters, SMSC's LAN9500 and Realtek's RTL8152; VitaEMU
-has both. `--network-adapter realtek` takes the second, and SMSC's is the default.
+has both. `--network-adapter realtek` takes the second, and SMSC's is the default except for a PS TV.
 The Wi-Fi chip is not there: it runs firmware that the kernel sends it on top of a ROM nobody has published. The design with
 the ways that were compared is `docs/superpowers/specs/2026-12-24-network-design.md`.
 
@@ -32,7 +32,7 @@ kernel's driver - EHCI lists - adapter - NetLink - router - the test host
   It reads the hardware address from the adapter's EEPROM. VitaEMU puts one there that belongs to nobody (locally
   administered), made from the console's own secrets, so each console keeps its own.
 - An address is asked for only when a connection profile is started. The kit's Settings have one for the adapter, "USB Ethernet",
-  behind the entry for saving an access point by hand; a console with a released one's switches (`console new --release`) does not show it. "Connect" in Settings and the connection test stay grey: before they look
+  behind the entry for saving an access point by hand; a console in release mode (`console new --release`) does not show it until `vitaemu-fw console mode` changes that. "Connect" in Settings and the connection test stay grey: before they look
   at any profile they ask the Wi-Fi driver for its state, and it has no chip. An application that wants the network starts
   the saved profile all the same: the Browser does. From then on the console connects by itself as it starts.
 - It then asks for two names of PlayStation Network. They are refused, and it goes on without.
@@ -40,6 +40,24 @@ kernel's driver - EHCI lists - adapter - NetLink - router - the test host
   The same with the adapter behind the hub, and when it was out and in again during the sleep.
 - An adapter that is pulled out and put back while the console is awake gets no address by itself. The kernel starts it, and
   the next application that wants the network, such as the Browser, has it ask.
+
+## A saved connection
+
+Settings keeps connections in vd0's registry, whose format is the PSP's but for the check sum. `src/console/registry.cpp` reads it, and
+`vitaemu-fw wired on` saves the adapter's connection there, for a console whose Settings do not offer it.
+
+| `system.ireg` | |
+|---|---|
+| `0x08`, 20 bytes | SHA-1 of the file, with zeros here |
+| from `0xBC` | 1024 records of 60 bytes, one for each category: `0x020CF2B8`, its parent's record (2), its own (2), 2 bytes, keys (2), blocks (2), its name (28), and from byte 44 its blocks (2 each) |
+
+`system.dreg` has blocks of 512 bytes in lines of 32. The first line of a category is its header. Its check sum, 4 bytes at 14, is made of the SHA-1 of all
+its blocks, with zeros in the sum's place: each byte is the exclusive or of five of the hash's that follow each other. A key's line
+has its kind (1 category, 2 number, 3 text, 4 bytes), its name (27), and the number, or the size (2), the lines and the first line of a text.
+
+Connections are `/CONFIG/NET/01` to `30`. In `COMMON`, `conf_flag` 1 says that there is one, and `device` 1 that it is Ethernet's; with
+0, 2 or 3 the console asks for no address. `/CONFIG/NET/ETH` is another one, probably PS TV's:
+a PS TV asks for an address over Realtek's adapter with no connection saved.
 
 ## SMSC's adapter: LAN9500
 
@@ -55,7 +73,8 @@ driver decides which matter. An unknown register, request or bit stops the run.
 With `--usb-hub` a USB 1.1 hub is between the console and the adapter, which then runs at full speed, 12 Mbit/s, over the OHCI controller
 ([usb.md](usb.md)).
 
-Resets, the PHY and the EEPROM answer at once. Received frames wait in a queue of 20 KB; what does not fit is lost, as on the
+Resets, the PHY and the EEPROM answer at once. With `--device-times` the link comes up only once the two ends have agreed on it, 84 ms
+after the cable goes in and 1.3 s after the chip begins anew, as IEEE 802.3 (clause 28) has it. Received frames wait in a queue of 20 KB; what does not fit is lost, as on the
 real chip.
 
 ## Realtek's adapter: RTL8152

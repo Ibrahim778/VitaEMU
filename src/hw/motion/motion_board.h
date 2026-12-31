@@ -28,6 +28,12 @@ public:
     ~MotionBoard();
     MotionBoard(const MotionBoard&) = delete;
     MotionBoard& operator=(const MotionBoard&) = delete;
+    MotionBoard(MotionBoard&&) = delete;
+    MotionBoard& operator=(MotionBoard&&) = delete;
+
+    // Its oscillators, its PLL and the converter's calibration take their time from now on, and so
+    // does it to start after its supply and to wake from STOP (docs/STANDINS.md, 210).
+    void take_time();
 
     bool run_until(Picoseconds time);  // false once the run has stopped
     Picoseconds now() const;

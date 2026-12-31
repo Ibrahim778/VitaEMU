@@ -21,7 +21,8 @@ class OhciLists {
 public:
     // What a frame holds, in bytes at full speed, and what a packet takes beside its data (USB 2.0, 5.6 to 5.8).
     static constexpr unsigned kFrameBytes = 1500, kPacketBytes = 13;
-    static constexpr std::uint32_t kOverrun = 1, kDoneWritten = 2;  // HcInterruptStatus: SchedulingOverrun, WritebackDoneHead
+    static constexpr std::uint32_t kOverrun = 1,
+                                   kDoneWritten = 2;  // HcInterruptStatus: SchedulingOverrun, WritebackDoneHead
 
     // A list's registers: its head, the ED whose turn it is, and "filled" of HcCommandStatus.
     struct List {
@@ -60,10 +61,10 @@ private:
     std::uint32_t copy(const Td& td, std::uint8_t* data, std::uint32_t size, bool to_memory);
 
     Bus& memory_;
-    std::uint32_t done_ = 0;                       // HcDoneHead
+    std::uint32_t done_ = 0;  // HcDoneHead
     static constexpr unsigned kNobodyWaits = 7;
-    unsigned done_in_ = kNobodyWaits;              // frames until it is handed over
-    unsigned room_ = 0;                            // left in this frame
+    unsigned done_in_ = kNobodyWaits;  // frames until it is handed over
+    unsigned room_ = 0;                // left in this frame
     bool full_ = false, moved_ = false;
 };
 

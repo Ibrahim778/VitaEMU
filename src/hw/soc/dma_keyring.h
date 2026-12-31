@@ -32,7 +32,7 @@ private:
     class ArmSide;
     std::array<std::array<std::uint8_t, kSlotSize>, kSlots> slots_{};
     std::array<std::uint8_t, kSlots> filled_{};  // a bit for each word that was written
-    std::uint32_t settings_[2] = {};  // a bit for each slot the non-secure world may use, and one not known
+    std::uint32_t settings_[2] = {};             // a bit for each slot the non-secure world may use, and one not known
 };
 
 }  // namespace vitaemu

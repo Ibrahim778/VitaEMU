@@ -11,8 +11,15 @@ namespace vitaemu {
 
 // What the core has done so far. The second half is known only while the translated code counts.
 struct ArmCounts {
-    std::uint64_t instructions = 0, exceptions = 0, interrupts = 0, returns = 0, contexts = 0;
-    std::uint64_t loads = 0, stores = 0, accesses = 0, immediate_branches = 0, jumps = 0, branches = 0, isb = 0, dsb = 0, dmb = 0;
+    std::uint64_t instructions = 0, clocks = 0, exceptions = 0, interrupts = 0, returns = 0, contexts = 0;
+    std::uint64_t loads = 0, stores = 0, accesses = 0, immediate_branches = 0, jumps = 0, branches = 0, isb = 0,
+                  dsb = 0, dmb = 0;
+    // Of the caches, or nothing without them: ArmCaches. Waits are in clocks.
+    std::uint64_t code_misses = 0, data_misses = 0, near_code_misses = 0, near_data_misses = 0, table_walks = 0,
+                  evictions = 0, mispredicted = 0;
+    std::uint64_t asked_others = 0, others_had = 0, code_waits = 0, load_waits = 0, store_waits = 0;
+    std::uint64_t preload_asked = 0, preload_skipped = 0, preload_flushed = 0, preload_done = 0, preload_refused = 0,
+                  preload_programmed = 0;  // ArmPreload
 };
 
 class ArmMonitor {

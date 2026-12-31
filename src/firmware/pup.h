@@ -17,7 +17,7 @@ struct PupEntry {
 };
 
 struct Pup {
-    std::uint32_t format_version, firmware_version, build;
+    std::uint32_t format_version = 0, firmware_version = 0, build = 0;
     std::vector<PupEntry> entries;
 };
 

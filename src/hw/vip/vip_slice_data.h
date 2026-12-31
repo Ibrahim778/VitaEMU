@@ -73,7 +73,7 @@ inline std::array<std::uint32_t, 2> vip_pack_weights(const VipWeights& w) {
 inline VipWeights vip_unpack_weights(std::uint32_t first, std::uint32_t second) {
     VipWeights w;
     for (unsigned c = 0; c < 3; c++) {
-        w.offset[c] = static_cast<std::int8_t>(first >> (16 - 8 * c));
+        w.offset[c] = int{static_cast<std::int8_t>(first >> (16 - 8 * c))};
         const int bits = static_cast<int>(second >> (20 - 10 * c) & 0x3ff);
         w.weight[c] = bits < 0x200 ? bits : bits - 0x400;
     }

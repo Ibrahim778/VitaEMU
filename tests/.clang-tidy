@@ -1,0 +1,9 @@
+# The tests write programs with small assemblers of their own, whose instructions are functions in a namespace each:
+# a test takes such a namespace whole. What a failed check throws ends the test, wherever it is thrown; and the
+# optional values have been checked by then, with a macro that clang-tidy cannot see through.
+InheritParentConfig: true
+Checks: >
+  -bugprone-exception-escape,
+  -bugprone-unchecked-optional-access,
+  -google-build-using-namespace,
+  -readability-suspicious-call-argument

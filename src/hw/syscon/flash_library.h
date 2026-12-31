@@ -19,11 +19,20 @@ public:
 
     // `flash` and `ram` are the processor's own, and all of this must outlive it. Adds the
     // registers of the flash and of the library's mailbox.
-    FlashLibrary(std::span<std::uint8_t> flash, std::span<const std::uint8_t> ram, K0rRegisters& registers, K0rCpu& cpu, Diagnostics& diagnostics);
+    FlashLibrary(std::span<std::uint8_t> flash, std::span<const std::uint8_t> ram, K0rRegisters& registers, K0rCpu& cpu,
+                 Diagnostics& diagnostics);
+    ~FlashLibrary() = default;
     FlashLibrary(const FlashLibrary&) = delete;
+    FlashLibrary& operator=(const FlashLibrary&) = delete;
+    FlashLibrary(FlashLibrary&&) = delete;
+    FlashLibrary& operator=(FlashLibrary&&) = delete;
+    // Erasing, writing and looking take the time that the maker's manual gives. `clock` is the processor's.
+    void take_time(const Picoseconds& clock) { clock_ = &clock; }
+    void state(State& s);
 
 private:
     void call();
+    bool over(unsigned command);  // the time that it takes
     std::uint8_t run(unsigned command);
     void write();
     void mode(std::uint16_t value, std::uint16_t old);
@@ -34,8 +43,9 @@ private:
     K0rRegisters& registers_;
     K0rCpu& cpu_;
     Diagnostics& diag_;
-    unsigned unlocked_ = 0;     // how far a change of FLPMC has come: 0 not begun
-    std::uint8_t asked_ = 0;    // the mode it asks for
+    const Picoseconds* clock_ = nullptr;
+    unsigned unlocked_ = 0;   // how far a change of FLPMC has come: 0 not begun
+    std::uint8_t asked_ = 0;  // the mode it asks for
 };
 
 }  // namespace vitaemu
