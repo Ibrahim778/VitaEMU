@@ -570,7 +570,7 @@ private:
 
     // Something has happened since `wake` found that all who sleep stay asleep: an ARM core has reached the
     // bus or sent an event, another processor has had a turn, something was due on the clock, the syscon
-    // has run, or somebody has fallen asleep. Nothing else wakes a processor.
+    // has run, an interrupt line has changed, or somebody has fallen asleep. Nothing else wakes a processor.
     bool look_ = true;
 
     // Held: in reset, or its boot ROM has given up. Waiting: let go, and its boot ROM

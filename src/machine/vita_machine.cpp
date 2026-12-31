@@ -289,6 +289,7 @@ VitaMachine::VitaMachine(const MachineOptions& options)
     // Another core's line, raised by the one that is running: that one's slice ends, so
     // the other sees the line when it was raised.
     gic_->on_line = [this](unsigned core, ArmLine line, bool level) {
+        look_ = true;  // not only an access raises one: a core's float flags do, too (watch_arm)
         if (apart_ones_ && two_->set_line(core, line == ArmLine::Irq ? 0 : 1, level))
             return;
         cores_[core]->set_irq(line == ArmLine::Irq ? 0 : 1, level);
