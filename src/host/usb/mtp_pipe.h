@@ -2,37 +2,15 @@
 // pipe owns no clock: UsbHost calls step() when a packet may move.
 #pragma once
 
-#include <array>
 #include <cstdint>
 #include <functional>
-#include <span>
 
 #include "host/usb/mtp_link.h"
+#include "host/usb/usb_control.h"
+#include "host/usb/usb_driver.h"
 #include "hw/usb/usb_link.h"
 
 namespace vitaemu {
-
-// One control transfer with no data stage or an IN one, a packet at a time.
-class UsbControl {
-public:
-    enum class Step { Wait, Moved, Done, Failed };  // Wait: the device said Nak
-
-    // `packet_size` is endpoint 0's.
-    void start(std::uint8_t type, std::uint8_t request, std::uint16_t value, std::uint16_t index, std::uint16_t length,
-               unsigned packet_size = 64);
-    Step step(UsbLink& device);
-    const Bytes& data() const { return data_; }
-    std::size_t moved() const { return moved_; }  // the bytes of the last packet
-
-private:
-    enum class Stage { Setup, DataIn, StatusIn, StatusOut };
-
-    std::array<std::uint8_t, 8> setup_{};
-    Stage stage_ = Stage::Setup;
-    unsigned length_ = 0, packet_size_ = 64;
-    std::size_t moved_ = 0;
-    Bytes data_, packet_;
-};
 
 struct MtpEndpoints {
     std::uint8_t interface_number = 0;
@@ -42,11 +20,7 @@ struct MtpEndpoints {
 
 class MtpPipe : public MtpLink {
 public:
-    enum class Step {
-        Idle,   // nothing to do before the device's on_change
-        Moved,  // a packet went over the wire
-        Later,  // try again after a while: the console says it is busy
-    };
+    using Step = UsbDriver::Step;  // Later: the console says that it is busy
 
     // `wake` is called when a transaction begins: the owner then calls step() in its own time.
     MtpPipe(UsbLink& device, MtpProgram& program, UsbLog log, const MtpEndpoints& endpoints,

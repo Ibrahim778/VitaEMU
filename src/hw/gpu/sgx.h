@@ -31,10 +31,12 @@ public:
     void write(Addr offset, unsigned size, std::uint32_t value) override;
     void reset() override;
 
-    void set_clock(std::uint64_t hz);  // 111 MHz from the start
+    void set_clock(std::uint64_t hz);                              // 111 MHz from the start
+    void have_retail_memory() { renderer_.have_retail_memory(); }  // which is slower than a kit's
     // The microkernel itself runs, and nothing answers in its place; or the other way round. Before the start.
     void run_microkernel(bool itself = true);
     std::function<void(bool level)> on_interrupt;
+    std::array<Picoseconds, 3> worked() { return parts_.worked(); }  // by GpuPart
 
     // Pictures may be drawn on another thread while the machine goes on, which it cannot tell
     // (Renderer::apart). frame(): the display begins a new one. What went wrong with a picture
@@ -42,6 +44,9 @@ public:
     void draw_apart(bool on) { renderer_.apart(on); }
     void frame();
     void finish();
+    std::shared_ptr<ram_gate::Turn> turn(std::span<const std::span<const std::uint8_t>> of) {  // Renderer::turn
+        return renderer_.turn(of);
+    }
 
 private:
     void start();

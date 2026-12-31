@@ -108,14 +108,14 @@ void GpuQueues::run() {
     }
 }
 
-void GpuQueues::start(GpuPart part, std::uint64_t clocks, std::function<void()> end) {
+void GpuQueues::start(GpuPart part, const GpuWork& work, std::function<void()> end) {
     bool& busy = busy_[static_cast<unsigned>(part)];
     if (!on_start) {
         end();
         return;
     }
     busy = true;
-    on_start(part, clocks, [&busy, end = std::move(end)] {
+    on_start(part, work, [&busy, end = std::move(end)] {
         busy = false;
         end();
     });
@@ -144,10 +144,9 @@ bool GpuQueues::run_geometry(const Context& context) {
             return false;  // the last scene of this target has no picture yet
         status &= ~(kComplete | kGeometryDone | kSkip);
     }
-    const std::uint64_t clocks = on_geometry ? on_geometry(memory, c) : 0;
+    const GpuWork work = on_geometry ? on_geometry(memory, c) : GpuWork{};
     memory.set_word(target + 4 * kStatus, status);
-    start(GpuPart::Geometry, clocks,
-          [this, of = Scene{context.at, context.directory, c}, at] { geometry_done(of, at); });
+    start(GpuPart::Geometry, work, [this, of = Scene{context.at, context.directory, c}, at] { geometry_done(of, at); });
     return true;
 }
 
@@ -182,8 +181,8 @@ bool GpuQueues::run_scene(const Scene& scene) {
     if ((memory.word(scene.context) & kSuspended) || !all_reached(memory, target_syncs, 2, 2) ||
         !all_reached(memory, c, kTransferSyncs + 4, 2) || !all_reached(memory, c, kSource, 2 * c[kSources]))
         return false;
-    const std::uint64_t clocks = on_scene ? on_scene(memory, c) : 0;
-    start(GpuPart::Pixels, clocks, [this, scene, target_syncs] { scene_done(scene, target_syncs); });
+    const GpuWork work = on_scene ? on_scene(memory, c) : GpuWork{};
+    start(GpuPart::Pixels, work, [this, scene, target_syncs] { scene_done(scene, target_syncs); });
     return true;
 }
 
@@ -224,7 +223,7 @@ bool GpuQueues::run_transfer(const Context& context) {
         return false;
     const std::uint64_t clocks =
         on_transfer ? on_transfer(memory, {c.begin() + kStream, c.begin() + kStream + c[kWords]}) : 0;
-    start(GpuPart::Transfers, clocks, [this, c, at = context.at, directory = context.directory] {
+    start(GpuPart::Transfers, {.clocks = clocks}, [this, c, at = context.at, directory = context.directory] {
         GpuMemory memory(bus_, directory);
         for (unsigned n = 0; n < c[kTransferSources]; n++)
             count(memory, c[kTransferSource + 4 * n], c[kTransferSource + 4 * n + 1]);

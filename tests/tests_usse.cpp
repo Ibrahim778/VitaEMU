@@ -184,6 +184,41 @@ TEST(gpu_usse_pack_and_bits) {
     CHECK(lab.out(0) == bits(2.0f) && lab.out(1) == bits(0.5f));
 }
 
+// A multiply-and-add into an internal register: all four channels, each operand in each of its eight orders.
+TEST(gpu_usse_orders_of_four) {
+    static constexpr const char* kOrders[3][8] = {{"xxxx", "yyyy", "zzzz", "wwww", "xyzw", "yzxw", "xyww", "zwxy"},
+                                                  {"xxxx", "yyyy", "zzzz", "wwww", "xyzw", "xyyz", "yyww", "wyzw"},
+                                                  {"xxxx", "yyyy", "zzzz", "wwww", "xyzw", "xzww", "xxyz", "xyzz"}};
+    static constexpr std::array<float, 6> kValues{1, 2, 3, 5, 7, 11};
+    Lab lab;
+    Words in;
+    for (const float value : kValues)
+        in.push_back(bits(value));
+    const auto channel = [](const char* order, unsigned c) { return order[c] == 'w' ? 3u : order[c] - unsigned{'x'}; };
+    for (unsigned n = 0; n < 8 * 8 * 8; n++) {
+        const unsigned a = n % 8, b = n / 8 % 8, c = n / 64;
+        // i0 = pa0 to pa3 and i1 = pa2 to pa5; i2 = i0 * i1 + i0; o0 to o3 = i2
+        lab.run({{0x40C0'1DBC, 0xAF99'8002},
+                 op(0x00, {{39, 15},
+                           {22, 62},
+                           {53, a >> 2},
+                           {18, a & 3},
+                           {12, 60},
+                           {44, b >> 2},
+                           {20, b & 3},
+                           {6, 61},
+                           {47, c >> 2},
+                           {45, c & 3},
+                           {0, 60}}),
+                 op(0x07, {{40, 5}, {35, 4}, {32, 1}, {24, 15}, {6, 62}})},
+                in);
+        for (unsigned k = 0; k < 4; k++) {
+            CHECK(lab.out(k) == bits(kValues[channel(kOrders[0][a], k)] * kValues[2 + channel(kOrders[1][b], k)] +
+                                     kValues[channel(kOrders[2][c], k)]));
+        }
+    }
+}
+
 TEST(gpu_usse_blend) {
     // o0 = pa0 * its alpha + o0 * the rest; the alphas add up without that
     Lab lab;
@@ -815,6 +850,23 @@ TEST(gpu_usse_kept_and_stepped) {
         }
         run({tested(13, false, 0), shows}, {0x4000'C200, 0, 0x4400'4000, 0, 55});  // -3 * 2 of 16-bit floats
         CHECK((lab.out(0) & 0xFFFF) == 0xC600 && lab.out(8) == 55);
+        // The same of a whole number's bits: p0 = (pa0 >> 24) is not 0, and o3 = that
+        const auto top = op(0x09, {{40, 2},
+                                   {39, 1},
+                                   {32, 1},
+                                   {21, 3},
+                                   {30, kPrimary},
+                                   {48, 1},
+                                   {28, kImmediate},
+                                   {20, 1},
+                                   {18, 3},
+                                   {14, 4},
+                                   {0, 24}});
+        for (const std::uint32_t of : {0x8512'3456u, 0x0012'3456u}) {
+            run({top, shows}, {of, 0, 0, 0, 55});
+            CHECK(lab.out(3) == of >> 24 && lab.out(2) == 0xAAAA'AAAA && lab.out(4) == 0xAAAA'AAAA &&
+                  lab.out(8) == (of >> 24 ? 55 : 0xAAAA'AAAA));
+        }
         // It writes one of its own operands, and is itself only done where the predicate says so that it sets
         run({op(0x07, {{40, 5}, {35, 4}, {30, kPrimary}, {24, 3}}),
              op(0x09, {{47, 1}, {42, 1}, {40, 2}, {39, 1}, {30, 0}, {28, kPrimary}, {20, 1}, {14, 13}, {0, 1}}),
@@ -874,6 +926,51 @@ TEST(gpu_usse_kept_and_stepped) {
                  op(0x0A, {{35, 1}, {32, 1}, {21, 1}, {30, kPrimary}, {7, 6}, {48, 1}, {28, kImmediate}})},
                 {first, 11, 22, 33, 44, 55, 66, 77, 88});
             CHECK((lab.out(0) == 55 || lab.out(0) == 88) && lab.out(1) == 66);
+        }
+        // So have tests of whole numbers and what works on bits, whose first operand is the second of a choice:
+        // o0 = pa(1 + 4) | pa(2 + 6)
+        for (const auto& [high, low] :
+             {op(0x0A, {{35, 1}, {32, 1}, {21, 0}, {30, kPrimary}, {7, 1}, {28, kPrimary}, {0, 2}}),
+              op(0x0A, {{35, 1}, {32, 1}, {21, 0}, {30, kPrimary}, {7, 5}, {28, kPrimary}, {0, 8}})}) {
+            const bool moved = (low & 0x7F) == 2;
+            run({{0xFB14'0000, moved ? 4u << 12 | 6 : 0u}, {high, low}}, {0, 11, 22, 33, 44, 0x50, 66, 77, 0x0F});
+            CHECK(lab.out(0) == 0x5F);
+        }
+        // o0 = pa1 * pa(1 + 4) + pa(2 + 6), of 32 bits: the first of the three stays where it is
+        for (const bool moved : {false, true}) {
+            run({{0xFB10'0000, moved ? 4u << 12 | 6 : 0u},
+                 op(0x1A, {{54, 1},
+                           {44, 0},
+                           {35, 0},
+                           {34, 1},
+                           {32, 1},
+                           {21, 0},
+                           {30, kPrimary},
+                           {28, kPrimary},
+                           {14, 1},
+                           {7, moved ? 1 : 5},
+                           {0, moved ? 2 : 8}})},
+                {0, 11, 22, 33, 44, 0x50, 66, 77, 0x0F});
+            CHECK(lab.out(0) == 11 * 0x50 + 0x0F);
+        }
+        // p0 = pa(1 + 4) < sa(2 + 6), of numbers with a sign; o0 = pa0, or pa1 where that is so
+        for (const std::uint32_t it : {7u, 8u, 9u}) {
+            const auto first = [](std::uint32_t predicate, std::uint32_t from) {
+                return op(0x07, {{56, predicate}, {40, 5}, {35, 4}, {32, 1}, {24, 1}, {30, kPrimary}, {6, from}});
+            };
+            std::array<std::uint32_t, 2> found{};
+            for (const bool moved : {false, true}) {
+                lab.uniforms[8] = 8;
+                run({{0xFB10'0000, moved ? 4u << 12 | 6 : 0u},
+                     {0x4888'0681, 0xB007'8000 | (moved ? 1u << 7 | 2 : 5u << 7 | 8)},
+                     {0xFB10'0000, 0},
+                     first(0, 0),
+                     first(1, 1)},
+                    {100, 101, 102, 103, 104, it});
+                found[moved] = lab.out(0);
+            }
+            lab.uniforms[8] = 0;
+            CHECK(found[0] == found[1] && found[0] == (it < 8 ? 102u : 100u));
         }
         CHECK(throws<GpuUnknown>([&] { run({{0xFB10'0000, 4u << 12}, thrice(4)}, in); }));
         // What has no such operand does not mind, and a list of steps can wait for what repeats
@@ -1735,6 +1832,9 @@ TEST(gpu_usse_selects) {
     CHECK(lab.machine.primary[10][0] == 0xAABB'CCDD);
     lab.run({{0x3800'82A6, 0xBF28'1083}}, {0, 0xFFFF'FF00, 0xAABB'CCDD});
     CHECK(lab.machine.primary[10][0] == 0x4433'2211);
+    // With bit 18 it is the last of its program, and what is tested is the same register: what follows does not run
+    lab.run({{0x3804'82A6, 0xBF28'1083}, {0xFFFF'FFFF, 0xFFFF'FFFF}}, {0, 0x0000'0001, 0xAABB'CCDD});
+    CHECK(lab.machine.primary[10][0] == 0xAABB'CCDD);
     // cmov.i32: all of it, by the whole register
     lab.run({{0x3800'42A6, 0xBF28'1083}}, {0, 0x0000'0100, 0xAABB'CCDD});
     CHECK(lab.machine.primary[10][0] == 0xAABB'CCDD);
@@ -1769,6 +1869,20 @@ TEST(gpu_usse_kill) {
     lab.uniforms[0] = bits(10.0f);
     lab.machine.run(program, lab.uniforms, {}, 4);
     CHECK(!lab.machine.killed(3));
+    // Of a program that gives the depth too the compiler makes no kill: it gives it where p1 is so, and no other
+    // pixel stays. r0 = 0.75.
+    const UsseProgram deep = read_usse(
+        view, lab.w.bases,
+        lab.w.shader(
+            {kStart, {0x4888'8505, 0xB003'8000}, {0xFCA0'F1A0, 0}, {0xFB30'0400, 0xF000'0000 | 6u << 7 | 6}, kEnd}),
+        false);
+    lab.uniforms[0] = bits(1.5f);
+    lab.machine.run(deep, lab.uniforms, {}, 4);
+    for (unsigned n = 0; n < 4; n++) {
+        float z = 0;
+        lab.machine.replaced(n, z);
+        CHECK(lab.machine.killed(n) == (n > 1) && (n > 1 || z == 0.75f));
+    }
 }
 
 // a * b + c of whole numbers: pa0 = a, pa1 = b, pa2 = c.
@@ -1822,7 +1936,7 @@ TEST(gpu_usse_memory) {
     CHECK(lab.out(0) == 12 && lab.out(1) == 13);
     lab.run({load(1), show(0, 4)}, {at});
     CHECK(lab.out(0) == 11);
-    // Offsets in registers count bytes: pa1, and pa2 as a third term
+    // An offset in a register counts bytes: pa1. A third operand is no part of it: here pa2
     const auto at_registers = [](unsigned plain, unsigned second) {
         return op(0x1D, {{53, plain},
                          {48, second ? 0 : 1},
@@ -1836,10 +1950,19 @@ TEST(gpu_usse_memory) {
     };
     lab.run({at_registers(0, 0), show(0, 4)}, {at, 8});
     CHECK(lab.out(0) == 13);
+    // Several words: only the low half is the offset. A compiler puts a 1 above it for a table with an index.
+    lab.run({at_registers(0, 0), show(0, 4)}, {at, 0x0001'0008});
+    CHECK(lab.out(0) == 13);
     lab.run({at_registers(1, 0), show(0, 4)}, {at, 8});
     CHECK(lab.out(0) == 12);
-    lab.run({at_registers(0, 1), show(0, 4)}, {at, 8, 4});
-    CHECK(lab.out(0) == 14);
+    lab.run({at_registers(0, 1), show(0, 4)}, {at, 8, 0x4B52'99D0});
+    CHECK(lab.out(0) == 13);
+    lab.run({at_registers(1, 1), show(0, 4)}, {at, 8, 0x4B52'99D0});
+    CHECK(lab.out(0) == 12);
+    // One that is held to a limit is not known
+    auto limited = at_registers(1, 0);
+    limited[0] |= 0x40;
+    CHECK(throws<GpuUnknown>([&] { lab.run({limited, show(0, 4)}, {at, 8}); }));
     GpuView view = lab.w.view();
     const UsseProgram program = read_usse(view, lab.w.bases, lab.w.shader({kStart, load(1), kEnd}), false);
     CHECK(throws<GpuUnknown>([&] { lab.machine.run(program, lab.uniforms, {}, 1); }));  // a pixel's
@@ -2589,6 +2712,100 @@ TEST(gpu_usse_byte_tests) {
     CHECK(!holds(kDiffers, 0xFFFF'FF00, 0x0000'0000));  // only the lowest byte counts
     CHECK(holds(kLower, 1, 0x80));                      // and it has no sign
     CHECK(!holds(kLower, 0x80, 1));
+}
+
+// A bit of a number by the sign that a shift gives it: p0 where bit 0 is not set, and a mask where bit 8 is.
+TEST(gpu_usse_bit_at_sign) {
+    Lab lab;
+    const auto run = [&](std::array<std::uint32_t, 2> what, std::uint32_t x) {
+        GpuView view = lab.w.view();
+        lab.machine.primary[0].fill(x);
+        lab.machine.temporary[1].fill(0);
+        constexpr std::array<std::uint32_t, 2> kSet = {0xFCA0'0200, 1u << 21 | 1};  // p0 mov.u32 r1, 1
+        const bool test = what[0] >> 27 == 9;
+        lab.machine.run(
+            read_usse(view, lab.w.bases,
+                      test ? lab.w.shader({kStart, what, kSet, kEnd}) : lab.w.shader({kStart, what, kEnd}), false),
+            lab.uniforms, {}, 1);
+        return lab.machine.temporary[1][0];
+    };
+    for (const std::uint32_t x : {0u, 1u, 0x100u, 0xFFFF'FFFEu, 0xFFFF'FEFFu, 0x8000'0000u, 0xFFFF'FFFFu}) {
+        CHECK((run({0x4889'0881, 0xA00C'C01F}, x) == 1) == !(x & 1));
+        CHECK((run({0x7881'0490, 0xA03C'C017}, x) != 0) == ((x >> 8 & 1) != 0));
+    }
+}
+
+// Which registers are further on after FB10, for instructions that a compiler puts behind it. Under which number it
+// writes a value and under which it reads it says so, and so do two of its programs that differ in nothing else.
+TEST(gpu_usse_further_on) {
+    Lab lab;
+    GpuView view = lab.w.view();
+    using Word = std::array<std::uint32_t, 2>;
+    struct Case {
+        Word by, what;
+        std::array<int, 4> on;  // the target and the sources
+    };
+    const Case cases[] = {
+        {{0xFB10'0000, 0x0000'7000}, {0x3880'82A6, 0xAF18'CFC6}, {0, 0, 7, 0}},     // a choice
+        {{0xFB14'0000, 0x0000'7000}, {0x3880'82A6, 0xAF18'CFC6}, {0, 0, 7, 0}},     // FB14 is the same
+        {{0xFB10'00E0, 0x0F00'4010}, {0x3880'82A6, 0xAFFF'FFFF}, {14, 15, 4, 16}},  // all four
+        {{0xFB10'0000, 0x0000'2000}, {0x3800'52A0, 0xFF14'1BEF}, {0, 0, 2, 0}},     // one that repeats
+        {{0xFB10'0000, 0x0900'4000}, {0xD081'0084, 0xAF8B'0101}, {0, 9, 4, 0}},     // a * b + c, and c is a number
+        {{0xFB10'0000, 0x0000'4000}, {0x6041'0000, 0x2F80'0090}, {0, 4, 0, 0}},     // a shift: it has no a
+        {{0xFB14'0000, 0x0000'2000}, {0x68C1'0008, 0x2F80'3E09}, {0, 2, 0, 0}},     // of an internal register
+        {{0xFB10'0000, 0x0000'1001}, {0x4908'0181, 0x3007'8132}, {0, 1, 1, 0}},     // a test
+        {{0xFB10'0000, 0x0000'1001}, {0x4809'C291, 0xD003'8180}, {0, 1, 0, 0}},     // of floats, with a constant
+        {{0xFB10'0000, 0x0000'7000}, {0x7800'9910, 0x3037'8387}, {0, 0, 0, 0}},     // a mask: not the first of the two,
+        {{0xFB14'0000, 0x0000'0002}, {0x7880'8190, 0x2F97'BE2F}, {0, 0, 2, 0}},     // but the second
+        {{0xFB10'0000, 0x0000'7000}, {0x3880'0D08, 0x81F0'0080}, {0, 14, 0, 0}},    // floats count in pairs
+        {{0xFB10'0150, 0}, {0x0880'1082, 0xA580'011F}, {42, 0, 0, 0}}};
+    for (const Case& c : cases) {
+        const auto read = [&](Word by) {
+            return read_usse(view, lab.w.bases, lab.w.shader({kStart, by, c.what, kEnd}), false).instructions;
+        };
+        const auto plain = read({0xFB10'0000, 0});
+        const auto moved = read(c.by);
+        CHECK(!plain.empty() && plain.size() == moved.size());
+        for (std::size_t n = 0; n < plain.size() && n < moved.size(); n++) {
+            CHECK(moved[n].target.bank == plain[n].target.bank && moved[n].target.reg == plain[n].target.reg + c.on[0]);
+            for (unsigned k = 0; k < 3; k++) {
+                CHECK(moved[n].source[k].bank == plain[n].source[k].bank &&
+                      moved[n].source[k].reg == plain[n].source[k].reg + c.on[k + 1]);
+            }
+        }
+    }
+    // For others it is not known
+    CHECK(throws<GpuUnknown>([&] {
+        read_usse(view, lab.w.bases, lab.w.shader({kStart, {0xFB10'0010, 0}, {0xD081'0084, 0xAF8B'0101}, kEnd}), false);
+    }));
+}
+
+// Whether four bytes in a register from 64 on are 10-bit fixed point in one from 0 on
+TEST(gpu_usse_high_registers_of_bytes) {
+    Lab lab;
+    using Word = std::array<std::uint32_t, 2>;
+    constexpr Word kMove = {0x9101'1002,
+                            0xE000'3080};  // the first byte of pa0 = that of sa97, or of fixed point in sa33
+    constexpr Word kOff = {0xFD10'0000, 0}, kOther = {0xFD10'0000, 0x100}, kAwayOne = {0xF900'0040, 2};
+    lab.uniforms[33] = 0;
+    lab.uniforms[97] = 0x80FE'1003;
+    const auto run = [&](const std::vector<Word>& before) {
+        GpuView view = lab.w.view();
+        std::vector<Word> all{kStart};
+        all.insert(all.end(), before.begin(), before.end());
+        all.insert(all.end(), {kMove, kEnd});
+        lab.machine.primary[0].fill(0);
+        lab.machine.run(read_usse(view, lab.w.bases, lab.w.shader(all), false), lab.uniforms, {}, 1);
+        return lab.machine.primary[0][0];
+    };
+    CHECK(run({}) == 0);
+    CHECK(run({kOff}) == 3 && run({{0xFD14'0000, 0}}) == 3);
+    CHECK(run({kOther, kOff}) == 3);
+    CHECK(throws<GpuUnknown>([&] { run({kOff, kOther}); }));  // what that turns on is not known
+    CHECK(throws<GpuUnknown>([&] { run({{0xFD10'0000, 1}}); }));
+    // Where two ways meet it counts what each of them brings
+    CHECK(run({kOther, kAwayOne, kOther, kOff}) == 3);
+    CHECK(throws<GpuUnknown>([&] { run({kOff, kAwayOne, kOther}); }));
 }
 
 TEST(gpu_usse_unknown) {

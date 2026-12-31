@@ -21,6 +21,7 @@ import time
 import zlib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+BUILT = "build/Release/vitaemu.exe" if sys.platform == "win32" else "build-mac-arm64/vitaemu"
 D, U, L, R = "down", "up", "left", "right"
 
 # From where the focus is at first: on Friends on a PS TV. A handheld shows it with the first button, on the store.
@@ -152,7 +153,7 @@ def main():
     p.add_argument("--jobs", type=int, default=3)
     p.add_argument("--longer", type=int, default=0, help="more seconds before the picture")
     p.add_argument("--timeout", type=int, default=300, help="seconds of the PC's clock for one run")
-    p.add_argument("--vitaemu", type=pathlib.Path, default=ROOT / "build-mac-arm64" / "vitaemu")
+    p.add_argument("--vitaemu", type=pathlib.Path, default=ROOT / BUILT)
     args = p.parse_args()
     names = args.only or list(APPS[args.profile])
     if unknown := [n for n in names if n not in APPS[args.profile]]:

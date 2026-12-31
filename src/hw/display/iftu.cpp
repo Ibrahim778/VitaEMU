@@ -340,7 +340,13 @@ void Glance::draw(Picture& out) const {
     std::vector<std::uint32_t> above(width);
     for (unsigned y = 0; y < height; y++) {
         const auto load = [&](const Layer& from, std::uint32_t* to) {
-            std::memcpy(to, from.pixels.get() + y * from.step, std::size_t{width} * 4);
+            const std::uint8_t* const at = from.pixels.get() + y * from.step;
+            const std::size_t size = std::size_t{width} * 4;
+            if (turn) {
+                turn->copy(to, at, size);
+            } else {
+                std::memcpy(to, at, size);
+            }
             if (!from.red_low) {
                 for (unsigned x = 0; x < width; x++)
                     to[x] = (to[x] & 0xFF00FF00) | (to[x] & 0xFF) << 16 | (to[x] >> 16 & 0xFF);

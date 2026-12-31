@@ -39,6 +39,7 @@ struct Texture {
     Outside u = Outside::Repeat, v = Outside::Repeat;
     bool smooth_small = false,
          smooth_large = false;                 // shown smaller, larger than it is: the four nearest pixels are mixed
+    bool in_main = false;                      // it is in the console's main memory, and not the GPU's own
     std::vector<std::uint32_t> pixels;         // red in the lowest byte, then green, blue and alpha
     std::vector<std::array<float, 4>> floats;  // instead of these, for formats that hold more
     // What is mixed between pixels: whole numbers, which are divided by the largest one (`most`,

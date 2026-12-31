@@ -15,7 +15,6 @@ namespace {
 
 constexpr std::size_t kIndexHeader = 0xBC, kHashAt = 8, kHashSize = 20;
 constexpr std::size_t kRecord = 60, kRecords = 1024, kBlock = 512, kLine = 32;
-constexpr std::uint32_t kRecordMark = 0x020C'F2B8;
 constexpr std::uint16_t kNone = 0xFFFF;
 constexpr std::size_t kMostBlocks = 7;  // in a record
 constexpr std::size_t kSumAt = 14;      // in a category's first block
@@ -65,8 +64,8 @@ Registry::Registry(ByteSpan index, Bytes data) : data_(std::move(data)) {
     std::map<std::uint16_t, Record> records;
     for (std::size_t i = 0; i < kRecords; i++) {
         const ByteSpan record = index.subspan(kIndexHeader + i * kRecord, kRecord);
-        if (rd32(record, 0) != kRecordMark)
-            continue;
+        if (rd16(record, 6) == kNone)
+            continue;  // not used
         const std::size_t count = rd16(record, 12);
         if (!count || count > kMostBlocks)
             throw FormatError("the registry has a category without a place");

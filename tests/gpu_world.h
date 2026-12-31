@@ -17,8 +17,8 @@ namespace vitaemu::gpu_test {
 
 using Words = std::vector<std::uint32_t>;
 
-inline constexpr Addr kDram = 0x4000'0000;
-inline constexpr std::uint32_t kGpu = 0x6000'0000;  // where the GPU sees the memory from kData on
+inline constexpr Addr kDram = 0x4000'0000, kOwnDram = 0x2000'0000;  // the console's main memory, and the GPU's own
+inline constexpr std::uint32_t kGpu = 0x6000'0000;                  // where the GPU sees the memory from kData on
 inline constexpr Addr kData = kDram + 0x10'0000, kDirectory = kDram, kTable = kDram + 0x1000;
 inline constexpr std::uint32_t kCode = kGpu + 0x1'0000;  // every code base
 
@@ -50,6 +50,11 @@ struct World {
         for (Addr n = 0; n < 1024; n++)
             bus.write(kTable + 4 * n, 4, (kData + n * 0x1000) | 1);
         bases.fill(kCode);
+    }
+    void in_own_memory() {  // what the GPU sees is from now on there
+        bus.map_ram(kOwnDram, ram, 0, 0x50'0000, "cdram");
+        for (Addr n = 0; n < 1024; n++)
+            bus.write(kTable + 4 * n, 4, (kOwnDram + (kData - kDram) + n * 0x1000) | 1);
     }
     GpuView view() { return {bus, kDirectory}; }
     GpuMemory memory() { return {bus, kDirectory}; }

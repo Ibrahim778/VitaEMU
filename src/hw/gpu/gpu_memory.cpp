@@ -105,6 +105,10 @@ void GpuView::write(std::uint32_t at, std::uint32_t value, unsigned size) {
     std::memcpy(page(at) + at % kPage, &value, size);
 }
 
+bool GpuView::in_main(std::uint32_t at) const {
+    constexpr Addr kMain = 0x4000'0000;  // up to there only the GPU's own memory is any
+    return memory_.physical(at).value_or(0) >= kMain;
+}
 std::uint32_t GpuView::word(std::uint32_t at) {
     if (at % kPage <= kPage - 4)
         return little(ram_gate::readable(page(at) + at % kPage, 4));

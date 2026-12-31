@@ -1,10 +1,13 @@
 // Tests of the Cmep machine and of stage 0 in its machine form.
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <map>
 #include <memory>
 #include <set>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <filesystem>
@@ -23,6 +26,8 @@
 #include "firmware/keys_page.h"
 #include "firmware/sce.h"
 #include "firmware/slb2.h"
+#include "host/debug/gdb_port.h"
+#include "host/net/net_socket.h"
 #include "machine/cmep_machine.h"
 #include "machine/input_script.h"
 #include "machine/pace.h"
@@ -1869,6 +1874,211 @@ TEST(vita_machine_memory_map) {
     CHECK(throws<std::out_of_range>([&] { m.core(4); }));
 }
 
+// A debugger ends the turn, has the machine for itself, and may take single steps of a core.
+TEST(vita_machine_pause_and_step) {
+    VitaMachine m(small());
+    arm::Prog p = arm::park_other_cores();
+    p.op(arm::mov_imm(0, 0));
+    const std::uint32_t loop = p.here();
+    p.op(arm::add_imm(0, 0, 1));
+    p.b(loop);
+    load_arm(m, p);
+    start_releasing_cmep(m);
+    int asked = 0, held = 0;
+    m.core(0).on_stop = [&](const ArmStopped& s) {
+        CHECK(s.pc == loop);
+        if (++asked != 3)
+            return false;
+        m.pause();
+        return true;
+    };
+    m.core(0).set_stops({loop});
+    m.on_pause = [&] {
+        held++;
+        CHECK(m.core(0).pc() == loop && m.core(0).reg(0) == 2);
+        const Picoseconds before = m.scheduler.now();
+        m.core(0).on_stop = nullptr;
+        m.step(0);
+        CHECK(m.core(0).pc() == loop + 4 && m.core(0).reg(0) == 3);
+        m.step(0);
+        CHECK(m.core(0).pc() == loop && m.core(0).reg(0) == 3 && m.scheduler.now() >= before);
+        m.core(0).set_reg(0, 1000);
+    };
+    m.run(20000);
+    CHECK(asked == 3 && held == 1 && m.core(0).reg(0) > 1000);
+}
+
+namespace {
+// GDB, as far as it is needed here
+struct SmallGdb {
+    NetStream to;
+    std::string in;
+    explicit SmallGdb(std::uint16_t port) : to(NetStream::connect_loopback(port)) {}
+    void say(std::string_view bytes) {
+        for (int i = 0; to.state() == NetStream::State::Connecting && i < 5000; i++)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        CHECK(to.send({reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()}) == bytes.size());
+    }
+    // The next packet's body; it takes the acknowledgements out.
+    std::string hear() {
+        for (int i = 0; i < 10000; i++) {
+            const std::size_t from = in.find('$'), to_ = in.find('#');
+            if (from != std::string::npos && to_ != std::string::npos && in.size() >= to_ + 3) {
+                std::string body = in.substr(from + 1, to_ - from - 1);
+                in.erase(0, to_ + 3);
+                if (body != "OK")  // the one for D has nobody to hear it
+                    say("+");
+                return body;
+            }
+            Bytes more;
+            if (!to.receive(more, 4096))
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            in.append(more.begin(), more.end());
+        }
+        return "nothing came";
+    }
+    std::string ask(std::string_view body) {
+        say(GdbServer::packet(body));
+        return hear();
+    }
+};
+}  // namespace
+
+// The same from outside, over TCP. Without a kernel that it knows, the cores are the threads.
+TEST(vita_machine_gdb_port) {
+    VitaMachine m(small());
+    arm::Prog p = arm::park_other_cores();
+    p.op(arm::mov_imm(0, 0));
+    p.li(1, armmap::dram + 0x100);
+    const std::uint32_t loop = p.here();
+    p.op(arm::add_imm(0, 0, 1));
+    p.op(arm::str(0, 1, 0));
+    p.b(loop);
+    load_arm(m, p);
+    start_releasing_cmep(m);
+    std::string said;
+    GdbPort port(0, [&](const std::string& line) { said += line + "\n"; });
+    port.attached(m);
+    std::vector<std::string> heard;
+    std::atomic<bool> over = false;
+    std::string failed;
+    std::thread pc([&] {
+        try {
+            SmallGdb gdb(port.port());
+            for (const std::string& ask :
+                 std::vector<std::string>{"?", "qfThreadInfo", "Hg1", std::format("Z0,{:x},4", loop), "c", "pf", "p0",
+                                          "s", "pf", std::format("z0,{:x},4", loop), "P0=00010000", "Z2,40000100,4",
+                                          "c", "pf", "m40000100,4", "z2,40000100,4", "D"})
+                heard.push_back(gdb.ask(ask));
+        } catch (const std::exception& e) {
+            failed = e.what();
+        }
+        over = true;
+    });
+    // It ends once GDB has gone: until then it is held most of the time.
+    for (int i = 0; i < 100000 && !over; i++)
+        m.run(20000);
+    pc.join();
+    port.detached();
+    const std::string at = std::format("{:02x}000000", loop), then = std::format("{:02x}000000", loop + 4);
+    CHECK(failed.empty());
+    CHECK(heard.size() == 17);
+    CHECK(heard[0].starts_with("T02thread:1;") && heard[1] == "m1,2,3,4" && heard[2] == "OK" && heard[3] == "OK");
+    CHECK(heard[4].starts_with("T05thread:1;") && heard[5] == at && heard[7].starts_with("T05thread:1;"));
+    CHECK(heard[8] == then && heard[9] == "OK" && heard[10] == "OK" && heard[11] == "OK");
+    CHECK(heard[12].starts_with("T05thread:1;watch:40000100;") && heard[14] == "00010000");
+    CHECK(heard[15] == "OK" && heard[16] == "OK");
+    CHECK(said.find("held") != std::string::npos && said.find("goes on") != std::string::npos);
+    const std::uint32_t before = m.core(0).reg(0);
+    m.run(20000);
+    CHECK(m.core(0).reg(0) > before && before >= 256);
+}
+
+// A program that catches its own faults is held at each of them, or at none. And the cores wait for their caches from
+// when GDB says so.
+TEST(vita_machine_gdb_monitor) {
+    VitaMachine m(small());
+    arm::Prog p = arm::park_other_cores();
+    p.li(0, 0xE3103000);  // the cores' clock
+    p.li(1, 14);
+    p.op(arm::str(1, 0, 0));
+    p.op(arm::mov_imm(0, 1));
+    p.op(arm::mcr15(0, 1, 1, 0));  // SCR: not secure from here on
+    const std::uint32_t vectors = 0x100, loop = 0x140;
+    p.li(0, vectors);
+    p.op(arm::mcr15(0, 12, 0, 0));  // VBAR
+    p.op(0xF1020010);               // cps #16: a program
+    p.op(arm::cmp_imm(5, 0));       // which waits for GDB
+    p.beq(p.here() - 4);
+    p.b(loop);
+    while (p.here() < vectors + 4)
+        p.op(arm::kNop);
+    p.op(arm::add_imm(7, 7, 1));  // undefined: it counts, and goes on behind it
+    p.op(0xE1B0F00E);             // movs pc, lr
+    while (p.here() < loop)
+        p.op(arm::kNop);
+    p.op(arm::add_imm(6, 6, 1));
+    p.op(0xE7F000F0);  // udf
+    p.b(loop);
+    load_arm(m, p);
+    start_releasing_cmep(m);
+    GdbPort port(0, [](const std::string&) {});
+    port.attached(m);
+    std::vector<std::string> heard;
+    std::atomic<bool> over = false;
+    std::string failed;
+    std::thread pc([&] {
+        try {
+            SmallGdb gdb(port.port());
+            const auto monitor = [&](std::string_view line) {
+                std::string ask = "qRcmd,";
+                for (const char c : line)
+                    ask += std::format("{:02x}", static_cast<unsigned>(c));
+                const std::string hex = gdb.ask(ask);
+                std::string says;
+                for (std::size_t n = 0; n + 1 < hex.size(); n += 2)
+                    says += static_cast<char>(std::stoi(hex.substr(n, 2), nullptr, 16));
+                heard.push_back(says);
+            };
+            gdb.ask("P5=01000000");
+            heard.push_back(gdb.ask("c"));
+            heard.push_back(gdb.ask("pf"));
+            monitor("crashes off");
+            heard.push_back(gdb.ask(std::format("Z0,{:x},4", loop)));
+            for (int n = 0; n < 2; n++) {
+                gdb.ask("c");
+                heard.push_back(gdb.ask("pf"));
+            }
+            monitor("crashes");
+            monitor("caches");
+            monitor("caches on");
+            heard.push_back(gdb.ask(std::format("z0,{:x},4", loop)));
+            gdb.ask("D");
+        } catch (const std::exception& e) {
+            failed = e.what();
+        }
+        over = true;
+    });
+    for (int i = 0; i < 100000 && !over; i++)
+        m.run(20000);
+    pc.join();
+    CHECK(failed.empty() && heard.size() == 10);
+    const std::string at = std::format("{:02x}010000", loop & 0xFF);
+    CHECK(heard[0].starts_with("T04thread:1;") && heard[1] == std::format("{:02x}010000", (loop & 0xFF) + 4));
+    CHECK(heard[2] == "crashes hold the console: no; 0 passed over\n" && heard[3] == "OK");
+    CHECK(heard[4] == at && heard[5] == at);
+    CHECK(heard[6] == "crashes hold the console: no; 1 passed over\n");
+    CHECK(heard[7] == "the cores do not wait: monitor caches on\n" && heard[8] == "the cores wait for their caches\n");
+    CHECK(heard[9] == "OK" && m.core(0).reg(7) > 0);
+    // They wait, though the clock was chosen before; and a second time changes nothing.
+    const ArmCaches* const caches = m.arm_caches();
+    const std::uint64_t wrong = caches->counts(0).mispredicted;
+    m.time_arm_caches();
+    m.run(20000);
+    CHECK(m.arm_caches() == caches && caches->counts(0).mispredicted > wrong);
+    port.detached();
+}
+
 // The video RAM: 128 MiB beside the DRAM, for the cores and their devices. The Cmep has none of it.
 TEST(vita_machine_video_ram) {
     VitaMachine m(small());
@@ -1904,10 +2114,11 @@ TEST(vita_machine_video_ram) {
 // the mailbox's words are its own, whatever happens to Venezia.
 // The device controller of port 2, its three interrupts, its reset, and a PC on the cable.
 TEST(vita_machine_usb) {
-    struct Program : MtpProgram {
-        void attached(MtpLink& /*link*/) override {}
+    struct Idle : UsbDriver {
+        void attached(UsbLink& /*link*/, const UsbDescriptors& /*device*/, Port /*port*/) override {}
         void detached() override {}
-        void event(const MtpMessage& /*message*/) override {}
+        Step step() override { return Step::Idle; }
+        std::size_t moved() const override { return 0; }
     };
     VitaMachine m(small());
     const auto put = [&](Addr at, std::uint32_t value) { CHECK(m.arm_bus.write(at, 4, value)); };
@@ -1922,8 +2133,8 @@ TEST(vita_machine_usb) {
     CHECK(throws<std::logic_error>([&] { m.set_usb_cable(true); }));
     m.set_usb_cable(false);
     std::vector<std::string> said;
-    m.attach_usb(std::make_unique<Program>(), [&](const std::string& line) { said.push_back(line); });
-    CHECK(throws<std::logic_error>([&] { m.attach_usb(std::make_unique<Program>(), nullptr); }));
+    m.attach_usb(std::make_unique<Idle>(), [&](const std::string& line) { said.push_back(line); });
+    CHECK(throws<std::logic_error>([&] { m.attach_usb(std::make_unique<Idle>(), nullptr); }));
 
     put(armmap::pervasive + 0x2098, 0xB);
     CHECK(!pending(171) && !pending(155) && !pending(156));
@@ -1986,6 +2197,65 @@ TEST(vita_machine_usb_hosts) {
         CHECK(!pending(146 + 2 * n) && !pending(145 + 2 * n) && get(at + 0x14) == 0x1000 && get(at + 0x204) == 0);
     }
     CHECK(!m.cmep.diag.stopped());
+}
+
+// A device in a port, and what has no room beside it.
+TEST(vita_machine_usb_devices) {
+    struct Stick : UsbLink {
+        bool there = false;
+        bool pulled_up() const override { return there; }
+        void begin_bus_reset() override {}
+        void end_bus_reset() override {}
+        bool wants_frames() const override { return false; }
+        void start_of_frame(unsigned /*number*/) override {}
+        Answer setup(std::span<const std::uint8_t, 8> /*packet*/) override { return Answer::Ack; }
+        Answer in(unsigned /*endpoint*/, Bytes& /*packet*/) override { return Answer::Nak; }
+        Answer out(unsigned /*endpoint*/, ByteSpan /*packet*/) override { return Answer::Nak; }
+    };
+    for (unsigned port = 0; port < 3; port++) {
+        VitaMachine m(small());
+        auto made = std::make_unique<Stick>();
+        Stick& stick = *made;
+        m.plug_usb(port, std::move(made));
+        const Addr at = armmap::usb_host[port];
+        const auto connected = [&] {
+            std::uint32_t v = 0;
+            CHECK(m.arm_bus.read(at + 0x54, 4, v));
+            return (v & 1) != 0;
+        };
+        CHECK(m.arm_bus.write(armmap::pervasive + 0x1090 + 4 * port, 4, 0));
+        CHECK(m.arm_bus.write(at + 0x50, 4, 1) && m.arm_bus.write(at + 0x54, 4, 0x1000));
+        CHECK(!connected());
+        stick.there = true;
+        stick.on_change();
+        m.scheduler.advance(1'000'000'000);
+        CHECK(connected());
+    }
+    {  // More than one share the port through a hub, which is there whether they are or not.
+        VitaMachine m(small());
+        m.attach_controller();
+        for (unsigned i = 0; i < 3; i++)
+            m.plug_usb(0, std::make_unique<Stick>());
+        CHECK(throws<std::logic_error>([&] { m.plug_usb(0, std::make_unique<Stick>()); }));
+        const Addr at = armmap::usb_host[0];
+        CHECK(m.arm_bus.write(armmap::pervasive + 0x1090, 4, 0));
+        CHECK(m.arm_bus.write(at + 0x50, 4, 1) && m.arm_bus.write(at + 0x54, 4, 0x1000));
+        std::uint32_t v = 0;
+        CHECK(m.arm_bus.read(at + 0x54, 4, v) && v & 1 && m.usb_hub(0) != nullptr && m.usb_hub(1) == nullptr);
+    }
+    VitaMachine m(small());
+    struct Idle : UsbDriver {
+        void attached(UsbLink& /*link*/, const UsbDescriptors& /*device*/, Port /*port*/) override {}
+        void detached() override {}
+        Step step() override { return Step::Idle; }
+        std::size_t moved() const override { return 0; }
+    };
+    m.attach_usb(std::make_unique<Idle>(), [](const std::string&) {});
+    m.set_usb_cable(true);
+    CHECK(throws<std::logic_error>([&] { m.plug_usb(2, std::make_unique<Stick>()); }));
+    m.set_usb_cable(false);
+    m.plug_usb(2, std::make_unique<Stick>());
+    CHECK(throws<std::logic_error>([&] { m.set_usb_cable(true); }));
 }
 
 TEST(vita_machine_vip) {
@@ -4825,10 +5095,11 @@ void run_command_tests(bool exit_status_only) {
         spins.words.pop_back();
         spins.spin();
         // The PC at the USB cable has the time the run was given, not the host's.
-        struct Pc : MtpProgram {
-            void attached(MtpLink& /*link*/) override {}
+        struct Pc : UsbDriver {
+            void attached(UsbLink& /*link*/, const UsbDescriptors& /*device*/, Port /*port*/) override {}
             void detached() override {}
-            void event(const MtpMessage& /*message*/) override {}
+            Step step() override { return Step::Idle; }
+            std::size_t moved() const override { return 0; }
         };
         std::int64_t pc_time = 0;
         const Ran on = run(loader_releasing(spins), [&](RunRequest& r) {

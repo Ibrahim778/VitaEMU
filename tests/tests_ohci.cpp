@@ -4,6 +4,7 @@
 #include <array>
 #include <deque>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "hw/usb/host_ports.h"
@@ -689,6 +690,85 @@ TEST(ohci_periodic) {
     CHECK(g.toy.from_host.size() == 8 && g.r(0x20C) & 1 && !g.diag.stopped());
 }
 
+// An isochronous TD: `packets` of `size` bytes, one behind the other, for the frames from `frame` on.
+void iso_td(Rig& g, Addr at, unsigned frame, unsigned packets, Addr data, unsigned size, Addr next) {
+    g.set(at, (frame & 0xFFFF) | (packets - 1) << 24 | kFresh);
+    g.set(at + 4, data & ~0xFFFu);
+    g.set(at + 8, next);
+    g.set(at + 12, data + packets * size - 1);
+    for (unsigned i = 0; i < 8; i++)
+        CHECK(g.bus.write(at + 16 + 2 * i, 2, 0xE000 | ((data & 0xFFF) + i * size)));
+}
+
+// What became of one of its packets: the condition code and the size.
+std::pair<unsigned, unsigned> iso_packet(Rig& g, Addr td, unsigned n) {
+    const std::uint32_t word = g.get(td + 16 + 4 * (n / 2)) >> 16 * (n % 2) & 0xFFFF;
+    return {word >> 12, word & 0x7FF};
+}
+
+TEST(ohci_isochronous) {
+    using Packet = std::pair<unsigned, unsigned>;
+    const auto pipe = [](Rig& g, std::uint32_t direction, unsigned largest, Addr tail) {
+        g.ed(kEds, 1 << 7 | direction | kEdIso | largest << 16, kTds, tail);
+        for (unsigned i = 0; i < 32; i++)
+            g.set(kArea + 4 * i, kEds);
+    };
+    {  // Out, over the end of a page: one packet in each of its frames and none before
+        Rig g;
+        g.attach();
+        const Addr data = kData + 0xE80;
+        g.write(data, pattern(8 * 192));
+        const unsigned now = g.r(0x23C);
+        iso_td(g, kTds, now + 3, 8, data, 192, kTds + 0x20);
+        pipe(g, kEdOut, 192, kTds + 0x20);
+        g.run(2 * kMs);
+        CHECK(g.toy.from_host.empty());
+        for (unsigned i = 0; i < 8; i++) {
+            CHECK(g.head() == kTds);
+            g.run(kMs);
+            CHECK(g.toy.from_host.size() == i + 1 && g.toy.from_host[i] == g.read(data + 192 * i, 192));
+            CHECK(iso_packet(g, kTds, i) == Packet(0, 0));
+        }
+        CHECK(g.head() == kTds + 0x20 && code(g.get(kTds)) == 0);
+        g.run(kMs);
+        CHECK(g.r(0x20C) & kDone && g.area_done() == kTds && !g.diag.stopped());
+    }
+    {  // In: whole, short, empty, too long, and nobody who answers. None of them halts the endpoint.
+        Rig g;
+        g.attach();
+        iso_td(g, kTds, g.r(0x23C) + 1, 5, kData, 96, kTds + 0x20);
+        pipe(g, kEdIn, 96, kTds + 0x20);
+        g.toy.to_host[1] = {pattern(96, 1), pattern(40, 2), {}, pattern(100, 3)};
+        g.run(5 * kMs);
+        CHECK(iso_packet(g, kTds, 0) == Packet(0, 96) && iso_packet(g, kTds, 1) == Packet(9, 40));
+        CHECK(iso_packet(g, kTds, 2) == Packet(9, 0) && iso_packet(g, kTds, 3) == Packet(8, 96));
+        CHECK(iso_packet(g, kTds, 4) == Packet(5, 0) && iso_packet(g, kTds, 5) == Packet(0xE, 5 * 96));
+        CHECK(g.read(kData, 96) == pattern(96, 1) && g.read(kData + 96, 40) == pattern(40, 2));
+        CHECK(g.head() == kTds + 0x20 && code(g.get(kTds)) == 0 && !g.diag.stopped());
+    }
+    {  // Too late, by a frame number that comes round: it is done with an overrun, and the one behind has this frame.
+        Rig g;
+        g.attach();
+        iso_td(g, kTds, g.r(0x23C) - 7, 8, kData, 8, kTds + 0x20);
+        iso_td(g, kTds + 0x20, g.r(0x23C) + 1, 1, kData, 8, kTds + 0x40);
+        pipe(g, kEdOut, 8, kTds + 0x40);
+        g.run(kMs);
+        CHECK(code(g.get(kTds)) == 8 && code(g.get(kTds + 0x20)) == 0 && g.toy.from_host.size() == 1);
+        CHECK(g.head() == kTds + 0x40 && !g.diag.stopped());
+    }
+    // Switched off, it is where the periodic list ends.
+    Rig g;
+    g.attach();
+    iso_td(g, kTds, g.r(0x23C) + 2, 8, kData, 8, kTds + 0x20);
+    pipe(g, kEdOut, 8, kTds + 0x20);
+    g.w(0x204, kAllLists & ~8u);
+    g.run(5 * kMs);
+    CHECK(g.toy.from_host.empty() && g.head() == kTds);
+    g.w(0x204, kAllLists);
+    g.run(kMs);
+    CHECK(g.toy.from_host.size() == 1);
+}
+
 // Its lists end at address 0, so memory that is wiped while it runs only empties them.
 TEST(ohci_lists_wiped) {
     Rig g;
@@ -751,6 +831,18 @@ TEST(ohci_unknown) {
     }));
     CHECK(stops("suspending", [](Rig& g) { g.w(0x254, 4); }));
     CHECK(stops("suspending", [](Rig& g) { g.w(0x204, 0xFF); }));
+    const auto isochronous = [](std::uint32_t more, unsigned largest, unsigned size) {
+        return [=](Rig& g) {
+            iso_td(g, kTds, g.r(0x23C) + 1, 2, kData, size, kTds + 0x20);
+            g.ed(kEds, 1 << 7 | more | kEdIso | largest << 16, kTds, kTds + 0x20);
+            for (unsigned i = 0; i < 32; i++)
+                g.set(kArea + 4 * i, kEds);
+        };
+    };
+    CHECK(stops("isochronous packet", isochronous(kEdOut, 64, 65)));
+    CHECK(stops("isochronous endpoint", isochronous(kEdOut, 1024, 8)));
+    CHECK(stops("isochronous endpoint", isochronous(kEdOut | kEdLow, 8, 8)));
+    CHECK(stops("isochronous endpoint", isochronous(0, 8, 8)));
     // An empty TD queue of an isochronous ED is nothing to stop for.
     Rig g;
     g.attach();

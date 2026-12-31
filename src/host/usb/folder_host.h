@@ -14,6 +14,7 @@
 #include "common/bytes.h"
 #include "core/scheduler.h"
 #include "host/usb/mtp_link.h"
+#include "host/usb/usb_driver.h"
 
 namespace vitaemu {
 

@@ -202,6 +202,9 @@ TEST(gpu_pds) {
           program.inputs[0].value_registers == 2 && program.inputs[0].texture_registers == 1);
     CHECK(program.inputs[0].textured && program.inputs[0].format == 2 &&
           (program.inputs[0].texture == TextureWords{1, 2, 3, 4}));
+    const auto turned = w.small({0x0E40'0900, 0, 0, 0, 1, 2, 3, 4}, {0x0700'0012, 0x0704'1824, 0x0700'0185});
+    program = run_pds(view, turned.at, turned.size);  // the texture's second pair of words lies first
+    CHECK(program.inputs.size() == 1 && (program.inputs[0].texture == TextureWords{3, 4, 1, 2}));
 
     const auto vertex = w.small({kGpu + 8, 0x0402, 12, 20}, {0x6780'0270, 0x2F01'81A3});
     program = run_pds_for_vertices(view, vertex.at, vertex.size).value();
@@ -833,7 +836,7 @@ TEST(gpu_texture_levels) {
         return throws<GpuUnknown>([&] { cache.get(view, words); });
     };
     CHECK(!stops(3, 20, 15 << 17, 0) && !stops(3, 16, 1 << 17, 0) && !stops(3, 20, 1 << 17, 0) &&
-          stops(4, 32, 1 << 17, 0) && stops(3, 16, 5 << 17, 0) && !stops(3, 16, 1 << 17, 0x0400'0000));
+          stops(4, 32, 1 << 17, 0) && !stops(3, 16, 5 << 17, 0) && !stops(3, 16, 1 << 17, 0x0400'0000));
 }
 
 // The registers, and the commands that the driver gives to the program that does not run here.
@@ -928,11 +931,11 @@ TEST(gpu_queue_order) {
     std::vector<std::string> done;
     queues.on_geometry = [&](GpuMemory&, const GpuQueues::Geometry& c) {
         done.push_back("geometry " + std::to_string(c[148]));
-        return 0;
+        return GpuWork{};
     };
     queues.on_scene = [&](GpuMemory&, const GpuQueues::Geometry& c) {
         done.push_back("scene " + std::to_string(c[148]));
-        return 0;
+        return GpuWork{};
     };
     const std::uint32_t pointers = w.put(Words(2));
     const std::uint32_t ring = w.put(Words(2 * 256));

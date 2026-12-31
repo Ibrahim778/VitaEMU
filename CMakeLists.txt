@@ -132,6 +132,7 @@ add_library(vitaemu_storage STATIC
     src/storage/emmc_layout.cpp
     src/storage/exfat_volume.cpp
     src/storage/fat16_volume.cpp
+    src/storage/folder_card.cpp
     src/storage/volume_format.cpp)
 target_link_libraries(vitaemu_storage PUBLIC vitaemu_common)
 
@@ -437,7 +438,9 @@ target_link_libraries(vitaemu_machine PUBLIC
 
 # The PC's end of the emulated USB cable.
 add_library(vitaemu_usb_host STATIC
+    src/host/usb/mtp_driver.cpp
     src/host/usb/mtp_pipe.cpp
+    src/host/usb/usb_control.cpp
     src/host/usb/usb_host.cpp)
 target_link_libraries(vitaemu_usb_host PUBLIC vitaemu_core)
 
@@ -470,6 +473,13 @@ add_library(vitaemu_usb_bridge STATIC
     src/host/usb/qcma_bridge.cpp)
 target_link_libraries(vitaemu_usb_bridge PUBLIC vitaemu_net)
 
+# USB/IP over them: the console given to the PC, and a device of the PC's to the console.
+add_library(vitaemu_usbip STATIC
+    src/host/usb/usbip.cpp
+    src/host/usb/usbip_device.cpp
+    src/host/usb/usbip_server.cpp)
+target_link_libraries(vitaemu_usbip PUBLIC vitaemu_net vitaemu_router vitaemu_usb_host)
+
 # A development kit's network plug, and what the program at its other end needs.
 add_library(vitaemu_kit STATIC
     src/host/kit/kit_files.cpp
@@ -478,6 +488,13 @@ add_library(vitaemu_kit STATIC
     src/host/kit/kit_run.cpp
     src/host/kit/kit_text.cpp)
 target_link_libraries(vitaemu_kit PUBLIC vitaemu_net vitaemu_hw)
+
+# GDB's end of the machine: vitaemu run --gdb.
+add_library(vitaemu_debug STATIC
+    src/host/debug/gdb_port.cpp
+    src/host/debug/gdb_server.cpp
+    src/host/debug/programs.cpp)
+target_link_libraries(vitaemu_debug PUBLIC vitaemu_net vitaemu_machine)
 
 # The window with the screen and the buttons, which two programs show.
 if(APPLE)
@@ -503,11 +520,13 @@ add_executable(vitaemu
     tools/vitaemu/speaker.cpp)
 target_link_libraries(vitaemu PRIVATE
     vitaemu_machine
+    vitaemu_debug
     vitaemu_kit
     vitaemu_router
     vitaemu_outside
     vitaemu_usb_bridge
     vitaemu_usb_folder
+    vitaemu_usbip
     vitaemu_window
     $<$<PLATFORM_ID:Windows>:winmm>
     "$<$<PLATFORM_ID:Darwin>:-framework AudioToolbox>")
@@ -653,6 +672,8 @@ add_executable(vitaemu_tests
     tests/tests_secure.cpp
     tests/tests_skbl.cpp
     tests/tests_sound.cpp
+    tests/tests_folder_card.cpp
+    tests/tests_gdb.cpp
     tests/tests_storage_hw.cpp
     tests/tests_syscon.cpp
     tests/tests_syscon_update.cpp
@@ -661,6 +682,7 @@ add_executable(vitaemu_tests
     tests/tests_usb_host.cpp
     tests/tests_usb_ports.cpp
     tests/tests_usb_udc.cpp
+    tests/tests_usbip.cpp
     tests/tests_usse.cpp
     tests/tests_usse_translated.cpp
     tests/tests_venezia.cpp
@@ -694,7 +716,9 @@ target_link_libraries(vitaemu_tests PRIVATE
     vitaemu_usb_host
     vitaemu_usb_bridge
     vitaemu_usb_folder
+    vitaemu_usbip
     vitaemu_kit
+    vitaemu_debug
     vitaemu_motion
     vitaemu_router
     vitaemu_outside)

@@ -23,6 +23,8 @@ public:
                 unsigned width, unsigned height);
 
     bool written() const { return written_; }
+    std::uint32_t at() const { return at_; }
+    unsigned bytes() const { return bytes_; }  // of a pixel
     unsigned registers() const {
         if (packing_)
             return packing_->registers();
@@ -98,7 +100,20 @@ public:
     bool loads() const { return load_.planes != 0; }
     bool loads_all() const { return loads() && all_; }  // not only what the parts before have left
     bool stores() const { return store_.planes != 0; }
+    // For each sample, the bytes that come from memory, and those that go there; in_main: of those in main memory
+    template <typename InMain>
+    std::array<unsigned, 2> moved(bool from_main, const InMain& in_main) const {
+        const auto bytes = [&](const Side& side) {
+            unsigned all = 0;
+            for (const Plane* plane : {&side.depth, &side.stencil})
+                all += !plane->bytes || in_main(plane->at) != from_main ? 0 : plane->bytes;
+            return all;
+        };
+        return {bytes(load_), bytes(store_)};
+    }
     bool keeps_mask() const { return load_.planes & kMask; }
+    // Its rows are shorter than the picture's, and end within the next one: tiles share samples.
+    bool overlaps() const { return overlaps_ && (loads() || stores()); }
 
     // Every page that it reads or writes, which work may replace by another place of the same.
     template <typename Work>
@@ -115,7 +130,7 @@ public:
 
 private:
     static constexpr unsigned kStencil = 1, kDepth = 2, kMask = 4;
-    enum class Format { Float, Packed, Short };  // of the depth; Packed has the stencil too
+    enum class Format { Float, Packed, Short };  // of the depth; Packed: 24 bits, with room for the stencil
     struct Plane {
         std::uint32_t at = 0;
         unsigned bytes = 0;  // of one sample
@@ -123,17 +138,18 @@ private:
     };
     struct Side {
         unsigned planes = 0;
-        bool tiled = false;
+        bool tiled = false, packed = false;  // packed: the stencil lies in the depth's word
         Format format = Format::Float;
         Plane depth, stencil;
     };
 
-    void side(GpuView& memory, Side& side, unsigned planes, unsigned format, bool tiled, std::uint32_t depth,
-              std::uint32_t stencil, unsigned height) const;
+    static void side(GpuView& memory, Side& side, unsigned planes, unsigned format, bool tiled, std::uint32_t depth,
+                     std::uint32_t stencil, unsigned samples);
     std::uint8_t* sample_at(const Plane& plane, bool tiled, unsigned x, unsigned y) const;
 
     Side load_, store_;
     bool all_ = false;
+    bool overlaps_ = false;
     unsigned stride_ = 0;  // samples
 };
 

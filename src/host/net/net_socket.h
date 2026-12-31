@@ -40,6 +40,15 @@ private:
     bool connecting_ = false;
 };
 
+// A stream, what has come in over it, and what is still to go out.
+struct NetChannel {
+    NetStream stream;
+    Bytes in, out;
+    std::size_t sent = 0;  // of `out`
+
+    bool flush();  // true when `out` is all gone
+};
+
 class NetListener {
 public:
     NetListener() = default;

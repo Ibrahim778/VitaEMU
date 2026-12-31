@@ -26,6 +26,7 @@ public:
         next_ = packet[0] == 0 && packet[1] == kSetAddress ? packet[2] & 0x7F : kNone;
         return link->setup(packet);
     }
+    void expect(const UsbLink::Transfer& transfer) const { link->expect(transfer); }
     UsbLink::Answer in(unsigned endpoint, Bytes& packet) {
         const UsbLink::Answer answer = link->in(endpoint, packet);
         // The address counts from the end of the status stage on.

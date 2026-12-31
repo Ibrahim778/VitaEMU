@@ -342,7 +342,7 @@ void fill(GpuView& memory, const Side& to, std::uint32_t colour) {
 //   copy and halving  source, address, position, size; destination, address; control, position, size
 //   fill              source, address; destination, address; control, colour, position, size
 // and the end.
-std::uint64_t transfer(GpuView& memory, std::vector<std::uint32_t> words) {
+std::uint64_t transfer(GpuView& memory, std::vector<std::uint32_t> words, double mhz) {
     if (words.empty() || words.back() != kEnd)
         refuse("without an end");
     words.pop_back();
@@ -351,6 +351,15 @@ std::uint64_t transfer(GpuView& memory, std::vector<std::uint32_t> words) {
     if (words.size() < first + 8)
         refuse("of too few words:", static_cast<std::uint32_t>(words.size()));
     const std::uint32_t* w = words.data() + first;
+    const auto time = [&](const Side& from, const Side& to, TransferTime::Kind kind) {
+        const Side& counted = kind == TransferTime::Kind::Halves ? from : to;
+        const TransferTime work{.pixels = std::uint64_t{counted.w} * counted.h,
+                                .bytes = counted.f.bytes / counted.f.pixels,
+                                .kind = kind,
+                                .from_main = memory.in_main(from.at),
+                                .to_main = memory.in_main(to.at)};
+        return work.clocks(mhz);
+    };
     if (w[2] >> 24 == kDestination) {
         const std::uint32_t control = w[4];
         if (control != (kControl | kFill) || keyed || words.size() != 8)
@@ -361,7 +370,7 @@ std::uint64_t transfer(GpuView& memory, std::vector<std::uint32_t> words) {
         place(to, w[6], w[7]);
         check(to);
         fill(memory, to, w[5]);
-        return transfer_clocks(std::uint64_t{to.w} * to.h, to.f.bytes / to.f.pixels, true, false);
+        return time(to, to, TransferTime::Kind::Fills);
     }
     if (words.size() != first + 9 || w[2] >> 26 != kSourcePosition >> 2)  // x goes up to bit 25
         refuse("of a form that is not known, in words:", static_cast<std::uint32_t>(words.size()));
@@ -378,13 +387,13 @@ std::uint64_t transfer(GpuView& memory, std::vector<std::uint32_t> words) {
     check(to);
     if (halves) {
         halve(memory, from, to);
-        return transfer_clocks(std::uint64_t{from.w} * from.h, 0, false, true);
+        return time(from, to, TransferTime::Kind::Halves);
     }
     if (from.w != to.w || from.h != to.h)
         refuse("that changes the size");
     const Key key{keyed ? words[1] : 0, keyed ? words[2] : 0, (control & kKeyPass) != 0};
     copy(memory, from, to, keyed ? &key : nullptr);
-    return transfer_clocks(std::uint64_t{to.w} * to.h, to.f.bytes / to.f.pixels, false, false);
+    return time(from, to, TransferTime::Kind::Copies);
 }
 
 }  // namespace vitaemu

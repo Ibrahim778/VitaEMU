@@ -952,14 +952,11 @@ TEST(router_tcp_reset) {
     t.send(s);
     CHECK(t.one().flags == kAck && !far->gone);
 
-    // Reset from outside: passed on at once, what was on its way or waiting is dropped.
-    far->give = pattern(5000);
-    t.tick();
-    t.take();
+    // Reset from outside with nothing on its way: passed on at once.
     far->state = Outside::Stream::State::Lost;
     t.tick();
     a = t.one();
-    CHECK(a.flags == (kRst | kAck) && a.seq == p.ack + 5000 && a.ack == p.seq);
+    CHECK(a.flags == (kRst | kAck) && a.seq == p.ack && a.ack == p.seq);
     CHECK(far->gone && !t.tcp.busy());
     // And before the console has had its answer.
     Tcp u;
@@ -976,6 +973,61 @@ TEST(router_tcp_reset) {
     q.send(kAck, text("x"));
     u.tick();
     CHECK(is_reset(u.take().back()) && far->gone);
+}
+
+// The outside resets once it has sent all, and the console is still reading: what came before the reset gets there.
+TEST(router_tcp_reset_after_data) {
+    Tcp t;
+    Peer p{t};
+    p.window = 4096;
+    auto far = p.connect();
+    const Bytes all = pattern(100'000);
+    far->give = all;
+    Bytes got;
+    // The first segment sent after the reset is lost, too.
+    bool dropped = false;
+    while (got.size() < all.size()) {
+        CHECK(t.now < 60 * kSecond);
+        t.tick();
+        if (far->given == all.size())
+            far->state = Outside::Stream::State::Lost;
+        if (far->state == Outside::Stream::State::Lost && !dropped && !t.out.empty()) {
+            CHECK(all.size() - got.size() > 50'000);
+            t.take();
+            dropped = true;
+            continue;
+        }
+        const Bytes more = p.collect();
+        got.insert(got.end(), more.begin(), more.end());
+        if (!more.empty())
+            p.send(kAck);
+    }
+    CHECK(dropped && got == all);
+    t.tick();
+    Segment a = t.one();
+    CHECK(a.flags == (kRst | kAck) && a.seq == p.ack && a.ack == p.seq);
+    CHECK(far->gone && !t.tcp.busy());
+
+    // A console that says more, or ends its way, is told at once.
+    for (const bool fin : {false, true}) {
+        far = p.connect();
+        far->give = pattern(5000);
+        t.tick();
+        t.take();
+        far->state = Outside::Stream::State::Lost;
+        t.tick();
+        CHECK(!far->gone);
+        p.send(fin ? kAck | kFin : kAck, fin ? Bytes{} : text("x"));
+        t.tick();
+        CHECK(is_reset(t.take().back()) && far->gone && !t.tcp.busy());
+    }
+    // One that no longer answers does not hold the connection.
+    far = p.connect();
+    far->give = pattern(5000);
+    t.tick();
+    far->state = Outside::Stream::State::Lost;
+    t.run(100 * kSecond);
+    CHECK(is_reset(t.take().back()) && far->gone && !t.tcp.busy());
 }
 
 TEST(router_tcp_limits) {

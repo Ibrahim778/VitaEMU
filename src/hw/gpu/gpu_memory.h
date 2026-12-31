@@ -99,6 +99,7 @@ public:
     void read(std::uint32_t at, void* out, std::size_t size);
     void write(std::uint32_t at, std::uint32_t value, unsigned size);  // 1, 2 or 4 bytes, all in one page
     std::uint32_t word(std::uint32_t at);
+    bool in_main(std::uint32_t at) const;  // in the console's main memory, and not the GPU's own
     template <std::size_t N>
     std::array<std::uint32_t, N> words(std::uint32_t at) {
         std::array<std::uint32_t, N> out{};

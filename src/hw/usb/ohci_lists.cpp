@@ -9,7 +9,7 @@ namespace vitaemu {
 namespace {
 
 // HcControl: which lists run.
-constexpr std::uint32_t kRatio = 3, kPeriodicOn = 4, kControlOn = 0x10, kBulkOn = 0x20;
+constexpr std::uint32_t kRatio = 3, kPeriodicOn = 4, kIsochronousOn = 8, kControlOn = 0x10, kBulkOn = 0x20;
 // The words of an ED, and its bits.
 enum { kWhat, kTail, kHead, kNextEd };
 constexpr std::uint32_t kLowSpeed = 0x2000, kSkip = 0x4000, kIsochronous = 0x8000;
@@ -19,6 +19,10 @@ enum { kControl, kBuffer, kNextTd, kBufferEnd };
 constexpr std::uint32_t kRounding = 1u << 18, kToggle = 1u << 24, kOwnToggle = 1u << 25, kError = 1u << 26,
                         kErrors = 3u << 26, kCondition = 0xFu << 28;
 enum Pid : std::uint32_t { kSetup, kOut, kIn };
+// An isochronous TD: two words of offsets for each four packets, a page's number and the place in it, which the
+// condition code and the size take the place of.
+constexpr unsigned kOffsets = 4;
+constexpr std::uint32_t kLargestIsochronous = 1023, kIsochronousBytes = 9;  // the second beside the data
 // Condition codes.
 constexpr std::uint32_t kStall = 4, kNotResponding = 5, kDataOverrun = 8, kDataUnderrun = 9;
 // The communications area.
@@ -51,11 +55,15 @@ struct OhciLists::Round {
     unsigned count = 0;
 };
 
-std::array<std::uint32_t, 4> OhciLists::words(Addr at) const {
-    std::array<std::uint8_t, 16> raw{};
+template <std::size_t N>
+std::array<std::uint32_t, N> OhciLists::words(Addr at) const {
+    std::array<std::uint8_t, 4 * N> raw{};
     if (!memory_.read_block(at, raw))
         fault("a list leads outside memory", at);
-    return {rd32(raw, 0), rd32(raw, 4), rd32(raw, 8), rd32(raw, 12)};
+    std::array<std::uint32_t, N> out{};
+    for (std::size_t i = 0; i < N; i++)
+        out[i] = rd32(raw, 4 * i);
+    return out;
 }
 
 void OhciLists::store(Addr at, std::uint32_t value) {
@@ -88,7 +96,7 @@ std::uint32_t OhciLists::frame(Addr area, const Frame& frame, UsbNode& root) {
     room_ = kFrameBytes;
     full_ = false;
     if (frame.switches & kPeriodicOn)
-        periodic(words(area + 4 * (frame.number % 32 & ~3u))[frame.number % 4], root);
+        periodic(words<1>(area + 4 * (frame.number % 32))[0], frame, root);
     if (full_)
         status |= kOverrun;
     nonperiodic(frame.switches, root);
@@ -96,13 +104,19 @@ std::uint32_t OhciLists::frame(Addr area, const Frame& frame, UsbNode& root) {
 }
 
 // One packet for each ED of this frame's chain.
-void OhciLists::periodic(std::uint32_t at, UsbNode& root) {
+void OhciLists::periodic(std::uint32_t at, const Frame& frame, UsbNode& root) {
     for (unsigned count = 0; at & kPointer && !full_; count++) {
         if (count == kLongest)
             fault("a chain of the periodic list does not end", at);
-        Ed ed = words(at & kPointer);
-        if (has_work(ed))
+        Ed ed = words<4>(at & kPointer);
+        const bool isochronous_one = ed[kWhat] & kIsochronous;
+        if (isochronous_one && !(frame.switches & kIsochronousOn))
+            return;  // those are the last of the chain
+        if (isochronous_one) {
+            isochronous(at & kPointer, ed, frame.number, root);
+        } else if (has_work(ed)) {
             serve(at & kPointer, ed, root);
+        }
         at = ed[kNextEd];
     }
 }
@@ -139,7 +153,7 @@ bool OhciLists::step(Round& round, UsbNode& root) {
         }
         if (++round.count > kLongest)
             fault("a list of the control or bulk transfers does not end", list.head);
-        Ed ed = words(list.current);
+        Ed ed = words<4>(list.current);
         const bool work = has_work(ed);
         if (work) {
             list.filled = true;
@@ -181,11 +195,11 @@ void OhciLists::serve(Addr at, Ed& ed, UsbNode& root) {
     const unsigned endpoint = what >> 7 & 0xF;
     const bool low = what & kLowSpeed;
     if (what & kIsochronous)
-        fault("an isochronous transfer", at);
+        fault("an isochronous transfer outside the periodic list", at);
     if (!largest || largest > (low ? 8u : 64u))
         fault("an impossible packet size", what);
     const Addr td_at = ed[kHead] & kPointer;
-    Td td = words(td_at);
+    Td td = words<4>(td_at);
     const std::uint32_t direction = what >> 11 & 3;
     const std::uint32_t pid = direction == 1 || direction == 2 ? direction : td[kControl] >> 19 & 3;
     const std::uint32_t left = bytes_left(td);
@@ -207,6 +221,8 @@ void OhciLists::serve(Addr at, Ed& ed, UsbNode& root) {
     std::uint32_t condition = 0;
     std::uint32_t moved = 0;
     std::uint32_t end = td[kBuffer];
+    if (node)
+        node->expect({.left = left, .largest = largest});
     if (!node) {
         condition = kNotResponding;
     } else if (pid == kIn) {
@@ -262,13 +278,95 @@ void OhciLists::retire(Addr at, Ed& ed, Addr td_at, const Td& td) {
     std::uint32_t carry = ed[kHead] & kCarry;
     if (td[kControl] & kOwnToggle)
         carry = td[kControl] & kToggle ? kCarry : 0;
-    ed[kHead] = (td[kNextTd] & kPointer) | carry | (failed ? kHalted : 0);
-    store(at + 4 * kHead, ed[kHead]);
-    store(td_at, td[kControl]);
+    ed[kHead] = carry | (failed ? kHalted : 0);
     store(td_at + 4 * kBuffer, td[kBuffer]);
+    hand_on(at, ed, td_at, td[kNextTd], td[kControl]);
+}
+
+// The ED goes on with the TD behind this one, which goes to the done queue.
+void OhciLists::hand_on(Addr at, Ed& ed, Addr td_at, std::uint32_t next, std::uint32_t state) {
+    ed[kHead] = (ed[kHead] & ~kPointer) | (next & kPointer);
+    store(at + 4 * kHead, ed[kHead]);
+    store(td_at, state);
     store(td_at + 4 * kNextTd, done_);
     done_ = td_at;
-    done_in_ = std::min<unsigned>(done_in_, failed ? 0 : td[kControl] >> 21 & 7);
+    done_in_ = std::min<unsigned>(done_in_, state & kCondition ? 0 : state >> 21 & 7);
+}
+
+// The packet that an isochronous ED has for this frame. Its TD has one for each of up to 8 frames, of which it knows
+// the first. One whose frames are over is done, and the next has its turn. Nothing halts such an ED.
+void OhciLists::isochronous(Addr at, Ed& ed, std::uint32_t frame, UsbNode& root) {
+    for (unsigned count = 0; has_work(ed); count++) {
+        if (count == kLongest)
+            fault("the transfers of an isochronous endpoint do not end", at);
+        const Addr td_at = ed[kHead] & kPointer;
+        const auto td = words<8>(td_at);
+        const auto number = static_cast<std::int16_t>(frame - td[kControl]);
+        const int last = static_cast<int>(td[kControl] >> 24 & 7);
+        if (number < 0)
+            return;
+        const std::uint32_t state = td[kControl] & ~kCondition;
+        if (number > last) {
+            hand_on(at, ed, td_at, td[kNextTd], state | kDataOverrun << 28);
+            continue;
+        }
+        packet(ed, td_at, td, static_cast<unsigned>(number), root);
+        if (number == last && !full_)
+            hand_on(at, ed, td_at, td[kNextTd], state);
+        return;
+    }
+}
+
+// Packet `number` of an isochronous TD. Its offset makes room for what became of it.
+void OhciLists::packet(const Ed& ed, Addr td_at, const IsochronousTd& td, unsigned number, UsbNode& root) {
+    const std::uint32_t what = ed[kWhat];
+    const std::uint32_t largest = what >> 16 & 0x7FF;
+    const std::uint32_t pid = what >> 11 & 3;
+    if (!largest || largest > kLargestIsochronous || what & kLowSpeed || (pid != kOut && pid != kIn))
+        fault("an impossible isochronous endpoint", what);
+    // Places count from the first page on; the second one is where the buffer ends.
+    const auto place = [&](unsigned n) { return td[kOffsets + n / 2] >> 16 * (n % 2) & (2 * kPage - 1); };
+    const bool two = (td[kBuffer] ^ td[kBufferEnd]) & ~(kPage - 1);
+    const std::uint32_t from = place(number);
+    const std::uint32_t to =
+        number == (td[kControl] >> 24 & 7) ? td[kBufferEnd] % kPage + 1 + (two ? kPage : 0) : place(number + 1);
+    if (to < from || to - from > largest)
+        fault("an impossible isochronous packet", td_at);
+    const std::uint32_t size = to - from;
+    if (size + kIsochronousBytes > room_) {
+        full_ = true;
+        return;
+    }
+
+    const Td part{0, (td[from < kPage ? kBuffer : kBufferEnd] & ~(kPage - 1)) | from % kPage, 0, td[kBufferEnd]};
+    UsbNode* node = root.find(what & 0x7F);
+    if (node)
+        node->expect({.left = size, .largest = largest, .isochronous = true});
+    const unsigned endpoint = what >> 7 & 0xF;
+    std::uint32_t condition = 0;
+    std::uint32_t moved = size;
+    if (pid == kOut) {
+        Bytes data(size);
+        copy(part, data.data(), size, false);
+        if (node)
+            node->out(endpoint, data);  // whether it was heard nobody knows
+        room_ -= size + kIsochronousBytes;
+    } else {
+        Bytes data;
+        if (!node || node->in(endpoint, data) != UsbLink::Answer::Ack) {
+            condition = kNotResponding;
+            data.clear();
+        } else if (data.size() != size) {
+            condition = data.size() > size ? kDataOverrun : kDataUnderrun;
+        }
+        moved = static_cast<std::uint32_t>(std::min<std::size_t>(data.size(), size));
+        copy(part, data.data(), moved, true);
+        room_ -= moved + kIsochronousBytes;
+    }
+    const std::uint32_t became = condition << 12 | (pid == kIn ? moved : 0);
+    const unsigned word = kOffsets + number / 2;
+    const unsigned shift = 16 * (number % 2);
+    store(td_at + 4 * word, (td[word] & ~(0xFFFFu << shift)) | became << shift);
 }
 
 }  // namespace vitaemu

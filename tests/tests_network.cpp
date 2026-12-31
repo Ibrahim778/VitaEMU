@@ -174,12 +174,13 @@ TEST(network_hub) {
 TEST(network_refused) {
     Rig g;
     CHECK(throws<std::logic_error>([&] { g.m->attach_network(g.network, kMac); }));
-    struct Program : MtpProgram {
-        void attached(MtpLink& /*link*/) override {}
+    struct Idle : UsbDriver {
+        void attached(UsbLink& /*link*/, const UsbDescriptors& /*device*/, Port /*port*/) override {}
         void detached() override {}
-        void event(const MtpMessage& /*message*/) override {}
+        Step step() override { return Step::Idle; }
+        std::size_t moved() const override { return 0; }
     };
-    g.m->attach_usb(std::make_unique<Program>(), [](const std::string&) {});
+    g.m->attach_usb(std::make_unique<Idle>(), [](const std::string&) {});
     g.m->set_usb_cable(true);
     CHECK(throws<std::logic_error>([&] { g.m->set_network_adapter(true); }));
     CHECK(g.network.ins == 0);

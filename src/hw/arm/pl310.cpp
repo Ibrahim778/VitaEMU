@@ -49,6 +49,11 @@ void Pl310::reset() {
         on_control(false);
 }
 
+bool Pl310::on() const {
+    const auto it = settings_.find(0x100);
+    return it != settings_.end() && it->second & 1;
+}
+
 std::uint64_t Pl310::so_far(const Counter& c) const {
     const auto it = settings_.find(c.event);
     const unsigned event = it == settings_.end() ? 0 : it->second >> 2 & 0xF;

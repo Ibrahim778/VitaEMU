@@ -12,7 +12,7 @@ namespace vitaemu {
 
 // The words end with the one that the driver puts there. Throws GpuUnknown for whatever the
 // library's three calls do not make, GpuFault for memory that is not there. How many clocks
-// it takes the engine.
-std::uint64_t transfer(GpuView& memory, std::vector<std::uint32_t> words);
+// it takes the engine at so many MHz.
+std::uint64_t transfer(GpuView& memory, std::vector<std::uint32_t> words, double mhz);
 
 }  // namespace vitaemu

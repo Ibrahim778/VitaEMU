@@ -40,6 +40,8 @@ struct Partition {
     bool operator==(const Partition&) const = default;
 };
 
+inline constexpr std::uint32_t kEnsoSector = 2;
+
 struct MasterBlock {
     std::uint32_t version = 3;
     std::uint32_t size = 0;  // of the device, in sectors
@@ -54,7 +56,7 @@ struct MasterBlock {
 
     Bytes serialise() const;
     // Throws FormatError on a wrong magic, version or signature, an unknown partition
-    // code or type, and partitions that overlap or pass the end of the device.
+    // code or type, and partitions that overlap or pass the end of the device. An os0 at kEnsoSector may overlap.
     static MasterBlock parse(ByteSpan sector0);
     // The n-th partition with this code and active state; nullptr when there is none.
     const Partition* find(PartCode code, bool active) const;

@@ -1067,17 +1067,17 @@ void UsseMachine::load_memory(const UsseInstruction& op) {
     }
     if (!memory_)
         throw GpuUnknown("a pixel program that reads memory");
-    alignas(32) Register scratch[3];
+    alignas(32) Register scratch[2];
     std::array<Register, 16> out{};
     const std::uint32_t* const from = words(op.source[0], 0, scratch[0]);
-    const std::uint32_t* const first = words(op.source[1], 0, scratch[1]);
-    const std::uint32_t* const second = words(op.source[2], 0, scratch[2]);
+    const std::uint32_t* const by = words(op.source[1], 0, scratch[1]);
     for (unsigned n = 0; n < lanes_; n++) {
         if (!all_ && !active_[n])
             continue;
+        const std::uint32_t at = from[n] + (op.by_half ? by[n] & 0xFFFF : by[n]) + op.offset;
         std::uint32_t loaded[16] = {};
         try {
-            memory_->read(from[n] + first[n] + second[n] + op.offset, loaded, op.channels * 4u);
+            memory_->read(at, loaded, op.channels * 4u);
         } catch (const GpuFault&) {
             if (!counts_ || (*counts_)[n])
                 throw;
@@ -1085,8 +1085,7 @@ void UsseMachine::load_memory(const UsseInstruction& op) {
         }
         for (const Write& before : writes_) {  // of its own
             for (unsigned b = 0; b < before.size && before.lane == n; b++) {
-                if (const std::uint32_t byte = before.at + b - (from[n] + first[n] + second[n] + op.offset);
-                    byte < op.channels * 4u)
+                if (const std::uint32_t byte = before.at + b - at; byte < op.channels * 4u)
                     reinterpret_cast<std::uint8_t*>(loaded)[byte] = static_cast<std::uint8_t>(before.value >> (8 * b));
             }
         }
@@ -1371,6 +1370,13 @@ void UsseMachine::step(const UsseProgram& program, std::size_t number, const std
     store(op, result_);
 }
 
+void UsseMachine::count(const UsseInstruction& op, unsigned come) const {
+    if (op.operation != Operation::Gather && op.operation != Operation::Scatter)  // which are none of the chip's
+        ran_->instructions += come;
+    if (op.operation == Operation::Load && !op.local)
+        ran_->loads += std::uint64_t{come} * op.channels;
+}
+
 // The lanes can be at different places: those furthest behind go on first, together, so that
 // they meet again after a branch or a loop.
 void UsseMachine::run_apart(const UsseProgram& program, const std::vector<const Texture*>& textures) {
@@ -1384,6 +1390,7 @@ void UsseMachine::run_apart(const UsseProgram& program, const std::vector<const 
         const UsseInstruction& op = program.instructions[now];
         bool all = true;
         bool any = false;
+        unsigned come = 0;
         for (unsigned n = 0; n < lanes_; n++) {
             const bool here = at[n] == now;
             const bool takes_part =
@@ -1393,7 +1400,10 @@ void UsseMachine::run_apart(const UsseProgram& program, const std::vector<const 
             any |= takes_part;
             if (here)
                 at[n] = takes_part && op.operation == Operation::Branch ? op.offset : now + 1;
+            come += here && counts(n);
         }
+        if (ran_)
+            count(op, come);
         if (op.operation == Operation::Kill) {
             marked_ = true;
             for (unsigned n = 0; n < lanes_; n++)
@@ -1431,6 +1441,11 @@ void UsseMachine::run_pieces(const UsseProgram& program, const UsseTranslation& 
         const UsseTranslation::Piece& piece = translation.pieces[translation.piece_of[now]];
         steps += piece.end - piece.first;
         if (piece.code[0]) {
+            unsigned come = 0;
+            for (unsigned n = 0; n < lanes_ && ran_; n++)
+                come += (together || at[n] == now) && counts(n);
+            for (std::uint32_t n = now; n < piece.end && ran_; n++)
+                count(program.instructions[n], come);
             if (!together) {
                 for (unsigned n = 0; n < wide; n++) {
                     active_[n] = at[n] == now ? ~0u : 0;
@@ -1443,7 +1458,12 @@ void UsseMachine::run_pieces(const UsseProgram& program, const UsseTranslation& 
         }
         const UsseInstruction& op = program.instructions[now];
         const bool branches = op.operation == Operation::Branch;
+        unsigned come = 0;
         if (together && op.when < 0) {
+            for (unsigned n = 0; n < lanes_ && ran_; n++)
+                come += counts(n);
+            if (ran_)
+                count(op, come);
             if (op.operation == Operation::Kill) {
                 marked_ = true;
                 std::fill_n(killed_.begin(), lanes_, ~0u);
@@ -1465,7 +1485,10 @@ void UsseMachine::run_pieces(const UsseProgram& program, const UsseTranslation& 
             any |= takes_part;
             if (here)
                 at[n] = takes_part && branches ? op.offset : now + 1;
+            come += here && counts(n);
         }
+        if (ran_)
+            count(op, come);
         together = together && !branches;
         if (op.operation == Operation::Kill) {
             marked_ = true;
@@ -1509,6 +1532,15 @@ void UsseMachine::run(const UsseProgram& program, Uniforms& secondary, const std
             }
         }
     };
+    if (ran_) {
+        unsigned many = 0;
+        for (unsigned n = 0; n < lanes; n++)
+            many += this->counts(n);
+        ran_->lanes += many;
+        const bool all_of = !program.splits || (translation && translation->whole);  // each lane runs all of it
+        for (std::size_t n = 0; n < program.instructions.size() && all_of; n++)
+            count(program.instructions[n], many);
+    }
     if (translation && translation->whole) {
         fill_sames(true);
         run_code(*translation, translation->pieces[0].code[0]);
