@@ -1,10 +1,13 @@
 // Tests of the Cmep machine and of stage 0 in its machine form.
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <map>
 #include <memory>
 #include <set>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <filesystem>
@@ -15,6 +18,7 @@
 #include "../tools/vitaemu/mouse_fingers.h"
 #include "../tools/vitaemu/run_rates.h"
 #include "../tools/vitaemu/screenshot.h"
+#include "../tools/vitaemu/sound_buffer.h"
 #include "boot/install.h"
 #include "boot/loader_image.h"
 #include "common/io.h"
@@ -23,6 +27,8 @@
 #include "firmware/keys_page.h"
 #include "firmware/sce.h"
 #include "firmware/slb2.h"
+#include "host/debug/gdb_port.h"
+#include "host/net/net_socket.h"
 #include "machine/cmep_machine.h"
 #include "machine/input_script.h"
 #include "machine/pace.h"
@@ -1869,6 +1875,214 @@ TEST(vita_machine_memory_map) {
     CHECK(throws<std::out_of_range>([&] { m.core(4); }));
 }
 
+// A debugger ends the turn, has the machine for itself, and may take single steps of a core.
+TEST(vita_machine_pause_and_step) {
+    VitaMachine m(small());
+    arm::Prog p = arm::park_other_cores();
+    p.op(arm::mov_imm(0, 0));
+    const std::uint32_t loop = p.here();
+    p.op(arm::add_imm(0, 0, 1));
+    p.b(loop);
+    load_arm(m, p);
+    start_releasing_cmep(m);
+    int asked = 0, held = 0;
+    m.core(0).on_stop = [&](const ArmStopped& s) {
+        CHECK(s.pc == loop);
+        if (++asked != 3)
+            return false;
+        m.pause();
+        return true;
+    };
+    m.core(0).set_stops({loop});
+    m.on_pause = [&] {
+        held++;
+        CHECK(m.core(0).pc() == loop && m.core(0).reg(0) == 2);
+        const Picoseconds before = m.scheduler.now();
+        m.core(0).on_stop = nullptr;
+        m.step(0);
+        CHECK(m.core(0).pc() == loop + 4 && m.core(0).reg(0) == 3);
+        m.step(0);
+        CHECK(m.core(0).pc() == loop && m.core(0).reg(0) == 3 && m.scheduler.now() >= before);
+        m.core(0).set_reg(0, 1000);
+    };
+    m.run(20000);
+    CHECK(asked == 3 && held == 1 && m.core(0).reg(0) > 1000);
+}
+
+namespace {
+// GDB, as far as it is needed here
+struct SmallGdb {
+    NetStream to;
+    std::string in;
+    explicit SmallGdb(std::uint16_t port) : to(NetStream::connect_loopback(port)) {}
+    void say(std::string_view bytes) {
+        for (int i = 0; to.state() == NetStream::State::Connecting && i < 5000; i++)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        CHECK(to.send({reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()}) == bytes.size());
+    }
+    // The next packet's body; it takes the acknowledgements out.
+    std::string hear() {
+        for (int i = 0; i < 10000; i++) {
+            const std::size_t from = in.find('$'), to_ = in.find('#');
+            if (from != std::string::npos && to_ != std::string::npos && in.size() >= to_ + 3) {
+                std::string body = in.substr(from + 1, to_ - from - 1);
+                in.erase(0, to_ + 3);
+                if (body != "OK")  // the one for D has nobody to hear it
+                    say("+");
+                return body;
+            }
+            Bytes more;
+            if (!to.receive(more, 4096))
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            in.append(more.begin(), more.end());
+        }
+        return "nothing came";
+    }
+    std::string ask(std::string_view body) {
+        say(GdbServer::packet(body));
+        return hear();
+    }
+};
+}  // namespace
+
+// The same from outside, over TCP. Without a kernel that it knows, the cores are the threads.
+static void check_gdb_port(const MachineOptions& options) {
+    VitaMachine m(options);
+    if (options.two_threads)
+        m.set_two_threads(true);
+    arm::Prog p = arm::park_other_cores();
+    p.op(arm::mov_imm(0, 0));
+    p.li(1, armmap::dram + 0x100);
+    const std::uint32_t loop = p.here();
+    p.op(arm::add_imm(0, 0, 1));
+    p.op(arm::str(0, 1, 0));
+    p.b(loop);
+    load_arm(m, p);
+    start_releasing_cmep(m);
+    std::string said;
+    GdbPort port(0, [&](const std::string& line) { said += line + "\n"; });
+    port.attached(m);
+    std::vector<std::string> heard;
+    std::atomic<bool> over = false;
+    std::string failed;
+    std::thread pc([&] {
+        try {
+            SmallGdb gdb(port.port());
+            for (const std::string& ask :
+                 std::vector<std::string>{"?", "qfThreadInfo", "Hg1", std::format("Z0,{:x},4", loop), "c", "pf", "p0",
+                                          "s", "pf", std::format("z0,{:x},4", loop), "P0=00010000", "Z2,40000100,4",
+                                          "c", "pf", "m40000100,4", "z2,40000100,4", "D"})
+                heard.push_back(gdb.ask(ask));
+        } catch (const std::exception& e) {
+            failed = e.what();
+        }
+        over = true;
+    });
+    // It ends once GDB has gone: until then it is held most of the time.
+    for (int i = 0; i < 100000 && !over; i++)
+        m.run(20000);
+    pc.join();
+    port.detached();
+    const std::string at = std::format("{:02x}000000", loop), then = std::format("{:02x}000000", loop + 4);
+    CHECK(failed.empty());
+    CHECK(heard.size() == 17);
+    CHECK(heard[0].starts_with("T02thread:1;") && heard[1] == "m1,2,3,4" && heard[2] == "OK" && heard[3] == "OK");
+    CHECK(heard[4].starts_with("T05thread:1;") && heard[5] == at && heard[7].starts_with("T05thread:1;"));
+    CHECK(heard[8] == then && heard[9] == "OK" && heard[10] == "OK" && heard[11] == "OK");
+    CHECK(heard[12].starts_with("T05thread:1;watch:40000100;") && heard[14] == "00010000");
+    CHECK(heard[15] == "OK" && heard[16] == "OK");
+    CHECK(said.find("held") != std::string::npos && said.find("goes on") != std::string::npos);
+    const std::uint32_t before = m.core(0).reg(0);
+    m.run(20000);
+    CHECK(m.core(0).reg(0) > before && before >= 256);
+}
+TEST(vita_machine_gdb_port) { check_gdb_port(small()); }
+
+// A program that catches its own faults is held at each of them, or at none. And the cores wait for their caches from
+// when GDB says so.
+TEST(vita_machine_gdb_monitor) {
+    VitaMachine m(small());
+    arm::Prog p = arm::park_other_cores();
+    p.li(0, 0xE3103000);  // the cores' clock
+    p.li(1, 14);
+    p.op(arm::str(1, 0, 0));
+    p.op(arm::mov_imm(0, 1));
+    p.op(arm::mcr15(0, 1, 1, 0));  // SCR: not secure from here on
+    const std::uint32_t vectors = 0x100, loop = 0x140;
+    p.li(0, vectors);
+    p.op(arm::mcr15(0, 12, 0, 0));  // VBAR
+    p.op(0xF1020010);               // cps #16: a program
+    p.op(arm::cmp_imm(5, 0));       // which waits for GDB
+    p.beq(p.here() - 4);
+    p.b(loop);
+    while (p.here() < vectors + 4)
+        p.op(arm::kNop);
+    p.op(arm::add_imm(7, 7, 1));  // undefined: it counts, and goes on behind it
+    p.op(0xE1B0F00E);             // movs pc, lr
+    while (p.here() < loop)
+        p.op(arm::kNop);
+    p.op(arm::add_imm(6, 6, 1));
+    p.op(0xE7F000F0);  // udf
+    p.b(loop);
+    load_arm(m, p);
+    start_releasing_cmep(m);
+    GdbPort port(0, [](const std::string&) {});
+    port.attached(m);
+    std::vector<std::string> heard;
+    std::atomic<bool> over = false;
+    std::string failed;
+    std::thread pc([&] {
+        try {
+            SmallGdb gdb(port.port());
+            const auto monitor = [&](std::string_view line) {
+                std::string ask = "qRcmd,";
+                for (const char c : line)
+                    ask += std::format("{:02x}", static_cast<unsigned>(c));
+                const std::string hex = gdb.ask(ask);
+                std::string says;
+                for (std::size_t n = 0; n + 1 < hex.size(); n += 2)
+                    says += static_cast<char>(std::stoi(hex.substr(n, 2), nullptr, 16));
+                heard.push_back(says);
+            };
+            gdb.ask("P5=01000000");
+            heard.push_back(gdb.ask("c"));
+            heard.push_back(gdb.ask("pf"));
+            monitor("crashes off");
+            heard.push_back(gdb.ask(std::format("Z0,{:x},4", loop)));
+            for (int n = 0; n < 2; n++) {
+                gdb.ask("c");
+                heard.push_back(gdb.ask("pf"));
+            }
+            monitor("crashes");
+            monitor("caches");
+            monitor("caches on");
+            heard.push_back(gdb.ask(std::format("z0,{:x},4", loop)));
+            gdb.ask("D");
+        } catch (const std::exception& e) {
+            failed = e.what();
+        }
+        over = true;
+    });
+    for (int i = 0; i < 100000 && !over; i++)
+        m.run(20000);
+    pc.join();
+    CHECK(failed.empty() && heard.size() == 10);
+    const std::string at = std::format("{:02x}010000", loop & 0xFF);
+    CHECK(heard[0].starts_with("T04thread:1;") && heard[1] == std::format("{:02x}010000", (loop & 0xFF) + 4));
+    CHECK(heard[2] == "crashes hold the console: no; 0 passed over\n" && heard[3] == "OK");
+    CHECK(heard[4] == at && heard[5] == at);
+    CHECK(heard[6] == "crashes hold the console: no; 1 passed over\n");
+    CHECK(heard[7] == "the cores do not wait: monitor caches on\n" && heard[8] == "the cores wait for their caches\n");
+    CHECK(heard[9] == "OK" && m.core(0).reg(7) > 0);
+    // They wait, though the clock was chosen before; and a second time changes nothing.
+    const ArmCaches* const caches = m.arm_caches();
+    const std::uint64_t wrong = caches->counts(0).mispredicted;
+    m.time_arm_caches();
+    m.run(20000);
+    CHECK(m.arm_caches() == caches && caches->counts(0).mispredicted > wrong);
+    port.detached();
+}
+
 // The video RAM: 128 MiB beside the DRAM, for the cores and their devices. The Cmep has none of it.
 TEST(vita_machine_video_ram) {
     VitaMachine m(small());
@@ -1904,10 +2118,11 @@ TEST(vita_machine_video_ram) {
 // the mailbox's words are its own, whatever happens to Venezia.
 // The device controller of port 2, its three interrupts, its reset, and a PC on the cable.
 TEST(vita_machine_usb) {
-    struct Program : MtpProgram {
-        void attached(MtpLink& /*link*/) override {}
+    struct Idle : UsbDriver {
+        void attached(UsbLink& /*link*/, const UsbDescriptors& /*device*/, Port /*port*/) override {}
         void detached() override {}
-        void event(const MtpMessage& /*message*/) override {}
+        Step step() override { return Step::Idle; }
+        std::size_t moved() const override { return 0; }
     };
     VitaMachine m(small());
     const auto put = [&](Addr at, std::uint32_t value) { CHECK(m.arm_bus.write(at, 4, value)); };
@@ -1922,8 +2137,8 @@ TEST(vita_machine_usb) {
     CHECK(throws<std::logic_error>([&] { m.set_usb_cable(true); }));
     m.set_usb_cable(false);
     std::vector<std::string> said;
-    m.attach_usb(std::make_unique<Program>(), [&](const std::string& line) { said.push_back(line); });
-    CHECK(throws<std::logic_error>([&] { m.attach_usb(std::make_unique<Program>(), nullptr); }));
+    m.attach_usb(std::make_unique<Idle>(), [&](const std::string& line) { said.push_back(line); });
+    CHECK(throws<std::logic_error>([&] { m.attach_usb(std::make_unique<Idle>(), nullptr); }));
 
     put(armmap::pervasive + 0x2098, 0xB);
     CHECK(!pending(171) && !pending(155) && !pending(156));
@@ -1986,6 +2201,65 @@ TEST(vita_machine_usb_hosts) {
         CHECK(!pending(146 + 2 * n) && !pending(145 + 2 * n) && get(at + 0x14) == 0x1000 && get(at + 0x204) == 0);
     }
     CHECK(!m.cmep.diag.stopped());
+}
+
+// A device in a port, and what has no room beside it.
+TEST(vita_machine_usb_devices) {
+    struct Stick : UsbLink {
+        bool there = false;
+        bool pulled_up() const override { return there; }
+        void begin_bus_reset() override {}
+        void end_bus_reset() override {}
+        bool wants_frames() const override { return false; }
+        void start_of_frame(unsigned /*number*/) override {}
+        Answer setup(std::span<const std::uint8_t, 8> /*packet*/) override { return Answer::Ack; }
+        Answer in(unsigned /*endpoint*/, Bytes& /*packet*/) override { return Answer::Nak; }
+        Answer out(unsigned /*endpoint*/, ByteSpan /*packet*/) override { return Answer::Nak; }
+    };
+    for (unsigned port = 0; port < 3; port++) {
+        VitaMachine m(small());
+        auto made = std::make_unique<Stick>();
+        Stick& stick = *made;
+        m.plug_usb(port, std::move(made));
+        const Addr at = armmap::usb_host[port];
+        const auto connected = [&] {
+            std::uint32_t v = 0;
+            CHECK(m.arm_bus.read(at + 0x54, 4, v));
+            return (v & 1) != 0;
+        };
+        CHECK(m.arm_bus.write(armmap::pervasive + 0x1090 + 4 * port, 4, 0));
+        CHECK(m.arm_bus.write(at + 0x50, 4, 1) && m.arm_bus.write(at + 0x54, 4, 0x1000));
+        CHECK(!connected());
+        stick.there = true;
+        stick.on_change();
+        m.scheduler.advance(1'000'000'000);
+        CHECK(connected());
+    }
+    {  // More than one share the port through a hub, which is there whether they are or not.
+        VitaMachine m(small());
+        m.attach_controller();
+        for (unsigned i = 0; i < 3; i++)
+            m.plug_usb(0, std::make_unique<Stick>());
+        CHECK(throws<std::logic_error>([&] { m.plug_usb(0, std::make_unique<Stick>()); }));
+        const Addr at = armmap::usb_host[0];
+        CHECK(m.arm_bus.write(armmap::pervasive + 0x1090, 4, 0));
+        CHECK(m.arm_bus.write(at + 0x50, 4, 1) && m.arm_bus.write(at + 0x54, 4, 0x1000));
+        std::uint32_t v = 0;
+        CHECK(m.arm_bus.read(at + 0x54, 4, v) && v & 1 && m.usb_hub(0) != nullptr && m.usb_hub(1) == nullptr);
+    }
+    VitaMachine m(small());
+    struct Idle : UsbDriver {
+        void attached(UsbLink& /*link*/, const UsbDescriptors& /*device*/, Port /*port*/) override {}
+        void detached() override {}
+        Step step() override { return Step::Idle; }
+        std::size_t moved() const override { return 0; }
+    };
+    m.attach_usb(std::make_unique<Idle>(), [](const std::string&) {});
+    m.set_usb_cable(true);
+    CHECK(throws<std::logic_error>([&] { m.plug_usb(2, std::make_unique<Stick>()); }));
+    m.set_usb_cable(false);
+    m.plug_usb(2, std::make_unique<Stick>());
+    CHECK(throws<std::logic_error>([&] { m.set_usb_cable(true); }));
 }
 
 TEST(vita_machine_vip) {
@@ -3978,6 +4252,297 @@ TEST(vita_machine_meeting) {
     }
 }
 
+// ---- core 1 on a thread of its own
+
+namespace {
+enum class Threads { Never, Always, Turned };  // the last: over and back all the time
+MachineOptions for_two_threads(std::uint64_t apart = 8'000'000) {
+    MachineOptions o = small();
+    o.two_threads = true;
+    o.two_threads_after = 0;
+    o.two_threads_apart = apart;
+    return o;
+}
+VitaMachine::End run_on(VitaMachine& m, Threads threads, std::uint64_t instructions) {
+    if (threads != Threads::Turned) {
+        if (threads == Threads::Always)
+            m.set_two_threads(true);
+        return m.run(instructions);
+    }
+    VitaMachine::End end = VitaMachine::End::Budget;
+    for (std::uint64_t n = 0; end == VitaMachine::End::Budget && n < instructions; n += 3001) {
+        m.set_two_threads(!m.on_two_threads() && n / 3001 % 2);
+        end = m.run(3001);
+    }
+    return end;
+}
+constexpr Threads kThreads[] = {Threads::Never, Threads::Always, Threads::Turned};
+bool two_threads_here() {
+    try {
+        VitaMachine m(for_two_threads());
+        return true;
+    } catch (const std::invalid_argument&) {
+        return false;
+    }
+}
+void two_threads_or_skip() {
+    if (!two_threads_here())
+        throw TestSkip("built with a compiler whose program cannot run two threads in the console's memory");
+}
+}  // namespace
+
+// Four cores count together: in a word, in two of them, and behind a lock whose holder tells the others.
+TEST(vita_machine_two_threads_count) {
+    two_threads_or_skip();
+    constexpr Addr word = 0x40002000, pair = 0x40002040, lock = 0x40002080;
+    constexpr std::uint32_t kTimes = 3000;
+    arm::Prog p = per_core_prologue();
+    p.li(0, word);
+    p.li(1, pair);
+    p.li(6, lock);
+    p.li(2, kTimes);
+    const std::uint32_t again = p.here();
+    p.op(arm::ldrex(4, 0));
+    p.op(arm::add_imm(4, 4, 1));
+    p.op(arm::strex(5, 4, 0));
+    p.op(arm::cmp_imm(5, 0));
+    p.bne(again);
+    const std::uint32_t both = p.here();
+    p.op(0xE1B14F9Fu);  // ldrexd r4, r5, [r1]
+    p.op(0xE2944001u);  // adds r4, r4, #1
+    p.op(0xE2A55000u);  // adc r5, r5, #0
+    p.op(0xE1A17F94u);  // strexd r7, r4, r5, [r1]
+    p.op(arm::cmp_imm(7, 0));
+    p.bne(both);
+    const std::uint32_t take = p.here();
+    p.op(arm::ldrex(4, 6));
+    p.op(arm::cmp_imm(4, 0));
+    p.beq(p.here() + 12);
+    p.op(arm::kWfe);
+    p.b(take);
+    p.op(arm::mov_imm(4, 1));
+    p.op(arm::strex(5, 4, 6));
+    p.op(arm::cmp_imm(5, 0));
+    p.bne(take);
+    p.op(arm::kDsb);
+    p.op(arm::ldr(4, 6, 0x40));
+    p.op(arm::add_imm(4, 4, 1));
+    p.op(arm::str(4, 6, 0x40));
+    p.op(arm::kDsb);
+    tell(p, 6, 0);
+    p.op(arm::subs_imm(2, 2, 1));
+    p.bne(again);
+    show_code_and_number(p, 0x50);
+    p.op(arm::kWfi);
+    std::string alone;
+    std::uint64_t alone_took = 0;
+    {
+        VitaMachine m(small());
+        load_arm(m, p);
+        put_word(m, pair, 0xFFFFFF00);
+        start_releasing_cmep(m);
+        CHECK(m.run(20'000'000) == VitaMachine::End::Asleep);
+        CHECK(throws<std::logic_error>([&] { m.set_two_threads(true); }));
+        alone = m.digest();
+        alone_took = m.scheduler.now();
+    }
+    for (const Threads threads : kThreads) {
+        for (const std::uint64_t apart : {100'000u, 8'000'000u}) {
+            VitaMachine m(for_two_threads(apart));
+            load_arm(m, p);
+            put_word(m, pair, 0xFFFFFF00);
+            start_releasing_cmep(m);
+            CHECK(run_on(m, threads, 60'000'000) == VitaMachine::End::Asleep && !m.cmep.diag.stopped());
+            CHECK(word_at(m, word) == 4 * kTimes && word_at(m, lock + 0x40) == 4 * kTimes && word_at(m, lock) == 0);
+            CHECK(word_at(m, pair) == 4 * kTimes - 0x100 && word_at(m, pair + 4) == 1);
+            const std::string digest = m.digest();
+            CHECK(std::count(digest.begin(), digest.end(), '\n') == 4);
+            if (threads == Threads::Never)  // it may, and does not: the same run as without the option
+                CHECK(digest == alone && m.scheduler.now() == alone_took);
+        }
+    }
+}
+
+// Two cores hand a word to each other, asleep in between: an event that got lost would leave both asleep.
+TEST(vita_machine_two_threads_events) {
+    two_threads_or_skip();
+    constexpr Addr word = 0x40002000;
+    constexpr std::uint32_t kTimes = 4000;
+    for (const Threads threads : kThreads) {
+        for (const unsigned other : {0u, 3u}) {
+            VitaMachine m(for_two_threads());
+            arm::Prog p = per_core_prologue();
+            p.li(0, word);
+            p.li(2, kTimes);
+            p.op(arm::cmp_imm(12, 1));
+            const std::uint32_t to_first = p.here();
+            p.op(0);  // beq
+            p.op(arm::cmp_imm(12, other));
+            const std::uint32_t to_second = p.here();
+            p.op(0);  // beq
+            p.op(arm::kWfi);
+            for (const auto& [from, waits, says] : {std::tuple{to_first, 0u, 1u}, {to_second, 1u, 0u}}) {
+                p.words[from / 4] = arm::branch(arm::kEq, from, p.here());
+                const std::uint32_t again = p.here();
+                wait_for(p, 0, waits);
+                tell(p, 0, says);
+                p.op(arm::subs_imm(2, 2, 1));
+                p.bne(again);
+                show_code_and_number(p, 0x50);
+                p.op(arm::kWfi);
+            }
+            load_arm(m, p);
+            start_releasing_cmep(m);
+            CHECK(run_on(m, threads, 30'000'000) == VitaMachine::End::Asleep && !m.cmep.diag.stopped());
+            CHECK(find_progress(m, "0x51") && find_progress(m, "0x5" + std::to_string(other)));
+        }
+    }
+}
+
+// Core 0 interrupts core 1 and waits until it has seen that, again and again. None is lost, and none comes twice.
+TEST(vita_machine_two_threads_interrupts) {
+    two_threads_or_skip();
+    constexpr Addr seen = 0x40002000;
+    constexpr std::uint32_t kTimes = 200;
+    for (const Threads threads : kThreads) {
+        VitaMachine m(for_two_threads());
+        arm::Prog p = with_irq_handler();
+        p.li(3, seen);
+        p.op(arm::cmp_imm(12, 0));
+        const std::uint32_t to_sleeper = p.here();
+        p.op(0);                                  // bne: core 1's part
+        for (std::uint32_t n = 1; n <= 2; n++) {  // half of them while it is at work, half while it sleeps
+            p.li(2, kTimes / 2);
+            const std::uint32_t again = p.here();
+            p.op(arm::ldr(5, 3, 0));
+            p.li(4, 0x00020005);
+            p.op(arm::str(4, 0, 0xF00));
+            const std::uint32_t look = p.here();
+            p.op(arm::ldr(4, 3, 0));
+            p.op(0xE1540005u);  // cmp r4, r5
+            p.beq(look);
+            if (n == 2)
+                compute(p, 100);
+            p.op(arm::subs_imm(2, 2, 1));
+            p.bne(again);
+        }
+        p.op(arm::kWfi);
+        p.words[to_sleeper / 4] = arm::branch(arm::kNe, to_sleeper, p.here());
+        const std::uint32_t again = p.here();
+        p.op(0xF10C0080u);  // cpsid i
+        p.op(arm::str(6, 3, 0));
+        p.op(arm::cmp_imm(6, kTimes));
+        const std::uint32_t to_end = p.here();
+        p.op(0);  // beq
+        p.op(arm::kWfi);
+        p.op(0xF1080080u);  // cpsie i
+        p.op(arm::kIsb);
+        p.b(again);
+        p.words[to_end / 4] = arm::branch(arm::kEq, to_end, p.here());
+        p.op(arm::kWfi);
+        load_arm(m, p);
+        start_releasing_cmep(m);
+        CHECK(run_on(m, threads, 10'000'000) == VitaMachine::End::Asleep && !m.cmep.diag.stopped());
+        CHECK(word_at(m, seen) == kTimes && m.core(1).reg(6) == kTimes && m.core(0).reg(6) == 0);
+    }
+}
+
+// One core writes a function anew, says so to the instruction caches of all, and another one calls it.
+TEST(vita_machine_two_threads_new_code) {
+    two_threads_or_skip();
+    constexpr Addr code = 0x40003000, word = 0x40002000, wrong = 0x40002040;
+    constexpr std::uint32_t kTimes = 200;
+    for (const Threads threads : kThreads) {
+        for (const unsigned writer : {0u, 1u}) {
+            VitaMachine m(for_two_threads());
+            arm::Prog p = per_core_prologue();
+            p.li(0, word);
+            p.li(1, code);
+            p.li(3, arm::mov_imm(5, 0));  // the function's first instruction
+            p.li(6, wrong);
+            p.op(arm::mov_imm(2, 0));
+            p.op(arm::cmp_imm(12, writer));
+            const std::uint32_t to_writer = p.here();
+            p.op(0);  // beq
+            p.op(arm::cmp_imm(12, 1 - writer));
+            p.beq(p.here() + 8);
+            p.op(arm::kWfi);
+            const std::uint32_t reads = p.here();
+            wait_for(p, 0, 1);
+            p.op(arm::add_imm(2, 2, 1));
+            p.op(arm::kIsb);
+            p.op(arm::blx(1));
+            p.op(0xE1550002u);  // cmp r5, r2
+            p.op(0x15865000u);  // strne r5, [r6]
+            tell(p, 0, 0);
+            p.op(arm::cmp_imm(2, kTimes));
+            p.bne(reads);
+            show_code_and_number(p, 0x50);
+            p.op(arm::kWfi);
+            p.words[to_writer / 4] = arm::branch(arm::kEq, to_writer, p.here());
+            const std::uint32_t writes = p.here();
+            p.op(arm::add_imm(2, 2, 1));
+            p.op(arm::add_imm(3, 3, 1));
+            p.op(arm::str(3, 1, 0));
+            p.op(arm::kDsb);
+            p.op(arm::mcr15(2, 7, 1, 0));  // ICIALLUIS
+            p.op(arm::kDsb);
+            tell(p, 0, 1);
+            wait_for(p, 0, 0);
+            p.op(arm::cmp_imm(2, kTimes));
+            p.bne(writes);
+            p.op(arm::kWfi);
+            load_arm(m, p);
+            put_word(m, code + 4, arm::kBxLr);
+            start_releasing_cmep(m);
+            CHECK(run_on(m, threads, 10'000'000) == VitaMachine::End::Asleep && !m.cmep.diag.stopped());
+            CHECK(word_at(m, wrong) == 0 && find_progress(m, "0x5" + std::to_string(1 - writer)));
+        }
+    }
+}
+
+TEST(vita_machine_two_threads_gdb_port) {
+    two_threads_or_skip();
+    check_gdb_port(for_two_threads());
+}
+
+// A debugger's look at all cores: nobody is in the middle of a turn. And it can have one thread for as long as it
+// likes.
+TEST(vita_machine_two_threads_stand_still) {
+    two_threads_or_skip();
+    VitaMachine m(for_two_threads());
+    arm::Prog p = per_core_prologue();
+    const std::uint32_t loop = p.here();
+    p.op(arm::add_imm(0, 0, 1));
+    p.op(0xE1A01000u);  // mov r1, r0
+    p.b(loop);
+    load_arm(m, p);
+    start_releasing_cmep(m);
+    unsigned looked = 0, two = 0;
+    std::uint32_t last = 0;
+    std::function<void()> look = [&] {
+        m.stand_still();
+        two += m.on_two_threads();
+        const std::uint32_t n = m.core(1).reg(0);
+        CHECK(n - m.core(1).reg(1) <= 1 && n >= last);
+        last = n;
+        if (++looked == 100)
+            m.keep_one_thread(true);
+        if (looked == 200)
+            m.keep_one_thread(false);
+        m.scheduler.schedule(3'000'000, look);
+    };
+    m.scheduler.schedule(3'000'000, look);
+    m.set_two_threads(true);
+    CHECK(m.run(20'000'000) == VitaMachine::End::Budget && !m.on_two_threads());
+    CHECK(looked > 300 && two > looked - 110 && two <= looked - 100 && last > 1000);
+
+    // The caches are for one thread, whoever wants two.
+    looked = two = 0;
+    m.time_arm_caches();
+    CHECK(m.run(5'000'000) == VitaMachine::End::Budget && looked > 300 && two == 0);
+}
+
 // The turns after an event are short, and end at a branch like any others: a loop of 11
 // instructions is not cut into eights.
 TEST(vita_machine_close_turns) {
@@ -4825,10 +5390,11 @@ void run_command_tests(bool exit_status_only) {
         spins.words.pop_back();
         spins.spin();
         // The PC at the USB cable has the time the run was given, not the host's.
-        struct Pc : MtpProgram {
-            void attached(MtpLink& /*link*/) override {}
+        struct Pc : UsbDriver {
+            void attached(UsbLink& /*link*/, const UsbDescriptors& /*device*/, Port /*port*/) override {}
             void detached() override {}
-            void event(const MtpMessage& /*message*/) override {}
+            Step step() override { return Step::Idle; }
+            std::size_t moved() const override { return 0; }
         };
         std::int64_t pc_time = 0;
         const Ran on = run(loader_releasing(spins), [&](RunRequest& r) {
@@ -4939,6 +5505,16 @@ void run_command_tests(bool exit_status_only) {
         CHECK(one.status == 0 && big.status == 0 && one.count("arm0: progress: ") == 3 &&
               big.count("arm0: progress: ") == 3);
         CHECK(throws<std::invalid_argument>([&] { run(a, [](RunRequest& q) { q.arm_slice = 0; }); }));
+        if (two_threads_here()) {
+            const Ran two = run(a, [](RunRequest& q) {
+                q.machine.two_threads = true;
+                q.machine.two_threads_after = 0;
+                q.two_threads_from = 0;
+            });
+            CHECK(two.status == 0 && two.count("arm0: progress: ") == 3);
+        }
+        CHECK(throws<std::invalid_argument>(
+            [&] { run(a, [](RunRequest& q) { q.machine.two_threads = q.arm_caches = true; }); }));
     }
     CHECK(parse_trace_channels("").empty() && parse_trace_channels("event,,mmio").size() == 2);
     CHECK(parse_trace_channels("arm") == std::vector<Channel>{Channel::Arm});
@@ -5086,6 +5662,68 @@ TEST(window_rates) {
     for (unsigned n = 0; n < 45; n++)
         rates.add_picture();
     CHECK(rates.tell(6650 * ms, 9450ms) && rates.text() == "30 FPS / 267% Speed");
+}
+
+// What the speaker's thread gets of what the machine hands over.
+TEST(sound_buffer_plays) {
+    const auto frames = [](std::size_t count, std::int16_t value) {
+        return std::vector<std::int16_t>(2 * count, value);
+    };
+    const auto heard = [](SoundBuffer& buffer, std::size_t count) {
+        std::vector<std::int16_t> out(2 * count, 99);
+        buffer.take(out.data(), count);
+        CHECK(std::ranges::count(out, 99) == 0);
+        return static_cast<std::size_t>(std::ranges::count_if(out, [](std::int16_t s) { return s != 0; })) / 2;
+    };
+    constexpr std::size_t kPicture = vitaemu::kSoundRate / 60;
+    {  // a sound begins once enough of it is there, left and right as they came, and all of it is heard
+        SoundBuffer buffer;
+        buffer.put(frames(SoundBuffer::kLeast - 1, 7));
+        CHECK(heard(buffer, 512) == 0);
+        buffer.put({1, 2});
+        std::vector<std::int16_t> out(2 * SoundBuffer::kLeast);
+        buffer.take(out.data(), SoundBuffer::kLeast);
+        CHECK(out[0] == 7 && out[out.size() - 2] == 1 && out[out.size() - 1] == 2);
+        CHECK(heard(buffer, 512) == 0);
+    }
+    {  // a short sound after a long silence is heard whole, and soon
+        SoundBuffer buffer;
+        for (unsigned n = 0; n < 6000; n++) {
+            buffer.put(frames(kPicture, 0));
+            CHECK(heard(buffer, kPicture) == 0);
+        }
+        buffer.put(frames(kPicture, 5));
+        std::size_t all = 0;
+        for (unsigned n = 0; n < 9; n++) {
+            all += heard(buffer, kPicture);
+            buffer.put(frames(kPicture, 0));
+        }
+        CHECK(all == kPicture);
+    }
+    {  // the speaker is a little slower than the machine: the sound does not get later and later
+        SoundBuffer buffer;
+        for (unsigned n = 0; n < 6000; n++) {
+            buffer.put(frames(kPicture, 0));
+            heard(buffer, kPicture - 4);
+        }
+        buffer.put(frames(kPicture, 5));
+        CHECK(heard(buffer, vitaemu::kSoundRate / 6) == kPicture);
+    }
+    {  // it broke off in a sound: more is waited for before the next one
+        SoundBuffer buffer;
+        buffer.put(frames(SoundBuffer::kLeast, 5));
+        CHECK(heard(buffer, SoundBuffer::kLeast + 1) == SoundBuffer::kLeast);
+        buffer.put(frames(SoundBuffer::kLeast, 5));
+        CHECK(heard(buffer, 512) == 0);
+        buffer.put(frames(SoundBuffer::kLeast, 5));
+        CHECK(heard(buffer, 512) == 512);
+    }
+    {  // nobody takes: what there is no room for is left out, and what was there is still in order
+        SoundBuffer buffer;
+        for (unsigned n = 0; n < 10; n++)
+            buffer.put(frames(vitaemu::kSoundRate, 5));
+        CHECK(heard(buffer, vitaemu::kSoundRate) == vitaemu::kSoundRate);
+    }
 }
 
 TEST(input_script_reads) {

@@ -36,9 +36,11 @@ struct Partition {
     PartCode code = PartCode::Empty;
     PartType type = PartType::None;
     bool active = false;
-    std::uint32_t flags = 0;
+    std::uint32_t flags = 0;  // the lower half is who may use it, as the kernel's access manager reads it
     bool operator==(const Partition&) const = default;
 };
+
+inline constexpr std::uint32_t kEnsoSector = 2;
 
 struct MasterBlock {
     std::uint32_t version = 3;
@@ -54,7 +56,7 @@ struct MasterBlock {
 
     Bytes serialise() const;
     // Throws FormatError on a wrong magic, version or signature, an unknown partition
-    // code or type, and partitions that overlap or pass the end of the device.
+    // code or type, and partitions that overlap or pass the end of the device. An os0 at kEnsoSector may overlap.
     static MasterBlock parse(ByteSpan sector0);
     // The n-th partition with this code and active state; nullptr when there is none.
     const Partition* find(PartCode code, bool active) const;
@@ -66,6 +68,7 @@ struct LayoutRequest {
     PartType type;
     bool active;
     std::uint32_t min_sectors;
+    std::uint16_t rights = 0;
 };
 
 inline constexpr std::uint32_t kFirstPartitionSector = 0x200;

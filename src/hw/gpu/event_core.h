@@ -58,12 +58,14 @@ public:
     // and starts a task.
     void event(std::uint32_t program, unsigned rows, std::array<std::uint32_t, 2> events, unsigned pipe = 0,
                bool shared = false);
-    // The tasks go on until each has ended or waits for a lock that nobody will give back; but not for more
+    // The tasks go on, those of a pipe one after another and the two pipes' beside each other, until each has
+    // ended or waits for a lock that nobody will give back; but not for more
     // instructions than these, nor past a write that is timed, unless it comes first. How many instructions
     // that took. Throws GpuUnknown for whatever is not known, and for a task that goes on and on.
     std::uint64_t run(std::uint64_t most = UINT64_MAX);
-    std::uint64_t done() const { return done_; }  // of the run at hand
-    bool stopped() const { return stopped_; }     // before all was done
+    std::uint64_t done() const { return done_; }      // of the run at hand
+    std::uint32_t waited() const { return waited_; }  // and for how many of them it waited for memory
+    bool stopped() const { return stopped_; }         // before all was done
     bool parked() const { return !tasks_.empty(); }
 
     // What all tasks of a pipe share, and what stays from one to the next
@@ -89,7 +91,8 @@ private:
         std::uint32_t n;
     };
 
-    bool step(Task& task);  // false: another one's turn
+    bool its_turn(std::size_t n) const;  // whether those of its pipe that came before it have ended
+    bool step(Task& task);               // false: another one's turn
     [[noreturn]] static void unknown(const Task& task, std::uint32_t high, std::uint32_t low, const char* what = "");
     std::uint32_t& reg(Task& task, const Operand& o, int more = 0);
     std::uint32_t value(Task& task, const Operand& o, int more = 0);
@@ -104,7 +107,8 @@ private:
     std::size_t turn_of_ = 0;
     unsigned turn_ = 0;
     bool any_ = false;
-    std::uint64_t done_ = 0, all_ = 0;      // all_: since the last event
+    std::uint64_t done_ = 0, all_ = 0;  // all_: since the last event
+    std::uint32_t waited_ = 0;
     bool stopped_ = false, early_ = false;  // early_: the instruction was not done, for its time has not come
     bool translated_ = translated_by_default;
     std::unique_ptr<EventTranslator> translator_;

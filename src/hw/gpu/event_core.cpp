@@ -11,7 +11,7 @@ namespace vitaemu {
 
 namespace {
 constexpr std::uint64_t kMost = 10'000'000;  // instructions for one event
-constexpr unsigned kTurn = 4096;             // that a task has before others get their turn
+constexpr unsigned kTurn = 4096;             // that a task has before the other pipe's gets its turn
 // Constants that tell where a task runs: its place among those of its core, its pipe and its core
 constexpr std::uint32_t kPlace = 64 + 22, kPipe = 64 + 17, kCore = 64 + 45;
 
@@ -74,14 +74,23 @@ void EventCore::event(std::uint32_t program, unsigned rows, std::array<std::uint
     task.at = start.shader >> 4 & 0xF'FFFF;
 }
 
+bool EventCore::its_turn(std::size_t n) const {
+    const auto task = tasks_.begin() + static_cast<std::ptrdiff_t>(n);
+    return std::none_of(tasks_.begin(), task,
+                        [&](const Task& before) { return before.pipe == task->pipe && !before.ended; });
+}
+
 std::uint64_t EventCore::run(std::uint64_t most) {
     done_ = 0;
+    waited_ = 0;
     stopped_ = false;
     if (translated_ && !translator_ && EventTranslator::possible())
         translator_ = std::make_unique<EventTranslator>(*this);
     for (;;) {
         // One that is started meanwhile comes after those that are there
         for (; turn_of_ < tasks_.size(); turn_of_++, turn_ = 0) {
+            if (!its_turn(turn_of_))
+                continue;
             for (; turn_ < kTurn; turn_++) {
                 if (translator_ && done_ < most) {
                     Task& task = tasks_[turn_of_];
@@ -444,10 +453,13 @@ bool EventCore::step(Task& task) {
             task.step[n] = static_cast<std::int8_t>(low >> (24 - 8 * n));
         return true;
     case 2: {
-        const bool now = when(h(11, 9));
+        // Here 3 is "not p0" for the registers' instructions, which have only two bits for it
+        const bool now = what == 6 ? when(h(10, 9), 2) : when(h(11, 9));
         switch (what) {
-        case 0:  // everything is there at once
-        case 1:
+        case 1:  // until what was asked of memory is there
+            waited_++;
+            return true;
+        case 0:  // which it always is at once
         case 2:  // and nobody has to be told to look
             return true;
         case 3: {  // a task from a PDS program
@@ -486,7 +498,7 @@ bool EventCore::step(Task& task) {
             return true;
         }
         case 6: {
-            only(0xFE2B'0E01);  // the last bit: which of the two counters of what is awaited
+            only(0xFE2B'0601);  // the last bit: which of the two counters of what is awaited
             if (!now)
                 return true;
             const std::uint32_t number =

@@ -22,6 +22,7 @@ public:
     virtual std::uint64_t sector_count() const = 0;
     virtual void read(std::uint64_t lba, std::uint32_t count, std::span<std::uint8_t> out) = 0;
     virtual void write(std::uint64_t lba, std::uint32_t count, ByteSpan in) = 0;
+    virtual void goes_in() {}  // a card that is put into the console's slot, before the console sees it
 
     // Any byte range. Throws FormatError("image ends before ...") when it passes the end.
     Bytes read_bytes(std::uint64_t byte_offset, std::uint64_t size, const char* what = "the requested data");
@@ -62,6 +63,10 @@ private:
     std::filesystem::path path_;
     std::uint64_t sectors_ = 0;
     bool writable_ = false;
+    // A reader that goes on where it was, a sector or a few at a time, gets them from here.
+    static constexpr std::uint32_t kAhead = 64;
+    std::uint64_t next_ = 0, ahead_at_ = 0;  // behind the last read; where ahead_ begins
+    Bytes ahead_;
 };
 
 // A base that stays as it is: what is written is kept in memory and gone with this.

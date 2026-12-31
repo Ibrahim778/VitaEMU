@@ -106,6 +106,9 @@ constexpr Answer kAnswers[] = {
     // The counters of the control stream's batches
     {0x435C, 1, 0x4360, 1},
     {0x4368, 1, kSharedTilerStatus, 1},
+    // What the parts that the cores share have of a scene, stored where 0x4804 says and loaded from there
+    {0x4368, 4, kSharedTilerStatus, 4},
+    {0x4368, 2, kSharedTilerStatus, 2},
 };
 // Those that each core may be asked on its own, with the answer in a status of its own
 constexpr Addr kAskedOfCore[] = {0x24C, 0x698};
@@ -217,7 +220,7 @@ void GpuUnits::drop_work() {
         scheduler_.cancel(std::exchange(timer_, 0));
     if (next_)
         scheduler_.cancel(std::exchange(next_, 0));
-    free_ = began_ = 0;
+    free_ = began_ = held_ = 0;
     core_.reset();
     forget_pages();
     pending_ = {};
@@ -264,7 +267,7 @@ void GpuUnits::attempt(GpuPart part, const Work& work) {
         work();
     } catch (const GpuFault& missing) {
         fault(missing, part);
-        parts_.begin(part, 0, [] {});  // which it never comes to
+        parts_.begin(part, {}, [] {});  // which it never comes to
     }
 }
 
@@ -411,6 +414,7 @@ void GpuUnits::raise(std::uint32_t first, std::uint32_t second) {
 // time for that is over. So what it leaves in memory may be there a little early.
 void GpuUnits::run() {
     constexpr std::uint64_t kAhead = 256;
+    constexpr std::uint64_t kAheadBeside = 64;  // a picture, which may end meanwhile
     struct Inside {
         bool& on;
         explicit Inside(bool& flag) : on(flag) { on = true; }
@@ -438,6 +442,7 @@ void GpuUnits::run() {
             if (!std::exchange(waiting_, false))
                 return;
             began_ = now;
+            held_ = 0;
             core_.set_code(code_bases(), reg(kSupervisor));
             const auto events = std::exchange(pending_, {});
             // The microkernel takes one command from its queue for each of the driver's events: were two told as
@@ -455,15 +460,19 @@ void GpuUnits::run() {
         std::uint64_t done = 0;
         {
             const Inside running(runs_);
-            done = core_.run(kAhead);
+            holds_ = parts_.holds();
+            done = core_.run(holds_ > 0 ? kAheadBeside : kAhead);
         }
         instructions_ += done;
-        free_ = now + done * EventCore::kClocks * clock();
+        free_ = now + done * EventCore::kClocks * clock() + held();
+        held_ += held();
     }
 }
 
-Picoseconds GpuUnits::time() const { return now_() + (runs_ ? core_.done() * EventCore::kClocks * clock() : 0); }
-std::uint64_t GpuUnits::spent() const { return (time() - began_) / clock(); }
+Picoseconds GpuUnits::time() const {
+    return now_() + (runs_ ? core_.done() * EventCore::kClocks * clock() + held() : 0);
+}
+std::uint64_t GpuUnits::spent() const { return (time() - began_ - held_ - (runs_ ? held() : 0)) / clock(); }
 
 void GpuUnits::answer(Addr status, std::uint32_t bit) { answers_.push_back({time() + kAnswer * clock(), status, bit}); }
 
@@ -671,17 +680,13 @@ void GpuUnits::show_lists() {
     }
 }
 
-void GpuUnits::begin(GpuPart part, std::uint64_t clocks, std::uint64_t before, Addr status, std::uint32_t bits,
-                     std::uint32_t event) {
-    parts_.begin(
-        part, clocks,
-        [this, status, bits, event] {
-            on_later([&] {
-                reg(status) |= bits;
-                raise(event, 0);
-            });
-        },
-        before);
+void GpuUnits::begin(GpuPart part, const GpuWork& work, Addr status, std::uint32_t bits, std::uint32_t event) {
+    parts_.begin(part, work, [this, status, bits, event] {
+        on_later([&] {
+            reg(status) |= bits;
+            raise(event, 0);
+        });
+    });
 }
 
 namespace {
@@ -701,8 +706,9 @@ void GpuUnits::draw_geometry() {
     command[kTilerControl] &= ~kTilerStarts;
     making_ = {.directory = directory(reg(kBanks) >> 4 & 15), .target = command[kTarget]};
     making_.done = spent();
-    const std::uint64_t clocks = renderer_.geometry(making_.directory, command, code_bases(), &making_.pages);
-    making_.clocks = making_.done + less(clocks, making_.done, kAfterGeometry);
+    const GpuWork work = renderer_.geometry(making_.directory, command, code_bases(), &making_.pages);
+    making_.clocks = making_.done + less(work.clocks, making_.done, kAfterGeometry);
+    making_.tasks = work.tasks;
     go_on();
 }
 
@@ -713,23 +719,21 @@ void GpuUnits::go_on() {
     const bool all = making_.has == making_.pages.size();
     const std::uint64_t until =
         std::max(all ? making_.clocks : std::min(making_.pages[making_.has].clocks, making_.clocks), making_.done);
+    const GpuWork work{.clocks = until - making_.done, .tasks = making_.tasks};
     if (all) {
-        begin(GpuPart::Geometry, until - making_.done, making_.done, kStatus, kGeometryDone, kGeometryEvent);
+        begin(GpuPart::Geometry, work, kStatus, kGeometryDone, kGeometryEvent);
         return;
     }
-    parts_.begin(
-        GpuPart::Geometry, until - making_.done,
-        [this, until] {
-            making_.done = until;
-            on_later([this] {
-                if (page_for_it()) {  // a picture has given some back meanwhile
-                    go_on();
-                } else {
-                    out_of_memory();
-                }
-            });
-        },
-        making_.done);
+    parts_.begin(GpuPart::Geometry, work, [this, until] {
+        making_.done = until;
+        on_later([this] {
+            if (page_for_it()) {  // a picture has given some back meanwhile
+                go_on();
+            } else {
+                out_of_memory();
+            }
+        });
+    });
 }
 
 bool GpuUnits::page_for_it() {
@@ -769,20 +773,21 @@ void GpuUnits::draw_picture() {
         background.height = ((lower & 0xFFFF) - kOrigin) / 16;
     }
     const std::uint32_t name = reg(kPictureOf);
-    std::uint64_t clocks;
+    GpuWork work;
     if (reg(kInParts) & kIsPart) {  // of what is being made that for which there was memory
         const bool more = making_.is(from, name) && making_.has < making_.pages.size();
         const Renderer::Page end = more ? making_.pages[making_.has] : Renderer::Page{UINT32_MAX, 0, 0, 0, 0};
         const Renderer::Part part{end.draw, end.shape, (reg(kKeepsDepth) & 1) != 0};
-        clocks = renderer_.scene(from, name, background, details, code_bases(), &part);
+        work = renderer_.scene(from, name, background, details, code_bases(), &part);
         if (more) {
             making_.pages = renderer_.pages(from, name);
             making_.has = 0;
         }
     } else {
-        clocks = renderer_.scene(from, name, background, details, code_bases());
+        work = renderer_.scene(from, name, background, details, code_bases());
     }
-    parts_.begin(GpuPart::Pixels, less(clocks, spent(), kAfterPicture),
+    work.clocks = less(work.clocks, spent(), kAfterPicture);
+    parts_.begin(GpuPart::Pixels, work,
                  [this, from, scene = drawn_scene(reg(kScenes)), gives = reg(kPictureGives),
                   table = reg(kTables[PageLists::Picture])] {
                      on_later([&] {
@@ -799,8 +804,9 @@ void GpuUnits::draw_picture() {
 
 void GpuUnits::copy() {
     GpuView memory(bus_, directory(reg(kBanks) >> 16 & 15));
-    const std::uint64_t clocks = asking(kAsksCopies, [&] { return transfer(memory, std::exchange(copy_, {})); });
-    begin(GpuPart::Transfers, less(clocks, spent(), kAfterCopy), 0, kSharedStatus, kCopyDone, kCopyEvent);
+    const std::uint64_t clocks =
+        asking(kAsksCopies, [&] { return transfer(memory, std::exchange(copy_, {}), static_cast<double>(hz_) / 1e6); });
+    begin(GpuPart::Transfers, {.clocks = less(clocks, spent(), kAfterCopy)}, kSharedStatus, kCopyDone, kCopyEvent);
 }
 
 void GpuUnits::set_timer(std::uint32_t value) {

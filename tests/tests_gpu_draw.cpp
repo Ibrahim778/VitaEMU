@@ -17,6 +17,7 @@
 #include "hw/gpu/pds.h"
 #include "hw/gpu/planes.h"
 #include "hw/gpu/renderer.h"
+#include "hw/gpu/surface.h"
 #include "hw/gpu/texture.h"
 #include "hw/gpu/usse.h"
 #include "test_util.h"
@@ -133,7 +134,7 @@ TEST(gpu_picture_apart_textures) {
 // Small pictures are drawn on a thread of their own and get ahead of large ones, but not of those
 // that they are made from, that are made from them, or that go to the same place.
 TEST(gpu_picture_apart_small) {
-    constexpr unsigned kTargets = 6;
+    static constexpr unsigned kTargets = 6;
     constexpr unsigned kSmallWidth = 64;  // three of each kind; 64 x 48 are four tiles
     const auto texture = [](std::uint32_t at, unsigned width) {
         return Words{2u << 6 | 2u << 3, 3u << 29 | 0x0Cu << 24 | (width - 1) << 12 | (Scene::kHeight - 1), at,
@@ -540,6 +541,62 @@ TEST(ram_gate_waits) {
     ram_gate::open(one, ram_gate::Changes::None);
     CHECK(!ram_gate::closed(one)[0] && ram_gate::steady(there, 1) == there);
     there[0] = 1;  // nobody waits
+}
+
+// Who copies a picture later gets the one that was there when the turn was taken, and not the beginning of the next.
+TEST(gpu_picture_turn) {
+    std::optional<Scene> s(std::in_place);
+    s->renderer.apart(true);
+    const std::uint8_t* const at = s->ram->bytes().data() + (kData - kDram) + (s->picture - kGpu);
+    const std::span<const std::uint8_t> all[] = {{at, std::size_t{4} * Scene::kWidth * Scene::kHeight}};
+    const auto fill = [&](float red, float blue) {
+        s->draw(sheet(-1, -1, 1, 1, 0, red, 0, blue, 1), {0, 1, 2, 3}, 3);
+        s->render();
+    };
+    const auto pixel = [&](ram_gate::Turn& turn) {
+        std::uint32_t p = 0;
+        turn.copy(&p, at + std::size_t{4} * (Scene::kWidth * 5 + 5), 4);
+        return p;
+    };
+    fill(1, 0);
+    auto red = s->renderer.turn(all);
+    fill(0, 1);
+    auto blue = s->renderer.turn(all);
+    fill(1, 1);
+    CHECK(red && blue);
+    // What is found is looked at once nobody waits any more.
+    auto later = std::async(std::launch::async, [&] { return pixel(*blue); });
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    const bool waits = later.wait_for(std::chrono::seconds(0)) != std::future_status::ready;  // for the first turn
+    const std::uint32_t first = pixel(*red);
+    red.reset();
+    const std::uint32_t second = later.get();
+    blue.reset();
+    CHECK(waits);
+    CHECK(first == 0xFF00'00FF);
+    CHECK(second == 0xFFFF'0000);
+    CHECK(s->at(5, 5) == 0xFFFF'00FF);
+
+    // One that is drawn at once waits too.
+    red = s->renderer.turn(all);
+    s->renderer.apart(false);
+    CHECK(!s->renderer.turn(all));
+    auto at_once = std::async(std::launch::async, [&] { fill(0, 1); });
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    const bool waits_too = at_once.wait_for(std::chrono::seconds(0)) != std::future_status::ready;
+    const std::uint32_t third = pixel(*red);
+    red.reset();
+    at_once.get();
+    CHECK(waits_too);
+    CHECK(third == 0xFFFF'00FF);
+    CHECK(s->at(5, 5) == 0xFFFF'0000);
+
+    // It may be there longer than the GPU.
+    s->renderer.apart(true);
+    const std::shared_ptr<Ram> ram = s->ram;
+    red = s->renderer.turn(all);
+    s.reset();
+    CHECK(pixel(*red) == 0xFFFF'0000);
 }
 
 // Vertices in the page where the surface begins that a picture is still drawn to: they are not waited for.
@@ -968,6 +1025,22 @@ TEST(gpu_picture_copies) {
     s.repeat(left, Words(8, bits(1.0f)), 4);  // copies of a strip, each a strip of its own
     s.render();
     CHECK(s.at(5, 5) == 0xFFFF'FFFF && s.at(35, 40) == 0xFFFF'FFFF && s.at(60, 5) == 0xFF00'0000);
+}
+
+// The library marks the indices of such a draw in bit 0 of their address, whichever size they have
+TEST(gpu_picture_precomputed_draw) {
+    for (const bool wide : {true, false}) {
+        Scene s;
+        s.draw(sheet(-1, -1, 0, 1, 0, 1, 0, 0, 1), wide ? Words{0, 1, 2, 3} : Words{1 << 16, 3 << 16 | 2}, 3);
+        std::uint32_t* const words = &s.stream[s.stream.size() - 6];
+        words[1] |= 1;
+        if (!wide) {
+            words[0] += 2;  // four of them in two words
+            words[2] = 0;
+        }
+        s.render();
+        CHECK(s.at(5, 5) == 0xFF00'00FF && s.at(35, 40) == 0xFF00'00FF && s.at(60, 5) == 0xFF00'0000);
+    }
 }
 
 TEST(gpu_picture_samples) {
@@ -1572,6 +1645,84 @@ TEST(gpu_picture_unknown_words) {
         CHECK(stops({}, {}, {{at, value}}));
 }
 
+// What programs send that write the GPU's streams themselves, and Sony's library never does
+TEST(gpu_picture_own_streams) {
+    const auto all = [](Scene& s) {
+        s.render();
+        Words out;
+        for (std::uint32_t n = 0; n < Scene::kWidth * Scene::kHeight; n++)
+            out.push_back(s.memory().word(s.picture + 4 * n));
+        return out;
+    };
+    const Words sheet_there = sheet(-0.9f, -0.8f, 0.7f, 0.6f, 0, 1, 0.5f, 0, 1);
+    Scene plain;
+    plain.draw(sheet_there, {0, 1, 2, 3}, 3);
+    const Words wanted = all(plain);
+    CHECK(wanted[20 * Scene::kWidth + 40] == 0xFF00'80FF);
+
+    // The number of a pass, also as the picture's first; sides that cutting made; values over w; pixel after pixel
+    Scene other;
+    other.state_words = {{1, 0xF000}};
+    other.detail_words = {{7, 0xF'0000}};
+    other.cull = 0x8'0000;
+    other.iterator = 0x2FC0'A00F;
+    other.pixels[0] = {0xFA44'2700, 0};
+    other.draw(sheet_there, {0, 1, 2, 3}, 3);
+    CHECK(all(other) == wanted);
+    Scene lines;  // which have no such sides
+    lines.front = 0x00D0'8000;
+    lines.cull = 0x8'0000;
+    lines.draw(sheet_there, {0, 1}, 1);
+    CHECK(throws<GpuUnknown>([&] { lines.render(); }));
+
+    // What is added to each index, of which 24 bits count
+    for (const std::uint32_t before : {0u, 5u}) {
+        Scene s;
+        Words vertices = sheet(-1, -1, 1, 1, 0, 0, 0, 1, 1);
+        vertices.resize(std::size_t{8} * before);
+        vertices.insert(vertices.end(), sheet_there.begin(), sheet_there.end());
+        Words indices{0, 1, 2, 3};
+        if (!before)
+            indices = {2, 3, 4, 5};
+        s.draw(vertices, indices, 3);
+        s.stream[s.stream.size() - 4] |= before ? before : 0xFF'FFFE;
+        CHECK(all(s) == wanted);
+    }
+
+    // A background of one colour that is given something it does not look at
+    Scene under;
+    const std::uint32_t black = under.shader({kStart, {0x5005'0609, 2u << 28 | 1u << 14 | 0x7F}});
+    const auto given = under.small({0x0E40'000F, 0, 0, 0, black, 0, 0, 0}, {0x0700'0012, 0x0704'0185});
+    under.command_words = {{4, given.at >> 4 | given.size << 27}};
+    under.draw(sheet_there, {0, 1, 2, 3}, 3);
+    CHECK(all(under) == wanted);
+}
+
+// One corner's colour for all of a triangle, as the state says
+TEST(gpu_picture_flat_corner) {
+    const auto drawn = [](unsigned of, std::uint32_t iterator) {
+        Scene s;
+        s.cull = of << 17;
+        s.iterator = iterator;
+        s.draw(corners({corner(-1, -1, 0, 1, 1, 0, 0, 1), corner(3, -1, 0, 1, 0, 1, 0, 1),
+                        corner(-1, 3, 0, 1, 0, 0, 1, 1)}),
+               {0, 1, 2});
+        s.render();
+        return std::array{s.at(2, 45), s.at(70, 45), s.at(2, 2)};
+    };
+    const std::uint32_t colours[] = {0xFF00'00FF, 0xFF00'FF00, 0xFFFF'0000};
+    for (const unsigned of : {1u, 2u, 3u}) {
+        const std::uint32_t c = colours[of - 1];
+        const std::array one{c, c, c};
+        const std::uint32_t flat = 0x22C0'A00F | (of - 1) << 26;
+        CHECK(drawn(of, flat) == one && drawn(of, 0x2EC0'A00F) == one);
+        CHECK(throws<GpuUnknown>([&] { drawn(of % 3 + 1, flat); }));  // another corner than the state has
+        CHECK(throws<GpuUnknown>([&] { drawn(0, flat); }));
+    }
+    const auto mixed = drawn(0, 0x2EC0'A00F);
+    CHECK(mixed[0] != mixed[1] && mixed[1] != mixed[2]);
+}
+
 TEST(gpu_picture_unknown) {
     for (const std::uint32_t front :
          {0x00C0'8000u, 0x00C0'0400u, 0x08C0'0000u, 0x0CC0'0000u}) {  // as lines, passes 4 and 6
@@ -1620,6 +1771,25 @@ TEST(gpu_picture_discard_and_depth_replace) {
     d.draw(sheet(-1, -1, 1, 1, 0.2f, 0, 0, 1, 1), {0, 1, 2, 3}, 3);
     d.render();
     CHECK(d.at(5, 5) == 0xFFFF'0000);
+    // Of a program with values of its own the state of the depth comes behind those: the same register, twice.
+    for (const std::uint32_t states : {6u << 7 | 6, 30u << 7 | 30, 6u << 7 | 8, 7u << 7 | 7}) {
+        Scene e;
+        e.front = 0x00C0'0000 | 5u << 25;
+        e.pixels.insert(e.pixels.begin() + 1, {{0xFCA0'F1A0, 0}, {0xFB30'0000, 0xF000'0000 | states}});
+        const auto drawn = [&] {
+            e.draw(sheet(-1, -1, 1, 1, 0.0f, 1, 0, 0, 1), {0, 1, 2, 3}, 3);
+            e.pixels = usual;
+            e.front = 0x00C0'0000;
+            e.draw(sheet(-1, -1, 1, 1, 0.2f, 0, 0, 1, 1), {0, 1, 2, 3}, 3);
+            e.render();
+            return e.at(5, 5) == 0xFFFF'0000;
+        };
+        if ((states & 1) || (states >> 7) != (states & 0x7F)) {
+            CHECK(throws<GpuUnknown>(drawn));
+        } else {
+            CHECK(drawn());
+        }
+    }
 }
 
 // A scene cut in two by the depth that is stored after the first and loaded before the second
@@ -1656,6 +1826,69 @@ TEST(gpu_picture_depth_in_memory) {
         CHECK(s.at(70, 10) == 0xFFFF'0000);
         CHECK(s.at(30, 40) == 0xFF00'0000 && s.at(65, 40) == 0xFFFF'0000);
     }
+}
+
+// Beside a depth of 24 bits, the lowest bit of the stencil's address gives it a plane of its own.
+TEST(gpu_picture_stencil_apart) {
+    for (const std::uint32_t apart : {1u, 0u}) {
+        Scene s;
+        const std::uint32_t depth = s.put(Words(96 * 64, 0xCD00'0000), 4096);
+        const std::uint32_t stencil = s.put(Words(96 * 64 / 4, 0xABAB'ABAB), 4096);
+        const std::uint32_t kept = 0x10'0000 | 2u << 3 | 3u << 13 | 3u << 17 | 1u << 21 | 1u << 24;
+        s.detail_words = {{27, kept | 6}, {28, depth}, {29, depth}, {30, stencil | apart}, {31, stencil | apart}};
+        // Where it is the one in memory, it becomes 0x5A
+        const std::uint32_t was = apart ? 0xAB : 0xCD;
+        s.front = 0x01C0'0100 | was;
+        s.state_words = {{2, 2u << 25 | 0xFFFF}};  // equal, and then it stays
+        s.draw(sheet(-1, -1, 1, 1, 0.5f, 1, 0, 0, 1), {0, 1, 2, 3}, 3);
+        s.render();
+        CHECK(s.at(30, 10) == 0xFF00'00FF);
+        s.front = 0x01C0'015A;
+        s.state_words = {{2, 7u << 25 | 2u << 16 | 0xFFFF}};  // always, and it is replaced
+        s.draw(sheet(-1, -1, 1, 1, 0.5f, 1, 0, 0, 1), {0, 1, 2, 3}, 3);
+        s.render();
+        Words words(1), bytes(1);
+        s.memory().read(depth + 4 * (10 * 96 + 28), words.data(), 4);
+        s.memory().read(stencil + 10 * 96 + 28, bytes.data(), 4);
+        CHECK(words[0] == (apart ? 0x00C0'0000u : 0x5AC0'0000u));
+        CHECK(bytes[0] == (apart ? 0x5A5A'5A5A : 0xABAB'ABAB));
+    }
+}
+
+// Rows of 64 samples for a picture of 96: what does not fit is where the next row begins, and the
+// tile that comes later has the last word. The same each time, however many threads draw.
+TEST(gpu_picture_short_depth_rows) {
+    for (unsigned time = 0; time < 8; time++) {
+        Scene s;
+        const std::uint32_t depth = s.put(Words(64 * 65, 0), 4096);
+        s.front = 0x00C0'0000;
+        s.draw(sheet(1.0f / 3, -1, 1, 1, 0.25f, 1, 0, 0, 1), {0, 1, 2, 3}, 3);  // the last tile of each line
+        s.detail_words = {{27, 0x10'0000 | 1u << 3 | 2u << 17 | 4}, {29, depth}, {7, 0x100}};
+        s.render();
+        const auto row = [&](unsigned y, unsigned x) { return s.memory().word(depth + 4 * (64 * y + x)); };
+        CHECK(row(0, 5) == bits(1.0f) && row(1, 5) == bits(0.625f) && row(31, 5) == bits(0.625f));
+        CHECK(row(32, 5) == bits(1.0f));  // the first tile of the next line, which comes later
+        CHECK(row(33, 5) == bits(0.625f) && row(Scene::kHeight, 5) == bits(0.625f) && row(20, 40) == bits(1.0f));
+        s.detail_words[27] |= 1u << 16;  // in tiles it was not seen
+        s.draw(sheet(-1, -1, 1, 1, 0.25f, 1, 0, 0, 1), {0, 1, 2, 3}, 3);
+        CHECK(throws<GpuUnknown>([&] { s.render(); }));
+    }
+}
+
+// However short the rows are, the surface has every sample that the picture may ask for.
+TEST(gpu_depth_rows_much_shorter) {
+    Scene s;
+    constexpr unsigned kRow = 32, kWidth = 2048, kHeight = 32;
+    constexpr unsigned kLast = (kHeight - 1) * kRow + kWidth - 1;
+    const std::uint32_t depth = s.put(Words(kLast + 1, 0), 4096);
+    GpuView view = s.view();
+    DepthSurface surface;
+    surface.set_up(view, 0x10'0000 | 2u << 17 | 4, {0, depth, 0, 0}, kWidth, kHeight);
+    unsigned pages = 0;
+    surface.for_pages([&pages](std::uint8_t*& /*page*/) { pages++; });
+    CHECK(pages == kLast * 4 / GpuView::kPage + 1);
+    surface.store(kWidth - 1, kHeight - 1, {0.625f, 0, 0});
+    CHECK(s.memory().word(depth + 4 * kLast) == bits(0.625f));
 }
 
 // A picture that has only depth, as for a shadow map: the microkernel says so in the control word
@@ -2106,28 +2339,30 @@ TEST(gpu_picture_tile_and_pixel) {
 }
 
 TEST(gpu_picture_place_of_a_pixel) {
-    for (const bool by_w : {false, true}) {
-        for (const unsigned which : {2u, 3u}) {
-            Scene s;
-            s.cull = by_w ? 0x4000 : 0;
-            s.viewport[4] = 0.25f;
-            s.viewport[5] = 0.5f;
-            s.iterator = 0x0EC0'D00F;
-            s.iterate = 0x0700'0032;
-            s.pixels = {kStart, op(0x0A, {{35, 1}, {32, 1}, {30, kPrimary}, {7, which}, {48, 1}, {28, kImmediate}}),
-                        kEnd};  // o0 = pa(which)
-            s.draw(corners({corner(-1, -1, 0.5f, 1, 0, 0, 0, 0), corner(4, -4, 1, 4, 0, 0, 0, 0),
-                            corner(-1, 1, 0.5f, 1, 0, 0, 0, 0), corner(4, 4, 1, 4, 0, 0, 0, 0)}),
-                   {0, 1, 2, 3}, 3);
-            s.render();
-            for (const unsigned x : {0u, 13u, 40u, 79u}) {
-                const float across = (static_cast<float>(x) + 0.5f) / 80;
-                const float over = 1 - 0.75f * across;
-                const float depth = 0.25f + 0.5f * (by_w ? over : 0.5f - 0.25f * across);
-                CHECK(std::abs(std::bit_cast<float>(s.at(x, 20)) - (which == 2 ? depth : over)) < 1e-4f);
+    // Asked for as it should be, and with one register for its four values
+    for (const std::uint32_t iterate : {0x0700'0032u, 0x0700'0002u})
+        for (const bool by_w : {false, true}) {
+            for (const unsigned which : {2u, 3u}) {
+                Scene s;
+                s.cull = by_w ? 0x4000 : 0;
+                s.viewport[4] = 0.25f;
+                s.viewport[5] = 0.5f;
+                s.iterator = 0x0EC0'D00F;
+                s.iterate = iterate;
+                s.pixels = {kStart, op(0x0A, {{35, 1}, {32, 1}, {30, kPrimary}, {7, which}, {48, 1}, {28, kImmediate}}),
+                            kEnd};  // o0 = pa(which)
+                s.draw(corners({corner(-1, -1, 0.5f, 1, 0, 0, 0, 0), corner(4, -4, 1, 4, 0, 0, 0, 0),
+                                corner(-1, 1, 0.5f, 1, 0, 0, 0, 0), corner(4, 4, 1, 4, 0, 0, 0, 0)}),
+                       {0, 1, 2, 3}, 3);
+                s.render();
+                for (const unsigned x : {0u, 13u, 40u, 79u}) {
+                    const float across = (static_cast<float>(x) + 0.5f) / 80;
+                    const float over = 1 - 0.75f * across;
+                    const float depth = 0.25f + 0.5f * (by_w ? over : 0.5f - 0.25f * across);
+                    CHECK(std::abs(std::bit_cast<float>(s.at(x, 20)) - (which == 2 ? depth : over)) < 1e-4f);
+                }
             }
         }
-    }
     // It is not held from 0 to 1, in memory neither
     Scene deep;
     const std::uint32_t depth = deep.put(Words(96 * 64, 0), 4096);
@@ -2419,6 +2654,114 @@ TEST(gpu_picture_pixels_write) {
         CHECK(is(drawn(Behind, four), 0x11, 0x11, kNothing));
         CHECK(is(drawn(Late, four), 0x11, 0x11, 0x22));  // which only stays where nothing is but the background
     }
+}
+
+// Shapes that lie over each other in any order show the same whether or not the programs of the hidden pixels run.
+// They all do in a picture where some program writes to memory, even if none of its pixels passes its test.
+TEST(gpu_picture_hidden_pixels) {
+    const std::vector<std::array<std::uint32_t, 2>> writes{
+        op(0x08, {{34, 1}, {38, 3}, {41, 5}, {30, kPrimary}}), op(0x0C, {{48, 1}, {28, kImmediate}, {0, 2}}),
+        op(0x1E, {{55, 1}, {53, 1}, {50, 1}, {34, 1}, {28, kSecondary}, {14, 16}, {0, 17}})};
+    const auto drawn = [&](unsigned seed, bool all_run) {
+        Scene s;
+        std::mt19937 random(seed);
+        const unsigned samples = seed % 3;
+        if (samples) {
+            s.samples = samples == 2 ? 0xC000'0000 : 0x4000'0000;
+            s.places = samples == 2 ? 0xEAA2'6E26 : 0xCC44;
+            s.mean = 0x40'0000;
+        }
+        s.cull = 0x1'0000;
+        const auto usual = s.pixels;  // laid over what is there
+        auto late = usual;            // the same, 0.75 deep
+        late.insert(late.begin() + 1, {{0xFCA0'F1A0, 0}, {0xFB30'0000, 0xF000'0000}});
+        const std::vector<std::array<std::uint32_t, 2>> programs[]{
+            usual, {kStart, show(0, 0)}, {kStart, {0xFCA0'0001, 0}}, late};
+        const auto any = [&](float from, float to) {
+            return from + (to - from) * static_cast<float>(random() % 4096) / 4096;
+        };
+        for (unsigned n = 0; n < 24; n++) {
+            unsigned kind = random() % 8;
+            kind = kind == 7 && seed % 2 ? 3 : kind % 3;
+            s.pixels = programs[kind];
+            const std::uint32_t compare = random() % 3 ? 3 : 7;  // nearer or as near, or always
+            const std::uint32_t stays = random() % 2 ? 0x10'0000 : 0;
+            const std::uint32_t passes[]{1, 0, 0, 5};
+            s.front = compare << 22 | stays | passes[kind] << 25;
+            const float x = any(-10, 70);
+            const float y = any(-10, 40);
+            Words three;
+            for (unsigned k = 0; k < 3; k++) {
+                const Words one = corner(x + any(-40, 60), y + any(-30, 40), any(0, 1), 1, any(0, 1), any(0, 1),
+                                         any(0, 1), any(0, 1));
+                three.insert(three.end(), one.begin(), one.end());
+            }
+            s.draw(three, {0, 1, 2});
+        }
+        if (all_run) {
+            s.front = 0;  // never passes
+            s.pixels = usual;
+            s.pixels.insert(s.pixels.begin() + 1, writes.begin(), writes.end());
+            s.constants = {kGpu + 0x30'0000, 0x11};
+            s.draw(sheet(0, 48, 80, 0, 0, 1, 1, 1, 1), {0, 1, 2, 3}, 3);
+        }
+        s.render();
+        Words out(std::size_t{Scene::kWidth} * Scene::kHeight);
+        s.memory().read(s.picture, out.data(), out.size() * 4);
+        return out;
+    };
+    for (unsigned seed = 0; seed < 60; seed++)
+        CHECK(drawn(seed, false) == drawn(seed, true));
+}
+
+// Values that are the same at all three corners are worked out once: what each of them is does not depend on the
+// others.
+TEST(gpu_picture_values_alike) {
+    std::mt19937 random(11);
+    unsigned drawn_pixels = 0;
+    const auto any = [&](float from, float to) {
+        return from + (to - from) * static_cast<float>(random() % 4096) / 4096;
+    };
+    for (unsigned round = 0; round < 40; round++) {
+        float place[3][3];
+        float value[3][2];
+        for (unsigned k = 0; k < 3; k++) {
+            place[k][0] = any(-30, 110);
+            place[k][1] = any(-30, 80);
+            place[k][2] = round % 4 ? any(0.5f, 3) : 1;  // w
+            value[k][0] = any(-2, 2);
+            value[k][1] = round % 5 ? any(0, 1) : 0;
+        }
+        const auto drawn = [&](unsigned one_of, unsigned other) {  // two of them as 16-bit floats
+            Scene s;
+            s.cull = 0x1'0000;
+            s.front = 0x01C0'0000;
+            s.pixels = {kStart, show(0, 0)};
+            Words three;
+            for (unsigned k = 0; k < 3; k++) {
+                const float w = place[k][2];
+                const Words one = corner(place[k][0] * w, place[k][1] * w, 0, w, value[k][one_of], value[k][other],
+                                         value[k][other], value[k][one_of]);
+                three.insert(three.end(), one.begin(), one.end());
+            }
+            s.plain_values();
+            s.draw(three, {0, 1, 2});
+            s.render();
+            Words out(std::size_t{Scene::kWidth} * Scene::kHeight);
+            s.memory().read(s.picture, out.data(), out.size() * 4);
+            return out;
+        };
+        const Words aa = drawn(0, 0);
+        const Words ab = drawn(0, 1);
+        const Words ba = drawn(1, 0);
+        const Words bb = drawn(1, 1);
+        for (std::size_t n = 0; n < aa.size(); n++) {
+            CHECK((aa[n] & 0xFFFF) == (ab[n] & 0xFFFF) && aa[n] >> 16 == ba[n] >> 16);
+            CHECK((bb[n] & 0xFFFF) == (ba[n] & 0xFFFF) && bb[n] >> 16 == ab[n] >> 16);
+            drawn_pixels += aa[n] != 0xFF00'0000;
+        }
+    }
+    CHECK(drawn_pixels > 10000);
 }
 
 // Two samples, one lower and further right than the other: an edge between their places either way
@@ -3380,7 +3723,7 @@ TEST(gpu_picture_region) {
     CHECK(only(lit(3, 0, 0, 255, 255), [](int, int) { return false; }));
 }
 
-// Without several samples the one of each pixel need not be in its middle. The values stay those of the middle.
+// Without several samples the one of each pixel need not be in its middle. The values are those of its place.
 TEST(gpu_picture_sample_place) {
     const auto columns = [](std::uint32_t place) {
         Scene s;
@@ -3405,17 +3748,21 @@ TEST(gpu_picture_sample_place) {
     CHECK((columns(0xE8) == std::array{10u, 10u, 20u, 19u}));  // near its lower side
     CHECK((columns(0x0F) == std::array{10u, 11u, 19u, 20u}));
     CHECK((columns(0x1234'5682) == columns(0x82)));  // the places of samples that there are not
-    // A slope of colour is the same wherever the sample is
-    const auto sloped = [](std::uint32_t place) {
+    // So a slope of colour that lies as much further on or back is the same, and a program that moves both gets the
+    // picture of a sample in the middle
+    const auto sloped = [](std::uint32_t place, float moved) {
         Scene s;
         s.places = place;
+        s.viewport[0] += moved;
+        s.viewport[2] += moved;
         s.draw(corners({corner(-1, -1, 0, 1, 0, 0, 0, 1), corner(1, -1, 0, 1, 1, 0, 0, 1),
                         corner(-1, 1, 0, 1, 0, 0, 0, 1), corner(1, 1, 0, 1, 1, 0, 0, 1)}),
                {0, 1, 2, 3}, 3);
         s.render();
         return std::array{s.at(20, 20), s.at(41, 7)};
     };
-    CHECK(sloped(0x88) == sloped(0x22));
+    CHECK(sloped(0x88, 0) == sloped(0, -0.5f) && sloped(0x88, 0) == sloped(0xCC, 0.25f));
+    CHECK(sloped(0x88, 0) != sloped(0, 0));
 }
 
 // Triangles of four indices, of which the last says which sides are there when only the sides are drawn.

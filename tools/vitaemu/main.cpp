@@ -6,18 +6,24 @@
 #include <crtdbg.h>
 #include <cstdlib>
 #endif
+#include <algorithm>
 #include <cerrno>
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
 #include <filesystem>
+#include <format>
 #include <map>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "boot/install.h"
@@ -29,16 +35,22 @@
 #include "firmware/installer.h"
 #include "firmware/keys.h"
 #include "firmware/keys_page.h"
+#include "host/debug/gdb_port.h"
 #include "host/kit/kit_port.h"
 #include "host/net/net_record.h"
 #include "host/net/outside.h"
 #include "host/net/router.h"
 #include "host/usb/folder_host.h"
+#include "host/usb/mtp_driver.h"
 #include "host/usb/qcma_bridge.h"
+#include "host/usb/usbip_device.h"
+#include "host/usb/usbip_server.h"
 #include "hw/board/slot_adapter.h"
+#include "hw/usb/usb_hub.h"
 #include "machine/pace.h"
 #include "machine/plugs.h"
 #include "machine/run_command.h"
+#include "storage/folder_card.h"
 
 #include "speaker.h"
 #include "window.h"
@@ -53,17 +65,19 @@ void usage(std::FILE* to) {
         "  vitaemu run --console <dir> (--image <file> | --pup <PUP> --overlay <file>)\n"
         "              [--keys <dir>] [--trace <channels>] [--max-instructions <n>]\n"
         "              [--until <code>] [--arm-slice <n>] [--arm-fresh]\n"
+        "              [--two-threads <second>|key]\n"
         "              [--syscon firmware|model] [--window] [--picture <file>] [--sound <file>]\n"
         "              [--microphone <file>]\n"
-        "              [--seconds <n>] [--input <file>] [--usb qcma|<folder>]\n"
+        "              [--seconds <n>] [--input <file>] [--usb usbip[:<port>]|qcma|<folder>]\n"
+        "              [--usb-device <0|1|2>:<bus id>[@<port>][,...]]\n"
         "              [--network test|internet|<recording> [--network-lan] [--network-imported]\n"
         "               [--network-record <file>]\n"
         "               [--network-adapter smsc|realtek] [--usb-hub] [--retail-network]]\n"
         "              [--hdmi [<file>]] [--pretend-hdcp]\n"
-        "              [--sd-card <file> | --memory-stick <file> [--memory-card <file>] |\n"
+        "              [--sd-card <file or folder> | --memory-stick <file> [--memory-card <file>] |\n"
         "               --sd-adapter <file> [--sd-driver] [--sd-wiring <wires>]]\n"
         "              [--scene room] [--keep-writes] [--resume <file>]\n"
-        "              [--cp-time <seconds>] [--kit-port <n>] [--battery <percent>]\n"
+        "              [--cp-time <seconds>] [--kit-port <n>] [--gdb <port>] [--battery <percent>]\n"
         "              [--gpu-model] [--mixer-model] [--arm-caches] [--arm-watch] [--bus-errors] [--device-times] "
         "[--media-times] [--psp-times] [--psp-exact] [--accurate]\n"
         "              [--retail-memory | --retail-handheld | --retail-tv] [--interpreter <processors>] [--measure]\n"
@@ -80,6 +94,10 @@ void usage(std::FILE* to) {
         "--arm-slice <n> is how many instructions an ARM core runs at a time while no other\n"
         "       processor is awake (default 256). Beside the Cmep a lone core always runs 256,\n"
         "       and cores that are awake together 64 each in turn, or 8 just after an event.\n"
+        "--two-threads gives core 1, which a game's main thread is on, a thread of the PC's of its own from\n"
+        "       that second on, but not in the first ten after a start. No run is like another one any more,\n"
+        "       so take no figures from it. With --window, Y goes over to two threads and back, and `key`\n"
+        "       leaves it all to that. While GDB is there (--gdb) there is one thread. Not on Windows.\n"
         "--arm-fresh makes the cores forget translated code and addresses before every turn.\n"
         "       A check, and slow: a run that goes differently with it depends on something\n"
         "       the guest did not invalidate.\n"
@@ -105,9 +123,17 @@ void usage(std::FILE* to) {
         "       headphones in|out, headset in|out (it has a microphone),\n"
         "       battery <percent>, tilt <pitch> <roll>, turn <yaw>, both in degrees and slowly with\n"
         "       in <milliseconds> behind, shake or still. The keys work when it is over.\n"
-        "--usb says what is at the other end of the USB cable, for Content Manager: qcma is a\n"
-        "       QCMA that runs on this PC; a folder is offered as it is, with Videos, Music and\n"
-        "       Photos in it. The cable is out until U or the input puts it in.\n"
+        "--usb says what is at the other end of the USB cable. usbip is this PC itself: a USB/IP\n"
+        "       client on it (usbip attach -r 127.0.0.1 -b 1-1) makes the console one of its USB\n"
+        "       devices, for any program. Its port is 3240, or the one given. The other two are for\n"
+        "       Content Manager: qcma is a QCMA that runs on this PC; a folder is offered as it is,\n"
+        "       with Videos, Music and Photos in it. The cable is out until U or the input puts it in.\n"
+        "--usb-device puts a USB device of this PC into a port of the console, 0, 1 or 2: the one that a\n"
+        "       USB/IP server on this PC (usbipd, usbipd-win) gives under that bus id. Its port is 3240, or\n"
+        "       the one given. The console uses it as it would a real one, and can write to it. Several,\n"
+        "       with commas between, may share a port through a hub, which has no high speed. Port 2 is the\n"
+        "       connector, so not with --usb or --network. Port 0 is the socket of a PS TV, whose emulated\n"
+        "       controller then goes, unless 0:controller is among them.\n"
         "--network gives the console a USB network adapter, and a network behind it. Without it there\n"
         "       is none. test is a small network inside the emulator and reaches nothing outside.\n"
         "       internet goes on from there through this PC to the internet, but not to this PC, to\n"
@@ -132,6 +158,10 @@ void usage(std::FILE* to) {
         "--microphone is what the console's own microphone and a headset's hear: a WAV file of 16 bits, from the\n"
         "       start of the run on the machine's clock, and silence after it. Without it the\n"
         "       console hears silence. The PC's microphone is never used.\n"
+        "--gdb lets GDB debug the programs on the console, at that port of 127.0.0.1: target remote\n"
+        "       :<port>. It sees the program's threads, stops where and when it likes, and is there when\n"
+        "       the program crashes; monitor help says what else there is. Nothing in the console's\n"
+        "       memory is changed, and no time passes while it is held. docs/debugging.md has more.\n"
         "--picture writes what the panel shows at the end of the run to a PNG file.\n"
         "--hdmi connects a monitor to the kit's HDMI socket: with --window, M shows its picture in\n"
         "       place of the panel's, and with a file, that gets what it shows at the end of the run\n"
@@ -141,7 +171,10 @@ void usage(std::FILE* to) {
         "       file with all of the card's sectors, up to 2 TB. Its memory card driver checks for Sony's\n"
         "       cards; the run leaves that check out, in memory (3.65 and 4.00). A card that no console\n"
         "       has formatted yet, also a file of zeros, it offers to format; give --keep-writes too. It\n"
-        "       is in from the start; the input's sd card in|out moves it.\n"
+        "       is in from the start; the input's sd card in|out moves it. A folder in place of the file\n"
+        "       is a card with what is in the folder, without an image: files are read as they are at\n"
+        "       that moment, and with --keep-writes the console writes, renames and deletes in the\n"
+        "       folder itself. What the PC changes there is on the card about a second later.\n"
         "--sd-adapter puts an SD card into that slot on a passive adapter: wires, resistors and diodes.\n"
         "       The controller speaks to the card's contacts as to a Memory Stick's, and the firmware's\n"
         "       own driver finds no card. --sd-driver puts a driver for the adapter in its place, in\n"
@@ -264,6 +297,7 @@ const std::map<std::string, bool> kOptions = {{"console", true},
                                               {"max-instructions", true},
                                               {"until", true},
                                               {"arm-slice", true},
+                                              {"two-threads", true},
                                               {"arm-fresh", false},
                                               {"measure", false},
                                               {"mixer-model", false},
@@ -280,8 +314,10 @@ const std::map<std::string, bool> kOptions = {{"console", true},
                                               {"retail-tv", false},
                                               {"interpreter", true},
                                               {"usb", true},
+                                              {"usb-device", true},
                                               {"cp-time", true},
                                               {"kit-port", true},
+                                              {"gdb", true},
                                               {"network", true},
                                               {"network-lan", false},
                                               {"network-imported", false},
@@ -372,6 +408,66 @@ std::uint64_t instruction_count(const std::string& option, const std::string& te
     return *count;
 }
 
+// The port in "usbip" and "usbip:<port>"; none if the text is neither.
+std::optional<std::uint16_t> usbip_port(std::string_view text) {
+    constexpr std::string_view kName = "usbip";
+    if (text == kName)
+        return usbip::kPort;
+    if (!text.starts_with(kName) || text[kName.size()] != ':')
+        return std::nullopt;
+    const auto number = read_number<std::uint16_t>(text.substr(kName.size() + 1));
+    if (!number || *number == 0)
+        throw UsageError("--usb usbip:<port> takes a port, from 1 to 65535");
+    return number;
+}
+
+// "0:controller,0:1-4,2:3-1@3241": which ports of the console have which devices of the PC's, and whether the emulated
+// controller stays beside them.
+struct UsbDevices {
+    struct OfThePc {
+        unsigned port = 0;
+        UsbipDevice::Source source;
+    };
+    std::vector<OfThePc> of_the_pc;
+    bool controller = false;
+    std::size_t at(unsigned port) const {
+        const auto of_the_pc_there = std::ranges::count(of_the_pc, port, &OfThePc::port);
+        return static_cast<std::size_t>(of_the_pc_there) + (port == 0 && controller ? 1 : 0);
+    }
+};
+
+UsbDevices usb_devices(std::string_view text) {
+    UsbDevices out;
+    for (const auto part : std::views::split(text, ',')) {
+        const std::string_view one(part.begin(), part.end());
+        if (one == "0:controller") {
+            if (std::exchange(out.controller, true))
+                throw UsageError("--usb-device: there is one emulated controller");
+            continue;
+        }
+        const std::size_t colon = one.find(':');
+        const std::size_t at = one.find('@');
+        const auto port = read_number<unsigned>(one.substr(0, colon));
+        const auto server =
+            at == std::string_view::npos ? usbip::kPort : read_number<std::uint16_t>(one.substr(at + 1)).value_or(0);
+        UsbipDevice::Source source{.port = server};
+        if (colon < at)
+            source.bus_id = one.substr(colon + 1, at - colon - 1);
+        if (!port || *port > 2 || source.bus_id.empty() || source.bus_id == "controller" || !server) {
+            throw UsageError(
+                "--usb-device takes <port>:<bus id>[@<TCP port>], with a port of the console from 0 to 2, "
+                "or 0:controller");
+        }
+        out.of_the_pc.push_back({.port = *port, .source = std::move(source)});
+    }
+    for (auto& [port, source] : out.of_the_pc) {
+        if (out.at(port) > UsbHub::kPorts)
+            throw UsageError(std::format("--usb-device: a hub has room for {} devices", UsbHub::kPorts));
+        source.behind_hub = out.at(port) > 1;
+    }
+    return out;
+}
+
 // What the options ask of the run. Opens nothing: a mistake in them is reported before
 // anything is read or written.
 RunRequest request_from(const Options& options) {
@@ -411,6 +507,22 @@ RunRequest request_from(const Options& options) {
     }
     if (const auto it = options.find("arm-slice"); it != options.end()) {
         request.arm_slice = instruction_count("--arm-slice", it->second, false);
+    }
+    if (const auto it = options.find("two-threads"); it != options.end()) {
+        for (const char* const other : {"arm-caches", "arm-watch", "arm-fresh", "accurate"}) {
+            if (options.contains(other))
+                throw UsageError("--two-threads does not go with --" + std::string(other));
+        }
+        request.machine.two_threads = true;
+        if (it->second != "key") {
+            constexpr std::uint64_t kLongest = 1'000'000;
+            const std::uint64_t second = instruction_count("--two-threads", it->second, false);
+            if (second > kLongest)
+                throw UsageError("--two-threads takes a second of the machine's clock, or key");
+            request.two_threads_from = second * 1'000'000'000'000;
+        } else if (!options.contains("window")) {
+            throw UsageError("--two-threads key needs --window");
+        }
     }
     if (const auto it = options.find("seconds"); it != options.end()) {
         const std::uint64_t seconds = instruction_count("--seconds", it->second, false);
@@ -493,20 +605,45 @@ RunRequest request_from(const Options& options) {
         }
     }
     if (const auto it = options.find("usb"); it != options.end()) {
-        if (it->second == "qcma") {
-            request.usb = [](Scheduler& scheduler, UsbLog log, std::int64_t) {
-                return std::make_unique<QcmaBridge>(scheduler, std::move(log));
+        if (const std::optional<std::uint16_t> port = usbip_port(it->second)) {
+            const auto listener = std::make_shared<NetListener>();
+            if (!listener->listen_loopback(*port)) {
+                throw std::runtime_error(std::format(
+                    "port {} of 127.0.0.1 cannot be opened: something else has it; --usb usbip:<port> takes another",
+                    *port));
+            }
+            request.usb = [listener](Scheduler& scheduler, UsbLog log, std::int64_t) {
+                return std::make_unique<UsbipServer>(scheduler, std::move(log), listener);
+            };
+        } else if (it->second == "qcma") {
+            request.usb = [](Scheduler& scheduler, const UsbLog& log, std::int64_t) {
+                return std::make_unique<MtpDriver>(std::make_unique<QcmaBridge>(scheduler, log), log);
             };
         } else {
             std::filesystem::path folder = it->second;
             std::error_code ec;
             if (!std::filesystem::is_directory(folder, ec))
-                throw UsageError("--usb takes qcma, or a folder: there is none at " + it->second);
-            request.usb = [folder = std::move(folder)](Scheduler& scheduler, UsbLog log, std::int64_t from) {
-                return std::make_unique<FolderHost>(folder, scheduler, std::move(log), [from, &scheduler] {
+                throw UsageError("--usb takes usbip, qcma, or a folder: there is none at " + it->second);
+            request.usb = [folder = std::move(folder)](Scheduler& scheduler, const UsbLog& log, std::int64_t from) {
+                auto program = std::make_unique<FolderHost>(folder, scheduler, log, [from, &scheduler] {
                     return from + static_cast<std::int64_t>(scheduler.now() / 1'000'000'000'000);
                 });
+                return std::make_unique<MtpDriver>(std::move(program), log);
             };
+        }
+    }
+    if (const auto it = options.find("usb-device"); it != options.end()) {
+        const UsbDevices devices = usb_devices(it->second);
+        if (devices.controller && !request.controller)
+            throw UsageError("--usb-device: only a PS TV (--retail-tv) has an emulated controller");
+        if (devices.at(2) && (options.contains("usb") || options.contains("network")))
+            throw UsageError("--usb-device: port 2 is the connector, which --usb and --network need");
+        if (devices.at(0) && !devices.controller)
+            request.controller = false;
+        for (const auto& [port, source] : devices.of_the_pc) {
+            request.usb_devices.emplace(port, [source = source](Scheduler& scheduler, UsbLog log) {
+                return std::make_unique<UsbipDevice>(scheduler, std::move(log), source);
+            });
         }
     }
     // The communication processor has a clock of its own: the PC's.
@@ -523,6 +660,15 @@ RunRequest request_from(const Options& options) {
         if (port < 1 || port > 65535)
             throw UsageError("--kit-port takes a port, from 1 to 65535");
         request.kit = std::make_shared<KitPort>(static_cast<std::uint16_t>(port), [](const std::string& line) {
+            std::printf("%s\n", line.c_str());
+            std::fflush(stdout);
+        });
+    }
+    if (const auto it = options.find("gdb"); it != options.end()) {
+        const std::uint64_t port = instruction_count("--gdb", it->second, false);
+        if (port < 1 || port > 65535)
+            throw UsageError("--gdb takes a port, from 1 to 65535");
+        request.debugger = std::make_shared<GdbPort>(static_cast<std::uint16_t>(port), [](const std::string& line) {
             std::printf("%s\n", line.c_str());
             std::fflush(stdout);
         });
@@ -579,6 +725,8 @@ int run(const Options& options) {
         throw UsageError("--input needs --syscon firmware: the model has no buttons");
     if (!syscon_firmware && options.contains("usb"))
         throw UsageError("--usb needs --syscon firmware");
+    if (!syscon_firmware && options.contains("usb-device"))
+        throw UsageError("--usb-device needs --syscon firmware: the model has no connector");
     if (!syscon_firmware && options.contains("network"))
         throw UsageError("--network needs --syscon firmware: the model has no connector");
     const auto battery = options.find("battery");
@@ -634,9 +782,19 @@ int run(const Options& options) {
     }
     if (const auto it = options.find(slot_option(request)); it != options.end()) {
         const bool keep = options.contains("keep-writes");
-        request.memory_stick = FileBlockDevice::open(it->second, keep);
-        if (!keep)
-            request.memory_stick = std::make_shared<ScratchBlockDevice>(request.memory_stick);
+        if (request.sd_card && std::filesystem::is_directory(it->second)) {
+            if (options.contains("resume"))
+                throw UsageError(
+                    "--resume needs a card that is a file: a sleeping system counts on where all of it lies");
+            request.memory_stick = std::make_shared<FolderCard>(it->second, keep, [](const std::string& text) {
+                std::printf("sd card: %s\n", text.c_str());
+                std::fflush(stdout);
+            });
+        } else {
+            request.memory_stick = FileBlockDevice::open(it->second, keep);
+            if (!keep)
+                request.memory_stick = std::make_shared<ScratchBlockDevice>(request.memory_stick);
+        }
     }
     if (options.contains("memory-card") && !options.contains("memory-stick"))
         throw UsageError("--memory-card needs --memory-stick, the file with what is on the card");
@@ -754,6 +912,7 @@ int run(const Options& options) {
         speaker = std::make_unique<Speaker>();
         request.play = [&speaker](const std::vector<std::int16_t>& samples) { speaker->play(samples); };
         request.quit = [&window] { return window->closed(); };
+        request.two_threads_turned = [&window] { return window->threads_turned(); };
     }
     if (!options.contains("resume"))
         return run_second_loader(*storage, console, keys, request);

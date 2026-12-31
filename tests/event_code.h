@@ -92,6 +92,7 @@ inline Code hop(int by, unsigned when = 0) {
 inline Code call(unsigned to) { return {0xF800'0200, to}; }
 inline constexpr Code kReturn{0xF800'0080, 0}, kNop{0xF800'0140, 0}, kSteps{0xFA10'0000, 1},
     kSupervisor{0xFAC8'0000, 0};
+inline constexpr Code kUntilThere{0xF920'0000, 0};  // what was asked of memory
 inline Code link_to(Arg to) { return join({{0xF800'0100, 0}, target(to)}); }
 inline Code link_from(Arg from) { return join({{0xF800'00C0, 0}, second(from)}); }
 inline Code go_on(unsigned at) { return {0xFA4C'2000, at}; }

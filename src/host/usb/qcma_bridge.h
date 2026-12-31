@@ -12,6 +12,7 @@
 #include "core/scheduler.h"
 #include "host/net/net_socket.h"
 #include "host/usb/mtp_link.h"
+#include "host/usb/usb_driver.h"
 
 namespace vitaemu {
 
@@ -45,12 +46,6 @@ private:
         Session,     // PTP/IP packets
         Refused,     // QCMA does not know this console: nothing more until the cable is out
     };
-    struct Channel {
-        NetStream stream;
-        Bytes in, out;
-        std::size_t sent = 0;  // of `out`
-        bool flush();          // true when `out` is all gone
-    };
     struct Command {
         MtpMessage message;
         std::shared_ptr<Bytes> data;  // null: none goes to the console
@@ -64,8 +59,8 @@ private:
     void close_all();
     void read_reply();
     void accept_calls();
-    bool serve(Channel& channel, bool commands);
-    bool packet(Channel& channel, bool commands, std::uint32_t type, ByteSpan body);
+    bool serve(NetChannel& channel, bool commands);
+    bool packet(NetChannel& channel, bool commands, std::uint32_t type, ByteSpan body);
     bool command(ByteSpan body);
     void issue();
     void answered(const Command& command, MtpLink::Result result);
@@ -81,7 +76,7 @@ private:
     Clock::time_point deadline_;  // Waiting: when to try; before Session: when to give up
     bool told_absent_ = false;
 
-    Channel control_, commands_, events_;
+    NetChannel control_, commands_, events_;
     NetListener listener_;
     bool commands_up_ = false, events_up_ = false;
 

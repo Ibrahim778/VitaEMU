@@ -220,15 +220,18 @@ its first cache does not have, for the tables of a page that it has not used lat
 branch that it guessed wrongly. Only time is decided there. What is read is what is in the one memory that all see, so a program that
 forgets to clean a cache still works here (`docs/STANDINS.md`, 51).
 
-All numbers are from a dev kit, whose cores ran at 333 MHz: about 200 loops of our own that read, write, copy and jump in memory of
-different sizes and kinds, read with the performance monitor. What the caches take goes with the cores' clock, what the memory takes does not.
+The numbers are from a dev kit, whose cores ran at 333 MHz: about 200 loops of our own that read, write, copy and jump
+in memory of different sizes and kinds, read with the performance monitor. What the caches take goes with the cores'
+clock, what the memory takes does not. A retail console's memory answers sooner, and the caches are the same: its
+numbers are from loops that were run on one, at 333 and 444 MHz, and stand here in brackets. A machine without a dev
+kit's second memory has them.
 
 | Part | As measured, and as it is here |
 |---|---|
 | Level 1, data and code | 32 KiB each, 4 ways of 256 lines of 32 bytes; which of the four goes is random. A hit costs nothing more than `arm_work` says |
 | Level 2 | 2 MiB, 16 ways, random too. A line is there after 21 clocks more, and the next can come 7.75 clocks after it |
-| Memory | 315 ns more, lines 90 ns apart, 40 ns more far from the last one; the video memory 393 and 98 |
-| Memory that is not kept in a cache | 291 ns, 77 apart; the video memory 375 and 98. One instruction's come together |
+| Memory | 315 ns more [200], lines 90 ns apart [60], 40 ns more far from the last one; the video memory 393 and 98 [270 and 66] |
+| Memory that is not kept in a cache | 291 ns [185, and 20 clocks]; the video memory 375 [282, and 16 clocks]. Four pieces of 8 bytes are on their way at a time, and what one instruction loads beyond 32 bytes comes with them. A line written takes 57 ns [34], in the video memory 80 [48]; between loads from the same memory [90 ns more, and 150] |
 | At a time | four lines on their way to a core. A load does not stop the core until something needs what it loads, but a second one from a line that is still on its way does |
 | Stores | four lines wait beside the cache. One of which all 32 bytes were written is not read first |
 | Addresses | 32 pages at once, for data and for code; 128 behind them, 7 clocks; the tables, 8 more |
@@ -248,6 +251,10 @@ How far off a program's time still is, in the same way as above:
 | 60 loops over 16 KiB to 16 MiB | 1.16 |
 | 107 with other strides, memory that is not kept, the video memory, many pages | 1.08 |
 | 36 with patterns of branches, long code and jumps | 1.19 |
+
+On a retail console, 240 loops that read, write and copy up to 2 MiB in memory of every kind, with one to 64 bytes an
+instruction and with and without preloads, are typically off by a factor of 1.17. Stores of 16 bytes to memory that is
+not kept are twice too fast, and so are copies from there to the video memory with 64 bytes at a time.
 
 The largest differences left are not the caches': a load of what was stored just before, copying with 32 bytes an instruction within the
 first cache, and loops of a few instructions with a branch, which `arm_work` has too fast. Between 1.5 and 3 MiB the kit is slower, where

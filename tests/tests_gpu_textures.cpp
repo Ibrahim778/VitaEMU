@@ -711,6 +711,12 @@ TEST(gpu_texture_copies) {
     const Texture& any = m.get(words);
     CHECK(any.width == 6 && any.height == 3 && any.pixel(5, 2) == 22 && any.smaller[0].width == 3 &&
           any.smaller[0].pixel(2, 0) == 32 + 4);
+    // More of them than it has sizes: down to a single pixel. Programs of their own streams give the most there is
+    words = words_of(kArbitrary, 0x0C, 8, 4, counting(m, 64));
+    words[0] |= 14u << 17;
+    const Texture& most = m.get(words);
+    CHECK(most.smaller.size() == 3 && most.smaller[2].width == 1 && most.smaller[2].height == 1 &&
+          most.smaller[2].pixel(0, 0) == 32 + 8 + 2);
     // A least level: nothing is read above it
     words = words_of(kLinear, 0x0C, 16, 16, counting(m, 512));
     words[0] |= 2u << 17;

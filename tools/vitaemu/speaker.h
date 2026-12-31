@@ -1,5 +1,5 @@
-// The computer's own speaker. The machine is slower than a console, so its sound comes in too
-// slowly to be heard as it is made: each sound is kept until it is over, and then played.
+// The computer's own speaker. On Windows each sound is kept until it is over, and then played, as the machine may be
+// slower than a console and its sound come in too slowly to be heard as it is made. A Mac plays it as it comes.
 #pragma once
 
 #include <cstdint>

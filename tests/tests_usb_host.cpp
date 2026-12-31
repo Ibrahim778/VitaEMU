@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "core/scheduler.h"
+#include "host/usb/mtp_driver.h"
 #include "host/usb/usb_host.h"
 #include "test_util.h"
 
@@ -251,15 +252,17 @@ struct Program : MtpProgram {
 struct World {
     Scheduler scheduler;
     Console console;
-    Program program;
+    std::unique_ptr<Program> made = std::make_unique<Program>();
+    Program& program = *made;  // the driver's
     std::vector<std::string> log;
+    MtpDriver driver{std::move(made), [this](const std::string& line) { log.push_back(line); }};
     std::optional<MtpLink::Result> result;
     Picoseconds done_at = 0;
     std::unique_ptr<UsbHost> host;
 
     World() {
         console.scheduler = &scheduler;
-        host = std::make_unique<UsbHost>(console, scheduler, program,
+        host = std::make_unique<UsbHost>(console, scheduler, driver,
                                          [this](const std::string& line) { log.push_back(line); });
     }
     void run(Picoseconds time) { scheduler.advance(time); }
@@ -309,7 +312,7 @@ TEST(usb_host_enumerates) {
     World x;
     x.host.reset();
     x.console.plugged = true;
-    x.host = std::make_unique<UsbHost>(x.console, x.scheduler, x.program, [](const std::string&) {});
+    x.host = std::make_unique<UsbHost>(x.console, x.scheduler, x.driver, [](const std::string&) {});
     x.run(105 * kMs);
     CHECK(x.console.resets == 1);
     x.host.reset();

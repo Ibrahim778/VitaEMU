@@ -3,7 +3,6 @@
 
 #include <cstdint>
 #include <functional>
-#include <string>
 #include <vector>
 
 #include "common/bytes.h"
@@ -42,8 +41,5 @@ public:
     virtual void detached() = 0;
     virtual void event(const MtpMessage& message) = 0;
 };
-
-// Where such a program says what it does: one line for the user, without a line end.
-using UsbLog = std::function<void(const std::string& line)>;
 
 }  // namespace vitaemu

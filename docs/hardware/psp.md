@@ -21,11 +21,12 @@ With 3.65 the handshake is through and the kernel's modules have started when, a
 
 What the kernel taught, against the first version and the design:
 
-- `mfic` and `mtic` are the lowest bit of Status. There is no second switch.
+- `mfic` and `mtic` are the lowest bit of Status. There is no second switch. They work in user mode too, without CU0: `usersystemlib.prx` turns interrupts off with them in user memory.
+- `cache` works in user mode: `memset` and `memcpy` of `usersystemlib.prx` use `0x18`, and a game that loads code uses `0x04`. That all the other commands do is inferred.
 - `jr` and `jalr` ignore the two lowest bits of the address. The interrupt manager keeps flags there.
 - `0xBC100000` + 0x00 has the causes of an NMI, and ones written to +0x04 clear them.
 - The system time at `0xBC600000` asks with interrupt **19**: of 15 to 19, the kernel enables only that one for it.
-- `0xBE740000` is a peripheral timer that counts the LCD controller's lines (clock select 7 in `0xBC100060`, bits 4 to 6) and keeps the count at each vertical sync.
+- `0xBE740000` is a peripheral timer that counts the LCD controller's lines (clock select 7 in `0xBC100060`, bits 4 to 6) and keeps the count at each vertical sync: the one of the line in which the sync ends, after the front porch (`0x20` of the controller, 2 lines) and the sync itself (`0x24`, 2); the back porch is `0x28`, 10 lines. `display.prx` takes the line in the blank to be `count - kept - 1 + 4`, so that the interrupt comes on its line 0, and it changes the picture's address only two lines or more before its line 10. With the count kept elsewhere it may never do so, and then its blank buffer stays: a line of zeros with a stride of 0.
 - KIRK 1's layout is right: header and data of the boot loader pass both checks.
 
 ## KIRK's commands
@@ -176,11 +177,15 @@ Code: `ge_exact` (numbers), `ge_exact_vertex`, `ge_exact_draw`; the rest is wher
 
 Both ways: textures larger than 512 (what is past it is not there), a palette for each level, and colours and fog that go straight across a triangle, not in perspective. Until 2026-12-27 they went in perspective.
 
+What a game showed (Metal Gear Solid: Peace Walker, 2026-12-31): with `CULL` 1 the triangles that go clockwise on the screen are seen, with 0 the others; and `MINZ` and `MAXZ` are not looked at in through mode, where games draw rain, glow and fades with a depth of 0 or -1.
+
 **Ours, as nobody has published it:** the reciprocal of 0 (2^127); the fog along a line, and lines cut at the near plane (floats); where a sprite with two kinds of fog changes (its middle); which way the corners go of a sprite with a texture matrix; whether a vertex that is only read for the bounding box changes what the next ones leave out; smooth edges on anything but lines (drawn as others); lights of a kind that has no name (a stop); the points and lines of a curve's third kind.
 
 ### The vector unit
 
 `vfpu_exact` has the arithmetic, `vfpu_tables.inc` the tables; the instructions are where they were. Rules, tables and measured values are from PPSSPP's issues [16946](https://github.com/hrydgard/ppsspp/issues/16946) and [21070](https://github.com/hrydgard/ppsspp/issues/21070) and its `Core/MIPS/MIPSVFPUUtils.cpp`; danzel, fp64 and unknownbrackets measured and worked them out. Tests: `vfpu_exact_*` with 164 results of a PSP, and `allegrex_translated_exact`. The translator leaves these instructions to the interpreter's functions.
+
+`vtfm` and `vmmul` take the columns of the first matrix as its field names it: element i of `vtfm` is column i times the vector, element (column j, row i) of `vmmul` is column i of the first times column j of the second. So `vtfm4.q C110, E000, C100` is the matrix `M000` times a vector, and an assembler that writes the product as `vmmul.q M200, M000, M100` sets the transpose's bit in the field (`0xF004A088`; with `E000` it is clear). A game that turns its camera's matrix round with `vtfm3.t C130, E100, C200` (`0xF108A407`) has its world in the picture only so.
 
 | | With `--psp-exact` | Without |
 |---|---|---|

@@ -77,29 +77,75 @@ public:
             arm_clocks += work.clocks[p] - last_.clocks[p];
             load[p - 1] = static_cast<double>(work.busy[p] - last_.busy[p]) / 1e10;
         }
+        const std::array<Picoseconds, 3> worked = vm.gpu_worked();
+        std::array<double, 3> gpu{};
+        for (unsigned n = 0; n < 3; n++)
+            gpu[n] = static_cast<double>(worked[n] - gpu_[n]) / 1e9;
+        gpu_ = worked;
         const std::uint64_t motion = vm.motion() ? vm.motion()->instructions() : 0;
         const std::string text = std::format(
             "measure: {:4} s took {:7.2f} s, {:7.2f} s of this thread; ARM {:7.1f} M in {:6.2f} M turns, {:5.2f} "
             "clocks each, cores {:3.0f} {:3.0f} {:3.0f} {:3.0f} % busy, cmep {:6.1f} M in {:5.2f} M, venezia {:6.1f} M "
-            "in {:5.2f} M, vip {:5.1f} M, motion {:5.1f} M; all asleep {:7.2f} ms",
+            "in {:5.2f} M, vip {:5.1f} M, motion {:5.1f} M; all asleep {:7.2f} ms; gpu geometry {:5.1f} ms, pixels "
+            "{:6.1f} ms, "
+            "transfers {:5.1f} ms",
             time / 1'000'000'000'000, std::chrono::duration<double>(host - host_).count(), busy - busy_, millions(arm),
             millions(arm_turns), arm ? static_cast<double>(arm_clocks) / static_cast<double>(arm) : 0.0, load[0],
             load[1], load[2], load[3], millions(work.instructions[0] - last_.instructions[0]),
             millions(work.turns[0] - last_.turns[0]), millions(work.instructions[5] - last_.instructions[5]),
             millions(work.turns[5] - last_.turns[5]), millions(work.instructions[6] - last_.instructions[6]),
-            millions(motion - motion_), static_cast<double>(work.slept - last_.slept) / 1e9);
+            millions(motion - motion_), static_cast<double>(work.slept - last_.slept) / 1e9, gpu[0], gpu[1], gpu[2]);
+        std::string caches;
+        if (vm.arm_caches()) {
+            for (unsigned n = 0; n < 4; n++) {
+                caches += core_line(n, vm.arm_caches()->counts(n), waits_[n],
+                                    work.instructions[n + 1] - last_.instructions[n + 1],
+                                    work.clocks[n + 1] - last_.clocks[n + 1]);
+                waits_[n] = vm.arm_caches()->counts(n);
+            }
+        }
         host_ = host;
         busy_ = busy;
         last_ = work;
         motion_ = motion;
-        return text;
+        return text + caches;
     }
-    void another_machine() { last_ = {}; }
+    void another_machine() {
+        last_ = {};
+        waits_ = {};
+        gpu_ = {};
+    }
 
 private:
+    // What the console's performance monitor would say of a core, by a thousand instructions.
+    static std::string core_line(unsigned n, const ArmCaches::Counts& now, const ArmCaches::Counts& last,
+                                 std::uint64_t instructions, std::uint64_t clocks) {
+        if (instructions == 0 || clocks == 0)
+            return "";
+        const auto each = [&](std::uint64_t a, std::uint64_t b) {
+            return static_cast<double>(a - b) * 1e3 / static_cast<double>(instructions);
+        };
+        const auto part = [&](std::uint64_t a, std::uint64_t b) {
+            return static_cast<double>(a - b) * 100 / ArmCore::kParts / static_cast<double>(clocks);
+        };
+        return std::format(
+            "\nmeasure:        core {}: {:6.1f} M instructions, {:6.1f} M clocks, ipc {:.3f}; for 1000 instructions "
+            "l1i "
+            "{:5.2f}, l1d {:5.2f}, itlb {:5.2f}, dtlb {:5.2f}, wrong branches {:5.2f}; waits for code {:4.1f} %, loads "
+            "{:4.1f} %, stores {:4.1f} %",
+            n, static_cast<double>(instructions) / 1e6, static_cast<double>(clocks) / 1e6,
+            static_cast<double>(instructions) / static_cast<double>(clocks), each(now.code_misses, last.code_misses),
+            each(now.data_misses, last.data_misses), each(now.near_code_misses, last.near_code_misses),
+            each(now.near_data_misses, last.near_data_misses), each(now.mispredicted, last.mispredicted),
+            part(now.code_waits, last.code_waits), part(now.load_waits, last.load_waits),
+            part(now.store_waits, last.store_waits));
+    }
+
+    std::array<ArmCaches::Counts, 4> waits_{};
     std::chrono::steady_clock::time_point host_ = std::chrono::steady_clock::now();
     double busy_ = thread_seconds();
     VitaMachine::Work last_;
+    std::array<Picoseconds, 3> gpu_{};
     std::uint64_t motion_ = 0;  // the chip outlives a machine
 };
 
@@ -260,6 +306,8 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         throw std::invalid_argument(
             "this console has the identity of a real one: it goes on the internet only with --network-imported");
     }
+    if (!request.usb_devices.empty() && !request.syscon)
+        throw std::invalid_argument("a USB device needs the syscon's firmware, which looks at the connector");
     if (request.network && !request.syscon)
         throw std::invalid_argument("the syscon's model has no connector for the network's adapter: use its firmware");
     if (request.hdmi && !request.syscon)
@@ -274,6 +322,8 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         throw std::invalid_argument("the memory card has nothing on it: it needs a memory stick's file");
     // Made to do as a PS TV does, the kit does not hear its own buttons. Without another PC on its cable
     // there is one that has a controller, and what is held here is held on that.
+    if (request.machine.two_threads && (request.arm_caches || request.arm_watch || request.arm_fresh))
+        throw std::invalid_argument("--two-threads does not go with --arm-caches, --arm-watch or --arm-fresh");
     std::shared_ptr<CpNetwork> kit = request.kit;
     if (console.plays_ps_tv()) {
         if (!kit)
@@ -319,7 +369,8 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
     std::unique_ptr<VitaMachine> on;
     struct LetGo {
         CpNetwork* kit;
-        explicit LetGo(CpNetwork* network) : kit(network) {}
+        Debugger* debugger;
+        LetGo(CpNetwork* network, Debugger* looks) : kit(network), debugger(looks) {}
         LetGo(const LetGo&) = delete;
         LetGo& operator=(const LetGo&) = delete;
         LetGo(LetGo&&) = delete;
@@ -327,9 +378,11 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         ~LetGo() {
             if (kit)
                 kit->detached();
+            if (debugger)
+                debugger->detached();
         }
-    } let_go{kit.get()};     // before the machine goes, however the run ends
-    Picoseconds before = 0;  // from the first start to the last one, or to now while it is off
+    } let_go{kit.get(), request.debugger.get()};  // before the machine goes, however the run ends
+    Picoseconds before = 0;                       // from the first start to the last one, or to now while it is off
     bool is_off = false;
     const auto time = [&] { return is_off ? before : before + on->scheduler.now(); };
     std::uint64_t instructions_before = 0;
@@ -358,8 +411,9 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         if (request.play && !leaving)
             request.play(samples);
     };
-    // A piece is known once it is over, so the track is taken as it was this long ago.
-    constexpr Picoseconds kLongestPiece = 1'000'000'000'000;
+    // A piece is known once it is over, so the track is taken as it was this long ago. Who only listens gets it sooner:
+    // the home screen's pieces come up to 0.14 s late, and one that comes later still is heard from then on.
+    const Picoseconds longest_piece = sound_file ? 1'000'000'000'000 : 250'000'000'000;
     // The firmware sleeps 16 s after the button. It passes over it for 3 s after it woke. Before its
     // shell is ready, after 19 s, it does take it, but its drivers do not come back from such a sleep
     // (docs/hardware/board-power.md).
@@ -409,6 +463,8 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         if (next.jack != user.jack)
             say(headphones_text(next.jack));
         if (next.memory_stick != user.memory_stick) {
+            if (next.memory_stick && request.memory_stick)
+                request.memory_stick->goes_in();
             say(std::string(slot_name(request)) + (next.memory_stick ? ": it is in" : ": it is out"));
         }
         if (next != user)
@@ -431,6 +487,7 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
             request.show(black(960, 544));
     };
     bool time_is_up = false;
+    bool two_threads = false;  // as it was said last
     // The communication processor goes on while the console is off. It says the time when the
     // console first gets its power; a restart finds what it said then (docs/STANDINS.md).
     CpClock cp_clock = request.machine.cp_clock;
@@ -447,6 +504,8 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         }
         if (kit)
             kit->detached();
+        if (request.debugger)
+            request.debugger->detached();
         on.reset();  // its memory, before there is another
         started = before;
         woken = kept.dram != nullptr;
@@ -534,6 +593,11 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
             on->attach_network(*network, mac, request.usb_hub, request.network_adapter);
             on->set_controls(user);  // and so does the adapter
         }
+        if (!request.usb_devices.empty()) {
+            for (const auto& [port, make] : request.usb_devices)
+                on->plug_usb(port, make(on->scheduler, say));
+            on->set_controls(user);  // the connector may have one
+        }
         say("stage 0: second_loader passed the first loader's checks; " + std::to_string(loader.body.size()) +
             " bytes at 00040000");
         if (before == 0)
@@ -574,12 +638,26 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         };
         if (leaving)
             on->scheduler.schedule(*leaving + kGoingToSleep - std::min(before, *leaving + kGoingToSleep), give_up);
+        const auto look_at_threads = [&] {
+            if (!options.two_threads)
+                return;
+            if (const bool now = on->on_two_threads(); std::exchange(two_threads, now) != now)
+                say(now ? "two threads: core 1 has one of its own, and this run is like no other one from here on"
+                        : "two threads: one again");
+            on->set_two_threads((request.two_threads_from && time() >= *request.two_threads_from) !=
+                                (request.two_threads_turned && request.two_threads_turned()));
+        };
+        if (options.two_threads && request.two_threads_from) {
+            on->scheduler.schedule(*request.two_threads_from - std::min(before, *request.two_threads_from),
+                                   look_at_threads);
+        }
         // What the user does is looked at with each picture.
-        const auto look = [&, give_up] {
+        const auto look = [&, give_up, look_at_threads] {
+            look_at_threads();
             if (request.pace && !leaving)
                 request.pace(time());
-            if (time() > kLongestPiece)
-                listen(time() - kLongestPiece);
+            if (time() > longest_piece)
+                listen(time() - longest_piece);
             if (!leaving && request.quit && request.quit()) {
                 if (request.keep_sleeping && (woken || time() - started >= kStarting)) {
                     say("the console is put to sleep");
@@ -627,6 +705,10 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
                     on->scheduler.schedule(kBeat, [next] { (*next)(); });
             };
             on->scheduler.schedule(kBeat, [beat] { (*beat)(); });
+        }
+        if (request.debugger) {
+            request.debugger->quit = request.quit;
+            request.debugger->attached(*on);
         }
         if (request.time_limit) {
             on->scheduler.schedule(*request.time_limit - std::min(before, *request.time_limit), [&] {
@@ -682,13 +764,17 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         go_dark();
         say(on->kept_memory().dram ? "the console sleeps: the syscon put the SoC into reset, its memory keeps its power"
                                    : "the syscon put the SoC into reset");
-        for (Picoseconds off = 0;;) {
+        for (Picoseconds off = 0, idle = 0;;) {
+            const std::size_t step_before = step;
             take_input();
+            if (step != step_before)
+                idle = 0;
             const Picoseconds start = on->ernie()->now();
             const bool back = on->stay_off(kEach);
             const Picoseconds passed = on->ernie()->now() - start;
             before += passed;
             off += passed;
+            idle += passed;
             if (diag.stopped())
                 return false;
             if (back) {
@@ -701,7 +787,7 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
             }
             if (request.quit && request.quit())
                 return false;
-            if (!request.controls && step == request.input.size() && off >= kPatience)
+            if (!request.controls && step == request.input.size() && idle >= kPatience)
                 return false;  // there is nobody who could switch it on
             if (request.pace && !leaving) {
                 request.pace(before);

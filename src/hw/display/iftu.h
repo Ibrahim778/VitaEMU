@@ -13,6 +13,7 @@
 #include "core/bus.h"
 #include "core/device.h"
 #include "core/diagnostics.h"
+#include "core/ram_gate.h"
 #include "hw/display/picture.h"
 #include "hw/display/pixel_rows.h"
 
@@ -22,7 +23,8 @@ namespace vitaemu {
 using VipMemory = std::function<Addr(unsigned space)>;
 
 // What a head shows if nothing has to be converted for it: where its planes are in memory, and how
-// they are put together. It can be drawn later and on another thread, from the memory as it is then.
+// they are put together. It can be drawn later and on another thread: with a turn from the memory as it was when that
+// was taken, without one as it is then.
 struct Glance {
     struct Layer {
         std::shared_ptr<const std::uint8_t> pixels;  // of 32 bits. None: this plane is not shown
@@ -33,6 +35,7 @@ struct Glance {
     Layer lower, upper;
     int alpha = 255;  // the upper one's: see mix_over
     bool added = false;
+    std::shared_ptr<ram_gate::Turn> turn;
     void draw(Picture& out) const;
 };
 

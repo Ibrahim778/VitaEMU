@@ -1,6 +1,6 @@
 # VitaEMU
 
-[A retail handheld (3.74) and the build for Apple Silicon](docs/retail-handheld.md)
+[Consoles from a shop: a handheld and a PS TV with 3.74](docs/retail-handheld.md)
 
 A hardware-level PS Vita emulator: it runs Sony's firmware on emulated chips instead of
 reimplementing the operating system. Target firmware is 3.65.
@@ -105,7 +105,7 @@ A device or a register the emulator does not know stops the run and is named; no
 passed over in silence.
 
 This repository holds no Sony code, firmware or keys. You supply an update package (PUP): one of the
-three for development kits that `install` knows so far ("Which firmware" below). You also supply
+three for development kits, or that for consoles from a shop ("Which firmware" below). You also supply
 a directory of key files (below). An emulated console is generated, not a copy of a
 real one; [docs/STANDINS.md](docs/STANDINS.md) lists every place that matters.
 
@@ -129,16 +129,17 @@ console saves. Restarting, and switching off and on again, work as on a console.
 Every start takes a while. To do it only once, add `--keep-writes --resume D:\vita\sleeping`: closing the window then puts
 the console to sleep, which takes a few seconds more, and the next start wakes it where it was.
 
-**Which firmware.** Two updates to 3.65 and one to 3.60 work, all for development kits; `vitaemu-fw info` shows a file's build number.
+**Which firmware.** Four updates work; `vitaemu-fw info` shows a file's build number.
 
 | Update | Build | What you get |
 |---|---|---|
-| for kits ("TOOL") | 570280 | the home screen at once, with the kit's own tools |
-| the consumer firmware for kits ("CEX for TOOL") | 570052 | what a console in a shop has: the first setup, where you peel the foil off the screen, then the lock screen, PS Store's bubble and the rest. Without an account, answer "No, I don't", or set it later. `--keep-writes` keeps the setup, so that it is needed only once |
-| 3.60 | 567072 | the home screen at once, with a red bar that says the kit is expired. Tried on a Mac with Apple silicon only, and little beyond the home screen |
+| 3.65 for kits ("TOOL") | 570280 | the home screen at once, with the kit's own tools |
+| 3.65, the consumer firmware for kits ("CEX for TOOL") | 570052 | what a console in a shop has: the first setup, where you peel the foil off the screen, then the lock screen, PS Store's bubble and the rest. Without an account, answer "No, I don't", or set it later. `--keep-writes` keeps the setup, so that it is needed only once |
+| 3.60 for kits | 567072 | the home screen at once, with a red bar that says the kit is expired. Tried on a Mac with Apple silicon only, and little beyond the home screen |
+| 3.74 for consoles from a shop | 571880 | a handheld or a PS TV: the first setup, then the home screen. It needs a console made for it and two more of Sony's packages ([how](docs/retail-handheld.md)) |
 
-The update for ordinary consoles is not known to `install`. The free place on the first page of the consumer firmware is
-Welcome Park's: a factory puts that application on the console, and no update has it.
+The free place on the first page of the consumer firmware for kits is Welcome Park's: a factory puts that application on the
+console, and no update has it. One of the two further packages for 3.74 does.
 
 A console installed with an earlier version of this tool must be installed again: the
 package versions in its sealed storage and the formatted user partitions are new.
@@ -244,18 +245,19 @@ into the console's directory, and `vitaemu run` runs it.
 ```
 vitaemu run --console <dir> (--image <file> | --pup <PUP> --overlay <file>)
             [--keys <dir>] [--trace <channels>] [--max-instructions <n>]
-            [--until <code>] [--arm-slice <n>] [--arm-fresh]
+            [--until <code>] [--arm-slice <n>] [--two-threads <second>|key] [--arm-fresh]
             [--syscon firmware|model] [--window] [--picture <file>] [--sound <file>]
             [--microphone <file>]
             [--seconds <n>] [--input <file>] [--keep-writes [--resume <file>]] [--measure] [--cp-time <seconds>]
             [--gpu-model] [--mixer-model] [--arm-caches] [--arm-watch] [--bus-errors] [--device-times] [--media-times]
             [--psp-times] [--psp-exact] [--accurate] [--retail-memory | --retail-handheld | --retail-tv]
             [--interpreter <processors>]
-            [--kit-port <n>] [--usb qcma|<folder>]
+            [--kit-port <n>] [--gdb <port>] [--usb usbip[:<port>]|qcma|<folder>]
+            [--usb-device <0|1|2>:<bus id>[@<port>][,...]]
             [--network test|internet|<recording> [--network-lan] [--network-imported] [--network-record <file>]
              [--network-adapter smsc|realtek] [--usb-hub] [--retail-network]]
             [--battery <percent>] [--hdmi [<file>]] [--pretend-hdcp] [--scene room]
-            [--sd-card <file> | --memory-stick <file> [--memory-card <file>] |
+            [--sd-card <file or folder> | --memory-stick <file> [--memory-card <file>] |
              --sd-adapter <file> [--sd-driver] [--sd-wiring <wires>]]
 ```
 
@@ -281,6 +283,11 @@ does not come back can also be the PC's own: Windows notes hardware errors in it
   processor is awake (default 256). Beside the security processor a lone core always
   runs 256 at a time, and cores that are awake together 64 each in turn, or 8 just after an event.
   A turn then goes on to the code's next branch, after an event for 8 more at most. The result of a run must not depend on this option.
+- `--two-threads <second>` gives core 1, which a game's main thread is on, a thread of the PC's of its own from that second of the console's
+  clock on, for a game that keeps the PC busy. With `--window`, `Y` goes over to two threads and back at any time, and `--two-threads key`
+  leaves it all to that key. **No two such runs are the same**: use it to play and to try things out, not to measure or to compare. While GDB
+  is there (`--gdb`) it is one thread again. Not from the first second: the firmware starts on one thread, whatever is asked for. It does not
+  go with `--arm-caches`, `--arm-watch` and `--arm-fresh`, and not on Windows ([STANDINS.md](docs/STANDINS.md), 422).
 - `--arm-fresh` makes the cores forget translated code and address translations before
   every turn. It is a check, and slow: a run that goes differently with it depends on
   something the guest did not invalidate.
@@ -330,6 +337,7 @@ does not come back can also be the PC's own: Windows notes hardware errors in it
   `W` `A` `S` `D` and `I` `J` `K` `L` the sticks. The mouse is a finger on the front,
   or on the pad on the back with Shift. With Ctrl there is a second finger on the opposite side of the middle: drag to zoom in
   the Browser and in Photos.
+  With `--two-threads`, `Y` goes over to two threads and back.
   Hold `P`, `H` and `E` from the start for Safe Mode. `U` plugs the USB cable in and out, `O` headphones: the sound then goes
   to them, at their own volume.
   How the console is held: drag with the right button to tilt it (right lowers the right edge,
@@ -350,6 +358,12 @@ does not come back can also be the PC's own: Windows notes hardware errors in it
   or `cable out`; `hdmi in|out`; `headphones in|out`, or `headset in|out` for those with a microphone; `charger in|out`; `battery` and a percentage; `tilt` and pitch (-90 to 90) and roll,
   or `turn` and yaw (both -180 to 180), in whole degrees, and slowly with a time behind: `turn -40 in 4000`; or `shake`
   and `still`. `#` begins a comment. Example: `12000 push cross`.
+- `--usb-device 0:1-4` puts a USB device of this PC into the console's USB port 0, 1 or 2: the one that a USB/IP server gives under that bus id
+  ([usbipd-win](https://github.com/dorssel/usbipd-win), or Linux' own). A PS TV's firmware takes a controller this way; `0:controller,0:1-4` keeps the emulated one beside
+  the PC's device. The console really uses the device, and can write to it: [docs/usb/virtual-usb.md](docs/usb/virtual-usb.md).
+- `--usb usbip` makes the console a USB device of this PC, for any program on it: with the cable in, a USB/IP client attaches it
+  (Linux has one; for Windows there is [usbip-win2](https://github.com/vadimgrn/usbip-win2)). How, and what was tried:
+  [docs/usb/virtual-usb.md](docs/usb/virtual-usb.md).
 - `--usb <folder>` puts a PC at the other end of the USB cable, for Content Manager. It offers what is
   in the folder's `Music`, `Photos` and `Videos`, and writes there what the console sends. `--usb qcma`
   connects the console to [QCMA](https://github.com/codestation/qcma) running on this PC instead, which
@@ -367,8 +381,10 @@ does not come back can also be the PC's own: Windows notes hardware errors in it
 - `--usb-hub` puts a USB 1.1 hub between the console and the network adapter, which then runs at full speed instead of high speed.
   USB keyboards, mice and storage sticks are not offered: a kit's firmware has no driver for them.
 - `--sound <file>` writes what the machine plays to a WAV file, each sound at its place on the
-  machine's own clock. With `--window` it is heard: each sound once it is over, so that it has its
-  right speed where the machine is slower than that.
+  machine's own clock. With `--window` it is heard: on a Mac as it is made, about a third of a second behind the
+  picture, through the output that macOS uses at the time, so it goes along to headphones that connect. Where the machine
+  is slower than its own clock, it breaks off now and then. On Windows each sound is heard once it is over, so that it
+  has its right speed even then.
 - `--microphone <file>` is what the console's microphone hears, and that of a headset: a WAV file of 16 bits, from the start of the run, and
   silence after it. Without it the console hears silence. The microphone of your PC is never used.
 - `--battery <percent>` starts with a battery that is so full, from 1 to 100; without it the charge stays at 80 %. The
@@ -379,8 +395,10 @@ does not come back can also be the PC's own: Windows notes hardware errors in it
   The firmware switches HDMI on by itself, at 720p, and sends its sound there. As a PlayStation TV it also has 1080i and
   480p, in Settings under Sound & Display. There is no HDCP; `--pretend-hdcp` has the monitor pass for
   one that has it, for firmware that shows nothing without. Nothing is encrypted.
-- `--sd-card <file>` puts an ordinary SD card into the memory card slot; see "A memory card" below. `sd card out` and
-  `sd card in` in an `--input` file move it.
+- `--sd-card <file>` puts an ordinary SD card into the memory card slot; see "A memory card" below. With a folder in
+  place of the file the card holds what is in that folder, and needs no image
+  ([msif.md](docs/hardware/msif.md#an-sd-card-that-is-a-folder)). `sd card out` and `sd card in` in an `--input` file
+  move it.
 - `--sd-adapter <file>` puts an SD card there on a passive adapter, which is wires, resistors and a diode. The console's own
   driver finds no card. With `--sd-driver` a driver for the adapter takes its place, in memory (3.65), and the console
   formats and uses the card. No such adapter was built: what the model only assumes about the real controller is in
@@ -404,8 +422,10 @@ does not come back can also be the PC's own: Windows notes hardware errors in it
   less than 24 seconds ago. The file is used once. If the storage has changed since, or the file is damaged, the console
   starts as usual. It needs `--keep-writes`. Treat the file like the console's folder: it holds the console's memory, with
   the secrets in it.
-- `--measure` prints, for each second of the machine's clock, how long it took and what each processor
-  did, and at the end a hash of the memory. With `--window` it is not held to the PC's clock.
+- `--measure` prints, for each second of the machine's clock, how long it took, what each processor
+  did and how long the GPU worked, and at the end a hash of the memory. With `--window` it is not held to the PC's clock.
+- `--gdb <port>` lets GDB debug the programs on the console, by their threads and with nothing installed on it, and says
+  what happened when one crashes. [debugging.md](docs/debugging.md).
 - `--max-instructions <n>` is the limit for all processors together. With `--window` or
   `--seconds` there is none unless you give one.
 - `--trace` takes any of `mmio`, `uart`, `mailbox`, `emmc`, `syscon`, `event`, `arm`,
@@ -445,7 +465,8 @@ $null = New-Item D:\vita\card.img; fsutil sparse setflag D:\vita\card.img; fsuti
 
 The console offers to format it, restarts, and from then on it is the memory card, `ux0:`. It does the same with
 an image of a real SD card that no Vita has formatted, and all that was on it is lost, as with any new card. The file
-can have up to 2 TB. Sony's driver for the slot asks each card for a proof that only Sony's cards have. With
+can have up to 2 TB. A folder in place of the file works too, and then needs no formatting: what is in it is on the card,
+and with `--keep-writes` what the console writes lands there. Sony's driver for the slot asks each card for a proof that only Sony's cards have. With
 `--sd-card`, and only then, the emulator leaves that question out in the running console's memory (firmware 3.65 and
 4.00, tried with 3.65); its storage does not change ([STANDINS](docs/STANDINS.md), 375).
 

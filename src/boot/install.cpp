@@ -5,6 +5,7 @@
 #include <format>
 #include <optional>
 #include <stdexcept>
+#include <string_view>
 
 #include "crypto/crypto.h"
 #include "firmware/card_seed.h"
@@ -29,10 +30,19 @@ std::uint32_t sectors_for(std::uint64_t bytes) {
     return static_cast<std::uint32_t>((bytes + kSectorSize - 1) / kSectorSize);
 }
 
-// The size a FAT volume says it has, in sectors; 0 when the image has no usable boot sector.
-std::uint64_t fat_volume_sectors(const Bytes& image) {
+// The size a FAT or exFAT volume says it has, in sectors; 0 when the image has no usable boot sector.
+std::uint64_t volume_sectors(const Bytes& image) {
     if (image.size() < 0x200 || image[0x1FE] != 0x55 || image[0x1FF] != 0xAA)
         return 0;
+    // The factory's pd0 is exFAT, and its image ends with the last cluster in use.
+    constexpr std::string_view kExFat = "EXFAT   ";
+    if (std::equal(kExFat.begin(), kExFat.end(), image.begin() + 3)) {
+        const std::uint64_t total = rd64(image, 0x48);
+        const unsigned shift = image[0x6C];
+        if (shift < 9 || shift > 12)
+            return 0;
+        return total > 0xFFFFFFFF ? total : total << (shift - 9);  // the caller refuses what is too large
+    }
     const std::uint32_t bytes_per_sector = rd16(image, 0x0B);
     if (bytes_per_sector < 512 || bytes_per_sector > 4096 || (bytes_per_sector & (bytes_per_sector - 1)) != 0)
         return 0;
@@ -49,32 +59,34 @@ std::uint32_t partition_sectors(const PupImages& pup, const char* name, std::uin
     const Bytes* image = image_of(pup, name);
     if (!image)
         return blank;
-    const std::uint64_t sectors = std::max<std::uint64_t>(sectors_for(image->size()), fat_volume_sectors(*image));
+    const std::uint64_t sectors = std::max<std::uint64_t>(sectors_for(image->size()), volume_sectors(*image));
     if (sectors > 0x7FFFFFFF)
         throw FormatError(std::string(name) + " image declares an impossible size");
     return static_cast<std::uint32_t>(sectors);
 }
 
 // The partitions of an installed console, in order. The first of each pair is the active one.
-// Types and sizes of those no package fills are a PCH-2000's (Research/wiki/emmc.wiki).
+// Types and sizes of those no package fills are a PCH-2000's (Research/wiki/emmc.wiki), the rights those seen on
+// consoles (Research/wiki/partitions.wiki). With 0 the access manager keeps the PSP emulator from the console's ID.
 std::vector<LayoutRequest> layout_requests(const PupImages& pup) {
     const Bytes* slb2 = image_of(pup, "boot_slb2");
     const std::uint32_t boot = std::max(kSlb2Sectors, slb2 ? sectors_for(slb2->size()) : 0);
     const std::uint32_t os0 = partition_sectors(pup, "os0", 16 * kMiB);
+    constexpr std::uint16_t kIds = 0x0F1F, kFirmware = 0x0F0F, kData = 0x0FFF;
     return {
-        {PartCode::IdStorage, PartType::Raw, false, static_cast<std::uint32_t>(kIdStorageSectors)},
-        {PartCode::Slb2, PartType::Raw, true, boot},
-        {PartCode::Slb2, PartType::Raw, false, boot},
-        {PartCode::Os0, PartType::Fat16, true, os0},
-        {PartCode::Os0, PartType::Fat16, false, os0},
-        {PartCode::Vs0, PartType::Fat16, false, partition_sectors(pup, "vs0", 256 * kMiB)},
-        {PartCode::Vd0, PartType::Fat16, false, 32 * kMiB},
-        {PartCode::Tm0, PartType::Fat16, false, 32 * kMiB},
-        {PartCode::Ur0, PartType::ExFat, false, 1536 * kMiB},
-        {PartCode::Ux0, PartType::ExFat, false, 992 * kMiB},
-        {PartCode::Ud0, PartType::Fat16, false, 256 * kMiB},
-        {PartCode::Sa0, PartType::Fat16, false, partition_sectors(pup, "sa0", 96 * kMiB)},
-        {PartCode::Pd0, PartType::ExFat, false, partition_sectors(pup, "pd0", 304 * kMiB)},
+        {PartCode::IdStorage, PartType::Raw, false, static_cast<std::uint32_t>(kIdStorageSectors), kIds},
+        {PartCode::Slb2, PartType::Raw, true, boot, kFirmware},
+        {PartCode::Slb2, PartType::Raw, false, boot, kFirmware},
+        {PartCode::Os0, PartType::Fat16, true, os0, kFirmware},
+        {PartCode::Os0, PartType::Fat16, false, os0, kFirmware},
+        {PartCode::Vs0, PartType::Fat16, false, partition_sectors(pup, "vs0", 256 * kMiB), kFirmware},
+        {PartCode::Vd0, PartType::Fat16, false, 32 * kMiB, kData},
+        {PartCode::Tm0, PartType::Fat16, false, 32 * kMiB, kData},
+        {PartCode::Ur0, PartType::ExFat, false, 1536 * kMiB, kData},
+        {PartCode::Ux0, PartType::ExFat, false, 992 * kMiB, kData},
+        {PartCode::Ud0, PartType::Fat16, false, 256 * kMiB, kData},
+        {PartCode::Sa0, PartType::Fat16, false, partition_sectors(pup, "sa0", 96 * kMiB), kData},
+        {PartCode::Pd0, PartType::ExFat, false, partition_sectors(pup, "pd0", 304 * kMiB), kData},
     };
 }
 
@@ -418,7 +430,7 @@ LoadedLoader run_stage0(BlockDevice& dev, const Console& console, const LoaderKe
 std::array<std::uint8_t, 32> rmauth_seed_from_emmc(BlockDevice& emmc, const KeyStore& keys) {
     const MasterBlock mb = MasterBlock::parse(emmc.read_bytes(0, kSectorSize, "the master block"));
     for (const Partition& p : mb.partitions) {
-        if (p.code == PartCode::Os0) {
+        if (p.code == PartCode::Os0 && p.offset != kEnsoSector) {
             Fat16Volume os0(emmc, p.offset, p.size);
             const std::optional<Bytes> self = os0.read_file("sm/rmauth_sm.self");
             if (!self)

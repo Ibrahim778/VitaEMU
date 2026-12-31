@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -14,7 +15,7 @@
 #include "console/console.h"
 #include "core/diagnostics.h"
 #include "firmware/keys_page.h"
-#include "host/usb/mtp_link.h"
+#include "host/usb/usb_driver.h"
 #include "hw/board/card_auth.h"
 #include "hw/board/microphone.h"
 #include "hw/display/iftu.h"
@@ -22,6 +23,8 @@
 #include "hw/syscon/ernie_board.h"
 #include "hw/usb/net_adapter.h"
 #include "hw/usb/net_link.h"
+#include "hw/usb/usb_link.h"
+#include "machine/debugger.h"
 #include "machine/input_script.h"
 #include "machine/sleeping_console.h"
 #include "machine/stage0.h"
@@ -38,6 +41,10 @@ struct RunRequest {  // NOLINT(bugprone-exception-escape): MSVC's std::map alloc
     // End the run when this progress code is shown; the exit status then says only
     // whether it was.
     std::optional<unsigned> until;
+    // With `machine.two_threads`: core 1 is on a thread of its own from here on, by the machine's clock; none: not
+    // until the user says so. And whether the user wants it the other way round, looked at as each picture begins.
+    std::optional<Picoseconds> two_threads_from;
+    std::function<bool()> two_threads_turned;
     // In place of MachineOptions::arm_slice; at least 1.
     std::optional<std::uint64_t> arm_slice;
     // MachineOptions::arm_fresh: a check, and slow.
@@ -83,12 +90,16 @@ struct RunRequest {  // NOLINT(bugprone-exception-escape): MSVC's std::map alloc
     // `syscon`; the second is asked once the steps are over.
     std::vector<InputStep> input;
     std::function<Controls()> controls;
-    // The program on the PC at the other end of the USB cable, which `Controls::usb_cable`
+    // What the PC at the other end of the USB cable does with the console, which `Controls::usb_cable`
     // plugs in; it speaks through `out`. A new one for each start of the console. Without
     // it, std::invalid_argument for an `input` that plugs the cable in.
     // The PC's clock agrees with `machine.cp_clock`: the number is its time as this scheduler begins, in seconds since
     // 1970.
-    std::function<std::unique_ptr<MtpProgram>(Scheduler&, UsbLog, std::int64_t)> usb;
+    std::function<std::unique_ptr<UsbDriver>(Scheduler&, UsbLog, std::int64_t)> usb;
+    // Devices that stay in the console's USB ports, by the port, 0 to 2: new ones for each start, which speak through
+    // `out`. Several at one port, `controller` among them, share it through a USB 1.1 hub. One at port 2 leaves no room
+    // for `usb` and `network`. They need `syscon`.
+    std::multimap<unsigned, std::function<std::unique_ptr<UsbLink>(Scheduler&, UsbLog)>> usb_devices;
     // The network that the adapter in the connector leads to; one for the whole run. It speaks
     // through the first, tells the second of each frame, and ends the run through the third with
     // why. None: there is no adapter. It needs
@@ -106,6 +117,7 @@ struct RunRequest {  // NOLINT(bugprone-exception-escape): MSVC's std::map alloc
     // The cable of the kit's communication processor to a PC; none: nothing is plugged in. With
     // it the kit is told to keep its files and programs on that way (console.h, kKitPortSwitch).
     std::shared_ptr<CpNetwork> kit;
+    std::shared_ptr<Debugger> debugger;  // none: nobody looks
     // Where the last picture goes when the run is over, as a PNG file.
     std::optional<std::filesystem::path> picture_file;
     // A DualShock 3 in the USB socket of a PS TV has the buttons and sticks (VitaMachine::attach_controller).

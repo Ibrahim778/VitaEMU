@@ -1,11 +1,12 @@
-# A retail handheld on macOS ARM64
+# Consoles from a shop, with 3.74
 
 Sony's update for shop consoles (3.74, build 571880) starts on an emulated PCH-1004, goes through its first setup
-to the home screen, switches off, and starts again as it was left. This page says how, what was needed for it, and what does not work.
+to the home screen, switches off, and starts again as it was left. So does an emulated PS TV ([below](#a-ps-tv)). This page says how, what was
+needed for it, and what does not work. It was written on macOS ARM64; what was tried on Windows is [at the end](#on-windows).
 
 ## Build
 
-With CMake, Ninja, Git and the Xcode command line tools, from the repository's root:
+For Windows see the [README](../README.md#build). On a Mac with Apple Silicon, with CMake, Ninja, Git and the Xcode command line tools, from the repository's root:
 
 ```sh
 tools/mac-build.sh
@@ -40,7 +41,7 @@ Without sa0 the shell shows an error without any text.
 VITAEMU_KEYS=<key directory> tools/run-retail.sh
 ```
 
-The first time it makes the console and installs all three, then it opens the window. What the console saves is kept. By hand:
+The first time it makes the console and installs all three, then it opens the window. What the console saves is kept. By hand, and on Windows:
 
 ```sh
 vitaemu-fw console new <dir>/console --retail
@@ -50,7 +51,9 @@ vitaemu run --console <dir>/console --image <dir>/emmc.img --retail-handheld --w
 ```
 
 The keys are those of the README, by their places on the keyboard, and the mouse is a finger. A second finger comes with Option,
-not Ctrl; Shift is the pad on the back. Cmd and Q, or closing the window, ends the run. To switch the console off, hold `P` until it asks. Controllers that macOS knows work beside the keys;
+not Ctrl; Shift is the pad on the back. Cmd and Q, or closing the window, ends the run. To switch the console off, hold `P` until it asks. The
+lock screen goes dark when nobody touches it for some seconds, and the console then sleeps: `P` brings it back. A first setup that is
+broken off begins again at the next start. Controllers that macOS knows work beside the keys;
 this has not been tried with a real one.
 
 ## Sleep
@@ -137,6 +140,15 @@ rebuilt in Safe Mode. The README says that Videos does not list such a file even
 **Safe Mode.** Switch the console off, then hold the power button for about 7 s (PS TV; it shows in 480p and the controller works), or start
 with power, R and PS held for 9 s (handheld). With `--input`, for the latter: `0 press power`, `0 press ps`, `0 press r`, and their `release` at 9000.
 Option 2 rebuilds the database, and needs `--keep-writes`. Options 3 and 4 erase.
+
+## On Windows
+
+Tried on Windows 11, x86-64 (2026-12-28), with both consoles as they are made above: the three packages install in 9 s, the first setup can be gone
+through and is kept, and `tools/try-apps.py` brings all 16 applications of the PS TV and all 18 of the handheld to their first screen. Sleep and wake,
+also with `--resume` from one run to the next, the handheld's switching off, and the address on the test network of both work as well. On a Ryzen 9 7950X
+a second at the home screen takes 0.8 to 1.1 s. Not tried: a real game controller.
+
+`tools/run-retail.sh` is for a Mac; on Windows give the commands above by hand, in `build\Release`.
 
 ## What does not work
 

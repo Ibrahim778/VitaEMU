@@ -115,12 +115,12 @@ void PdsCore::texture() {
     PdsInput* const input = out_.inputs.empty() ? nullptr : &out_.inputs.back();
     if (!input || input->textured)
         throw GpuUnknown("a texture that is read without a place");
-    none_of(0xF80);
+    none_of(0x780);
     input->textured = true;
     input->format = field(5, 4);
     input->partial = bit(6);
     for (std::uint32_t n = 0; n < input->texture.size(); n++)
-        input->texture[n] = at_hand(n).known();
+        input->texture[n] = at_hand(bit(11) ? n ^ 2 : n).known();  // or the second pair first
 }
 
 void PdsCore::move() {

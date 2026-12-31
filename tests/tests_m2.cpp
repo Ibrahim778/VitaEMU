@@ -408,6 +408,46 @@ TEST(blockdev_memory) {
     CHECK(dev.read_bytes(8 * kSectorSize + 699, 2) == Bytes({0x33, 0x00}));
 }
 
+// An image read a sector or a few at a time, forwards, backwards and past the end of what is read ahead, with writes in
+// between: always what the file holds.
+TEST(file_device_reads_in_any_order) {
+    const fs::path dir = scratch_dir("file_device_reads_in_any_order");
+    constexpr std::uint32_t kSectors = 200;
+    {
+        const auto dev = FileBlockDevice::create(dir / "image.bin", kSectors);
+        Bytes all(kSectors * kSectorSize);
+        const auto fill = [&](std::uint32_t lba, std::uint32_t count, std::uint32_t seed) {
+            for (std::size_t i = lba * kSectorSize; i < (lba + count) * kSectorSize; i++)
+                all[i] = static_cast<std::uint8_t>(i * 7 + (i >> 9) * 31 + seed);
+            dev->write(lba, count, ByteSpan(all).subspan(lba * kSectorSize, count * kSectorSize));
+        };
+        const auto read = [&](std::uint32_t lba, std::uint32_t count) {
+            Bytes out(count * kSectorSize);
+            dev->read(lba, count, out);
+            CHECK(std::equal(out.begin(), out.end(), all.begin() + static_cast<std::ptrdiff_t>(lba * kSectorSize)));
+        };
+        fill(0, kSectors, 0);
+        for (std::uint32_t lba = 0; lba < kSectors; lba++)
+            read(lba, 1);
+        for (std::uint32_t lba = 0; lba + 3 <= kSectors; lba += 3)
+            read(lba, 3);
+        for (std::uint32_t lba = kSectors; lba-- > 0;)
+            read(lba, 1);
+        read(10, 1);
+        read(11, 1);      // from here on it is read ahead
+        fill(12, 2, 99);  // some of that
+        read(12, 1);
+        read(13, 4);
+        read(17, 100);  // more than is read ahead
+        read(117, 80);
+        read(197, 2);
+        read(199, 1);
+        CHECK(throws<std::out_of_range>([&] { read(199, 2); }));
+        read(0, 1);
+    }
+    fs::remove_all(dir);
+}
+
 TEST(blockdev_file) {
     const fs::path dir = scratch_dir("blockdev_file");
     {
@@ -607,6 +647,19 @@ TEST(mbr_rejects) {
     CHECK(rejected(0x57, 0x7F));      // size past the end of the device
     CHECK(rejected(0x54 + 1, 0x40));  // idstorage now overlaps the first SLB2
     CHECK(throws<FormatError>([&] { MasterBlock::parse(ByteSpan(good).first(0x100)); }));
+    // HENkaku Enso's os0, from the third sector on over what is there, is taken as it is; no other place or kind is.
+    const auto moved = [&](PartCode code, std::uint32_t to) {
+        MasterBlock mb = sample_master_block();
+        const auto it = std::ranges::find(mb.partitions, code, &Partition::code);
+        CHECK(it != mb.partitions.end());
+        it->offset = to;
+        it->size = 0x8000;
+        return mb;
+    };
+    const MasterBlock enso = moved(PartCode::Os0, kEnsoSector);
+    CHECK(MasterBlock::parse(enso.serialise()) == enso);
+    CHECK(throws<FormatError>([&] { MasterBlock::parse(moved(PartCode::Os0, kEnsoSector + 1).serialise()); }));
+    CHECK(throws<FormatError>([&] { MasterBlock::parse(moved(PartCode::Slb2, kEnsoSector).serialise()); }));
     // An unused entry with a junk code is still refused, as sceutils refuses it.
     CHECK(rejected(0x50 + 10 * 0x11 + 8, 0x33));
 }
@@ -1636,6 +1689,11 @@ TEST(install_synthetic) {
     const MasterBlock mb = MasterBlock::parse(dev.read_bytes(0, 512));
     CHECK(mb == result.layout && mb.size == dev.sector_count() && mb.partitions.size() == 13);
     CHECK(mb.partitions[0].code == PartCode::IdStorage && mb.partitions[0].offset == 0x200);
+    // The rights, without which the kernel's access manager refuses a program that asks for what is there
+    for (const Partition& p : mb.partitions) {
+        const bool firmware = p.code == PartCode::Slb2 || p.code == PartCode::Os0 || p.code == PartCode::Vs0;
+        CHECK(p.flags == (p.code == PartCode::IdStorage ? 0x0F1Fu : firmware ? 0x0F0Fu : 0x0FFFu));
+    }
     const Partition boot = *mb.find(PartCode::Slb2, true);
     const Partition boot2 = *mb.find(PartCode::Slb2, false);
     const Partition os = *mb.find(PartCode::Os0, true);
@@ -1727,6 +1785,28 @@ TEST(install_system_data) {
     const MasterBlock mb = write_firmware(fw.pup, console, fake_loader_keys(), dev).layout;
     CHECK(partition_bytes(dev, *mb.find(PartCode::Sa0, false), 0x3000) == Bytes(0x3000, 0x5A));
     CHECK(partition_bytes(dev, *mb.find(PartCode::Pd0, false), 0x2000) == Bytes(0x2000, 0x7D));
+
+    // An exFAT image cut off after its last cluster in use: the partition is as large as the volume.
+    Bytes& pd0 = fw.pup.images.at("pd0");
+    const std::string_view name = "EXFAT   ";
+    std::ranges::copy(name, pd0.begin() + 3);
+    wr64(pd0, 0x48, 0x98000);
+    pd0[0x6C] = 9;
+    pd0[0x1FE] = 0x55;
+    pd0[0x1FF] = 0xAA;
+    const auto pd0_sectors = [&] {
+        MemoryBlockDevice storage(required_sectors(fw.pup));
+        return write_firmware(fw.pup, console, fake_loader_keys(), storage).layout.find(PartCode::Pd0, false)->size;
+    };
+    CHECK(pd0_sectors() == 0x98000);
+    wr64(pd0, 0x48, 0x98000 / 8);  // sectors of 4096 bytes
+    pd0[0x6C] = 12;
+    CHECK(pd0_sectors() == 0x98000);
+    pd0[0x6C] = 13;  // no such size: the image's own is left
+    CHECK(pd0_sectors() == 0x2000 / 512);
+    pd0[0x6C] = 9;
+    wr64(pd0, 0x48, 0x100000000);
+    CHECK(throws<FormatError>([&] { required_sectors(fw.pup); }));
 }
 
 // The kit's syscon firmware if an update has it, else the first handhelds'.

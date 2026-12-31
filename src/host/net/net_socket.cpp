@@ -186,6 +186,16 @@ void NetStream::close() {
     connecting_ = false;
 }
 
+bool NetChannel::flush() {
+    if (sent < out.size())
+        sent += stream.send(ByteSpan(out).subspan(sent));
+    if (sent < out.size())
+        return false;
+    out.clear();
+    sent = 0;
+    return true;
+}
+
 bool NetListener::listen_loopback(std::uint16_t port) {
     close();
     handle_ = open_socket();

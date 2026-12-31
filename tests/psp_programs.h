@@ -83,11 +83,11 @@ inline void set(Asm& a, std::uint32_t at, std::uint32_t value) {
 // feeding it 480 x 272 of 8888 from `picture` in the video RAM, 512 across.
 inline void display_on(Asm& a, std::uint32_t picture) {
     set(a, pspmap::dmacplus + 0x100, kEdram + picture);
-    set(a, pspmap::dmacplus + 0x104, 3);
+    set(a, pspmap::dmacplus + 0x104, 0);  // 8-8-8-8
     set(a, pspmap::dmacplus + 0x108, 480);
     set(a, pspmap::dmacplus + 0x10C, 512);
     set(a, pspmap::dmacplus + 0x110, 3);
-    const std::uint32_t timing[8] = {123, 6, 6, 1440, 2, 1, 10, 273};
+    const std::uint32_t timing[8] = {123, 6, 6, 1440, 2, 2, 10, 272};
     for (unsigned i = 0; i < 8; i++)
         set(a, pspmap::lcdc + 0x10 + 4 * i, timing[i]);
     set(a, pspmap::lcdc + 0x70, 1);
@@ -408,7 +408,7 @@ inline Bytes cube(bool by_vector_unit) {
         a.v1(vmidt, 4, Asm::M(2));  // about its own x
         turn(Asm::C(2, 1), pitch, 1, 2, false);
         turn(Asm::C(2, 2), pitch, 2, 1, true);
-        a.v3(vmmul, 4, Asm::M(3), Asm::M(1), Asm::M(2));
+        a.v3(vmmul, 4, Asm::M(3), Asm::E(1), Asm::M(2));
         // The fourth column: away from the eye.
         a.li(t0, bits(-kDistance));
         a.mtv(t0, Asm::S(3, 3, 2));
@@ -421,7 +421,7 @@ inline Bytes cube(bool by_vector_unit) {
         a.label("vertex");
         for (int i = 0; i < 3; i++)
             a.lv_s(Asm::S(4, 0, i), 12 + 4 * i, t2);
-        a.v3(vtfm4, 4, Asm::C(4, 1), Asm::M(3), Asm::C(4, 0));
+        a.v3(vtfm4, 4, Asm::C(4, 1), Asm::E(3), Asm::C(4, 0));
         for (int i = 0; i < 3; i++)
             a.sv_s(Asm::S(4, 1, i), 12 + 4 * i, t3);
         a.addiu(t2, t2, kVertexWords * 4);

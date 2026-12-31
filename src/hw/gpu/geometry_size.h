@@ -18,6 +18,7 @@ namespace vitaemu {
 class GeometrySize {
 public:
     static constexpr unsigned kPage = 4096, kCores = 4, kPortion = 1024;  // shapes that a core has at a time
+    static constexpr unsigned kPlace = 12;                                // bytes of a corner's place, depth and 1/w
     // A picture is divided into 4 x 4 parts, or 2 x 2 if it is small, and the memory for the shapes of each is
     // apart. The two registers have where the second to the fourth of them start, across and down, in tiles of
     // 32 x 32 pixels; the uppermost bit of the first says that there are so many. Samples: for each pixel.
@@ -166,11 +167,10 @@ public:
     }
 
 private:
-    // A block of shapes has up to so many corners. Bytes: a corner's place, depth and 1/w; what a block has once,
+    // A block of shapes has up to so many corners. Bytes: what a block has once,
     // and for each part of the picture that it is in; a shape's corners in it; and what a tile has for each
     // block, with or without a word that says which of the shapes are in it.
-    static constexpr unsigned kTiles = 256, kMost = 16, kPlace = 12, kHead = 12, kInPart = 20, kShape = 2, kInTile = 8,
-                              kSome = 4;
+    static constexpr unsigned kTiles = 256, kMost = 16, kHead = 12, kInPart = 20, kShape = 2, kInTile = 8, kSome = 4;
     struct Part {
         unsigned data = 0, tiles = 0;  // what is left of the last page of each
     };
