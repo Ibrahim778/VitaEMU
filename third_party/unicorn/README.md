@@ -657,3 +657,19 @@ unaligned all the same takes the slow way and is done right there.
 Tried without gain: the same for every word (too many are unaligned: 2 % slower), also with a block made again when it meets
 one; dropping at once what is left of a page's code when other code is being copied over it; and fetching the code a core
 goes on with at the end of its turn.
+
+### 0052-two-instances-at-once.patch
+
+| Function | What it does |
+|---|---|
+| `uc_err uc_vita_set_parallel(uc_engine*)` | Another instance may run in the same memory at the same time, on another thread. Before the first run. |
+
+Exclusive stores are then atomic instructions of the host's, and the guest's barriers are barriers of the host's: QEMU's own
+`CF_PARALLEL`. Two things of QEMU's had to be changed for it:
+
+- With `CF_PARALLEL` it takes WFE and YIELD for nothing. Here they still end the run, as whoever runs the cores has to know.
+- STREXD needs `CONFIG_ATOMIC64`, which Unicorn's `configure` does not find. Without it the instruction is tried again for ever.
+  A 64-bit host that GCC or Clang compile for has it; on any other the function answers `UC_ERR_ARCH`.
+
+What one instance is to forget (translated code, address translations) the other one has to be told by its caller. Without the
+call the generated code is what it was.
