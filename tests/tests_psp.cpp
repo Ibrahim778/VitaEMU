@@ -223,6 +223,8 @@ TEST(psp_system) {
     CHECK(rig.pr(pspmap::sysreg + 0x50) == 0x4080);
     rig.pw(pspmap::protection + 0x44, 9);
     CHECK(rig.pr(pspmap::protection + 0x44) == 9);
+    rig.pw(pspmap::protection + 0x7C, ~0u);  // the last of sixteen
+    CHECK(rig.pr(pspmap::protection + 0x7C) == ~0u);
     CHECK(rig.pr(pspmap::memory_control) == 0xF);
     rig.pw(pspmap::memory_control + 4, 0xF);
     CHECK(rig.pr(pspmap::memory_control + 4) == 0);
@@ -930,7 +932,7 @@ TEST(psp_display) {
         const Addr at = picture + (2 * 512 + 479) * bytes;
         CHECK(rig.kermit.bus().bus().write(at, bytes, c.pixel));
         CHECK(rig.kermit.bus().bus().write(at + bytes, bytes, 0xFFFF));
-        rig.pw(pspmap::dmacplus + 0x104, c.format);
+        rig.pw(pspmap::dmacplus + 0x104, (c.format + 1) & 3);
         rig.kermit.run(kMillisecond * 17);
         CHECK(rig.ar(buffer + 2 * 2048 + 479 * 4) == c.expected);
         CHECK(rig.ar(buffer + 2 * 2048 + 480 * 4) == 0);  // past the picture, the buffer is left
@@ -1037,7 +1039,7 @@ TEST(psp_picture_to_arm) {
     for (unsigned i = 0; i < 8; i++)
         set(a, pspmap::lcdc + 0x10 + 4 * i, timing[i]);
     set(a, pspmap::dmacplus + 0x100, pspmap::main + 0x200000);
-    set(a, pspmap::dmacplus + 0x104, 0);
+    set(a, pspmap::dmacplus + 0x104, 1);  // 5-6-5
     set(a, pspmap::dmacplus + 0x108, 480);
     set(a, pspmap::dmacplus + 0x10C, 512);
     set(a, pspmap::dmacplus + 0x110, 3);

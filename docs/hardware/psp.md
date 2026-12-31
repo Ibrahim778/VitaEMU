@@ -21,7 +21,8 @@ With 3.65 the handshake is through and the kernel's modules have started when, a
 
 What the kernel taught, against the first version and the design:
 
-- `mfic` and `mtic` are the lowest bit of Status. There is no second switch.
+- `mfic` and `mtic` are the lowest bit of Status. There is no second switch. They work in user mode too, without CU0: `usersystemlib.prx` turns interrupts off with them in user memory.
+- `cache` works in user mode: `memset` and `memcpy` of `usersystemlib.prx` use `0x18`, and a game that loads code uses `0x04`. That all the other commands do is inferred.
 - `jr` and `jalr` ignore the two lowest bits of the address. The interrupt manager keeps flags there.
 - `0xBC100000` + 0x00 has the causes of an NMI, and ones written to +0x04 clear them.
 - The system time at `0xBC600000` asks with interrupt **19**: of 15 to 19, the kernel enables only that one for it.
