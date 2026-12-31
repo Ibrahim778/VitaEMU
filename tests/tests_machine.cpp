@@ -18,6 +18,7 @@
 #include "../tools/vitaemu/mouse_fingers.h"
 #include "../tools/vitaemu/run_rates.h"
 #include "../tools/vitaemu/screenshot.h"
+#include "../tools/vitaemu/sound_buffer.h"
 #include "boot/install.h"
 #include "boot/loader_image.h"
 #include "common/io.h"
@@ -5357,6 +5358,68 @@ TEST(window_rates) {
     for (unsigned n = 0; n < 45; n++)
         rates.add_picture();
     CHECK(rates.tell(6650 * ms, 9450ms) && rates.text() == "30 FPS / 267% Speed");
+}
+
+// What the speaker's thread gets of what the machine hands over.
+TEST(sound_buffer_plays) {
+    const auto frames = [](std::size_t count, std::int16_t value) {
+        return std::vector<std::int16_t>(2 * count, value);
+    };
+    const auto heard = [](SoundBuffer& buffer, std::size_t count) {
+        std::vector<std::int16_t> out(2 * count, 99);
+        buffer.take(out.data(), count);
+        CHECK(std::ranges::count(out, 99) == 0);
+        return static_cast<std::size_t>(std::ranges::count_if(out, [](std::int16_t s) { return s != 0; })) / 2;
+    };
+    constexpr std::size_t kPicture = vitaemu::kSoundRate / 60;
+    {  // a sound begins once enough of it is there, left and right as they came, and all of it is heard
+        SoundBuffer buffer;
+        buffer.put(frames(SoundBuffer::kLeast - 1, 7));
+        CHECK(heard(buffer, 512) == 0);
+        buffer.put({1, 2});
+        std::vector<std::int16_t> out(2 * SoundBuffer::kLeast);
+        buffer.take(out.data(), SoundBuffer::kLeast);
+        CHECK(out[0] == 7 && out[out.size() - 2] == 1 && out[out.size() - 1] == 2);
+        CHECK(heard(buffer, 512) == 0);
+    }
+    {  // a short sound after a long silence is heard whole, and soon
+        SoundBuffer buffer;
+        for (unsigned n = 0; n < 6000; n++) {
+            buffer.put(frames(kPicture, 0));
+            CHECK(heard(buffer, kPicture) == 0);
+        }
+        buffer.put(frames(kPicture, 5));
+        std::size_t all = 0;
+        for (unsigned n = 0; n < 9; n++) {
+            all += heard(buffer, kPicture);
+            buffer.put(frames(kPicture, 0));
+        }
+        CHECK(all == kPicture);
+    }
+    {  // the speaker is a little slower than the machine: the sound does not get later and later
+        SoundBuffer buffer;
+        for (unsigned n = 0; n < 6000; n++) {
+            buffer.put(frames(kPicture, 0));
+            heard(buffer, kPicture - 4);
+        }
+        buffer.put(frames(kPicture, 5));
+        CHECK(heard(buffer, vitaemu::kSoundRate / 6) == kPicture);
+    }
+    {  // it broke off in a sound: more is waited for before the next one
+        SoundBuffer buffer;
+        buffer.put(frames(SoundBuffer::kLeast, 5));
+        CHECK(heard(buffer, SoundBuffer::kLeast + 1) == SoundBuffer::kLeast);
+        buffer.put(frames(SoundBuffer::kLeast, 5));
+        CHECK(heard(buffer, 512) == 0);
+        buffer.put(frames(SoundBuffer::kLeast, 5));
+        CHECK(heard(buffer, 512) == 512);
+    }
+    {  // nobody takes: what there is no room for is left out, and what was there is still in order
+        SoundBuffer buffer;
+        for (unsigned n = 0; n < 10; n++)
+            buffer.put(frames(vitaemu::kSoundRate, 5));
+        CHECK(heard(buffer, vitaemu::kSoundRate) == vitaemu::kSoundRate);
+    }
 }
 
 TEST(input_script_reads) {

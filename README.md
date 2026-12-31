@@ -375,8 +375,10 @@ does not come back can also be the PC's own: Windows notes hardware errors in it
 - `--usb-hub` puts a USB 1.1 hub between the console and the network adapter, which then runs at full speed instead of high speed.
   USB keyboards, mice and storage sticks are not offered: a kit's firmware has no driver for them.
 - `--sound <file>` writes what the machine plays to a WAV file, each sound at its place on the
-  machine's own clock. With `--window` it is heard: each sound once it is over, so that it has its
-  right speed where the machine is slower than that.
+  machine's own clock. With `--window` it is heard: on a Mac as it is made, about a third of a second behind the
+  picture, through the output that macOS uses at the time, so it goes along to headphones that connect. Where the machine
+  is slower than its own clock, it breaks off now and then. On Windows each sound is heard once it is over, so that it
+  has its right speed even then.
 - `--microphone <file>` is what the console's microphone hears, and that of a headset: a WAV file of 16 bits, from the start of the run, and
   silence after it. Without it the console hears silence. The microphone of your PC is never used.
 - `--battery <percent>` starts with a battery that is so full, from 1 to 100; without it the charge stays at 80 %. The

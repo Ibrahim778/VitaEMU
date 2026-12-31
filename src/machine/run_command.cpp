@@ -409,8 +409,9 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         if (request.play && !leaving)
             request.play(samples);
     };
-    // A piece is known once it is over, so the track is taken as it was this long ago.
-    constexpr Picoseconds kLongestPiece = 1'000'000'000'000;
+    // A piece is known once it is over, so the track is taken as it was this long ago. Who only listens gets it sooner:
+    // the home screen's pieces come up to 0.14 s late, and one that comes later still is heard from then on.
+    const Picoseconds longest_piece = sound_file ? 1'000'000'000'000 : 250'000'000'000;
     // The firmware sleeps 16 s after the button. It passes over it for 3 s after it woke. Before its
     // shell is ready, after 19 s, it does take it, but its drivers do not come back from such a sleep
     // (docs/hardware/board-power.md).
@@ -638,8 +639,8 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         const auto look = [&, give_up] {
             if (request.pace && !leaving)
                 request.pace(time());
-            if (time() > kLongestPiece)
-                listen(time() - kLongestPiece);
+            if (time() > longest_piece)
+                listen(time() - longest_piece);
             if (!leaving && request.quit && request.quit()) {
                 if (request.keep_sleeping && (woken || time() - started >= kStarting)) {
                     say("the console is put to sleep");
