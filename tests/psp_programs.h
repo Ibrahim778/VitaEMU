@@ -87,7 +87,7 @@ inline void display_on(Asm& a, std::uint32_t picture) {
     set(a, pspmap::dmacplus + 0x108, 480);
     set(a, pspmap::dmacplus + 0x10C, 512);
     set(a, pspmap::dmacplus + 0x110, 3);
-    const std::uint32_t timing[8] = {123, 6, 6, 1440, 2, 1, 10, 273};
+    const std::uint32_t timing[8] = {123, 6, 6, 1440, 2, 2, 10, 272};
     for (unsigned i = 0; i < 8; i++)
         set(a, pspmap::lcdc + 0x10 + 4 * i, timing[i]);
     set(a, pspmap::lcdc + 0x70, 1);

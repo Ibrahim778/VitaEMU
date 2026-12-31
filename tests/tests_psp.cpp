@@ -754,7 +754,7 @@ TEST(psp_dma_takes_time) {
 
 // The driver's LCD timing: a line of 525 pixels of three dots, 286 lines.
 void lcdc_on(Rig& rig) {
-    const std::uint32_t timing[8] = {123, 6, 6, 1440, 2, 1, 10, 273};
+    const std::uint32_t timing[8] = {123, 6, 6, 1440, 2, 2, 10, 272};
     for (unsigned i = 0; i < 8; i++)
         rig.pw(pspmap::lcdc + 0x10 + 4 * i, timing[i]);
     rig.pw(pspmap::lcdc + 0x70, 1);
@@ -776,25 +776,29 @@ TEST(psp_line_timer) {
         r.pw(t + 0x24, 1);
     };
     const auto lines = [&](std::uint64_t n) { return n * 1575 * kSecond / 27'000'000; };
-    lcdc_on(rig);  // 273 lines shown, 10 of front porch, 1 of sync, 2 of back porch
+    lcdc_on(rig);  // 272 lines shown, 2 of front porch, 2 of sync, 10 of back porch
     rig.kermit.run(lines(100) + kMicrosecond);
     start(rig);
     CHECK(rig.pr(t + 4) == 0 && rig.pr(t + 8) == 0);
-    rig.kermit.run(lines(182));
-    CHECK(rig.pr(t + 4) == 182 && rig.pr(t + 8) == 0);
+    rig.kermit.run(lines(175));
+    CHECK(rig.pr(t + 4) == 175 && rig.pr(t + 8) == 0);
     rig.kermit.run(lines(1));
-    CHECK(rig.pr(t + 4) == 183 && rig.pr(t + 8) == 183);  // the sync
-    rig.kermit.run(lines(285));
-    CHECK(rig.pr(t + 4) == 468 && rig.pr(t + 8) == 183);
+    CHECK(rig.pr(t + 4) == 176 && rig.pr(t + 8) == 175);                                  // the sync's end
+    const auto in_blank = [&] { return (rig.pr(t + 4) - rig.pr(t + 8) - 1 + 4) % 286; };  // the driver's sum
+    CHECK(in_blank() == 4);
+    rig.kermit.run(lines(282));  // the first line of the blank, which has the interrupt
+    CHECK(rig.pr(t + 4) == 458 && in_blank() == 0);
+    rig.kermit.run(lines(3));
+    CHECK(rig.pr(t + 4) == 461 && rig.pr(t + 8) == 175);
     rig.kermit.run(lines(1));
-    CHECK(rig.pr(t + 4) == 469 && rig.pr(t + 8) == 469);  // the next, 286 lines later
+    CHECK(rig.pr(t + 4) == 462 && rig.pr(t + 8) == 461);  // the next, 286 lines later
     // With the controller off there are no lines, and with it on again they go on.
     rig.pw(pspmap::lcdc, 0);
     rig.kermit.run(lines(500));
-    CHECK(rig.pr(t + 4) == 469 && rig.pr(t + 8) == 469);
+    CHECK(rig.pr(t + 4) == 462 && rig.pr(t + 8) == 461);
     rig.pw(pspmap::lcdc, 3);
     rig.kermit.run(lines(3) + kMicrosecond);
-    CHECK(rig.pr(t + 4) == 472 && rig.pr(t + 8) == 469);
+    CHECK(rig.pr(t + 4) == 465 && rig.pr(t + 8) == 461);
     rig.healthy();
     CHECK(rig.stops([&] { rig.pw(t + 4, 5); }, "display driver"));
     Rig wrong;  // counting something else than lines
@@ -904,7 +908,7 @@ TEST(psp_display) {
     CHECK(rig.pr(pspmap::lcdc + 0x34) == 1);
     CHECK(rig.pr(pspmap::lcdc + 0x30) == 2700 - 1575);
     CHECK(rig.pr(pspmap::lcdc + 0x50) == 0);
-    rig.kermit.run(273 * 1575 * kSecond / 27'000'000 - kMicrosecond * 101);
+    rig.kermit.run(272 * 1575 * kSecond / 27'000'000 - kMicrosecond * 101);
     CHECK(rig.pictures == 0 && !(rig.pr(pspmap::interrupts) & 1u << 30));
     rig.kermit.run(kMicrosecond * 2);
     CHECK(rig.pictures == 1);
@@ -1035,7 +1039,7 @@ TEST(psp_picture_to_arm) {
     }
 
     Asm a(kBoot);
-    const std::uint32_t timing[8] = {123, 6, 6, 1440, 2, 1, 10, 273};
+    const std::uint32_t timing[8] = {123, 6, 6, 1440, 2, 2, 10, 272};
     for (unsigned i = 0; i < 8; i++)
         set(a, pspmap::lcdc + 0x10 + 4 * i, timing[i]);
     set(a, pspmap::dmacplus + 0x100, pspmap::main + 0x200000);
