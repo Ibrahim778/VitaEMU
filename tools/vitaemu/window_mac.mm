@@ -654,12 +654,26 @@ bool Window::monitor() const { return state_->shared->monitor; }
 bool Window::threads_turned() const { return state_->shared->threads_turned; }
 bool Window::closed() const { return state_->shared->closed; }
 
+// "Quit" in the Dock, and the Mac being switched off, would end the program on the spot, with the console not saved. They
+// close the window instead, and the program ends when the run has.
+@interface VitaApplication : NSObject <NSApplicationDelegate>
+@end
+@implementation VitaApplication
+- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication*)application {
+    for (NSWindow* window in [application.windows copy])
+        [window close];
+    return NSTerminateCancel;
+}
+@end
+
 int beside_the_window(bool wanted, const std::function<int()>& program) {
     if (!wanted)
         return program();
     @autoreleasepool {
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+        VitaApplication* const application = [VitaApplication new];  // which NSApp does not hold
+        [NSApp setDelegate:application];
         struct Run {
             const std::function<int()>& program;
             int status = 1;
@@ -699,6 +713,7 @@ int beside_the_window(bool wanted, const std::function<int()>& program) {
         [NSApp run];
         pthread_join(thread, nullptr);
         has_main_thread = false;
+        [NSApp setDelegate:nil];
         return run.status;
     }
 }
