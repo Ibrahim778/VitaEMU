@@ -1,6 +1,7 @@
 #include "cpu/arm/arm_core.h"
 
 #include <algorithm>
+#include <array>
 #include <deque>
 #include <exception>
 #include <memory>
@@ -62,6 +63,17 @@ ArmCode written_as(uc_vita_code code) {
     case UC_VITA_CODE_ARM: return ArmCode::Arm;
     case UC_VITA_CODE_THUMB_16: return ArmCode::Thumb16;
     default: return ArmCode::Thumb32;
+    }
+}
+
+// What a program did wrong, of the exceptions that Unicorn tells of
+std::optional<ArmCore::Fault::Why> why_of(std::uint32_t exception) {
+    switch (exception) {
+    case 1: return ArmCore::Fault::Why::Undefined;
+    case 3: return ArmCore::Fault::Why::Fetch;
+    case 4: return ArmCore::Fault::Why::Data;
+    case 7: return ArmCore::Fault::Why::Bkpt;
+    default: return std::nullopt;
     }
 }
 
@@ -147,6 +159,7 @@ struct ArmCore::Impl {
     bool event = false;  // signalled from outside, not yet given to Unicorn's event register
     bool line[2] = {};
     bool fresh = false;  // set_fresh
+    bool one = false;    // step
     // Maintenance the guest did in the run in progress, dealt with once Unicorn has
     // returned: translated code cannot be dropped while it is running.
     struct Operation {
@@ -519,6 +532,23 @@ struct ArmCore::Impl {
                (way.wide ? UC_VITA_WAY_WIDE : 0);
     }
 
+    static int on_stop(uc_engine* /*unused*/, std::uint32_t pc, std::uint32_t address, int watched, void* user) {
+        Impl& s = *static_cast<Shared*>(user)->runs;
+        if (s.dead || !s.owner->on_stop)
+            return 0;
+        using Why = ArmStopped::Why;
+        try {
+            constexpr std::array kWhy{Why::Place, Why::Read, Why::Write};
+            if (!s.owner->on_stop({kWhy.at(static_cast<std::size_t>(watched)), pc, address}))
+                return 0;
+            s.ended = true;
+        } catch (...) {
+            s.thrown = std::current_exception();
+            s.dead = true;
+        }
+        return 1;
+    }
+
     // Tells on_trace, with the core's number in front. It is called from inside a run,
     // under Unicorn's frames, so what the receiver throws is held until Unicorn returns.
     // `what` makes the text, which is only asked for if there is somebody to hear it.
@@ -632,6 +662,15 @@ struct ArmCore::Impl {
             }
         };
         s.say([&] { return "exception: " + what(); });
+        if (const auto why = why_of(a); why && s.owner->on_fault && !s.dead) {
+            try {
+                const bool reached_out = why == Fault::Why::Fetch || why == Fault::Why::Data;
+                s.owner->on_fault({*why, b, reached_out ? c : 0});
+            } catch (...) {
+                s.thrown = std::current_exception();
+                s.die();
+            }
+        }
         if (const std::uint64_t started = s.progress().started; started != s.exceptions_at) {
             s.exceptions_at = started;
             s.exceptions = 0;
@@ -833,8 +872,9 @@ struct ArmCore::Impl {
         const auto parts = [this](std::uint64_t clocks) {
             return clocks ? std::min(clocks, kLongestRun) * kParts - spent % kParts : 0;
         };
-        count = parts(count);
-        most = parts(most);
+        // The first instruction is the last one that begins, if it takes a part or more.
+        count = one ? 1 : parts(count);
+        most = one ? 1 : parts(most);
         if (asleep != Asleep::No) {
             if (stays_asleep())
                 return RunResult{0, StopReason::Sleep};
@@ -979,6 +1019,61 @@ void ArmCore::map_ram(Addr base, std::uint8_t* host, std::size_t size) {
 RunResult ArmCore::run(std::uint64_t clocks) { return impl_->run(clocks, clocks); }
 RunResult ArmCore::run_to_branch(std::uint64_t count, std::uint64_t most) {
     return impl_->run(std::min(count, most), most);
+}
+
+void ArmCore::set_stops(std::vector<std::uint32_t> places) {
+    std::ranges::sort(places);
+    const auto twice = std::ranges::unique(places);
+    places.erase(twice.begin(), twice.end());
+    must(uc_vita_set_stops(impl_->get(), places.data(), static_cast<std::uint32_t>(places.size()), &Impl::on_stop,
+                           impl_->shared.get()),
+         "stops");
+}
+
+void ArmCore::watch_memory(const std::vector<ArmWatched>& all) {
+    std::vector<uc_vita_watched> raw;
+    raw.reserve(all.size());
+    for (const ArmWatched& w : all)
+        raw.push_back({w.from, w.size, (w.reads ? 1 : 0) | (w.writes ? 2 : 0)});
+    must(uc_vita_watch_memory(impl_->get(), raw.data(), static_cast<std::uint32_t>(raw.size())), "watched memory");
+    impl_->drop({ArmMaintenance::What::Translations, {}});
+}
+
+RunResult ArmCore::step() {
+    Impl& s = *impl_;
+    for (int n = 0; n < 2; n++)
+        must(uc_vita_set_line(s.get(), n, 0), "interrupt line");
+    s.one = true;
+    RunResult result;
+    try {
+        result = s.run(1, 1);
+    } catch (...) {
+        s.one = false;
+        throw;
+    }
+    s.one = false;
+    for (int n = 0; n < 2; n++)
+        must(uc_vita_set_line(s.get(), n, s.line[n] ? 1 : 0), "interrupt line");
+    return result;
+}
+
+std::uint64_t ArmCore::wide_reg(unsigned n) const {
+    std::uint64_t value = 0;
+    must(uc_reg_read(impl_->get(), UC_ARM_REG_D0 + static_cast<int>(n), &value), "read register");
+    return value;
+}
+void ArmCore::set_wide_reg(unsigned n, std::uint64_t value) {
+    must(uc_reg_write(impl_->get(), UC_ARM_REG_D0 + static_cast<int>(n), &value), "write register");
+}
+std::uint32_t ArmCore::fpscr() const { return impl_->read_reg(UC_ARM_REG_FPSCR); }
+void ArmCore::set_fpscr(std::uint32_t value) { impl_->write_reg(UC_ARM_REG_FPSCR, value); }
+void ArmCore::set_cpsr(std::uint32_t value) { impl_->write_reg(UC_ARM_REG_CPSR, value); }
+
+std::optional<std::uint32_t> ArmCore::physical(std::uint32_t address) const {
+    std::uint32_t page = 0;
+    if (uc_vita_physical(impl_->get(), address, &page) != UC_ERR_OK)
+        return std::nullopt;
+    return page | static_cast<std::uint32_t>(address & (kPage - 1));
 }
 
 void ArmCore::set_irq(unsigned line, bool level) {

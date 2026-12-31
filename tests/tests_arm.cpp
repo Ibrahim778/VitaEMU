@@ -183,6 +183,91 @@ struct Rig {
     bool said(const char* text) const { return diag.report().detail.find(text) != std::string::npos; }
 };
 
+// What a debugger does with a core: it stops before an instruction or an access, looks, and goes on.
+TEST(arm_stops) {
+    Rig rig;
+    rig.load(0, {
+                    add_imm(0, 0, 1),  // 00
+                    add_imm(1, 1, 1),  // 04
+                    ldr(3, 2, 0),      // 08: ldr r3, [r2]
+                    str(1, 2, 4),      // 0C: str r1, [r2, #4]
+                    b(0x10, 0),        // 10
+                });
+    rig.core.set_reg(2, 0x1000);
+    std::vector<std::pair<ArmStopped::Why, std::uint32_t>> asked;
+    bool stay = true;
+    std::uint32_t at = 0;
+    rig.core.on_stop = [&](const ArmStopped& s) {
+        asked.emplace_back(s.why, s.address);
+        at = s.pc;
+        return stay;
+    };
+    CHECK(rig.core.run(7).cycles == 7);  // with its code translated already
+    rig.core.set_stops({0x10, 4, 4});
+    RunResult r = rig.core.run(100);
+    using Why = ArmStopped::Why;
+    CHECK(r.reason == StopReason::Budget && r.cycles == 2 && rig.core.pc() == 0x10 && rig.core.instructions() == 9);
+    CHECK(asked.size() == 1 && asked[0] == std::pair(Why::Place, 0x10u) && at == 0x10);
+    CHECK(rig.core.run(100).cycles == 0 && rig.core.pc() == 0x10 && asked.size() == 2);  // still there
+    stay = false;
+    CHECK(rig.core.step().cycles == 1 && rig.core.pc() == 0 && rig.core.step().cycles == 1 && rig.core.pc() == 4);
+    CHECK(rig.core.run(5).cycles == 5 && rig.core.pc() == 4 && asked.size() == 5);  // nobody stops: it all counts
+    stay = true;
+    CHECK(rig.core.run(100).cycles == 0 && rig.core.reg(0) == 4 && rig.core.reg(1) == 3);
+    // Memory: the access has not been made yet.
+    rig.core.set_stops({});
+    rig.core.watch_memory({{0x1004, 4, false, true}});
+    asked.clear();
+    CHECK(rig.core.run(100).cycles == 2 && rig.core.pc() == 0xC && rig.mem32(0x1004) == 3 && rig.core.reg(1) == 4);
+    CHECK(asked.size() == 1 && asked[0] == std::pair(Why::Write, 0x1004u) && at == 0xC);
+    stay = false;
+    CHECK(rig.core.step().cycles == 1 && rig.mem32(0x1004) == 4);
+    stay = true;
+    rig.core.watch_memory({{0x1002, 1, true, false}});
+    CHECK(rig.core.run(100).cycles == 3 && rig.core.pc() == 8 && asked.back() == std::pair(Why::Read, 0x1002u));
+    rig.core.watch_memory({});
+    CHECK(rig.core.run(100).cycles == 100 && !rig.diag.stopped());
+    // In Thumb state, also in the middle of an IT block
+    Rig other;
+    other.load(0x100, {thumb(0x4280 /* cmp r0, r0 */, 0xBF04 /* itt eq */),
+                       thumb(0x3101 /* addeq r1, #1 */, 0x3201 /* addeq r2, #1 */),
+                       thumb(0x3301 /* adds r3, #1 */, 0xE7FE /* b . */)});
+    other.core.set_reg(15, 0x101);
+    other.core.set_stops({0x106});
+    other.core.on_stop = [&](const ArmStopped&) { return stay; };
+    CHECK(other.core.run(100).cycles == 3 && other.core.pc() == 0x106 && other.core.reg(1) == 1 &&
+          other.core.reg(2) == 0);
+    stay = false;
+    CHECK(other.core.run(3).cycles == 3 && other.core.reg(2) == 1 && other.core.reg(3) == 1);
+    // One step takes no interrupt, whatever it costs; the next run does.
+    Rig late;
+    late.load(0, {kCpsieI, add_imm(0, 0, 1), b(8, 8)});
+    late.core.set_cost([](const ArmInstruction&) { return 5 * ArmCore::kParts; }, 0);
+    late.core.step();
+    late.core.set_irq(0, true);
+    CHECK(late.core.step().cycles == 1 && late.core.pc() == 8 && late.core.clocks() == 10 && late.mode() == kSvcMode);
+    late.core.run(1);
+    CHECK(late.mode() == kIrq);
+}
+
+// Whoever wants to know of a crash gets it before the guest's vector, with the registers as they were.
+TEST(arm_faults_told) {
+    Rig rig;
+    rig.load(0, {b(0, 0x100), b(4, 4)});
+    rig.load(0x100, {add_imm(5, 5, 7), kUdf});
+    std::vector<std::uint32_t> told;
+    rig.core.on_fault = [&](const ArmCore::Fault& f) {
+        told = {static_cast<std::uint32_t>(f.why), f.pc, rig.core.reg(5), rig.mode()};
+        rig.core.end_run();
+    };
+    rig.core.run(100);
+    CHECK(told == std::vector<std::uint32_t>({0, 0x104, 7, kSvcMode}));
+    CHECK(rig.mode() == kUnd && rig.core.pc() == 4);
+    rig.core.set_wide_reg(3, 0x1122'3344'5566'7788);
+    rig.core.set_fpscr(0x0100'0000);
+    CHECK(rig.core.wide_reg(3) == 0x1122'3344'5566'7788 && rig.core.fpscr() == 0x0100'0000);
+}
+
 // What the core takes, in its own clocks: here two for any instruction and 50 to read a device,
 // but not one of its private ones. A run lasts so many clocks, with those that it waited.
 TEST(arm_clocks) {

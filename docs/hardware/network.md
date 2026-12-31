@@ -49,7 +49,7 @@ Settings keeps connections in vd0's registry, whose format is the PSP's but for 
 | `system.ireg` | |
 |---|---|
 | `0x08`, 20 bytes | SHA-1 of the file, with zeros here |
-| from `0xBC` | 1024 records of 60 bytes, one for each category: `0x020CF2B8`, its parent's record (2), its own (2), 2 bytes, keys (2), blocks (2), its name (28), and from byte 44 its blocks (2 each) |
+| from `0xBC` | 1024 records of 60 bytes, one for each category: an address left over from the firmware's memory (4, another one on each console), its parent's record (2), its own (2; `0xFFFF` in a record that is not used, and the first digit as a character in a category whose name is a number), 2 bytes, keys (2), blocks (2), its name (28), and from byte 44 its blocks (2 each) |
 
 `system.dreg` has blocks of 512 bytes in lines of 32. The first line of a category is its header. Its check sum, 4 bytes at 14, is made of the SHA-1 of all
 its blocks, with zeros in the sum's place: each byte is the exclusive or of five of the hash's that follow each other. A key's line
@@ -125,7 +125,7 @@ cannot use; each kind of dropped thing is named once in the log, so nothing is s
 
 TCP connections end in the router and are opened again outside, so the console sees its own quick network and the
 far end sees the PC. The console's SYN is answered when the outside is connected, refused when that is refused, and not
-at all when nobody answers there.
+at all when nobody answers there. When the far end resets, the console first gets what had come before.
 
 **What cannot be reached** with `--network internet`:
 

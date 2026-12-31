@@ -1,7 +1,7 @@
 #include "host/usb/usb_host.h"
 
 #include <algorithm>
-#include <format>
+#include <optional>
 #include <utility>
 
 namespace vitaemu {
@@ -22,53 +22,13 @@ constexpr Picoseconds kMicroframe = 125 * kMicrosecond;
 // USB 2.0, 5.8.4: a microframe holds 7500 bytes, and a bulk packet takes 55 of them besides its data.
 constexpr unsigned kMicroframeBytes = 7500, kPacketBytes = 55;
 
-constexpr std::uint16_t kSony = 0x054C, kConsole = 0x04E4;  // psp2 usbmtp
-constexpr std::uint8_t kGetDescriptor = 6, kSetAddress = 5, kSetConfiguration = 9;
+constexpr std::uint8_t kGetDescriptor = 6, kSetAddress = 5;
 constexpr std::uint16_t kDeviceDescriptor = 1 << 8, kConfigDescriptor = 2 << 8;
-
-// The first interface with a bulk IN, a bulk OUT and an interrupt IN endpoint.
-bool find_mtp(const Bytes& config, MtpEndpoints& out) {
-    MtpEndpoints found;
-    bool usable = false;
-    for (std::size_t at = 0; at + 2 <= config.size();) {
-        const std::size_t length = config[at];
-        const std::uint8_t type = config[at + 1];
-        if (length < 2 || length > config.size() - at)
-            return false;
-        if (type == 4 && length >= 9) {    // interface
-            usable = config[at + 3] == 0;  // alternate setting 0
-            found = {};
-            found.interface_number = config[at + 2];
-        } else if (type == 5 && length >= 7 && usable) {  // endpoint
-            const unsigned address = config[at + 2];
-            const unsigned number = address & 0xF;
-            const unsigned kind = config[at + 3] & 3;
-            const unsigned size = rd16(config, at + 4) & 0x7FF;
-            if (number && size && kind == 2 && (address & 0x80)) {
-                found.in = number;
-                found.in_size = size;
-            } else if (number && size && kind == 2) {
-                found.out = number;
-                found.out_size = size;
-            } else if (number && kind == 3 && (address & 0x80)) {
-                found.interrupt = number;
-            }
-            if (found.in && found.out && found.interrupt) {
-                out = found;
-                return true;
-            }
-        }
-        at += length;
-    }
-    return false;
-}
-
-std::string ids(std::uint16_t vendor, std::uint16_t product) { return std::format("{:04X}:{:04X}", vendor, product); }
 
 }  // namespace
 
-UsbHost::UsbHost(UsbLink& device, Scheduler& scheduler, MtpProgram& program, UsbLog log, Turn turn)
-    : device_(device), scheduler_(scheduler), program_(program), log_(std::move(log)), turn_(std::move(turn)) {
+UsbHost::UsbHost(UsbLink& device, Scheduler& scheduler, UsbDriver& driver, UsbLog log, Turn turn)
+    : device_(device), scheduler_(scheduler), driver_(driver), log_(std::move(log)), turn_(std::move(turn)) {
     device_.on_change = [this] { changed(); };
     if (device_.pulled_up())
         changed();
@@ -119,11 +79,8 @@ void UsbHost::unplug() {
     if (frame_)
         scheduler_.cancel(frame_);
     timer_ = frame_ = 0;
-    state_ = State::Out;
-    if (pipe_) {
-        pipe_->detach();
-        pipe_.reset();
-    }
+    if (std::exchange(state_, State::Out) == State::Attached)
+        driver_.detached();
 }
 
 // One look at the device, and at most one packet.
@@ -141,13 +98,13 @@ void UsbHost::service() {
     frames();
     if (timer_)
         return;  // waiting for a moment, not for the device
-    if (state_ == State::Configured) {
-        switch (pipe_->step()) {
-        case MtpPipe::Step::Idle: break;
-        case MtpPipe::Step::Moved: wake(packet(pipe_->moved())); break;
-        case MtpPipe::Step::Later: after(kBusyRetry, &UsbHost::service); break;
+    if (state_ == State::Attached) {
+        switch (driver_.step()) {
+        case UsbDriver::Step::Idle: break;
+        case UsbDriver::Step::Moved: wake(packet(driver_.moved())); break;
+        case UsbDriver::Step::Later: after(kBusyRetry, &UsbHost::service); break;
         }
-    } else if (state_ >= State::DeviceStart && state_ < State::Configured) {
+    } else if (state_ >= State::DeviceStart && state_ < State::Attached) {
         switch (control_.step(device_)) {
         case UsbControl::Step::Wait: break;
         case UsbControl::Step::Moved: wake(packet(control_.moved())); break;
@@ -161,6 +118,12 @@ void UsbHost::reset_bus() {
     state_ = State::Reset;
     device_.begin_bus_reset();
     after(kReset, &UsbHost::release_bus);
+}
+
+void UsbHost::reset() {
+    unplug();
+    if (device_.pulled_up())
+        reset_bus();
 }
 
 void UsbHost::release_bus() {
@@ -203,8 +166,7 @@ void UsbHost::answered() {
             refuse("no device descriptor");
             return;
         }
-        vendor_ = rd16(data, 8);
-        product_ = rd16(data, 10);
+        found_.device = data;
         request(State::ConfigStart, 0x80, kGetDescriptor, kConfigDescriptor, 9);
         return;
     case State::ConfigStart:
@@ -220,24 +182,13 @@ void UsbHost::answered() {
             refuse("a short configuration descriptor");
             return;
         }
-        if (vendor_ != kSony || product_ != kConsole) {
-            refuse(ids(vendor_, product_) + " is not a console");
+        found_.configuration = data;
+        if (const std::optional<std::string> why = driver_.refuses(found_)) {
+            refuse(*why);
             return;
         }
-        if (!find_mtp(data, endpoints_)) {
-            refuse("no interface with the MTP endpoints");
-            return;
-        }
-        configuration_ = data[5];
-        request(State::SetConfiguration, 0x00, kSetConfiguration, configuration_, 0);
-        return;
-    case State::SetConfiguration:
-        state_ = State::Configured;
-        log_("usb: a console at high speed, " + ids(vendor_, product_) + ", configured");
-        pipe_ = std::make_unique<MtpPipe>(device_, program_, log_, endpoints_, [this] { wake(packet(0)); });
-        // The interrupt endpoint is listened to from now on.
-        wake(packet(0));
-        program_.attached(*pipe_);
+        state_ = State::Attached;
+        driver_.attached(device_, found_, {[this] { wake(packet(0)); }, [this] { reset(); }});
         return;
     default: return;
     }

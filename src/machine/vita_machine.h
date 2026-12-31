@@ -16,6 +16,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "core/bus.h"
@@ -158,8 +159,8 @@ public:
     // without attach_ernie: only the real syscon has pins.
     void set_controls(const Controls& controls);
 
-    // A PC at the end of the USB cable, and the program that runs on it. Before the first `run`.
-    void attach_usb(std::unique_ptr<MtpProgram> program, UsbLog log);
+    // A PC at the end of the USB cable, and what it does with the console. Before the first `run`.
+    void attach_usb(std::unique_ptr<UsbDriver> driver, UsbLog log);
     // The cable to it, which set_controls moves too. std::logic_error if it is put in without
     // attach_usb: there is nothing at its other end.
     void set_usb_cable(bool in);
@@ -182,7 +183,8 @@ public:
     // The same for the program of the three audio mixers.
     void model_mixers();
     // The ARM cores wait for their caches, their memory and their wrong guesses as those of the console do
-    // (ArmCaches), instead of a flat share for each instruction. Before the first `run`.
+    // (ArmCaches), instead of a flat share for each instruction. They start empty: at any time between two runs, or
+    // from what the scheduler calls.
     void time_arm_caches();
     const ArmCaches* arm_caches() const { return arm_caches_.get(); }  // null without that
     // The ARM cores remember their last branches, and their floating-point exceptions interrupt, as the
@@ -209,8 +211,14 @@ public:
     // Before the first `run`; without it nobody answers there, and the firmware does without HDMI.
     // `pretend_hdcp` is HdmiTransmitter::pretends_hdcp.
     void attach_hdmi(bool pretend_hdcp = false);
-    // A DualShock 3 in a PS TV's USB socket, for good. From then on it has the buttons and sticks of set_controls; the
-    // console keeps its power button. Before the first `run`.
+    // A device in USB port 0, 1 or 2, for good; it finds out by itself when it is there to be seen. Several share a
+    // port through a USB 1.1 hub, up to UsbHub::kPorts: std::logic_error for more. Port 2 is the connector's: neither
+    // the cable nor the network's adapter goes in then, and the next set_controls tells the console. Before the first
+    // `run`.
+    void plug_usb(unsigned port, std::unique_ptr<UsbLink> device);
+    const UsbHub* usb_hub(unsigned port) const { return plugged_.at(port) ? plugged_[port]->hub.get() : nullptr; }
+    // A DualShock 3 in a PS TV's USB socket, port 0, for good. From then on it has the buttons and sticks of
+    // set_controls; the console keeps its power button. Before the first `run`. std::logic_error for a second one.
     void attach_controller();
     // The cable, which set_controls moves too. std::logic_error if it goes in without attach_hdmi.
     void set_hdmi_cable(bool in);
@@ -269,9 +277,17 @@ public:
         Picoseconds slept = 0;
     };
     const Work& work() const { return work_; }
+    // How long the GPU has worked on geometry, on pixels and on transfers
+    std::array<Picoseconds, 3> gpu_worked() const;
     // The clock has passed another whole second. Called between turns, and not by an event
     // on the clock: that would end a turn, and the run would be another one.
     std::function<void()> on_second;
+    // For a debugger. From inside a turn: it ends now, and before anybody has another one, `run` calls on_pause, which
+    // may keep the machine as it is for as long as it likes. Nothing goes on meanwhile, and no time passes.
+    void pause();
+    std::function<void()> on_pause;
+    // One instruction of an ARM core, with the time it takes. From on_pause.
+    void step(unsigned core);
     // Everything in memory, for comparing two runs.
     std::vector<ByteSpan> memory() const;
     void end_run() { ended_ = true; }  // from a callback: `run` returns after this slice
@@ -440,6 +456,7 @@ private:
     void map_psp();
     void on_psp_words();  // pervasive's words for the PSP's core
     void on_sev(unsigned sender);
+    void price_arm();  // tells the cores what an instruction takes
     void deliver_event();
     bool stays_close() const;
     Picoseconds elapsed(unsigned processor, std::uint64_t count, std::uint64_t& cmep_remainder) const;
@@ -548,6 +565,7 @@ private:
     std::optional<unsigned> until_;
     bool reached_ = false;
     bool ended_ = false;
+    bool pause_ = false;  // see pause
     bool powered_off_ = false;
     std::vector<Progress> progress_;
     Work work_;
@@ -556,7 +574,7 @@ private:
     Bus usb_memory_;  // what the USB hosts reach
     std::array<std::shared_ptr<UsbHostPorts>, 3> usb_ports_;
     std::shared_ptr<Udc> udc_;
-    std::unique_ptr<MtpProgram> usb_program_;
+    std::unique_ptr<UsbDriver> usb_driver_;
     bool usb_cable_ = false;
     NetLink* network_ = nullptr;
     NetAdapter::Mac mac_{};
@@ -577,17 +595,20 @@ private:
         std::unique_ptr<UsbHub> hub;  // between the two, or nullptr
     };
     std::unique_ptr<Adapter> adapter_;  // while it is in
-    struct Controller {
-        Controller(Diagnostics& diag, UsbHostPorts& in) : port(in), pad(diag) { port.plug(&pad); }
-        ~Controller() { port.plug(nullptr); }
-        Controller(const Controller&) = delete;
-        Controller& operator=(const Controller&) = delete;
-        Controller(Controller&&) = delete;
-        Controller& operator=(Controller&&) = delete;
+    struct Plugged {
+        explicit Plugged(UsbHostPorts& in) : port(in) {}
+        ~Plugged() { port.plug(nullptr); }
+        void add(std::unique_ptr<UsbLink> device, Diagnostics& diag, Scheduler& scheduler);
+        Plugged(const Plugged&) = delete;
+        Plugged& operator=(const Plugged&) = delete;
+        Plugged(Plugged&&) = delete;
+        Plugged& operator=(Plugged&&) = delete;
         UsbHostPorts& port;
-        DualShock3 pad;
+        std::vector<std::unique_ptr<UsbLink>> devices;
+        std::unique_ptr<UsbHub> hub;  // for more than one
     };
-    std::unique_ptr<Controller> controller_;
+    std::array<std::unique_ptr<Plugged>, 3> plugged_;
+    DualShock3* controller_ = nullptr;  // one of them
 };
 
 }  // namespace vitaemu

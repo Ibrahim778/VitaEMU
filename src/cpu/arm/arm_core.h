@@ -70,6 +70,20 @@ struct ArmWays {
 class ArmCaches;
 struct ArmHint;
 
+// Memory that a debugger wants to be told of, by virtual addresses.
+struct ArmWatched {
+    std::uint32_t from = 0, size = 0;
+    bool reads = false, writes = false;
+    bool operator==(const ArmWatched&) const = default;
+};
+// Where a core is that a debugger may want to stop: at an instruction, or at one that is about to touch
+// what is watched.
+struct ArmStopped {
+    enum class Why : std::uint8_t { Place, Read, Write } why = Why::Place;
+    std::uint32_t pc = 0;       // the instruction
+    std::uint32_t address = 0;  // what it is about to touch, or itself
+};
+
 class ArmCore : public Cpu {
 public:
     static constexpr unsigned kParts = 8;
@@ -168,6 +182,31 @@ public:
     // For what the bus does not answer. True: it has been dealt with, a read has `value` for its result (a write
     // comes with what was to be written), and the core goes on. Without it, and for false, the run stops.
     std::function<bool(const BusFault& what, std::uint32_t& value)> on_unanswered;
+    // For a debugger. All cores with this one's code ask on_stop, their own, before the instructions at these virtual
+    // addresses, and this one alone before it touches what is watched. True: the run ends there, the instruction has
+    // done nothing and does not count. on_stop is called from inside run and may only look at the core. The code at
+    // other places is as it is without any, but a change drops all that is translated. Not from inside a run.
+    void set_stops(std::vector<std::uint32_t> places);
+    void watch_memory(const std::vector<ArmWatched>& all);
+    std::function<bool(const ArmStopped&)> on_stop;
+    // One instruction, whatever it takes, and no interrupt before it. At a stop on_stop is asked all the same.
+    RunResult step();
+    // Told when an instruction is about to go to the guest's vectors because of an undefined instruction, an abort
+    // or bkpt: the registers are still those of whoever ran it. Called from inside run, as on_stop, and as from
+    // there `end_run` may be called: the run then ends in the guest's vector.
+    struct Fault {
+        enum class Why : std::uint8_t { Undefined, Fetch, Data, Bkpt } why = Why::Undefined;
+        std::uint32_t pc = 0, address = 0;  // address: what could not be reached
+    };
+    std::function<void(const Fault&)> on_fault;
+    // The floating-point registers d0 to d31 and the FPSCR.
+    std::uint64_t wide_reg(unsigned n) const;
+    void set_wide_reg(unsigned n, std::uint64_t value);
+    std::uint32_t fpscr() const;
+    void set_fpscr(std::uint32_t value);
+    void set_cpsr(std::uint32_t value);
+    // Where a virtual address is for this core as it is now, by the tables of its world; nothing if nowhere.
+    std::optional<std::uint32_t> physical(std::uint32_t address) const;
     // A cost with what ArmCaches goes by.
     static unsigned hinted(unsigned cost, const ArmHint& hint);
     unsigned index() const;

@@ -1,0 +1,20 @@
+diff --git a/qemu/target/arm/translate.c b/qemu/target/arm/translate.c
+--- a/qemu/target/arm/translate.c
++++ b/qemu/target/arm/translate.c
+@@ -9056,9 +9056,16 @@
+     }
+     return s->insn == 0xbf40 || s->insn == 0xf3af8004;
+ }
++
++static void vita_preload(DisasContext *s);
+ 
+ static bool trans_NOP(DisasContext *s, arg_NOP *a)
+ {
++    /* VitaEMU: the decoder takes Thumb's pld and pldw for hints that do nothing. */
++    if (s->thumb && (s->insn & 0xff50f000) == 0xf810f000) {
++        vita_preload(s);
++        return true;
++    }
+     if (s->uc->vita_system && vita_insn_is_sev(s)) {
+         /*
+          * The decoder has no pattern for sev and takes it for a hint it does

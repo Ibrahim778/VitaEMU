@@ -64,11 +64,13 @@ private:
     void run();                                             // the microkernel, as far as its time has come
     bool more() const { return core_.stopped() || waiting_ || !copy_.empty(); }  // for it to do
     bool works() const { return hung_ || more() || now_() < free_; }
-    Picoseconds time() const;                     // for the instruction at hand
+    Picoseconds time() const;  // for the instruction at hand
+    // Of the run at hand, or the last one: how long it waited until the pixels' tasks let the microkernel's go on
+    Picoseconds held() const { return static_cast<Picoseconds>(core_.waited() * holds_) * clock(); }
     void answer(Addr status, std::uint32_t bit);  // in a little while
     void take_answers();                          // those that have come
     Picoseconds clock() const { return 1'000'000'000'000 / hz_; }
-    std::uint64_t spent() const;  // clocks since the event that led to what is done now
+    std::uint64_t spent() const;  // clocks since the event that led to what is done now, without such waits
     void set_timer(std::uint32_t value);
     void timer();
     bool work(std::uint32_t offset, std::uint32_t value);  // what a write of the microkernel's sets off; false: nothing
@@ -82,8 +84,7 @@ private:
     void copy();
     CodeBases code_bases() const;
     // The end of what a part did: bits of a status, and an event
-    void begin(GpuPart part, std::uint64_t clocks, std::uint64_t before, Addr status, std::uint32_t bits,
-               std::uint32_t event);
+    void begin(GpuPart part, const GpuWork& work, Addr status, std::uint32_t bits, std::uint32_t event);
     std::uint32_t progress(GpuPart part) const;  // something that changes while it works
     std::uint32_t tasks() const;                 // of the shader cores: two bits for each that say what it does
     static constexpr Addr of_core(Addr offset, unsigned core) { return offset + 0x4000 * (core + 2); }
@@ -127,6 +128,7 @@ private:
         std::vector<Renderer::Page> pages;  // that it needs, and how many of them it has
         std::size_t has = 0;
         std::uint64_t clocks = 0, done = 0;
+        double tasks = 0;    // for each of these clocks
         bool waits = false;  // for memory
         bool is(Addr from, std::uint32_t name) const { return from == directory && name == target; }
     } making_;
@@ -135,7 +137,9 @@ private:
     // When the microkernel has done what it did so far, when the event came that it is at work on, and, if there
     // is more to do, the scheduler's event for it
     Picoseconds free_ = 0, began_ = 0;
-    bool runs_ = false;  // an instruction is at hand
+    double holds_ = 0;      // clocks for which each of its waits lasts longer in this run (GpuParts::holds)
+    Picoseconds held_ = 0;  // how long that was in the event's runs before this one
+    bool runs_ = false;     // an instruction is at hand
     std::uint64_t next_ = 0;
 };
 

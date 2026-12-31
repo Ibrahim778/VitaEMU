@@ -14,6 +14,7 @@ namespace {
 
 struct Files {
     Bytes index, data;
+    std::uint32_t left_over = 0x020C'F2B8;  // an address in the firmware's memory that it writes along with each record
 };
 
 // The check sum by the book, for a category of `count` blocks one behind the other.
@@ -38,7 +39,7 @@ void seal_index(Files& files) {
 void add(Files& files, std::uint16_t number, std::uint16_t parent, const std::string& name, std::uint16_t block,
          std::uint16_t count = 1) {
     const std::size_t at = 0xBC + number * std::size_t{60};
-    wr32(files.index, at, 0x020C'F2B8);
+    wr32(files.index, at, files.left_over);
     wr16(files.index, at + 4, parent);
     wr16(files.index, at + 6, number);
     wr16(files.index, at + 12, count);
@@ -54,17 +55,21 @@ void key(Files& files, std::size_t at, std::uint8_t kind, const std::string& nam
 }
 
 // A registry with room for `connections` of them, as the firmware makes it: all empty.
-Files registry_files(int connections) {
-    Files files{Bytes(0xBC + 1024 * 60, 0), Bytes(64 * 512, 0)};
+Files registry_files(int connections, std::uint32_t left_over = 0x020C'F2B8) {
+    Files files{Bytes(0xBC + 1024 * 60, 0), Bytes(64 * 512, 0), left_over};
     std::ranges::copy(std::string("IRF"), files.index.begin() + 1);
-    add(files, 700, 0xFFFF, "CONFIG", 0, 2);  // a parent may stand behind its children
+    for (std::size_t i = 0; i < 1024; i++)
+        wr16(files.index, 0xBC + i * 60 + 6, 0xFFFF);  // nobody's
+    add(files, 700, 0xFFFF, "CONFIG", 0, 2);           // a parent may stand behind its children
     add(files, 5, 700, "NET", 2);
     seal(files, 0, 2);
     seal(files, 2, 1);
     for (int i = 1; i <= connections; i++) {
         const auto place = static_cast<std::uint16_t>(3 + i);
         const auto number = static_cast<std::uint16_t>(10 + i * 2);
-        add(files, number, 5, (i < 10 ? "0" : "") + std::to_string(i), 2);
+        const std::string name = (i < 10 ? "0" : "") + std::to_string(i);
+        add(files, number, 5, name, 2);
+        wr16(files.index, 0xBC + number * std::size_t{60} + 6, static_cast<std::uint8_t>(name[0]));  // not its own
         add(files, static_cast<std::uint16_t>(number + 1), number, "COMMON", place);
         const std::size_t at = place * std::size_t{512};
         key(files, at + 32, 2, "conf_flag", 0);
@@ -93,6 +98,16 @@ TEST(registry_reads_and_writes) {
     const Registry again(files.index, registry.data());  // its sums are right
     CHECK(again.number(at, "device") == 0x1234'5678 && again.text(at, "conf_name") == std::string(64, 'x'));
     CHECK(again.number("/CONFIG/NET/01/COMMON", "device") == 0);
+}
+
+// What the firmware leaves in front of a record is another one on each console.
+TEST(registry_of_any_console) {
+    for (const std::uint32_t left_over : {0x01FB'F2B8U, 0x0207'F2B8U, 0U}) {
+        const Files files = registry_files(1, left_over);
+        Registry registry(files.index, files.data);
+        CHECK(registry.has("/CONFIG/NET/01/COMMON") && !registry.has("/CONFIG/NET/02/COMMON"));
+        CHECK(save_wired_connection(registry));
+    }
 }
 
 TEST(registry_refuses_damage) {

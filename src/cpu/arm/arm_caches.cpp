@@ -18,8 +18,10 @@ constexpr unsigned kSharedLatency = clocks(21), kSharedEach = 62, kSharedWrite =
 constexpr unsigned kMispredicted = clocks(11), kNoTarget = clocks(8);
 constexpr unsigned kNearMiss = clocks(7), kWalk = clocks(8);
 // While something waits for a load, what comes so soon behind it is worked on nevertheless.
-constexpr unsigned kOvertakes = 24;
+constexpr unsigned kOvertakes = 24, kOvertakesPlain = 48;  // of memory that is kept in a cache, and of other
 constexpr std::uint32_t kVideoFrom = 0x2000'0000 / ArmCaches::kLine, kVideoTo = 0x3000'0000 / ArmCaches::kLine;
+
+constexpr bool video(std::uint32_t line) { return line >= kVideoFrom && line < kVideoTo; }
 
 std::uint32_t turn(std::uint32_t x) {  // xorshift
     x ^= x << 13;
@@ -39,12 +41,25 @@ void ArmCaches::set_clock(std::uint64_t picoseconds) {
     const auto parts = [&](std::uint64_t ns) {
         return static_cast<unsigned>(ns * 1000 * ArmCore::kParts / std::max<std::uint64_t>(picoseconds, 1));
     };
-    main_ = {parts(315), parts(90), parts(291), parts(77), parts(57)};
-    video_ = {parts(393), parts(98), parts(375), parts(98), parts(80)};
+    clock_ = picoseconds;
+    if (retail_) {
+        main_ = {parts(200) + clocks(21), parts(60), parts(185) + clocks(20), parts(34), parts(90)};
+        video_ = {parts(270) + clocks(21), parts(66), parts(282) + clocks(16), parts(48), parts(150)};
+        write_back_ = parts(95);
+        write_whole_ = parts(56);
+    } else {
+        main_ = {parts(315), parts(90), parts(291), parts(57), 0};
+        video_ = {parts(393), parts(98), parts(375), parts(80), 0};
+        write_back_ = parts(132);
+        write_whole_ = parts(92);
+    }
     far_ = parts(40);  // more than that if it is far from the line before
     far_each_ = parts(12);
-    write_back_ = parts(132);
-    write_whole_ = parts(92);
+}
+
+void ArmCaches::have_retail_memory() {
+    retail_ = true;
+    set_clock(clock_);
 }
 
 void ArmCaches::reset(unsigned core) {
@@ -115,7 +130,7 @@ ArmCaches::Line& ArmCaches::make_room(unsigned n, Cache& cache, std::uint32_t li
             in_shared(goes->line, true, false, dirty);
             core.shared_free = std::max(core.shared_free, at) + kSharedWrite;
             if (dirty || !shared_on_)
-                core.memory_free = std::max(core.memory_free, at) + write_back_;
+                core.memory_free[video(goes->line)] = std::max(core.memory_free[video(goes->line)], at) + write_back_;
         }
     }
     *goes = Line();
@@ -156,10 +171,11 @@ bool ArmCaches::in_shared(std::uint32_t line, bool write, bool fetch, bool& thre
 }
 
 std::uint64_t ArmCaches::from_memory(Core& core, std::uint32_t line, bool dirty, std::uint64_t at) {
-    const Memory& m = line >= kVideoFrom && line < kVideoTo ? video_ : main_;
+    const Memory& m = video(line) ? video_ : main_;
+    std::uint64_t& memory_free = core.memory_free[video(line)];
     const bool far = (line ^ std::exchange(core.last_far, line)) >> 6 != 0;
-    const std::uint64_t start = std::max(at, core.memory_free);
-    core.memory_free = start + m.each + (far ? far_each_ : 0) + (dirty ? write_back_ : 0);
+    const std::uint64_t start = std::max(at, memory_free);
+    memory_free = start + m.each + (far ? far_each_ : 0) + (dirty ? write_back_ : 0);
     return start + m.latency + (far ? far_ : 0);
 }
 
@@ -222,7 +238,7 @@ void ArmCaches::send(unsigned n, Store& s, std::uint64_t at) {
             in_shared(line, true, false, dirty);
         s.done = core.shared_free = std::max(core.shared_free, at) + kSharedWrite;
         if (dirty || !s.outer || !shared_on_)
-            s.done = core.memory_free = std::max(core.memory_free, at) + write_whole_;
+            s.done = core.memory_free[video(line)] = std::max(core.memory_free[video(line)], at) + write_whole_;
         return;
     }
     core.counts.data_misses++;
@@ -246,7 +262,8 @@ unsigned ArmCaches::barrier(unsigned n, const Touch& t) {
 unsigned ArmCaches::not_kept(unsigned n, const Touch& t) {
     Core& core = cores_[n];
     const std::uint32_t line = t.physical / kLine;
-    const Memory& m = line >= kVideoFrom && line < kVideoTo ? video_ : main_;
+    const Memory& m = video(line) ? video_ : main_;
+    std::uint64_t& memory_free = core.memory_free[video(line)];
     if (t.what == Access::Store) {
         // What goes to one line goes together.
         if (std::exchange(core.last_plain_store, line) == line)
@@ -256,33 +273,46 @@ unsigned ArmCaches::not_kept(unsigned n, const Touch& t) {
         Store* const s =
             &*std::ranges::min_element(core.stores, [](const Store& a, const Store& b) { return a.done < b.done; });
         const std::uint64_t wait = s->done > t.at ? s->done - t.at : 0;
-        s->done = core.memory_free = std::max(core.memory_free, t.at + wait) + m.plain_write;
+        // Between loads from the same memory it takes longer.
+        const bool turns = core.plain_loaded && core.loaded_video == video(line);
+        core.plain_loaded -= core.plain_loaded != 0;
+        s->done = memory_free = std::max(memory_free, t.at + wait) + m.plain_write + (turns ? m.plain_turn : 0);
         core.counts.store_waits += wait;
         return static_cast<unsigned>(wait);
     }
-    // One instruction's come together.
-    if (core.last_plain == line && core.last_plain_at == t.at) {
-        const std::uint64_t wait = core.last_plain_ready > t.at ? core.last_plain_ready - t.at : 0;
-        core.stall_from = core.stall_until = 0;
+    // Four of 8 bytes at a time are on their way. What one instruction wants beyond 32 bytes comes with them.
+    const bool goes_on = core.last_plain_next == t.physical && core.last_plain_at == t.at;
+    const std::uint32_t before = goes_on ? core.last_plain_bytes : 0;
+    core.last_plain_bytes = before + t.size;
+    core.last_plain_next = t.physical + t.size;
+    if (before % 8 != 0 || before >= kLine) {
+        const std::uint64_t wanted = t.at + t.slack;
+        const std::uint64_t wait = core.last_plain_ready > wanted ? core.last_plain_ready - wanted : 0;
+        if (core.stall_until > core.stall_from)
+            core.stall_until = t.at + wait;
         core.last_plain_at += wait;
         core.counts.load_waits += wait;
         return static_cast<unsigned>(wait);
     }
     std::uint64_t& slot = *std::ranges::min_element(core.fills);
     std::uint64_t issue = t.at;
-    if (t.at - core.stall_until <= kOvertakes && core.stall_until > core.stall_from)
+    if (goes_on) {
+        issue = core.last_plain_from;  // all of one instruction's are asked for before it waits
+    } else if (t.at - core.stall_until <= kOvertakesPlain && core.stall_until > core.stall_from) {
         issue = core.stall_from + (t.at - core.stall_until);
+    }
+    core.last_plain_from = issue;
     const std::uint64_t blocked = slot > t.at ? slot - t.at : 0;
-    const std::uint64_t start = std::max({core.memory_free, issue, slot});
-    core.memory_free = start + m.plain_each;
-    slot = start + m.plain_latency;
+    slot = std::max({memory_free, issue, slot}) + m.plain_latency;
+    core.plain_loaded = 2;
+    core.loaded_video = video(line);
     const std::uint64_t wanted = t.at + t.slack;
     const std::uint64_t waited = slot > wanted ? slot - wanted : 0;
     const std::uint64_t wait = std::max(waited, blocked);
     core.counts.load_waits += wait;
-    core.stall_from = t.at;
-    core.stall_until = t.at + (t.blocks ? 0 : waited);
-    core.last_plain = line;
+    if (!goes_on)
+        core.stall_from = t.at;
+    core.stall_until = t.blocks ? core.stall_from : t.at + waited;
     core.last_plain_at = t.at + wait;
     core.last_plain_ready = slot;
     return static_cast<unsigned>(wait);

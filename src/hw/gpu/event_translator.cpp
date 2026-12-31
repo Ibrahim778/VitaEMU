@@ -678,12 +678,17 @@ bool EventWriter::control(Label& skip) {
 }
 
 bool EventWriter::special(Label& skip) {
-    const std::uint32_t how = h(11, 9);
+    const std::uint32_t how = h(11, 9);  // of two bits for the registers' instructions
     if (how == 7)
         return false;
     switch (h(26, 24)) {
-    case 0:
     case 1:
+        e_.address(rcx, &owner_.core_.waited_);
+        e_.load(rax, Mem{rcx});
+        e_.alu(Alu::Add, rax, 1u);
+        e_.store(Mem{rcx}, rax);
+        return true;
+    case 0:
     case 2: return true;
     case 3:  // a task from a PDS program
         call_step();
@@ -713,8 +718,8 @@ bool EventWriter::special(Label& skip) {
         const Maybe by = known ? Maybe{Operand{Operand::Number, 0}} : third();
         const Maybe value = second();
         const std::uint32_t number = known ? l(20, 14) << 7 | l(6, 0) : l(20, 14);
-        if (!only(0xFE2B'0E01) || !by || (writes && (l(27, 21) || !value)) ||
-            (writes && known && owner_.core_.world_.timed(4 * number)) || !unless(how, skip))
+        if (!only(0xFE2B'0601) || !by || (writes && (l(27, 21) || !value)) ||
+            (writes && known && owner_.core_.world_.timed(4 * number)) || !unless(h(10, 9), skip, 2))
             return false;
         if (writes)
             get(r9, *value);

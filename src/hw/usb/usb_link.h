@@ -1,6 +1,7 @@
 // A USB cable as the host sees it: what it can do to the device at the other end.
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <span>
@@ -40,6 +41,15 @@ public:
     virtual Answer in(unsigned endpoint, Bytes& packet) = 0;
     // One OUT packet, at most the endpoint's packet size; it may be empty.
     virtual Answer out(unsigned endpoint, ByteSpan packet) = 0;
+
+    // What the next in() or out() belongs to: `left` bytes are to go, those of its own packet included, in packets of
+    // `largest`. Only a device that is far away wants to know, to move them all at once.
+    // An isochronous one has a packet for each frame and no handshake: Nak is a device that says nothing.
+    struct Transfer {
+        std::size_t left = 0, largest = 0;
+        bool isochronous = false;
+    };
+    virtual void expect(const Transfer& /*transfer*/) {}
 
     // The fastest it can do. A low speed device pulls up the other data line, so that is seen at once.
     virtual Speed speed() const { return Speed::High; }

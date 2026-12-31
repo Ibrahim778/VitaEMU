@@ -12,9 +12,12 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <shared_mutex>
+#include <span>
 #include <thread>
 #include <vector>
 
+#include "core/ram_gate.h"
 #include "hw/gpu/geometry_size.h"
 #include "hw/gpu/gpu_memory.h"
 #include "hw/gpu/gpu_queues.h"
@@ -50,10 +53,10 @@ public:
         std::uint8_t core, part;
     };
     // Both throw GpuFault for memory that is not there and GpuUnknown for whatever is asked
-    // that is not known. How many clocks it takes the GPU, by gpu_time.h. pages: gets those that it needs.
-    std::uint64_t geometry(Addr directory, const Command& command, const CodeBases& bases,
-                           std::vector<Page>* pages = nullptr);
-    std::uint64_t scene(Addr directory, const Command& command, const CodeBases& bases);
+    // that is not known. What it is for the GPU, by gpu_time.h. pages: gets those that it needs.
+    GpuWork geometry(Addr directory, const Command& command, const CodeBases& bases,
+                     std::vector<Page>* pages = nullptr);
+    GpuWork scene(Addr directory, const Command& command, const CodeBases& bases);
     // The same as the units have it. target: which geometry; details: what the registers of the pixels'
     // part are set to, in the driver's order; background: what the picture has where nothing is drawn.
     using Details = std::array<std::uint32_t, 64>;
@@ -68,8 +71,8 @@ public:
         std::uint32_t draw, shape;
         bool keeps;
     };
-    std::uint64_t scene(Addr directory, std::uint32_t of, const Background& background, const Details& details,
-                        const CodeBases& bases, const Part* part = nullptr);
+    GpuWork scene(Addr directory, std::uint32_t of, const Background& background, const Details& details,
+                  const CodeBases& bases, const Part* part = nullptr);
     // The pages that the draws need which wait, on their own
     std::vector<Page> pages(Addr directory, std::uint32_t of);
 
@@ -80,10 +83,16 @@ public:
     // A picture whose programs read memory or write to it, or that goes to memory without gates,
     // is drawn at once.
     void apart(bool on);
+    void set_clock(std::uint64_t hz) { mhz_ = static_cast<double>(hz) / 1e6; }  // for how many clocks memory takes
+    double mhz() const { return mhz_; }
+    void have_retail_memory() { shop_ = true; }  // of a console from a shop
     // The start of a new frame: waits for the pictures from before the last one, and throws
     // what was thrown for the first of them that failed. The same for all pictures.
     void frame();
     void finish();
+    // For whoever copies later from memory that pictures are drawn to: between the pictures so far and those to come.
+    // It may outlive this. nullptr: nothing is drawn apart.
+    std::shared_ptr<ram_gate::Turn> turn(std::span<const std::span<const std::uint8_t>> of);
 
     static constexpr unsigned kTile = 32;
     // How many tiles were not drawn, because the same had been drawn there before
@@ -118,6 +127,7 @@ private:
         // Of the picture, about: how many of its shapes are in it, their pixels and the tiles that they touch
         std::uint32_t seen = 0;
         double pixels = 0, tiles = 0;
+        double within = 0;                   // tiles of the smallest box that has all of its shapes
         unsigned bytes = 0;                  // that its values take in the geometry memory, for each vertex
         std::uint64_t began = 0, ended = 0;  // in clocks of its geometry
         std::uint64_t at(std::size_t shape) const {
@@ -145,6 +155,11 @@ private:
     struct Picture;
     struct Tile;
     struct Job;
+    class Turn;
+    struct Alive {  // for turns that are left when the renderer has gone
+        std::shared_mutex mutex;
+        Renderer* renderer = nullptr;
+    };
     struct Hand;  // what a thread that draws pictures has for itself
 
     static void state_block(GpuView& memory, State& state, const PdsProgram& from);
@@ -190,8 +205,8 @@ private:
     static void prepare(Job& job, Hand& hand);  // its triangles, from the vertices
     static void prepare(Job& job, Portion& portion);
     void draw_picture(Job& job, Hand& hand);
-    void hand_over(std::unique_ptr<Job> job);
-    void wait_for(std::uint64_t picture);  // and all before it
+    void hand_over(std::unique_ptr<Job>& job);  // which is still there if it is drawn at once
+    void wait_for(std::uint64_t picture);       // and all before it
     void wait_for_loads(std::uint64_t picture);
     void draw_jobs(bool quick);  // what the other threads do
     void number_looks(Job& job);
@@ -220,16 +235,20 @@ private:
 
     // The pictures that are drawn apart, numbered from 1 on.
     bool apart_ = false;
+    double mhz_ = 111;
+    bool shop_ = false;
     std::uint64_t handed_ = 0, last_frame_ = 0;
     std::mutex mutex_;  // of all that follows
     std::condition_variable more_, drawn_;
     std::deque<std::unique_ptr<Job>> jobs_;                 // in their order, from the first one that is not drawn
+    std::vector<Turn*> turns_;                              // that somebody has
     std::vector<std::shared_ptr<const Texture>> released_;  // for this thread to give back
     std::uint64_t finished_ = 0, failed_ = 0;               // up to which all are drawn, and the first that failed
     std::exception_ptr failure_;
     bool stop_ = false;
     std::array<std::unique_ptr<Hand>, 2> hands_;  // the second one for small pictures
     std::array<std::thread, 2> artists_;
+    std::shared_ptr<Alive> alive_;
 };
 
 }  // namespace vitaemu

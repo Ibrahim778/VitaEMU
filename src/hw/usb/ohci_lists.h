@@ -1,6 +1,6 @@
 // An OHCI controller's lists of transfers in memory: endpoint descriptors (ED) with their
 // transfer descriptors (TD), walked once a frame. Public specification: OpenHCI 1.0a, chapters
-// 4 and 6. Control, bulk and interrupt transfers.
+// 4 and 6.
 #pragma once
 
 #include <array>
@@ -50,14 +50,19 @@ private:
     using Td = std::array<std::uint32_t, 4>;
     struct Round;  // one time round a list
 
-    std::array<std::uint32_t, 4> words(Addr at) const;
+    using IsochronousTd = std::array<std::uint32_t, 8>;
+    template <std::size_t N>
+    std::array<std::uint32_t, N> words(Addr at) const;
     void store(Addr at, std::uint32_t value);
-    void periodic(std::uint32_t at, UsbNode& root);
+    void periodic(std::uint32_t at, const Frame& frame, UsbNode& root);
     void nonperiodic(std::uint32_t switches, UsbNode& root);
     bool step(Round& round, UsbNode& root);
     static bool has_work(const Ed& ed);
     void serve(Addr at, Ed& ed, UsbNode& root);
+    void isochronous(Addr at, Ed& ed, std::uint32_t frame, UsbNode& root);
+    void packet(const Ed& ed, Addr td_at, const IsochronousTd& td, unsigned number, UsbNode& root);
     void retire(Addr at, Ed& ed, Addr td_at, const Td& td);
+    void hand_on(Addr at, Ed& ed, Addr td_at, std::uint32_t next, std::uint32_t state);
     std::uint32_t copy(const Td& td, std::uint8_t* data, std::uint32_t size, bool to_memory);
 
     Bus& memory_;

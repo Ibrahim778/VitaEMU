@@ -1,0 +1,284 @@
+diff --git a/include/uc_priv.h b/include/uc_priv.h
+index fcba0d6..95eb187 100644
+--- a/include/uc_priv.h
++++ b/include/uc_priv.h
+@@ -309,6 +309,11 @@ struct uc_struct {
+     void *vita_cost_user;
+     uc_vita_way_t vita_way; /* which instructions are branches, if they are remembered */
+     void *vita_way_user;
++    uint32_t *vita_stops; /* uc_vita_set_stops() */
++    uint32_t vita_stop_count;
++    uc_vita_stop_t vita_stop;
++    void *vita_stop_user;
++    bool (*vita_watch)(struct uc_struct *uc, const uc_vita_watched *all, uint32_t count);
+     bool vita_touches; /* blocks are translated to tell what they touch: uc_vita_set_memory() */
+     const uint8_t *vita_code_page; /* of the block that is being translated, or NULL */
+     uc_vita_monitor_t vita_monitor;
+diff --git a/include/unicorn/unicorn.h b/include/unicorn/unicorn.h
+index e7813c7..f0452ab 100644
+--- a/include/unicorn/unicorn.h
++++ b/include/unicorn/unicorn.h
+@@ -1527,6 +1527,35 @@ uc_err uc_vita_ways(uc_engine *uc, uc_vita_way ways[UC_VITA_WAYS], uint32_t *las
+ UNICORN_EXPORT
+ uc_err uc_vita_watch_float(uc_engine *uc, uint32_t flags);
+ 
++/*
++ VitaEMU: asked when the current core comes to a place of uc_vita_set_stops(), `watched` 0
++ and `address` the same as `pc`, or is about to touch what uc_vita_watch_memory() says,
++ `watched` 1 for reading and 2 for writing `address`. `pc` is the instruction. An answer other than
++ 0 gives the instruction up before it has done anything: it does not count, the run ends and
++ the program counter stays on it. It may ask for registers, but not change them.
++*/
++typedef int (*uc_vita_stop_t)(uc_engine *uc, uint32_t pc, uint32_t address, int watched, void *user_data);
++
++/*
++ VitaEMU: the virtual addresses of `count` instructions, in rising order, at which `ask` is
++ asked, of all cores; for watched memory it is asked too. Drops all translated code: what
++ does not stop costs nothing. Not from inside a run.
++*/
++UNICORN_EXPORT
++uc_err uc_vita_set_stops(uc_engine *uc, const uint32_t *places, uint32_t count, uc_vita_stop_t ask, void *user_data);
++
++typedef struct uc_vita_watched {
++    uint32_t from, size; /* virtual addresses */
++    int what;            /* 1 reading, 2 writing, 3 both */
++} uc_vita_watched;
++
++/*
++ VitaEMU: the memory that the current core is watched for, instead of what it was. What else
++ is in the same pages becomes slow. Not from inside a run.
++*/
++UNICORN_EXPORT
++uc_err uc_vita_watch_memory(uc_engine *uc, const uc_vita_watched *all, uint32_t count);
++
+ /*
+  VitaEMU: translate code so that it counts, or no longer. A change drops all
+  translated code. Not from inside a run.
+diff --git a/qemu/aarch64.h b/qemu/aarch64.h
+index cbd709e..70ecc4c 100644
+--- a/qemu/aarch64.h
++++ b/qemu/aarch64.h
+@@ -1825,6 +1825,7 @@
+ #define helper_wfi helper_wfi_aarch64
+ #define helper_wfe helper_wfe_aarch64
+ #define helper_vita_sev helper_vita_sev_aarch64
++#define helper_vita_stop helper_vita_stop_aarch64
+ #define helper_vita_float helper_vita_float_aarch64
+ #define helper_yield helper_yield_aarch64
+ #define helper_exception_internal helper_exception_internal_aarch64
+diff --git a/qemu/arm.h b/qemu/arm.h
+index 83d8561..6ac0421 100644
+--- a/qemu/arm.h
++++ b/qemu/arm.h
+@@ -1751,6 +1751,7 @@
+ #define helper_wfi helper_wfi_arm
+ #define helper_wfe helper_wfe_arm
+ #define helper_vita_sev helper_vita_sev_arm
++#define helper_vita_stop helper_vita_stop_arm
+ #define helper_vita_float helper_vita_float_arm
+ #define vita_space_enter vita_space_enter_arm
+ #define vita_space_free vita_space_free_arm
+diff --git a/qemu/exec.c b/qemu/exec.c
+index a46e849..c5a6f26 100644
+--- a/qemu/exec.c
++++ b/qemu/exec.c
+@@ -1318,6 +1318,21 @@ void cpu_check_watchpoint(CPUState *cpu, vaddr addr, vaddr len,
+                                           : BP_WATCHPOINT_HIT_WRITE;
+         wp->hitaddr = MAX(addr, wp->vaddr);
+         wp->hitattrs = attrs;
++        if (wp->flags & BP_GDB) {
++            /* VitaEMU: the host's, uc_vita_watch_memory() */
++            struct uc_struct *uc = cpu->uc;
++
++            wp->flags &= ~BP_WATCHPOINT_HIT;
++            if (uc->vita_stop &&
++                uc->vita_stop(uc, vita_pc_of(cpu, ra), (uint32_t)wp->hitaddr, flags == BP_MEM_READ ? 1 : 2, uc->vita_stop_user)) {
++                cpu_restore_state(cpu, ra, true);
++                uc->vita_undone = false; /* it does not count */
++                uc_emu_stop(uc);
++                cpu->exception_index = EXCP_INTERRUPT;
++                cpu_loop_exit(cpu);
++            }
++            continue;
++        }
+         if (!cc->debug_check_watchpoint(cpu, wp)) {
+             wp->flags &= ~BP_WATCHPOINT_HIT;
+             continue;
+diff --git a/qemu/target/arm/helper.h b/qemu/target/arm/helper.h
+index e02b6c8..ef2dfc0 100644
+--- a/qemu/target/arm/helper.h
++++ b/qemu/target/arm/helper.h
+@@ -55,6 +55,7 @@ DEF_HELPER_2(wfi, void, env, i32)
+ DEF_HELPER_1(wfe, void, env)
+ DEF_HELPER_1(vita_sev, void, env)
+ DEF_HELPER_1(vita_float, void, env)
++DEF_HELPER_2(vita_stop, void, env, i32)
+ DEF_HELPER_FLAGS_3(vita_touch, TCG_CALL_NO_RWG, void, env, i32, i32)
+ DEF_HELPER_FLAGS_3(vita_fetch, TCG_CALL_NO_RWG, void, env, i32, i32)
+ DEF_HELPER_1(yield, void, env)
+diff --git a/qemu/target/arm/op_helper.c b/qemu/target/arm/op_helper.c
+index 00f8cb7..41b289c 100644
+--- a/qemu/target/arm/op_helper.c
++++ b/qemu/target/arm/op_helper.c
+@@ -419,6 +419,22 @@ void HELPER(vita_float)(CPUARMState *env)
+     }
+ }
+ 
++/* VitaEMU: before an instruction of uc_vita_set_stops(). */
++void HELPER(vita_stop)(CPUARMState *env, uint32_t pc)
++{
++    struct uc_struct *uc = env->uc;
++    CPUState *cs = env_cpu(env);
++
++    if (!uc->vita_stop || !uc->vita_stop(uc, pc, pc, 0, uc->vita_stop_user)) {
++        return;
++    }
++    cpu_restore_state(cs, GETPC(), true);
++    uc->vita_undone = false; /* it does not count */
++    uc_emu_stop(uc);
++    cs->exception_index = EXCP_INTERRUPT;
++    cpu_loop_exit(cs);
++}
++
+ /* VitaEMU: system mode's sev. */
+ void HELPER(vita_sev)(CPUARMState *env)
+ {
+diff --git a/qemu/target/arm/translate.c b/qemu/target/arm/translate.c
+index 408a97c..c0c759f 100644
+--- a/qemu/target/arm/translate.c
++++ b/qemu/target/arm/translate.c
+@@ -315,6 +315,30 @@ static void vita_fetch(DisasContext *s, uint32_t branch)
+     }
+ }
+ 
++/* VitaEMU: the host wants to be asked before this instruction does anything: uc_vita_set_stops() */
++static void vita_stop(DisasContext *s)
++{
++    struct uc_struct *uc = s->uc;
++    uint32_t from = 0, to = uc->vita_stop_count;
++
++    while (from < to) {
++        const uint32_t half = (from + to) / 2;
++
++        if (uc->vita_stops[half] < s->pc_curr) {
++            from = half + 1;
++        } else {
++            to = half;
++        }
++    }
++    if (from < uc->vita_stop_count && uc->vita_stops[from] == s->pc_curr) {
++        TCGContext *tcg_ctx = uc->tcg_ctx;
++        TCGv_i32 at = tcg_const_i32(tcg_ctx, s->pc_curr);
++
++        gen_helper_vita_stop(tcg_ctx, tcg_ctx->cpu_env, at);
++        tcg_temp_free_i32(tcg_ctx, at);
++    }
++}
++
+ /* What the instruction takes off the count of the run. */
+ static void vita_cost(DisasContext *s, uint32_t insn, uc_vita_code code)
+ {
+@@ -12030,6 +12054,7 @@ static void arm_tr_translate_insn(DisasContextBase *dcbase, CPUState *cpu)
+         }
+ 
+         dc->base.pc_next += 4;
++        vita_stop(dc);
+         vita_cost(dc, insn, UC_VITA_CODE_ARM);
+         vita_count_immediate_branch(dc, insn, false);
+         vita_way(dc, insn, UC_VITA_CODE_ARM);
+@@ -12121,6 +12146,7 @@ static void thumb_tr_translate_insn(DisasContextBase *dcbase, CPUState *cpu)
+         dc->base.pc_next += 2;
+     }
+     dc->insn = insn;
++    vita_stop(dc);
+     vita_cost(dc, insn, is_16bit ? UC_VITA_CODE_THUMB_16 : UC_VITA_CODE_THUMB_32);
+     vita_count_immediate_branch(dc, insn, is_16bit);
+     vita_way(dc, insn, is_16bit ? UC_VITA_CODE_THUMB_16 : UC_VITA_CODE_THUMB_32);
+diff --git a/qemu/target/arm/unicorn_arm.c b/qemu/target/arm/unicorn_arm.c
+index add660f..a6e2837 100644
+--- a/qemu/target/arm/unicorn_arm.c
++++ b/qemu/target/arm/unicorn_arm.c
+@@ -917,6 +917,22 @@ static void vita_ple_new(CPUARMState *env, const ARMCPRegInfo *ri,
+     vita_ple_tell(env, UC_VITA_PRELOAD_NEW, (uint32_t)value & ~3u, (uint32_t)(value >> 32) & mask);
+ }
+ 
++/* uc_vita_watch_memory() */
++static bool vita_watch(struct uc_struct *uc, const uc_vita_watched *all, uint32_t count)
++{
++    CPUState *cs = uc->cpu;
++    bool good = true;
++
++    cpu_watchpoint_remove_all(cs, BP_GDB);
++    for (uint32_t i = 0; i < count; i++) {
++        const int flags = BP_GDB | (all[i].what & 1 ? BP_MEM_READ : 0) | (all[i].what & 2 ? BP_MEM_WRITE : 0);
++
++        good &= cpu_watchpoint_insert(cs, all[i].from, all[i].size, flags, NULL) == 0;
++    }
++    tlb_flush(cs); /* it may be there in more than one page and address space */
++    return good;
++}
++
+ /* The host asks where a page is: uc_vita_physical() */
+ static bool vita_page(struct uc_struct *uc, uint32_t address, uint32_t *page)
+ {
+@@ -1303,6 +1319,7 @@ void uc_init(struct uc_struct *uc)
+     uc->reg_reset = reg_reset;
+     uc->set_pc = arm_set_pc;
+     uc->vita_page = vita_page;
++    uc->vita_watch = vita_watch;
+     uc->get_pc = arm_get_pc;
+     uc->stop_interrupt = arm_stop_interrupt;
+     uc->release = arm_release;
+diff --git a/uc.c b/uc.c
+index 3aac2bd..8b6495d 100644
+--- a/uc.c
++++ b/uc.c
+@@ -555,6 +555,7 @@ uc_err uc_close(uc_engine *uc)
+ 
+     /* free */
+     g_free(uc->init_target_page);
++    g_free(uc->vita_stops);
+ 
+     // Other auxilaries.
+     g_free(uc->l1_map);
+@@ -3393,6 +3394,40 @@ uc_err uc_vita_ways(uc_engine *uc, uc_vita_way ways[UC_VITA_WAYS], uint32_t *las
+     return UC_ERR_OK;
+ }
+ 
++UNICORN_EXPORT
++uc_err uc_vita_set_stops(uc_engine *uc, const uint32_t *places, uint32_t count, uc_vita_stop_t ask, void *user_data)
++{
++    UC_INIT(uc);
++    g_free(uc->vita_stops);
++    uc->vita_stops = NULL;
++    uc->vita_stop_count = 0;
++    if (count) {
++        uc->vita_stops = g_malloc(count * sizeof(*places));
++        memcpy(uc->vita_stops, places, count * sizeof(*places));
++        uc->vita_stop_count = count;
++    }
++    uc->vita_stop = ask;
++    uc->vita_stop_user = user_data;
++    uc->tb_flush(uc);
++    restore_jit_state(uc);
++    return UC_ERR_OK;
++}
++
++UNICORN_EXPORT
++uc_err uc_vita_watch_memory(uc_engine *uc, const uc_vita_watched *all, uint32_t count)
++{
++    uc_err err = UC_ERR_OK;
++
++    UC_INIT(uc);
++    if (!uc->vita_watch) {
++        err = UC_ERR_ARCH;
++    } else if (!uc->vita_watch(uc, all, count)) {
++        err = UC_ERR_ARG;
++    }
++    restore_jit_state(uc);
++    return err;
++}
++
+ UNICORN_EXPORT
+ uc_err uc_vita_watch_float(uc_engine *uc, uint32_t flags)
+ {

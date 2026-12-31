@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <format>
 #include <unordered_map>
+#include <utility>
 
 #include "hw/gpu/usse.h"
 
@@ -45,11 +46,9 @@ constexpr Swizzle kFixed[4] = {
     {Zero, Zero, Zero, Zero}, {Half, Half, Half, Half}, {One, One, One, One}, {Two, Two, Two, Two}};
 constexpr Swizzle kPairFourMore[5] = {{Z, W, Z, W}, {Y, Z, X, Z}, {X, X, Y, Y}, {X, Z, W, W}, {X, Y, Z, One}};
 constexpr Swizzle kPairThreeMore[5] = {{X, Z, Y, W}, {Y, Z, X, W}, {Z, Y, X, W}, {Z, Z, Y, W}, {X, Y, One, W}};
-// Of the first multiply-and-add, whose operands choose among eight orders each.
-constexpr Swizzle kMad32[3][8] = {{{X, X}, {Y, Y}, {Z, Z}, {W, W}, {X, Y}, {Y, Z}, {X, Y}, {Z, W}},
-                                  {{X, X}, {Y, Y}, {Z, Z}, {W, W}, {X, Y}, {X, Y}, {Y, Y}, {W, Y}},
-                                  {{X, X}, {Y, Y}, {Z, Z}, {W, W}, {X, Y}, {X, Z}, {X, X}, {X, Y}}};
-constexpr Swizzle kMad16[3][8] = {
+// Of the first multiply-and-add, whose operands choose among eight orders each. They are the same for floats of 16 and
+// of 32 bits: of the latter a register that is no internal one has the first two channels alone.
+constexpr Swizzle kMad[3][8] = {
     {{X, X, X, X}, {Y, Y, Y, Y}, {Z, Z, Z, Z}, {W, W, W, W}, {X, Y, Z, W}, {Y, Z, X, W}, {X, Y, W, W}, {Z, W, X, Y}},
     {{X, X, X, X}, {Y, Y, Y, Y}, {Z, Z, Z, Z}, {W, W, W, W}, {X, Y, Z, W}, {X, Y, Y, Z}, {Y, Y, W, W}, {W, Y, Z, W}},
     {{X, X, X, X}, {Y, Y, Y, Y}, {Z, Z, Z, Z}, {W, W, W, W}, {X, Y, Z, W}, {X, Z, W, W}, {X, X, Y, Z}, {X, Y, Z, Z}}};
@@ -60,9 +59,14 @@ constexpr std::uint32_t kSideNumber = 64 + 16, kPipeNumber = 64 + 17, kSampleNum
 constexpr std::uint32_t kAcrossNumber = 64 + 23, kDownNumber = 64 + 24, kTileNumber = 64 + 43;
 constexpr std::uint8_t kBothIndexes = 3;  // as the index of a target
 
+// Whether the numbers from 64 on of a register of four bytes mean 10-bit fixed point: they do unless
+// a program says otherwise, and after FD10 with 100 it is not known.
+enum class Tens : std::uint8_t { On, Off, Unknown };
+
 struct Decoder {
-    std::uint32_t high, low, at;
-    bool secondary;
+    std::uint32_t high = 0, low = 0, at = 0;
+    bool secondary = false;
+    Tens tens = Tens::On;
 
     [[noreturn]] void unknown(const char* what = "") const {
         throw GpuUnknown(
@@ -160,13 +164,18 @@ struct Decoder {
     }
 
     // A register of four bytes. The numbers from 64 on are of 10-bit fixed point instead, each in
-    // that register, less 64, and the next.
+    // that register, less 64, and the next. A program with bytes in more than 64 registers switches
+    // that off.
     UsseOperand four(UsseOperand o) const {
         if (o.index)  // it leaves no room for those numbers
+            return o;
+        if (tens == Tens::Off && o.bank != Bank::Internal)
             return o;
         if (o.bank == Bank::Internal)
             unknown("10-bit fixed point in an internal register");
         if (o.bank != Bank::Constant && o.bank != Bank::Immediate && o.reg >= 64 && o.reg < kUsseRegisters) {
+            if (tens == Tens::Unknown)
+                unknown("four bytes in a register from 64 on, after FD10 with 100");
             o.reg = static_cast<std::uint8_t>(o.reg - 64);
             o.ten = true;
         }
@@ -218,11 +227,10 @@ struct Decoder {
                 unknown("channels that the target does not have");
             i.mask = static_cast<std::uint8_t>(halves ? (h(7) ? 3 : 0) | (h(9) ? 12 : 0) : h(8, 7));
         }
-        const auto& orders = halves ? kMad16 : kMad32;
         i.source[0] = ordered(reg(h(2) ? Bank::Primary : Bank::Temporary, l(17, 12), true),
-                              orders[0][h(21) * 4u + l(19, 18)], false, h(18));
-        i.source[1] = ordered(source(h(17), l(31, 30), l(11, 6), true), orders[1][h(12) * 4u + l(21, 20)], h(5), h(6));
-        i.source[2] = ordered(source(h(16), l(29, 28), l(5, 0), true), orders[2][h(15) * 4u + h(14, 13)], h(3), h(4));
+                              kMad[0][h(21) * 4u + l(19, 18)], false, h(18));
+        i.source[1] = ordered(source(h(17), l(31, 30), l(11, 6), true), kMad[1][h(12) * 4u + l(21, 20)], h(5), h(6));
+        i.source[2] = ordered(source(h(16), l(29, 28), l(5, 0), true), kMad[2][h(15) * 4u + h(14, 13)], h(3), h(4));
     }
 
     void arithmetic(UsseInstruction& i, bool halves) const {
@@ -448,7 +456,7 @@ struct Decoder {
         if (!kind)
             return;
         i.source[1] = i.source[0];
-        i.source[0] = whole_or_float(first_source(h(18), h(2), l(17, 12), floats));
+        i.source[0] = whole_or_float(first_source(false, h(2), l(17, 12), floats));
         i.source[2] = ordered(whole_or_float(source(h(16), l(29, 28), l(5, 0), floats, false, !floats)), order);
         // is zero, is not, is below, is not above
         i.zero = h(22) == h(7) ? 1 : 2;
@@ -456,6 +464,12 @@ struct Decoder {
         i.both = !(h(22) && h(7));
         if (!h(22))
             i.zero = h(7) ? 2 : 1;
+    }
+
+    // Whether it is x << a number and asks for nothing but the sign, set (1) or not set (2).
+    bool bit_at_sign(const UsseInstruction& i, bool kept) const {
+        return !kept && !h(9, 8) && (h(11, 10) == 1 || h(11, 10) == 2) && i.both && l(19, 18) == 3 && l(17, 14) == 3 &&
+               l(29, 28) == 2 && h(16) && l(6, 0) < 32;
     }
 
     // What a test computes, and of what: the field that the tests of predicates and of masks share.
@@ -466,12 +480,22 @@ struct Decoder {
         i.both = h(7);
         i.zero = static_cast<std::uint8_t>(h(9, 8));
         i.sign = static_cast<std::uint8_t>(h(11, 10));
+        if (bit_at_sign(i, kept)) {  // the bit that a shift by a number brings to the sign: x & bit is 0, or is not
+            i.zero = i.sign == 2 ? 1 : 2;
+            i.sign = 0;
+            i.from = UsseFormat::U32;
+            i.alu = Alu::And;
+            return;
+        }
         if (!i.zero || i.zero == 3 || i.sign == 3 || (!i.sign && !i.both))
             unknown("a test");
-        if (kept &&
+        const bool bits = unit == 3 && (operation <= 5 || operation == 7);
+        if (kept && !bits &&
             (unit || (operation != 2 && operation != 9 && operation != 10 && operation != 13 && operation != 14)))
             unknown("what it keeps");
-        if (kept) {
+        if (kept && bits) {
+            i.from = UsseFormat::U32;
+        } else if (kept) {
             i.from = h(15) ? UsseFormat::F32 : UsseFormat::F16;
         } else if (unit == 0 && (operation == 2 || operation == 13 || operation == 14)) {
             i.from = h(15) ? UsseFormat::F32 : UsseFormat::F16;
@@ -492,7 +516,7 @@ struct Decoder {
         } else if (unit == 2 && operation == 8) {  // of bytes: the one a compiler compares booleans with
             i.from = UsseFormat::U8;
             i.alu = Alu::Difference;
-        } else if (unit == 3 && (operation <= 5 || operation == 7)) {
+        } else if (bits) {
             static constexpr Alu kAlu[8] = {Alu::And,        Alu::Or,         Alu::Xor,   Alu::ShiftLeft,
                                             Alu::ShiftRight, Alu::RotateLeft, Alu::First, Alu::ShiftRightSigned};
             i.from = UsseFormat::U32;
@@ -518,6 +542,12 @@ struct Decoder {
         case 10: value.operation = Operation::Max; break;
         default: value.operation = Operation::Mul;
         }
+        if (l(19, 18) == 3) {
+            static constexpr Operation kBits[8] = {
+                Operation::And,        Operation::Or,         Operation::Xor, Operation::ShiftLeft,
+                Operation::ShiftRight, Operation::RotateLeft, Operation::And, Operation::ShiftRightSigned};
+            value.operation = kBits[what & 7];
+        }
         tested(i, kept);
         i.predicate = static_cast<std::uint8_t>(h(3, 2));
         const auto c = static_cast<std::uint8_t>(h(5, 4));
@@ -531,6 +561,8 @@ struct Decoder {
         i.mask = 1;
         i.source[0] = ordered(source(h(17), l(31, 30), l(13, 7), floats, true), {c, c, c, c}, floats && h(18));
         i.source[1] = ordered(source(h(16), l(29, 28), l(6, 0), floats, true), {second, second, second, second});
+        if (bit_at_sign(i, kept))
+            i.source[1].value = 0x8000'0000u >> l(6, 0);
         if (fours) {
             for (unsigned k = 0; k < 2; k++)
                 i.source[k] = four(i.source[k]);
@@ -539,12 +571,12 @@ struct Decoder {
             return false;
         value.when = i.when;
         value.unless = i.unless;
-        value.from = value.to = i.from;
+        value.from = value.to = floats ? i.from : UsseFormat::S32;  // as whole registers are moved
         value.mask =
             1;  // of 16-bit floats the lower: whether the other half changes is not known, and no compiler relies on it
         value.source = i.source;
-        value.source[1].negate = what == 14;
-        value.target = target(h(19), h(1, 0), l(27, 21), true, true);
+        value.source[1].negate = floats && what == 14;
+        value.target = target(h(19), h(1, 0), l(27, 21), floats, true);
         i.source[0] = ordered({}, {X, X, X, X});
         i.source[0].reg = static_cast<std::uint8_t>(kUsseKept);
         return true;
@@ -567,6 +599,8 @@ struct Decoder {
         i.target = target(h(19), h(1, 0), l(27, 21), floats, true);
         i.source[0] = ordered(source(h(17), l(31, 30), l(13, 7), floats, true), {0, 1, 2, 3}, floats && h(18));
         i.source[1] = source(h(16), l(29, 28), l(6, 0), floats, true);
+        if (bit_at_sign(i, false))
+            i.source[1].value = 0x8000'0000u >> l(6, 0);
         // Of the second operand two registers are read: a third and a fourth 32-bit number are 0.
         const bool short_of = i.from == UsseFormat::F32 && i.source[1].bank != Bank::Internal;
         if (h(14)) {
@@ -631,7 +665,7 @@ struct Decoder {
         const bool one = h(21);
         // Bit 10: of the memory that is each instance's own, one word at a time.
         i.local = h(10);
-        if (h(11) || h(9, 8) || h(5, 4) || h(3) || h(1) || h(19) || (one && h(15, 12)) || (i.local && !one))
+        if (h(11) || h(9, 8) || h(6, 3) || h(1) || h(19) || (one && h(15, 12)) || (i.local && !one))
             unknown("a kind of load");
         i.channels = static_cast<std::uint8_t>(h(15, 12) + 1);
         i.target = reg(h(7) ? Bank::Primary : Bank::Temporary, l(27, 21), false);
@@ -639,20 +673,17 @@ struct Decoder {
         // A fetch steps to the next word before it reads: the tables of the programs give the start
         // of a buffer less one word.
         i.offset = one ? 0 : 4;
-        const UsseOperand more[2] = {source(h(17), l(31, 30), l(13, 7), false),
-                                     source(h(16), l(29, 28), l(6, 0), false)};
-        for (unsigned k = 0; k < 2; k++) {
-            if (more[k].bank == Bank::Immediate) {
-                i.offset += more[k].value * 4;
-                i.source[1 + k] = more[k];
-                i.source[1 + k].value = 0;
-            } else {
-                i.source[1 + k] = more[k];
-            }
-        }
-        if (i.target.bank == Bank::Internal || i.source[0].bank == Bank::Internal ||
-            i.source[1].bank == Bank::Internal || i.source[2].bank == Bank::Internal || i.source[2].index)
+        // The third operand is no part of the address, whatever it names: programs that use their own streams leave
+        // it at register 0, with anything in it. Sony's compiler has a 0 there.
+        i.source[1] = source(h(17), l(31, 30), l(13, 7), false);
+        i.source[2] = source(true, 2, 0, false);
+        if (i.source[1].bank == Bank::Immediate)
+            i.offset += std::exchange(i.source[1].value, 0u) * 4;
+        if (i.target.bank == Bank::Internal || i.source[0].bank == Bank::Internal || i.source[1].bank == Bank::Internal)
             unknown("where it loads from");
+        // The upper half of an offset in a register is no part of it: programs have 1 there where several words follow
+        // each other, which is taken for the step from one to the next.
+        i.by_half = !one && i.source[1].bank != Bank::Immediate;
         if (i.local)
             local_offset(i);
     }
@@ -661,12 +692,7 @@ struct Decoder {
     // each instance's part (high half). As a number: the word in four bits, and pairs of words.
     static std::uint32_t local_number(std::uint32_t v) { return v >> 4 << 19 | (v & 15) << 2; }
     void local_offset(UsseInstruction& i) const {
-        if (i.source[1].bank == Bank::Immediate && i.source[2].bank != Bank::Immediate)
-            std::swap(i.source[1], i.source[2]);
-        const bool number = i.source[1].bank == Bank::Immediate;
-        if (i.source[2].bank != Bank::Immediate || i.offset != (number ? l(13, 7) * 4 : 0))
-            unknown("an offset into local memory");
-        if (number) {
+        if (i.source[1].bank == Bank::Immediate) {
             i.source[1].value = local_number(l(13, 7));
             i.offset = 0;
         }
@@ -967,6 +993,51 @@ void move_on(const Decoder& d, UsseOperand& o, int by, unsigned each = 2) {
     o.reg = static_cast<std::uint8_t>(reg);
 }
 
+// What FB10 adds to the numbers of registers, until the next one: of the target and of the three operands' places.
+struct Further {
+    std::uint32_t target = 0, a = 0, b = 0, c = 0;
+    bool operator==(const Further&) const = default;
+};
+
+// An instruction whose registers are further on than their numbers. Which ones it counts for is known from
+// compiled programs, where a value is written under one number and read under another.
+void go_further(const Decoder& d, UsseInstruction& i, const Further& by, unsigned repeat, bool several) {
+    const std::uint32_t kind = d.high >> 27;
+    const auto on = [&](UsseOperand& o, std::uint32_t more, unsigned each = 1) {
+        if (!more || o.bank == Bank::Immediate || o.bank == Bank::Constant)
+            return;
+        if (o.index)
+            d.unknown("registers that are further on than their numbers");
+        move_on(d, o, static_cast<int>(more), each);
+    };
+    const bool words = i.from == UsseFormat::S32 || i.from == UsseFormat::U32 || i.from == UsseFormat::F32;
+    if (i.operation == Operation::CompareMask && !by.target && !by.a && (!by.c || (words && repeat == 1))) {
+        on(i.source[1], by.c);  // the first is the one that it names, whatever b is
+        return;
+    }
+    if ((repeat > 1 && i.operation != Operation::Select) || i.repeat > 1 || several)
+        d.unknown("registers that are further on than their numbers");
+    if (i.operation == Operation::Select || i.operation == Operation::Mad32) {
+        if (i.operation != Operation::Select && by.target)
+            d.unknown("a target that is further on than its number");
+        on(i.source[0], by.a);
+        on(i.source[1], by.b);
+        on(i.source[2], by.c);
+        on(i.target, by.target);
+    } else if (kind == 1 && i.to == UsseFormat::F32 && !by.a && !by.b && !by.c) {
+        on(i.target, by.target, 2);  // floats count in pairs, also where there is one
+    } else if (by.target) {
+        d.unknown("a target that is further on than its number");
+    } else if (i.operation == Operation::Move && i.from == UsseFormat::F32) {
+        on(i.source[0], by.b, 2);
+    } else if ((kind >= 0x0A && kind <= 0x0D) || (words && i.operation == Operation::Test)) {
+        on(i.source[0], by.b);  // they have no a
+        on(i.source[1], by.c);
+    } else {
+        d.unknown("registers that are further on than their numbers");
+    }
+}
+
 // A 32-bit constant has two parts that are known.
 void check_constants(const Decoder& d, const UsseInstruction& i) {
     // A pack of four floats takes its channels from the two parts of two registers.
@@ -1067,11 +1138,14 @@ UsseProgram read_usse(GpuView& memory, const CodeBases& bases, std::uint32_t pro
     std::uint32_t next_phase = 0;
     constexpr unsigned kLongest = 4096;
     Steps steps;
-    std::array<std::uint32_t, 2> further{};  // what is added to the numbers of two sources
+    Further further;
     // Branches name an address, and more code follows an end that a branch goes past.
     std::unordered_map<std::uint32_t, std::uint32_t> number_of;
     std::vector<std::size_t> leave;  // the ends in the middle of this phase
     std::uint32_t furthest = 0;
+    Tens tens = Tens::On;
+    bool falls = true;                                // the last instruction goes on into this one
+    std::unordered_map<std::uint32_t, Tens> tens_at;  // for those read, and where branches go to
     const auto finish = [&] {
         for (UsseInstruction& i : out.instructions) {
             out.splits |= i.when >= 0 || i.operation == Operation::Branch || i.operation == Operation::Kill;
@@ -1127,7 +1201,13 @@ UsseProgram read_usse(GpuView& memory, const CodeBases& bases, std::uint32_t pro
                 code->push_back({at, {}});
             code->back().words.insert(code->back().words.end(), words.begin(), words.end());
         }
-        const Decoder d{words[1], words[0], at, secondary};
+        if (const auto [there, first] = tens_at.try_emplace(at, tens); !first) {
+            if (falls && there->second != tens)
+                there->second = Tens::Unknown;
+            tens = there->second;
+        }
+        falls = true;
+        const Decoder d{words[1], words[0], at, secondary, tens};
         bool end = false;
         UsseInstruction i{};
         // What says how a program runs beside others, and what waits for a texture: here
@@ -1145,6 +1225,7 @@ UsseProgram read_usse(GpuView& memory, const CodeBases& bases, std::uint32_t pro
                 at = next_phase - 8;
             continue;
         case 0xFA44'0700:  // the last
+        case 0xFA44'2700:
             next_phase = 0;
             if (!(d.high & kNoCode))
                 continue;
@@ -1165,6 +1246,10 @@ UsseProgram read_usse(GpuView& memory, const CodeBases& bases, std::uint32_t pro
             if ((d.high & ~0x80Fu) == 0xF920'0000 || (d.high == 0x4883'0282 && d.low == 0xA00C'0000) ||
                 (d.high == 0xE983'3084 && d.low == 0xA000'0000))
                 continue;  // a wait; a test and a load that keep nothing
+            if ((d.high & ~0x0004'0000u) == 0xFD10'0000 && !(d.low & ~0x100u)) {
+                tens = d.low ? Tens::Unknown : Tens::Off;
+                continue;
+            }
             // The steps of repeats. The disassembler shows the same for both kinds.
             if (d.high >> 4 == 0xFA1'0000 || (d.high & ~0xFu) == 0xFA14'0000) {
                 for (unsigned k = 0; k < 4; k++) {
@@ -1173,8 +1258,8 @@ UsseProgram read_usse(GpuView& memory, const CodeBases& bases, std::uint32_t pro
                 }
                 continue;
             }
-            if (d.high == 0xFB10'0000 && !(d.low >> 24)) {
-                further = {d.low >> 12, d.low & 0xFFF};
+            if (d.high >> 16 == 0xFB10 || d.high >> 16 == 0xFB14) {
+                further = {d.h(15, 4), d.h(3, 0) << 8 | d.low >> 24, d.l(23, 12), d.l(11, 0)};
                 continue;
             }
             if ((d.high & ~0x600u) == 0xF930'0006 && d.low >> 16 == 0xF000) {  // kill
@@ -1186,8 +1271,12 @@ UsseProgram read_usse(GpuView& memory, const CodeBases& bases, std::uint32_t pro
                 out.instructions.push_back(i);
                 continue;
             }
-            if ((d.high & ~0x0008'0604u) == 0xFB30'0000 && (d.low & ~0x001F'C000u) == 0xF000'0000) {  // depthf
-                const std::uint32_t how = d.h(10, 9);                                                 // none, p0, p1
+            // depthf. The two last operands are the registers with the state of the depth and the stencil, which
+            // come behind the program's own values. The renderer has that state from the draw itself. With a
+            // predicate it is also what discards: a pixel that does not come to it has no depth, and is not drawn.
+            if ((d.high & ~0x0008'0604u) == 0xFB30'0000 && (d.low & ~0x001F'FFFFu) == 0xF000'0000 &&
+                d.l(13, 7) == d.l(6, 0) && !(d.low & 1)) {
+                const std::uint32_t how = d.h(10, 9);  // none, p0, p1
                 if (how == 3)
                     d.unknown();
                 i.operation = Operation::Depth;
@@ -1195,6 +1284,13 @@ UsseProgram read_usse(GpuView& memory, const CodeBases& bases, std::uint32_t pro
                 i.from = UsseFormat::F32;
                 i.source[0] = d.first_source(d.h(19), d.h(2), d.l(20, 14), false, true);
                 add(d, out, {i}, 1);
+                if (how) {
+                    UsseInstruction rest{};
+                    rest.operation = Operation::Kill;
+                    rest.when = i.when;
+                    rest.unless = true;
+                    out.instructions.push_back(rest);
+                }
                 continue;
             }
             if ((d.high & 0xFF30'000C) ==
@@ -1216,6 +1312,12 @@ UsseProgram read_usse(GpuView& memory, const CodeBases& bases, std::uint32_t pro
                 i.operation = Operation::Branch;
                 i.offset = at + static_cast<std::uint32_t>(static_cast<std::int32_t>(d.low << 12) >> 12) * 8;
                 furthest = std::max(furthest, i.offset);
+                if (const auto [there, first] = tens_at.try_emplace(i.offset, tens); !first && there->second != tens) {
+                    if (i.offset <= at)
+                        d.unknown("back to where the meaning of registers was another");
+                    there->second = Tens::Unknown;
+                }
+                falls = d.h(26, 24);
                 out.instructions.push_back(i);
                 continue;
             }
@@ -1240,7 +1342,7 @@ UsseProgram read_usse(GpuView& memory, const CodeBases& bases, std::uint32_t pro
             case 0x07:
                 d.move(i);
                 repeat = d.h(13, 12) + 1;
-                end = d.h(18) && i.operation == Operation::Move;
+                end = d.h(18);  // of a choice too: it is no part of the bank of what is tested
                 break;
             case 0x08:
                 d.pack(i);
@@ -1314,16 +1416,8 @@ UsseProgram read_usse(GpuView& memory, const CodeBases& bases, std::uint32_t pro
             }
             if (repeat > 1 && i.target.bank == Bank::Temporary && i.target.reg >= kUsseIndexes)
                 d.unknown("a repeat into an index register");
-            const bool one_source =
-                i.operation == Operation::Move ||
-                (i.operation == Operation::Texture && i.detail == UsseInstruction::Detail::Neighbours) ||
-                i.single;                                     // it is the first of the two
-            if (further[0] || (further[1] && !one_source)) {  // seen before choices of whole numbers alone
-                if (i.operation != Operation::Select || i.source[1].index || i.source[2].index)
-                    d.unknown("registers that are further on than their numbers");
-                move_on(d, i.source[1], static_cast<int>(further[0]), 1);
-                move_on(d, i.source[2], static_cast<int>(further[1]), 1);
-            }
+            if (further != Further{})
+                go_further(d, i, further, repeat, kept || i.with_next);
             if (i.with_next) {
                 add(d, out, {i, second}, 2);
                 continue;
@@ -1396,6 +1490,7 @@ UsseProgram read_usse(GpuView& memory, const CodeBases& bases, std::uint32_t pro
         }
         at = next_phase - 8;
         next_phase = 0;
+        tens = Tens::On;
     }
     throw GpuUnknown("a shader without an end");
 }
