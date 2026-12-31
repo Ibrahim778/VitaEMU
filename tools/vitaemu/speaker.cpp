@@ -87,6 +87,7 @@ void Speaker::play(const std::vector<std::int16_t>& samples) {
 #elif defined(__APPLE__)
 
 #include <AudioToolbox/AudioToolbox.h>
+#include <CoreAudio/CoreAudio.h>
 
 #include "sound_buffer.h"
 
@@ -125,8 +126,14 @@ struct Speaker::State {
                                  sizeof format) ||
             AudioUnitSetProperty(out, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &source,
                                  sizeof source) ||
-            AudioUnitInitialize(out) || AudioOutputUnitStart(out))
+            AudioUnitInitialize(out) || AudioOutputUnitStart(out)) {
             close();
+            return;
+        }
+        // Half of what is usual is asked for at once, as all of it is heard later. If the device will not, so be it.
+        const UInt32 frames = 256;
+        AudioUnitSetProperty(out, kAudioDevicePropertyBufferFrameSize, kAudioUnitScope_Global, 0, &frames,
+                             sizeof frames);
     }
 
     void close() {

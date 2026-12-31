@@ -13,6 +13,7 @@
 #include <functional>
 #include <future>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include "common/lane.h"
@@ -36,6 +37,10 @@ public:
     // What was played by the end of this frame of the machine's, but for the last tenth of a second: on_sound
     // and on_digital_sound are told, and a program that is in trouble stops the run.
     void hand_out(std::uint64_t until);
+    // For who listens while it is made: what is mixed by now, at once and without waiting for the rest. When that is
+    // depends on this computer, so nothing of the console's may hang on it. `known`: Dmac::sound_known. What comes back
+    // is the frame up to which nothing more will be told. The first call tells nothing yet.
+    std::uint64_t hear(std::uint64_t known, const std::function<void(Picoseconds from, ByteSpan samples)>& hears);
     // All of it, and nothing is left to do. Before anything on the way changes.
     void finish();
 
@@ -72,12 +77,19 @@ private:
     void send(Addr to, std::uint64_t at, SoundRate rate, bool goes_on, const Piece& piece, std::size_t count);
     void later(unsigned mixer, std::function<void()> job);
     void tell(const Played& played);
+    struct Heard {
+        Played played;
+        std::optional<Bytes> samples;  // once they are known, as loud as the codec made them then
+    };
+    bool make(Heard& heard) const;
 
     Diagnostics& diag_;
     const std::shared_ptr<AudioCodec> codec_;
     const std::shared_ptr<RegisterList> clocks_, speaker_port_;
     bool programs_ = true;
     std::deque<Played> played_;  // what nobody was told of yet
+    bool listened_ = false;
+    std::deque<Heard> to_hear_;  // what `hear` has not told yet
     std::array<Lane, 3> lanes_;  // gone before anything that their jobs need
 };
 

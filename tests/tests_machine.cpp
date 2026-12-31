@@ -5676,13 +5676,15 @@ TEST(sound_buffer_plays) {
         return static_cast<std::size_t>(std::ranges::count_if(out, [](std::int16_t s) { return s != 0; })) / 2;
     };
     constexpr std::size_t kPicture = vitaemu::kSoundRate / 60;
+    constexpr std::size_t kBegins = SoundBuffer::kLeast + SoundBuffer::kFirst;
     {  // a sound begins once enough of it is there, left and right as they came, and all of it is heard
         SoundBuffer buffer;
-        buffer.put(frames(SoundBuffer::kLeast - 1, 7));
+        buffer.put(frames(kBegins + 511, 7));
         CHECK(heard(buffer, 512) == 0);
         buffer.put({1, 2});
-        std::vector<std::int16_t> out(2 * SoundBuffer::kLeast);
-        buffer.take(out.data(), SoundBuffer::kLeast);
+        std::vector<std::int16_t> out(2 * (kBegins + 512));
+        buffer.take(out.data(), 512);
+        buffer.take(out.data() + 1024, kBegins);
         CHECK(out[0] == 7 && out[out.size() - 2] == 1 && out[out.size() - 1] == 2);
         CHECK(heard(buffer, 512) == 0);
     }
@@ -5694,35 +5696,76 @@ TEST(sound_buffer_plays) {
         }
         buffer.put(frames(kPicture, 5));
         std::size_t all = 0;
-        for (unsigned n = 0; n < 9; n++) {
+        for (unsigned n = 0; n < 5; n++) {
             all += heard(buffer, kPicture);
             buffer.put(frames(kPicture, 0));
         }
         CHECK(all == kPicture);
     }
-    {  // the speaker is a little slower than the machine: the sound does not get later and later
+    // The speaker is a little slower or faster than the machine, or stands still for a while: with no silence to
+    // shorten either, the sound does not break off and does not stay late.
+    for (const auto& [taken, stall] : {std::pair{kPicture - 1, 0U}, {kPicture + 1, 0U}, {kPicture, 12U}}) {
         SoundBuffer buffer;
+        for (unsigned n = 0; n < 4; n++)
+            buffer.put(frames(kPicture, 1000));
         for (unsigned n = 0; n < 6000; n++) {
-            buffer.put(frames(kPicture, 0));
-            heard(buffer, kPicture - 4);
+            buffer.put(frames(kPicture, 1000));
+            if (n < 600 || n >= 600 + stall) {
+                std::vector<std::int16_t> out(2 * taken);
+                buffer.take(out.data(), taken);
+                CHECK(std::ranges::count(out, 1000) == static_cast<std::ptrdiff_t>(out.size()));
+            }
         }
-        buffer.put(frames(kPicture, 5));
-        CHECK(heard(buffer, vitaemu::kSoundRate / 6) == kPicture);
+        const std::size_t left = heard(buffer, vitaemu::kSoundRate);
+        CHECK(left > SoundBuffer::kLeast / 4 && left < 2 * SoundBuffer::kLeast);
+    }
+    {  // what is left out of a sound is not heard as a jump, and without need it is as it came
+        SoundBuffer buffer;
+        const auto wave = [](std::size_t at) {
+            return static_cast<std::int16_t>(std::lround(10000 * std::sin(static_cast<double>(at) * 0.05)));
+        };
+        std::size_t made = 0;
+        const auto put = [&](std::size_t count) {
+            std::vector<std::int16_t> samples;
+            for (const std::size_t end = made + count; made < end; made++)
+                samples.insert(samples.end(), {wave(made), wave(made)});
+            buffer.put(samples);
+        };
+        put(kPicture + kBegins + 2000);  // some 60 ms too many
+        int last = 0, jump = 0;
+        std::vector<std::int16_t> out(2 * kPicture);
+        for (unsigned n = 0; n < 1200; n++) {
+            buffer.take(out.data(), kPicture);
+            for (std::size_t i = 0; i < out.size(); i += 2)
+                jump = std::max(jump, std::abs(out[i] - std::exchange(last, out[i])));
+            put(kPicture);
+        }
+        CHECK(jump < 510);  // 500 a frame at its own speed
+        const std::size_t left = heard(buffer, vitaemu::kSoundRate);
+        CHECK(left < 2 * SoundBuffer::kLeast + kPicture);
+        bool as_it_came = false;
+        for (std::size_t from = made - 3 * kPicture - left; from < made && !as_it_came; from++) {
+            as_it_came = true;
+            for (std::size_t i = 0; i < kPicture && as_it_came; i++)
+                as_it_came = out[2 * i] == wave(from + i);
+        }
+        CHECK(as_it_came);
     }
     {  // it broke off in a sound: more is waited for before the next one
         SoundBuffer buffer;
-        buffer.put(frames(SoundBuffer::kLeast, 5));
-        CHECK(heard(buffer, SoundBuffer::kLeast + 1) == SoundBuffer::kLeast);
-        buffer.put(frames(SoundBuffer::kLeast, 5));
+        buffer.put(frames(kBegins + 512, 5));
+        CHECK(heard(buffer, 512) == 512 && heard(buffer, kBegins + 1) == kBegins);
+        buffer.put(frames(kBegins + 512, 5));
         CHECK(heard(buffer, 512) == 0);
         buffer.put(frames(SoundBuffer::kLeast, 5));
         CHECK(heard(buffer, 512) == 512);
     }
-    {  // nobody takes: what there is no room for is left out, and what was there is still in order
+    {  // nobody takes: what there is no room for is left out, and of the rest only the end is heard
         SoundBuffer buffer;
         for (unsigned n = 0; n < 10; n++)
             buffer.put(frames(vitaemu::kSoundRate, 5));
-        CHECK(heard(buffer, vitaemu::kSoundRate) == vitaemu::kSoundRate);
+        CHECK(heard(buffer, 512) == 512);
+        CHECK(heard(buffer, kBegins) == kBegins && heard(buffer, 512) == 0);
     }
 }
 

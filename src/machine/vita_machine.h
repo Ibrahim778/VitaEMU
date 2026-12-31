@@ -264,6 +264,9 @@ public:
     Picoseconds keep_pictures_from = std::numeric_limits<Picoseconds>::max();
     std::function<void(Picoseconds from, ByteSpan samples)> on_sound;       // AudioPath::on_sound
     std::function<void(Picoseconds from, ByteSpan samples)> on_hdmi_sound;  // while the monitor shows something
+    // Both of them as soon as they are made, for who listens: AudioPath::hear. Up to the time that comes back all is
+    // told.
+    Picoseconds hear(const std::function<void(Picoseconds from, ByteSpan samples)>& hears);
     // How strong the sound at the console's own microphone is at a time; none: silence.
     std::function<std::int16_t(Picoseconds at)> microphone;
     std::function<void()> on_picture;          // the next one begins, about 60 times a second

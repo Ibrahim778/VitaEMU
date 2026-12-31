@@ -545,6 +545,10 @@ void VitaMachine::map_vip() {
 }
 
 void VitaMachine::model_gpu_microkernel() { gpu_->run_microkernel(false); }
+Picoseconds VitaMachine::hear(const std::function<void(Picoseconds from, ByteSpan samples)>& hears) {
+    return sound_time(sound_->hear(dmacs_[4]->sound_known(), hears));
+}
+
 void VitaMachine::model_mixers() { sound_->run_programs(false); }
 
 void VitaMachine::time_devices() {

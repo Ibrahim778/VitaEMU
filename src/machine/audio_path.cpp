@@ -1,5 +1,7 @@
 #include "machine/audio_path.h"
 
+#include <algorithm>
+#include <chrono>
 #include <numeric>
 
 namespace vitaemu {
@@ -121,10 +123,31 @@ void AudioPath::hand_out(std::uint64_t until) {
     }
 }
 
+bool AudioPath::make(Heard& heard) const {
+    const Played& played = heard.played;
+    if (!heard.samples && played.piece.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        const std::vector<SoundFrame>& frames = played.piece.get().frames;
+        heard.samples = bytes_of(played.to == kSpeakers ? codec_->play(frames) : frames);
+    }
+    return heard.samples.has_value();
+}
+
+std::uint64_t AudioPath::hear(std::uint64_t known,
+                              const std::function<void(Picoseconds from, ByteSpan samples)>& hears) {
+    listened_ = true;
+    for (; !to_hear_.empty() && make(to_hear_.front()); to_hear_.pop_front())
+        hears(sound_time(to_hear_.front().played.at), *to_hear_.front().samples);
+    for (const Heard& heard : to_hear_)
+        known = std::min(known, heard.played.at);
+    return known;
+}
+
 void AudioPath::finish() {
     hand_out(UINT64_MAX);
     for (Lane& lane : lanes_)
         lane.finish();
+    for (Heard& heard : to_hear_)  // the codec may be about to change
+        make(heard);
 }
 
 std::vector<SoundFrame> AudioPath::take(Addr from, std::uint64_t at, std::size_t count) {
@@ -161,6 +184,8 @@ void AudioPath::send(Addr to, std::uint64_t at, SoundRate rate, bool goes_on, co
     const bool heard = to == kSpeakers ? (speaker_port_->peek(0x04) & speaker_port_->peek(0x24) & 1) != 0
                                        : to != kDigital || !digital_is_heard || digital_is_heard();
     played_.push_back({heard ? to : kNothing, at, at + count, piece});
+    if (listened_ && heard && (to == kSpeakers || to == kDigital))
+        to_hear_.push_back({played_.back(), {}});
     hand_out(at + count);
 }
 
