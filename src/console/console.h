@@ -39,9 +39,13 @@ public:
     // Makes a new console one from a shop, a European PCH-1004: product code 0x0105, its product type, and no word of a
     // communication processor, which it has not got. Its board is 0x00406000, with the same sub code as a kit's.
     void make_handheld();
+    // A PTEL-1000, a kit for tests: a handheld's board and memory, and no communication processor either, but product code
+    // 0x0102.
+    void make_test_kit();
     // The same for a European VTE-1016, a PS TV, whose board is 0x00703030.
     void make_television();
-    bool from_shop() const;   // not a development kit, by its product code
+    bool from_shop() const;   // built like one from a shop, as a test kit is too: no development kit, by its product code
+    bool test_kit() const;
     bool television() const;  // a PS TV from a shop, by its product type
     // Sector 21 of the syscon's sealed storage, not encrypted; empty for a console without a QA
     // token. seal_console_data writes it.

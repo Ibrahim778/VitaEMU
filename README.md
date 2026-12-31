@@ -105,7 +105,7 @@ A device or a register the emulator does not know stops the run and is named; no
 passed over in silence.
 
 This repository holds no Sony code, firmware or keys. You supply an update package (PUP): one of the
-three for development kits, or that for consoles from a shop ("Which firmware" below). You also supply
+three for development kits, that for test kits or that for consoles from a shop ("Which firmware" below). You also supply
 a directory of key files (below). An emulated console is generated, not a copy of a
 real one; [docs/STANDINS.md](docs/STANDINS.md) lists every place that matters.
 
@@ -129,13 +129,14 @@ console saves. Restarting, and switching off and on again, work as on a console.
 Every start takes a while. To do it only once, add `--keep-writes --resume D:\vita\sleeping`: closing the window then puts
 the console to sleep, which takes a few seconds more, and the next start wakes it where it was.
 
-**Which firmware.** Four updates work; `vitaemu-fw info` shows a file's build number.
+**Which firmware.** Five updates work; `vitaemu-fw info` shows a file's build number.
 
 | Update | Build | What you get |
 |---|---|---|
 | 3.65 for kits ("TOOL") | 570280 | the home screen at once, with the kit's own tools |
 | 3.65, the consumer firmware for kits ("CEX for TOOL") | 570052 | what a console in a shop has: the first setup, where you peel the foil off the screen, then the lock screen, PS Store's bubble and the rest. Without an account, answer "No, I don't", or set it later. `--keep-writes` keeps the setup, so that it is needed only once |
 | 3.60 for kits | 567072 | the home screen at once, with a red bar that says the kit is expired. Tried on a Mac with Apple silicon only, and little beyond the home screen |
+| 3.60 for test kits | 567074 | a handheld for testers: the first setup. It needs a console made for it, and the fonts from another update ([how](docs/retail-handheld.md#a-test-kit)) |
 | 3.74 for consoles from a shop | 571880 | a handheld or a PS TV: the first setup, then the home screen. It needs a console made for it and two more of Sony's packages ([how](docs/retail-handheld.md)) |
 
 The free place on the first page of the consumer firmware for kits is Welcome Park's: a factory puts that application on the
@@ -223,7 +224,7 @@ vitaemu-fw info    <PSP2UPDAT.PUP>
 vitaemu-fw unpack  <PSP2UPDAT.PUP> <out-dir> [--keys <dir>]
 vitaemu-fw slb2    <slb2-image>    <out-dir> [--keys <dir>]
 vitaemu-fw syscon  <PSP2UPDAT.PUP> [--keys <dir>]
-vitaemu-fw console new <console-dir> [--seed <text>] [--release] [--dip <n>]...
+vitaemu-fw console new <console-dir> [--seed <text>] [--release | --retail | --retail-tv | --testkit] [--dip <n>]...
 vitaemu-fw console import <console-dir> <backup-dir> [--release] [--dip <n>]...
 vitaemu-fw console card <console-dir> on|off
 vitaemu-fw console mode <console-dir> development|release
