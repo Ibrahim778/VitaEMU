@@ -22,7 +22,8 @@ enum class ArmLine { Irq, Fiq };
 // Something a guest invalidates: translated code, or address translations.
 struct ArmMaintenance {
     enum class What { Code, Translations } what = What::Code;
-    std::optional<Addr> line;  // Code only: physical address of a 32-byte line; none: everything
+    std::optional<Addr>
+        line;  // Code: physical address of a 32-byte line; Translations: virtual address of a page; none: everything
 };
 
 // How the code of an instruction is written. Of a Thumb instruction in two halves the first one is on top.
@@ -84,6 +85,21 @@ struct ArmStopped {
     std::uint32_t address = 0;  // what it is about to touch, or itself
 };
 
+// The one lock of a machine whose cores run on more than one thread. A core goes in as it begins to run translated code
+// and comes out of it; from there it enters for what it asks of others, and leaves again.
+struct ArmGate {
+    ArmGate() = default;
+    virtual ~ArmGate() = default;
+    ArmGate(const ArmGate&) = delete;
+    ArmGate& operator=(const ArmGate&) = delete;
+    ArmGate(ArmGate&&) = delete;
+    ArmGate& operator=(ArmGate&&) = delete;
+    virtual void enter(unsigned core) = 0;
+    virtual void leave(unsigned core) = 0;
+    virtual void go_in() = 0;
+    virtual void come_out() = 0;
+};
+
 class ArmCore : public Cpu {
 public:
     static constexpr unsigned kParts = 8;
@@ -98,6 +114,14 @@ public:
     ArmCore& operator=(const ArmCore&) = delete;
     ArmCore(ArmCore&&) = delete;
     ArmCore& operator=(ArmCore&&) = delete;
+
+    // Cores that do not share their code can run at the same time in the same memory, each on a thread: all of them
+    // have to be told before the first run. False: not on this PC.
+    bool set_parallel();
+    // Who runs a core has the lock, and the core lets go of it while it is in translated code. One that is `apart` is
+    // run by somebody who does not have it: then it enters for whatever it asks of others, and runs of it only
+    // begin and end by themselves. null: there is one thread. Between two runs.
+    void set_gate(ArmGate* gate, bool apart);
 
     // Gives the core direct access to RAM the bus also maps at `base`. Call for every
     // RAM mapping of the ARM bus before the first run. Everything not mapped this way
@@ -228,6 +252,7 @@ public:
     void end_run();
 
     bool stays_asleep() const;  // it is asleep, and `run` would find nothing that ends that
+    bool reached_bus() const;   // the last run had an access that went to the bus
     bool halted() const;        // asleep at a wfi or a wfe, until a run finds what wakes it: see run
     bool secure() const;        // in the secure world: SCR.NS clear, or Monitor mode
     // A system register by its coprocessor coordinates (mrc pCP, OPC1, rt, cCRN, cCRM,

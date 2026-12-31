@@ -167,7 +167,8 @@ TEST(ge_commands) {
     }
     // The numbers no command has; then, with a value of nothing: the two curves (cut into 0), a
     // copy from address 0, and immediate drawing.
-    CHECK(stopped == 17 + 6 + 2 + 1 + 1);
+    CHECK(stopped == 17 + 5 + 2 + 1 + 1);
+    CHECK(stop_of([](Rig& r) { r.cmd(0xFF, 0x123456); }).empty());  // known, and does nothing
     CHECK(stop_of([](Rig& r) { r.cmd(0x29); }).find("command 0x29") != std::string::npos);
     CHECK(stop_of([](Rig& r) { r.cmd(c::ap2); }).find("AP2") != std::string::npos);
     CHECK(stop_of([](Rig& r) {
@@ -288,7 +289,7 @@ TEST(ge_depth_and_formats) {
     rig.cmd(c::zmsk, 1);
     rig.rect(0, 0, 1, 1, kWhite, 3000);
     rig.cmd(c::zmsk, 0);
-    // The range MINZ to MAXZ.
+    // The range MINZ to MAXZ is for what a matrix has placed: in through mode it is not looked at.
     rig.cmd(c::zte, 0);
     rig.cmd(c::minz, 10);
     rig.cmd(c::maxz, 20);
@@ -297,7 +298,22 @@ TEST(ge_depth_and_formats) {
     rig.rect(10, 0, 11, 1, kWhite, 25);
     rig.run();
     CHECK(rig.rgb(0, 0) == 0xFFFFFF && rig.depth(0, 0) == 1000);
-    CHECK(rig.rgb(8, 0) == 0 && rig.rgb(9, 0) == 0xFFFFFF && rig.rgb(10, 0) == 0);
+    CHECK(rig.rgb(8, 0) == 0xFFFFFF && rig.rgb(9, 0) == 0xFFFFFF && rig.rgb(10, 0) == 0xFFFFFF);
+    for (const bool exact : {false, true}) {
+        for (const float z : {5.0f, 15.0f, 25.0f}) {
+            Rig placed(2, exact);
+            placed.camera();
+            placed.f(c::sz, 1);
+            placed.f(c::tz, z);
+            placed.cmd(c::minz, 10);
+            placed.cmd(c::maxz, 20);
+            placed.draw(
+                kColor | kPosF, kTriangles,
+                std::vector<Flat>{{kWhite, -0.5f, 0.5f, 0}, {kWhite, 0.5f, 0.5f, 0}, {kWhite, -0.5f, -0.5f, 0}});
+            placed.run();
+            CHECK((placed.count(kWhite) > 0) == (z == 15));
+        }
+    }
     // Without the depth test nothing is written to the depth buffer.
     CHECK(rig.depth(9, 0) == 0);
 
@@ -485,14 +501,14 @@ TEST(ge_transform) {
             rig.cmd(c::cull, side);
             rig.draw(type, kTriangles, square);
             rig.run();
-            CHECK((rig.count(kWhite) > 0) == (!enabled || side == 0));
+            CHECK((rig.count(kWhite) > 0) == (!enabled || side == 1));
         }
     }
     {
         Rig rig;  // in a strip every other triangle is turned back
         rig.camera();
         rig.cmd(c::bce, 1);
-        rig.cmd(c::cull, 0);
+        rig.cmd(c::cull, 1);
         rig.draw(type, kStrip,
                  std::vector<Flat>{{kWhite, -0.5f, 0.5f, 0},
                                    {kWhite, 0.5f, 0.5f, 0},

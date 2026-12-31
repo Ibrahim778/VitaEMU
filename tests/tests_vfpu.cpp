@@ -506,7 +506,8 @@ TEST(vfpu_conversions) {
 
 TEST(vfpu_matrices) {
     // vrot builds the rotation by a quarter turn times 1/3 and its inverse; their product
-    // is the identity, and vtfm agrees with the columns' dot products.
+    // is the identity, and vtfm is the matrix times the vector. Both take the first matrix's columns, so it is
+    // named by its transpose.
     Rig rig;
     rig.set(Asm::S(0, 0, 0), 1.0f / 3);
     rig.set(Asm::S(0, 0, 1), -1.0f / 3);
@@ -520,15 +521,15 @@ TEST(vfpu_matrices) {
         };
         rotation(1, Asm::S(0, 0, 0));
         rotation(2, Asm::S(0, 0, 1));
-        a.v3(vmmul, 4, Asm::M(4), Asm::M(1), Asm::M(2));
-        a.v3(vtfm4, 4, Asm::C(5, 0), Asm::M(1), Asm::C(3, 0));
-        a.v3(vtfm4, 3, Asm::C(5, 1), Asm::M(1), Asm::C(3, 0));  // homogeneous: w is 1
-        a.v3(vtfm3, 3, Asm::C(5, 2), Asm::M(1), Asm::C(3, 0));
-        a.v3(vtfm2, 2, Asm::C(5, 3), Asm::M(1), Asm::C(3, 0));
-        a.v3(vtfm2, 1, Asm::C(6, 0), Asm::M(1), Asm::C(3, 0));
-        a.v3(vtfm3, 2, Asm::C(6, 1), Asm::M(1), Asm::C(3, 0));
-        a.v3(vtfm4, 4, Asm::C(6, 2), Asm::E(1), Asm::C(3, 0));  // by the transpose
-        a.v3(vmmul, 4, Asm::M(7), Asm::E(1), Asm::M(1));
+        a.v3(vmmul, 4, Asm::M(4), Asm::E(1), Asm::M(2));
+        a.v3(vtfm4, 4, Asm::C(5, 0), Asm::E(1), Asm::C(3, 0));
+        a.v3(vtfm4, 3, Asm::C(5, 1), Asm::E(1), Asm::C(3, 0));  // homogeneous: w is 1
+        a.v3(vtfm3, 3, Asm::C(5, 2), Asm::E(1), Asm::C(3, 0));
+        a.v3(vtfm2, 2, Asm::C(5, 3), Asm::E(1), Asm::C(3, 0));
+        a.v3(vtfm2, 1, Asm::C(6, 0), Asm::E(1), Asm::C(3, 0));
+        a.v3(vtfm3, 2, Asm::C(6, 1), Asm::E(1), Asm::C(3, 0));
+        a.v3(vtfm4, 4, Asm::C(6, 2), Asm::M(1), Asm::C(3, 0));  // by the transpose
+        a.v3(vmmul, 4, Asm::M(7), Asm::M(1), Asm::M(1));
     });
     const auto c = static_cast<float>(std::cos(kPi / 6));
     const auto s = static_cast<float>(std::sin(kPi / 6));
@@ -768,6 +769,7 @@ TEST(vfpu_control_and_stops) {
         a.word(0xFFFF0000);  // vnop
         a.word(0xFFFF0320);  // vsync
         a.word(0xFFFF040D);  // vflush
+        a.mfv(zero, 255);    // and the wait behind them
     });
     CHECK(rig.cpu.vfpu.v[Asm::S(0, 0, 0)] == 0x2A);
     CHECK(rig.cpu.vfpu.ctrl[vfpuctrl::rcx0] == 77);
@@ -796,6 +798,7 @@ TEST(vfpu_control_and_stops) {
     CHECK(stops([](Asm& a) { a.v3(vcrsp, 2, 0, 0, 0); }));
     CHECK(stops([](Asm& a) { a.v2(vh2f, 4, 0, 0); }));
     CHECK(stops([](Asm& a) { a.mfv(t0, 200); }));
+    CHECK(stops([](Asm& a) { a.mfv(t0, 255); }));
 }
 
 }  // namespace

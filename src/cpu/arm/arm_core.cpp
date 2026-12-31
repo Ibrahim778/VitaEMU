@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstring>
 #include <deque>
 #include <exception>
 #include <memory>
@@ -19,6 +20,7 @@
 #include <unicorn/unicorn.h>
 
 #include "common/numbers.h"
+#include "common/workers.h"
 #include "cpu/arm/arm_caches.h"
 #include "cpu/arm/arm_cost.h"
 #include "cpu/arm/arm_monitor.h"
@@ -106,6 +108,7 @@ struct ArmCore::Impl {
         bool counting = false;  // and it does
         ArmCost cost = nullptr, cost_in_code = nullptr;  // set_cost, and what is translated has it
         ArmCaches* caches = nullptr;
+        std::unique_ptr<Workers> comparers;         // see on_compare
         bool watch = false, watch_in_code = false;  // set_watch
         Shared() = default;
         ~Shared() {
@@ -135,6 +138,25 @@ struct ArmCore::Impl {
         Back(Back&&) = delete;
         Back& operator=(Back&&) = delete;
         Impl& core() const { return *shared.runs; }
+    };
+
+    ArmGate* gate = nullptr;  // set_gate
+    bool apart = false;
+    struct Pass {
+        ArmGate* const gate;
+        const unsigned index;
+        explicit Pass(const Impl& of, bool needed = true) : gate(needed ? of.gate : nullptr), index(of.index) {
+            if (gate)
+                gate->enter(index);
+        }
+        ~Pass() {
+            if (gate)
+                gate->leave(index);
+        }
+        Pass(const Pass&) = delete;
+        Pass& operator=(const Pass&) = delete;
+        Pass(Pass&&) = delete;
+        Pass& operator=(Pass&&) = delete;
     };
 
     std::shared_ptr<Shared> shared;
@@ -184,6 +206,7 @@ struct ArmCore::Impl {
     std::uint64_t waited_now = 0;  // for devices, in parts of a clock
     std::uint64_t begun = 0;       // instructions, but for those since Unicorn was started last
     bool waits = false;
+    bool reached_bus = false;         // an access of it went there
     std::uint64_t reported = 0;       // how many Diagnostics has been told about
     unsigned exceptions = 0;          // exceptions taken in a row, with no instruction between them,
     std::uint64_t exceptions_at = 0;  // ... when so many instructions had begun
@@ -224,6 +247,7 @@ struct ArmCore::Impl {
         must(uc_vita_set_cost(uc, &on_cost, shared.get()), "costs");
         must(uc_vita_set_trace(uc, &on_cpu_event, shared.get()), "trace");
         must(uc_vita_set_monitor(uc, &on_monitor, shared.get()), "performance monitor");
+        must(uc_vita_set_compare(uc, &on_compare, shared.get()), "comparison of code");
         must(uc_vita_set_preload(uc, &on_preload, shared.get()), "preload engine");
         uc_hook hook = 0;
         must(uc_hook_add(uc, &hook, UC_HOOK_MEM_FETCH_PROT | UC_HOOK_MEM_FETCH_UNMAPPED,
@@ -556,6 +580,7 @@ struct ArmCore::Impl {
     void say(const Text& what) {
         if (!owner->on_trace || dead)
             return;
+        const Pass pass(*this, apart);  // else whoever runs it has the lock
         try {
             owner->on_trace("core " + std::to_string(index) + ": " + what());
         } catch (...) {
@@ -574,6 +599,7 @@ struct ArmCore::Impl {
                              std::uint32_t c, void* user) {
         const Back back(user);
         Impl& s = back.core();
+        const Pass pass(s);
         if (kind == UC_VITA_TRACE_UNMODELLED) {
             // A register the model would take only through a catch-all definition. The
             // access has not been done; the run ends on this instruction, as it does
@@ -604,6 +630,8 @@ struct ArmCore::Impl {
                     op.what.line = b;
             } else {
                 op.what.what = ArmMaintenance::What::Translations;
+                if (a)
+                    op.what.line = b;
                 op.shared = true;
             }
             s.operations.push_back(op);
@@ -697,7 +725,8 @@ struct ArmCore::Impl {
             }
         }
         if (m.what == ArmMaintenance::What::Translations) {
-            must(uc_vita_drop(get(), UC_VITA_DROP_TRANSLATIONS, 0), "drop translations");
+            must(uc_vita_drop(get(), m.line ? UC_VITA_DROP_PAGE : UC_VITA_DROP_TRANSLATIONS, m.line.value_or(0)),
+                 "drop translations");
         } else if (!m.line) {
             // The guest does this hundreds of times a second and hardly any code has
             // changed: what is still translated from the same bytes may stay.
@@ -736,6 +765,7 @@ struct ArmCore::Impl {
         for (const Operation& op : now) {
             if (op.shared && owner->on_shared_maintenance && !thrown) {
                 try {
+                    const Pass pass(*this, apart);  // else whoever runs it has the lock
                     owner->on_shared_maintenance(op.what);
                 } catch (...) {
                     thrown = std::current_exception();
@@ -765,6 +795,7 @@ struct ArmCore::Impl {
     // Before a device access: the instructions completed so far are counted, so the
     // access is seen in its place, and the bus and the report learn where the core is.
     std::uint32_t before_access() {
+        reached_bus = true;
         const Progress at = progress();
         const std::uint64_t completed = at.started ? at.started - 1 : 0;  // all but the one making the access
         if (completed > reported) {
@@ -789,6 +820,7 @@ struct ArmCore::Impl {
         std::uint32_t value = 0;
         if (dead)
             return value;
+        const Pass pass(*this);
         try {
             const std::uint32_t at = before_access();
             BusFault f;
@@ -809,6 +841,7 @@ struct ArmCore::Impl {
     void bus_write(Addr addr, unsigned size, std::uint32_t value) {
         if (dead)
             return;
+        const Pass pass(*this);
         try {
             const std::uint32_t at = before_access();
             BusFault f;
@@ -821,6 +854,24 @@ struct ArmCore::Impl {
             thrown = std::current_exception();
             cut();
         }
+    }
+
+    // Code pages against what they were translated from. It is some megabytes each time, and the core waits: so several
+    // threads do it. Nobody writes to them meanwhile who would not with one.
+    static void on_compare(const void* const* held, const void* const* there, std::uint32_t count,
+                           std::uint8_t* differs, void* user) {
+        constexpr std::uint32_t kSome = 64;
+        const auto some = [&](unsigned /*worker*/, std::size_t n) {
+            const auto from = static_cast<std::uint32_t>(n * kSome);
+            for (std::uint32_t i = from; i < std::min(count, from + kSome); i++)
+                differs[i] = std::memcmp(held[i], there[i], kPage) != 0;
+        };
+        if (count <= kSome)
+            return some(0, 0);
+        std::unique_ptr<Workers>& comparers = static_cast<Shared*>(user)->comparers;
+        if (!comparers)
+            comparers = std::make_unique<Workers>(std::clamp(std::thread::hardware_concurrency() / 2, 1u, 4u));
+        comparers->run((count + kSome - 1) / kSome, some);
     }
 
     // These three are called from Unicorn's C and generated code: no exception may
@@ -841,6 +892,7 @@ struct ArmCore::Impl {
                              std::int64_t /*unused*/, void* user) {
         const Back back(user);
         Impl& s = back.core();
+        const Pass pass(s);
         if (!s.dead) {
             try {
                 s.bad_fetch = true;
@@ -923,7 +975,7 @@ struct ArmCore::Impl {
         begun = 0;
         waited_now = 0;
         reported = 0;
-        waits = dead = bad_fetch = sent_event = ended = false;
+        waits = dead = bad_fetch = sent_event = ended = reached_bus = false;
         exceptions = 0;
         thrown.reset();
 
@@ -931,6 +983,8 @@ struct ArmCore::Impl {
         int halted = 0;
         std::uint64_t done = 0;
         for (;;) {
+            if (gate && !apart)
+                gate->go_in();
             running = true;
             shared->runs = this;
             const std::uint64_t gone = done + waited_now;
@@ -938,6 +992,8 @@ struct ArmCore::Impl {
             std::uint64_t ran = 0;
             budget = most - waited_now;
             err = uc_vita_run(get(), count > gone ? count - gone : 0, most - gone, &left, &ran);
+            if (gate && !apart)
+                gate->come_out();
             running = false;
             done = budget - static_cast<std::uint64_t>(left);
             begun += ran;
@@ -957,6 +1013,7 @@ struct ArmCore::Impl {
         }
         spent += done + waited_now;
         instructions += begun;
+        const Pass pass(*this, apart);  // else whoever runs it has the lock
         if (begun > reported)
             diag.note_instructions(begun - reported);
         if (thrown)
@@ -1016,6 +1073,11 @@ void ArmCore::map_ram(Addr base, std::uint8_t* host, std::size_t size) {
     s.ram.insert(it, Impl::RamRange{base, host, size});
 }
 
+bool ArmCore::set_parallel() { return uc_vita_set_parallel(impl_->shared->uc) == UC_ERR_OK; }
+void ArmCore::set_gate(ArmGate* gate, bool apart) {
+    impl_->gate = gate;
+    impl_->apart = gate && apart;
+}
 RunResult ArmCore::run(std::uint64_t clocks) { return impl_->run(clocks, clocks); }
 RunResult ArmCore::run_to_branch(std::uint64_t count, std::uint64_t most) {
     return impl_->run(std::min(count, most), most);
@@ -1170,6 +1232,7 @@ void ArmCore::end_run() {
     must(uc_emu_stop(impl_->get()), "stop");
 }
 bool ArmCore::stays_asleep() const { return impl_->stays_asleep(); }
+bool ArmCore::reached_bus() const { return impl_->reached_bus; }
 bool ArmCore::halted() const { return impl_->asleep != Impl::Asleep::No; }
 bool ArmCore::secure() const { return impl_->secure(); }
 std::uint32_t ArmCore::sysreg(unsigned cp, unsigned opc1, unsigned crn, unsigned crm, unsigned opc2,

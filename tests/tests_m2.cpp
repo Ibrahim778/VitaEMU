@@ -408,6 +408,46 @@ TEST(blockdev_memory) {
     CHECK(dev.read_bytes(8 * kSectorSize + 699, 2) == Bytes({0x33, 0x00}));
 }
 
+// An image read a sector or a few at a time, forwards, backwards and past the end of what is read ahead, with writes in
+// between: always what the file holds.
+TEST(file_device_reads_in_any_order) {
+    const fs::path dir = scratch_dir("file_device_reads_in_any_order");
+    constexpr std::uint32_t kSectors = 200;
+    {
+        const auto dev = FileBlockDevice::create(dir / "image.bin", kSectors);
+        Bytes all(kSectors * kSectorSize);
+        const auto fill = [&](std::uint32_t lba, std::uint32_t count, std::uint32_t seed) {
+            for (std::size_t i = lba * kSectorSize; i < (lba + count) * kSectorSize; i++)
+                all[i] = static_cast<std::uint8_t>(i * 7 + (i >> 9) * 31 + seed);
+            dev->write(lba, count, ByteSpan(all).subspan(lba * kSectorSize, count * kSectorSize));
+        };
+        const auto read = [&](std::uint32_t lba, std::uint32_t count) {
+            Bytes out(count * kSectorSize);
+            dev->read(lba, count, out);
+            CHECK(std::equal(out.begin(), out.end(), all.begin() + static_cast<std::ptrdiff_t>(lba * kSectorSize)));
+        };
+        fill(0, kSectors, 0);
+        for (std::uint32_t lba = 0; lba < kSectors; lba++)
+            read(lba, 1);
+        for (std::uint32_t lba = 0; lba + 3 <= kSectors; lba += 3)
+            read(lba, 3);
+        for (std::uint32_t lba = kSectors; lba-- > 0;)
+            read(lba, 1);
+        read(10, 1);
+        read(11, 1);      // from here on it is read ahead
+        fill(12, 2, 99);  // some of that
+        read(12, 1);
+        read(13, 4);
+        read(17, 100);  // more than is read ahead
+        read(117, 80);
+        read(197, 2);
+        read(199, 1);
+        CHECK(throws<std::out_of_range>([&] { read(199, 2); }));
+        read(0, 1);
+    }
+    fs::remove_all(dir);
+}
+
 TEST(blockdev_file) {
     const fs::path dir = scratch_dir("blockdev_file");
     {
@@ -1649,6 +1689,11 @@ TEST(install_synthetic) {
     const MasterBlock mb = MasterBlock::parse(dev.read_bytes(0, 512));
     CHECK(mb == result.layout && mb.size == dev.sector_count() && mb.partitions.size() == 13);
     CHECK(mb.partitions[0].code == PartCode::IdStorage && mb.partitions[0].offset == 0x200);
+    // The rights, without which the kernel's access manager refuses a program that asks for what is there
+    for (const Partition& p : mb.partitions) {
+        const bool firmware = p.code == PartCode::Slb2 || p.code == PartCode::Os0 || p.code == PartCode::Vs0;
+        CHECK(p.flags == (p.code == PartCode::IdStorage ? 0x0F1Fu : firmware ? 0x0F0Fu : 0x0FFFu));
+    }
     const Partition boot = *mb.find(PartCode::Slb2, true);
     const Partition boot2 = *mb.find(PartCode::Slb2, false);
     const Partition os = *mb.find(PartCode::Os0, true);
