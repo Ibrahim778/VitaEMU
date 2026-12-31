@@ -1860,6 +1860,15 @@ TEST(console_handheld) {
     CHECK(tv.from_shop() && tv.television() && tv.ps_code()[5] == 0x05 && (tv.ps_code()[6] & 2) && !tv.plays_ps_tv());
     tv.save(dir / "tv");
     CHECK(Console::load(dir / "tv").television());
+
+    Console test = console_a();
+    test.make_test_kit();
+    CHECK(test.from_shop() && test.test_kit() && !test.television() && !c.test_kit() && !tv.test_kit());
+    CHECK(test.ps_code()[4] == 0x01 && test.ps_code()[5] == 0x02 && test.ps_code()[7] == 0x10);
+    const Bytes kind = *test.idstorage().leaf(0x115);
+    CHECK(std::string(kind.begin(), kind.begin() + 8) == "PTEL1000");
+    test.save(dir / "test");
+    CHECK(Console::load(dir / "test").test_kit());
 }
 
 // A failed installation leaves the image that was there, and a console's keys are

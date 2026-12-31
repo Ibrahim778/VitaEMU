@@ -125,6 +125,21 @@ power button puts it to sleep and wakes it, with controller and network. The con
 * **System controller.** [Its button](hardware/ernie.md#the-board) and [its thermometer](hardware/board-power.md). It has no touch panels, and its NVS
   journal is laid out like a handheld's.
 
+## A test kit
+
+The update for test kits (3.60, build 567074) has no firmware for a development kit's board, and no fonts. On a development kit
+its kernel starts, and then the PlayStation sign stays for ever. It needs a console of its own, and the fonts (sa0) of another package,
+such as the update of the same version for development kits:
+
+```sh
+vitaemu-fw console new <dir>/console --testkit
+vitaemu-fw console card <dir>/console on
+vitaemu-fw install <testkit PUP> --console <dir>/console --image <dir>/emmc.img --system-data <devkit PUP>
+vitaemu run --console <dir>/console --image <dir>/emmc.img --retail-handheld --window --keep-writes
+```
+
+It comes to the first setup, where the foil is peeled off the screen. A red bar says that the expiration date cannot be checked.
+
 ## Its applications
 
 `tools/try-apps.py tv|handheld --console <dir> --image <file> --out <new dir>` opens each application of the home screen in a run of its own, writes

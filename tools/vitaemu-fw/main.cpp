@@ -43,7 +43,8 @@ void usage(std::FILE* to) {
         "  vitaemu-fw unpack  <PSP2UPDAT.PUP> <out-dir> [--keys <dir>]\n"
         "  vitaemu-fw slb2    <slb2-image>    <out-dir> [--keys <dir>]\n"
         "  vitaemu-fw syscon  <PSP2UPDAT.PUP> [--keys <dir>]\n"
-        "  vitaemu-fw console new <console-dir> [--seed <text>] [--release | --retail | --retail-tv] [--dip <n>]...\n"
+        "  vitaemu-fw console new <console-dir> [--seed <text>] [--release | --retail | --retail-tv | --testkit]\n"
+        "                         [--dip <n>]...\n"
         "  vitaemu-fw console import <console-dir> <backup-dir> [--release] [--dip <n>]...\n"
         "  vitaemu-fw console card <console-dir> on|off\n"
         "  vitaemu-fw console mode <console-dir> development|release\n"
@@ -67,7 +68,8 @@ void usage(std::FILE* to) {
         "             the kit's debug modules.\n"
         "             --retail makes one from a shop, a PCH-1004, for Sony's update for those and\n"
         "             vitaemu run --retail-handheld. --retail-tv makes a PS TV, a VTE-1016, for\n"
-        "             vitaemu run --retail-tv.\n"
+        "             vitaemu run --retail-tv. --testkit makes a kit for tests, a PTEL-1000, for the\n"
+        "             update for those and vitaemu run --retail-handheld, as it is built like a PCH-1004.\n"
         "             --dip <n> turns DIP switch n (128-255) on, and may be given several times.\n"
         "             The kit's communication processor writes 0-95 itself as the console is\n"
         "             switched on, and 96-127 are drawn by second_loader.\n"
@@ -266,6 +268,8 @@ int console_new(const std::string& dir, const Options& options, bool release, co
         console.make_handheld();
     } else if (shop == "--retail-tv") {
         console.make_television();
+    } else if (shop == "--testkit") {
+        console.make_test_kit();
     }
     if (release)
         console.set_development_mode(false);
@@ -528,7 +532,7 @@ int program(int argc, char** argv) {
     Options options;
     std::vector<std::string> dips;  // --dip may be given several times
     bool release = false;
-    std::string shop;  // --retail or --retail-tv
+    std::string shop;  // --retail, --retail-tv or --testkit
     for (int i = 1; i < argc; i++) {
         const std::string_view argument = argv[i];
         if (argument == "--help" || argument == "-h") {
@@ -537,9 +541,9 @@ int program(int argc, char** argv) {
         }
         if (argument == "--release") {
             release = true;
-        } else if (argument == "--retail" || argument == "--retail-tv") {
+        } else if (argument == "--retail" || argument == "--retail-tv" || argument == "--testkit") {
             if (!shop.empty() && shop != argument)
-                throw UsageError("--retail and --retail-tv are two consoles: give one of them");
+                throw UsageError("--retail, --retail-tv and --testkit are different consoles: give one of them");
             shop = argument;
         } else if (argument.starts_with("--") && argument != "--") {
             if (i + 1 >= argc) {

@@ -358,6 +358,7 @@ this page, it is a bug.
 | 419 | A texture with more smaller copies than it has sizes ends with that of a single pixel | What a program says that has 14 for every such texture, and runs on a Vita; what is read further down was not measured | `src/hw/gpu/texture.cpp`; `gpu_texture_copies` | A program on a dev kit with such a texture and something else behind it |
 | 420 | The tasks of the GPU's microkernel on one pipe run one after another, however long one takes | How many the chip lets run at a time (`0xA74` may say it). The microkernel changes what its tasks share without a lock, and with two at a time it started one picture twice. On a dev kit its tasks were held up by pixels on the first pipe of the first core and on no other, so that is where they run; how many at a time cannot be seen from outside | `EventCore::its_turn` in `src/hw/gpu/event_core.cpp`; `gpu_events_one_after_another` | A program on a dev kit whose two tasks tell when they begin and end |
 | 422 | Only with `--two-threads`: core 1 runs on a thread of the PC's of its own, 8 us of the console's time in a turn, and the other processors on the first one; neither side goes further ahead of the other than that, give or take a turn. Interrupts and events for the other side arrive between its turns, and a core that drops the others' translations waits until they are out of translated code. In the first 10 s after the ARM cores have started it stays one thread, for the firmware's barriers (61) | Cores that see each other's writes and interrupts at once | `VitaMachine::TwoThreads` (`src/machine/two_threads.cpp`), `MachineOptions::two_threads`, `two_threads_apart`, `two_threads_after` | Nothing removes it, and no two such runs are the same: no figure and no comparison may come from one. Without the option nothing changes. `vita_machine_two_threads_*` |
+| 423 | A generated test kit (`console new --testkit`) has product code `0x0102`, a PCH-1004's sub code and board, and product type `PTEL100000010000` | A real one's product type: it is made after a PDEL-1000's, and nothing was seen to look at it. The code and the board are the wiki's. `SceCompat` asks a test kit for no licence, by Sony's design | `Console::make_test_kit`; `docs/retail-handheld.md` |
 
 ## What the open ones wait for
 
@@ -398,7 +399,8 @@ chip, a game card or a card's certificate.
 reason turns up.
 2, 12, 14, 15, 17, 37, 52, 61-63, 66, 67, 86, 109, 143, 155, 156, 159, 172, 177, 180, 184-186, 191, 193,
 197, 198, 205, 215, 217, 224-226, 237, 239, 264, 267, 270, 271, 322, 332-334, 360, 375, 376,
-382-384, 408, 412, 414, 415, 422.
+382-384, 408, 412, 414, 415, 422,
+423.
 
 ## Proven against Sony's files
 

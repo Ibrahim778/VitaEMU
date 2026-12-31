@@ -112,6 +112,14 @@ void Console::make_handheld() {
     std::ranges::fill(scratchpad_, std::uint8_t{0});
 }
 
+void Console::make_test_kit() {
+    make_handheld();
+    Bytes leaf44 = *idstorage_.leaf(kPsCodeLeaf);
+    leaf44[kPsCodeOffset + 5] = 0x02;
+    idstorage_.set_leaf(kPsCodeLeaf, leaf44);
+    idstorage_.set_leaf(0x115, bytes_in("PTEL100000010000"));
+}
+
 void Console::make_television() {
     make_handheld();
     // Product sub code 0x0201. By its bit 9 the kernel knows a PS TV; the rest is not checked against a real one.
@@ -131,6 +139,11 @@ bool Console::television() const {
 bool Console::from_shop() const {
     const Bytes code = ps_code();
     return code[4] != 0x01 || code[5] != 0x01;
+}
+
+bool Console::test_kit() const {
+    const Bytes code = ps_code();
+    return code[4] == 0x01 && code[5] == 0x02;
 }
 
 Console Console::create_from(Random& random, const ConsoleBackup& backup) {
@@ -264,6 +277,8 @@ void Console::save_state(const std::filesystem::path& dir) const {
     std::string profile = from_shop() ? "handheld" : "dev";
     if (television())
         profile = "television";
+    if (test_kit())
+        profile = "test kit";
     const std::string json = std::string("{\n") + "  \"format\": " + std::to_string(kFormat) +
                              ",\n"
                              "  \"profile\": \"" +
